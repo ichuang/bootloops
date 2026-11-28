@@ -1,0 +1,23 @@
+{
+  "distance": 39,
+  "rounds": 10000000,
+  "patches": 1023,
+  "p": "1/10000",
+  "schedule_sha256": "6c100a7f02da81a47b2d5d7ba4f244b2bdd8d724facba1bcfe70622fbccb2bd0",
+  "sites_per_patch": 3041,
+  "passive_entanglement_breaking_ticks": 8240,
+  "elementary_ticks": 60000000,
+  "locations_per_patch_round": 12318,
+  "row_norm_millionths": {
+    "X": 484258,
+    "Z": 484258
+  },
+  "one_patch_sector_upper": {
+    "X": "622402116488592943580725411336044401654840508577173/25000000000000000000000000000000000000000000000000000000000000000000000",
+    "Z": "1244814606999437148306616132126026525662744302490527/50000000000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "whole_memory_half_diamond_upper": "2546880073296085365283832494758471981538791101996705079/50000000000000000000000000000000000000000000000000000000000000000000000",
+  "below_adder_target": true,
+  "boundary": "arbitrary ideally encoded input, one ideal terminal recovery",
+  "complete_adder_certificate": false
+}
