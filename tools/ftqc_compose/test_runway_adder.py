@@ -109,7 +109,10 @@ class RunwayTests(unittest.TestCase):
     def test_archived_receipt(self):
         folder=Path(__file__).parent/"examples"
         spec=json.loads((folder/"runway-adder-512.json").read_text())
-        r=certify(spec)
+        from .__main__ import digest, receipt
+        wrapped=receipt(spec)
+        r=wrapped["result"]
+        self.assertEqual(wrapped["input_sha256"],digest(spec))
         self.assertTrue(r["target_achieved"])
         self.assertEqual(r,json.loads((folder/"runway-adder-512.receipt.json").read_text()))
         self.assertEqual(r["qubit_ticks"], r["physical_qubits"]*r["deadline"])

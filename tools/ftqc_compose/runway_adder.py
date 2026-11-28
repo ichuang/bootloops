@@ -21,6 +21,8 @@ def tent_overlap(height):
 
 
 def certify(spec):
+    if spec.get("kind") == "runway-adder":
+        spec = {k:v for k,v in spec.items() if k != "kind"}
     if set(spec) != {"widths", "height", "digits", "addend", "p", "target"}:
         raise ValueError("unexpected or missing runway specification field")
     widths = spec["widths"]

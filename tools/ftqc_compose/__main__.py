@@ -34,6 +34,9 @@ def receipt(spec):
 
 
 def evaluate(spec):
+    if spec["kind"] == "runway-adder":
+        from .runway_adder import certify
+        return certify(spec)
     if spec["kind"] == "polynomial-adder":
         from .polynomial_adder import polynomial_adder_result
         return polynomial_adder_result(spec)

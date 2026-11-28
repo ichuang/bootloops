@@ -56,6 +56,8 @@ Use this example when a full-word CRT mesh is expensive and the endpoint admits 
 export PYTHONPATH=tools
 python3 -B -m ftqc_compose.runway_adder tools/ftqc_compose/examples/runway-adder-512.json --verify tools/ftqc_compose/examples/runway-adder-512.receipt.json
 python3 -B -m unittest ftqc_compose.test_runway_adder
+python3 -B -m ftqc_compose check tools/ftqc_compose/examples/runway-adder-512.json -o /tmp/runway-wrapped.json
+python3 -B -m ftqc_compose verify tools/ftqc_compose/examples/runway-adder-512.json /tmp/runway-wrapped.json
 ```
 
 The small-word oracle builds every column explicitly, then evaluates every matrix element of the projected ideal addition for every command. Further tests enumerate all weight-one and weight-two affine-block Paulis, compare the moment polynomial with direct enumeration on two replicated fault tapes, and trace output cones in reverse on all shifts of three small meshes. Replacing a shared tick by a private one changes the replicated moment strictly. Insufficient CRT capacity and duplicate primes cause certification to fail. The new evaluator wraps the existing mesh, polynomial code and parity decoder because the full-word compiler and its fault bound do not represent radix carries or distinguish private CX/idle faults.
