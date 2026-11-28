@@ -34,3 +34,5 @@ The example checks two nondestructive measurements of logical Z on the same
 eight-qubit HGP memory and their composition; `edge-hook` replays the negative
 control. See the [guide](GUIDE.md) for every study kind, its premises and its
 limits, and [`../FTQC.md`](../FTQC.md) for how the tools fit together.
+
+The [four-carry BCH prefix](PACKED_FOUR_WINDOW.md) covers the revised eight-bit receiving bank, 36 physical bus preparations per coordinate, and the packed x₃ sum.
