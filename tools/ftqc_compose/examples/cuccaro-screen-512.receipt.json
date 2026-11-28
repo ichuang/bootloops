@@ -1,0 +1,107 @@
+{
+  "benchmark_certified_baseline": false,
+  "width": 512,
+  "addend_witness": 1,
+  "crt": {
+    "physical_qubits": 20578950,
+    "deadline": 189,
+    "qubit_ticks": 3889421550,
+    "uniform_half_diamond_upper": "6045372445781963627824672461177158879400980228929/288230376151711744000000000000000000000000000000000000000000"
+  },
+  "terminal_distance_tests": [
+    {
+      "distance": 1,
+      "independent_strings_at_least": 256,
+      "one_string_ambiguity": "1/10000",
+      "whole_channel_lower": "3949/156250",
+      "excluded": true
+    },
+    {
+      "distance": 2,
+      "independent_strings_at_least": 171,
+      "one_string_ambiguity": "1/10000",
+      "whole_channel_lower": "339093/20000000",
+      "excluded": true
+    },
+    {
+      "distance": 3,
+      "independent_strings_at_least": 128,
+      "one_string_ambiguity": "14999/500000000000",
+      "whole_channel_lower": "14998971428809873/3906250000000000000000",
+      "excluded": true
+    },
+    {
+      "distance": 4,
+      "independent_strings_at_least": 103,
+      "one_string_ambiguity": "14999/500000000000",
+      "whole_channel_lower": "772447318232584747/250000000000000000000000",
+      "excluded": true
+    },
+    {
+      "distance": 5,
+      "independent_strings_at_least": 86,
+      "one_string_ambiguity": "499925003/50000000000000000000",
+      "whole_channel_lower": "429935502397304818695453943421/500000000000000000000000000000000000000",
+      "excluded": true
+    },
+    {
+      "distance": 6,
+      "independent_strings_at_least": 74,
+      "one_string_ambiguity": "499925003/50000000000000000000",
+      "whole_channel_lower": "1849722510424952551705090425691/2500000000000000000000000000000000000000",
+      "excluded": true
+    },
+    {
+      "distance": 7,
+      "independent_strings_at_least": 64,
+      "one_string_ambiguity": "1749580034999/500000000000000000000000000",
+      "whole_channel_lower": "1749580034998807155091171372569909409937/7812500000000000000000000000000000000000000000000000",
+      "excluded": false
+    }
+  ],
+  "first_distance_surviving_necessary_test": 7,
+  "forward_chain_length": 510,
+  "joined_ripple_rows": [
+    {
+      "distance": 7,
+      "patch_data_qubits": 25088,
+      "joined_cx_ticks": 422,
+      "forward_path_ticks": 215220,
+      "qubit_ticks": 5399439360,
+      "extra_extraction_rounds": 0,
+      "crt_depth_below_floor": true,
+      "crt_space_below_floor": false,
+      "crt_product_below_floor": true
+    },
+    {
+      "distance": 7,
+      "patch_data_qubits": 25088,
+      "joined_cx_ticks": 434,
+      "forward_path_ticks": 221340,
+      "qubit_ticks": 5552977920,
+      "extra_extraction_rounds": 1,
+      "crt_depth_below_floor": true,
+      "crt_space_below_floor": false,
+      "crt_product_below_floor": true
+    },
+    {
+      "distance": 25,
+      "patch_data_qubits": 320000,
+      "joined_cx_ticks": 1514,
+      "forward_path_ticks": 772140,
+      "qubit_ticks": 247084800000,
+      "extra_extraction_rounds": 1,
+      "crt_depth_below_floor": true,
+      "crt_space_below_floor": false,
+      "crt_product_below_floor": true
+    }
+  ],
+  "protected_t_variant": {
+    "protection": "7 levels of 15-qubit RM over 18-site T",
+    "peak_sites_at_least": 3075468750,
+    "forward_gate_ticks_at_least": 510,
+    "crt_space_below_floor": true,
+    "crt_depth_below_floor": true
+  },
+  "crt_input_sha256": "8d0ff5695ec4976ef3d232607d541c9de5bb9b19e1bcc2d83f9a2ed3c7853f79"
+}
