@@ -30,7 +30,7 @@ $$\bigl(|r(y+LB)\rangle-|r(y)\rangle\bigr)/\sqrt L.$$
 
 Every nonzero difference column has squared norm 2/L. Different y have
 disjoint difference-column supports. The squared operator norm of the
-difference between the two isometries is therefore 2/L when a>0; it is zero
+difference between the two isometries is therefore 2/L when a>0 and zero
 when a=0. Tensoring with a reference preserves operator norm. For two unit
 vectors the trace distance is at most their Euclidean distance. Purification
 and contraction under partial trace therefore give a uniform half-diamond
