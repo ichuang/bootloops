@@ -1,0 +1,97 @@
+{
+  "reserved_sites": 1307,
+  "ticks": 469,
+  "peak_qubit_ticks": 612983,
+  "area": "data plus all used cold/bridge sites reserved throughout; one noisy idle otherwise",
+  "native_tape_sha256": "a2b95c69d302cf14e58a8384d3049c25578d0791cc7bd1bac736108a6e0b9512",
+  "locations": 609730,
+  "gate_counts": {
+    "H": 324,
+    "CX": 3253,
+    "T": 120,
+    "TDG": 90,
+    "R": 781,
+    "RX": 6,
+    "MX": 787,
+    "X_IF": 72,
+    "I": 604297
+  },
+  "cold_gauge_rounds": [
+    {
+      "cold_cat_qubits": 154,
+      "probe_legs": 12,
+      "fanout_depth": 50,
+      "classical_parity_and_distribution_ticks": 12
+    },
+    {
+      "cold_cat_qubits": 71,
+      "probe_legs": 12,
+      "fanout_depth": 39,
+      "classical_parity_and_distribution_ticks": 11
+    },
+    {
+      "cold_cat_qubits": 138,
+      "probe_legs": 12,
+      "fanout_depth": 49,
+      "classical_parity_and_distribution_ticks": 12
+    },
+    {
+      "cold_cat_qubits": 106,
+      "probe_legs": 12,
+      "fanout_depth": 39,
+      "classical_parity_and_distribution_ticks": 11
+    },
+    {
+      "cold_cat_qubits": 118,
+      "probe_legs": 12,
+      "fanout_depth": 32,
+      "classical_parity_and_distribution_ticks": 11
+    },
+    {
+      "cold_cat_qubits": 200,
+      "probe_legs": 12,
+      "fanout_depth": 51,
+      "classical_parity_and_distribution_ticks": 12
+    }
+  ],
+  "minimum_snapshot_physical_logical_support_in_conversion": 9,
+  "snapshot_scope": "resolved gauge branches and coherent data couplings, excluding faults during cat creation or faulty classical records",
+  "cold_cat_hook_search": {
+    "native_faults": [
+      {
+        "one_based_tick": 124,
+        "gate": [
+          "CX",
+          866,
+          867
+        ],
+        "label": "IX",
+        "physical_data_Z": [
+          255,
+          256,
+          257,
+          264,
+          265,
+          266
+        ]
+      },
+      {
+        "one_based_tick": 59,
+        "gate": [
+          "CX",
+          862,
+          861
+        ],
+        "label": "IX",
+        "physical_data_Z": [
+          228,
+          229,
+          230
+        ]
+      }
+    ],
+    "terminal_carry_logical": "Z",
+    "half_diamond_lower": "1/10000"
+  },
+  "full_target_certified": false
+}
