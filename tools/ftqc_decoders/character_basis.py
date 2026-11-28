@@ -29,19 +29,23 @@ def _xor_rows(rows, mask):
     return value
 
 
-def _independent(costs, width):
-    space = gf2.Echelon()
+def _independent(costs, width, known=()):
+    space = gf2.Echelon(known)
     chosen = []
     for mask, count in sorted(costs.items(), key=lambda item: item[1]):
         if space.add(mask):
             chosen.append((count, mask))
-            if len(chosen) == 2*width:
+            if len(chosen) == 2*(width-len(known)):
                 return chosen
     raise ValueError("error characters do not span the endpoint")
 
 
-def select_characters(stages, width):
+def select_characters(stages, width, raw_zero=(), shorten_above=140):
     """Find a basis, then reduce the largest cones by elementary basis additions."""
+    if len(set(raw_zero)) != len(raw_zero) or any(type(i) is not int or not 0 <= i < width for i in raw_zero):
+        raise ValueError("invalid raw zero positions")
+    known = tuple(1 << i for i in raw_zero)
+    forbidden = sum(known) << width  # Z on an unencoded |0> bus is unobservable.
     ticks, locations = _enumerate_ticks(stages, width)
     signatures = [0]*(2*width)
     for tick in ticks:
@@ -63,6 +67,9 @@ def select_characters(stages, width):
 
     def remember():
         for mask, sig in zip(images, signatures):
+            if mask & forbidden:
+                sig ^= _xor_rows(terminal, mask & forbidden)
+                mask &= ~forbidden
             if mask not in costs:
                 costs[mask] = weight(sig)
 
@@ -73,12 +80,12 @@ def select_characters(stages, width):
             _gate(signatures, op, wires, width)
         remember()
     while True:
-        chosen = _independent(costs, width)
+        chosen = _independent(costs, width, known)
         new = {}
         chosen_signatures = [_xor_rows(terminal, mask) for _, mask in chosen]
         for i, (count, mask) in enumerate(chosen):
             # Cones below this tuning cutoff already make a negligible contribution.
-            if count <= 140:
+            if count <= shorten_above:
                 continue
             for j in range(i):
                 candidate = mask ^ chosen[j][1]
