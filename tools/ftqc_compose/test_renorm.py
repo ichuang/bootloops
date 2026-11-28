@@ -195,6 +195,17 @@ class VerifiedGadgetAndRenormTests(unittest.TestCase):
             v_bad = run([*cmd, "verify", sp, rp], check=False, capture_output=True, text=True)
             self.assertEqual(v_bad.returncode, 2)
 
+    def test_banked_steane_knill_example(self):
+        from ftqc_uncompute.certify import parse_strict_json
+
+        ex_path = Path(__file__).resolve().parent / "examples" / "renormalize-steane-knill.json"
+        spec = parse_strict_json(ex_path.read_text())
+        res = renormalize_result(spec)
+        self.assertEqual(res["status"], "proved")
+        self.assertEqual(res["threshold_lower"], "575922301/100000000000000")
+        self.assertTrue(res["workload"]["achieved"])
+        self.assertEqual(res["workload"]["chosen_level"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()

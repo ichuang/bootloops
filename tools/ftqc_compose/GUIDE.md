@@ -3,8 +3,9 @@
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
 
 KIND: package (Python 3.10+, standard library; imports the sibling FTQC
-packages, whose receipts it re-verifies). Support families and contracts:
-`supports.py`, `contracts.py`, `hgp.py`, `level.py`, `stochastic.py`.
+packages, whose receipts it re-verifies). Support families, contracts and
+renormalization: `supports.py`, `contracts.py`, `hgp.py`, `level.py`,
+`stochastic.py`, `renorm.py`.
 Schedules: `tails.py` (cone bounds), `filters.py` and `filter_models.py`
 (purification trees), `volumes.py`. Distillation and logical T: `distill.py`,
 `logical_t.py`, `magic_*.py`, `addressable_magic.py`. Measurement residuals
@@ -72,7 +73,8 @@ The `kind` field selects the study. Each has a section below.
 |---|---|
 | `family` | minimal bad supports of a union, product or substitution of families, checked against a Boolean interpreter on up to 16 sites |
 | `contract`, `hgp-repeat` | typed sequential and parallel joins under the accepted-diagonal-Pauli scope; the one-edge HGP measurement pair |
-| `level` | level reduction of a DAG of gadgets (Theorem 4.11), optionally with a classical output check or `distill15` |
+| `level` | level reduction of a DAG of gadgets (Theorem 4.11), with `verified-gadget` discharge, classical output checks or `distill15` |
+| `renormalize` | all-level extended-rectangle contraction, rational threshold lower bounds and compiled Clifford+T+HMR workload bounds |
 | `local-stochastic` | the probability bound of a checked support cover at an exact rate |
 | `syndrome-envelope` | all-order probability bound for a set of XOR syndromes under local-stochastic support noise |
 | `cone-bound`, `filter-contract`, `volume` | tail bounds over fault cones, purification-tree contracts, expected physical locations of a schedule |
@@ -127,10 +129,15 @@ evidence, stale digests and failed joins.
 
 ## KNOWN GAPS
 
-- No end-to-end theorem: the quoted theorems and the cone and filter
-  arguments are not proved here. The `closure` study removes the declared
-  contracts and the independence premises from a two-level bound; the
-  deterministic statements it lists are still quoted.
+- The general combinatorial theorems behind both end-to-end chains are quoted,
+  not derived inside Python. `closure` removes declared ancilla contracts and
+  independence premises from a two-level bound, while quoting the cone and
+  filter theorems. `verified-gadget` and `renormalize` verify zero-postselection
+  off-diagonal channel coherence, exact 16-role extended-rectangle
+  malignant-pair tables, HMR uncomputation receipts and nine-role rational cone
+  contraction on the instance, while quoting truncated extended-rectangle
+  disjointness on an arbitrary DAG, the cut-owner partition and the monotone
+  degree-at-least-two induction across concatenation levels.
 - The bundle filter for arbitrary damaged quantum inputs is open for the HGP
   leaves, so friendliness cannot be required of them.
 - A general noncommuting adaptive surgery contract and automatic use of
@@ -188,7 +195,7 @@ Credit: Zhiyang He, Quynh T. Nguyen and Christopher A. Pattison, *Composable Qua
 
 A `level` study constructs the physical circuit by expanding an ordered DAG of gadgets. Name its external input bundles, output wires, physical sites and vertices. Each vertex binds a unique ID to a gadget and ordered input/output wire names. Quantum and classical wires are consumed once. All vertex location domains, including ideal sites, must partition the stated physical universe. The `outer` family is over all contracted vertex IDs. Each of its generators is replaced with the disjoint product of the local bad families. The result records the minimal physical support cover.
 
-Theorem 4.11 needs trivial external codes and output-adjacent gadgets with empty bad families. The implementation supports individual unencoded bit and qubit bundles at the boundaries. Native prepare0, majority, vote3 and bit-wire discharge unconditional local obligations. For another gadget, an `assume-4.8` node explicitly wraps a hypothesis for unconditional simulation with environment, non-diagonal Pauli terms and bundle-wise friendly filters. The result remains conditional. Accepted-run contracts cannot serve as this premise.
+Theorem 4.11 needs trivial external codes and output-adjacent gadgets with empty bad families. The implementation supports individual unencoded bit and qubit bundles at the boundaries. Native prepare0, majority, vote3 and bit-wire discharge unconditional local obligations, and `"op": "verified-gadget"` discharges quantum gadget vertices from a `ftqc_gadgets-receipt-1` carrying a passing `coherent` certificate (see [below](#discharged-level-reduction-and-multivariate-renormalization)). For an unverified gadget, an `assume-4.8` node explicitly wraps a hypothesis for unconditional simulation with environment, non-diagonal Pauli terms and bundle-wise friendly filters, and the result remains conditional. Accepted-run contracts cannot serve as this premise.
 
 The theorem gives an avoiding logical fault, potentially a general operation with environment. To conclude correctness one must also establish that every such logical fault preserves the intended output. Set `output_check` to `classical` for exhaustive logical truth-table verification on the native classical network, or `none` for the simulation conclusion alone. Use `require_closed` to refuse declared premises. The classical checker limits external bits plus vertices to 16; the explicit family lift limits generated terms to 200,000.
 
@@ -422,6 +429,22 @@ carries a positive `linear_floor_coeff`, `threshold_lower` is `"0"` and
 requesting `target_eps` below the floor returns `status: "counterexample"`.
 Believe it when `verify SPEC.json RECEIPT.json` reproduces every rational field
 and a positive linear-floor control is rejected.
+
+Run the banked zero-postselection Steane Knill-Goto + 15-to-1 Reed–Muller + HMR
+reversible AND example from the BootLoops root:
+
+```sh
+python3 -m ftqc_compose check tools/ftqc_compose/examples/renormalize-steane-knill.json -o "$out/renorm.json"
+python3 -m ftqc_compose verify tools/ftqc_compose/examples/renormalize-steane-knill.json "$out/renorm.json"
+```
+
+The receipt checks the embedded `ftqc_uncompute` HMR certificate, certifies
+strict cone contraction below `575922301/100000000000000` (5.759 × 10⁻⁶) under
+local-stochastic noise, and compiles the workload at p = 10⁻⁶ to level 4 with
+`tv_sci = "2.8593e-15"`. Python checks the finite pair matrices, uncomputation
+receipt and rational contraction inequalities; truncated-region disjointness on
+an arbitrary DAG and the all-level monotone induction remain external
+mathematical premises.
 
 CREDIT: Zhiyang He, Quynh T. Nguyen and Christopher A. Pattison, *Composable
 Quantum Fault-Tolerance* (arXiv:2508.08246), §§2 and 4, Theorem 4.11,

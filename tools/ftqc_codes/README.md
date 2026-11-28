@@ -10,11 +10,15 @@ receipts for code automorphisms and transversal Cliffords.
 
     export PYTHONPATH="$PWD/tools"                       # from the BootLoops root
     python3 -m ftqc_codes certify golay -o golay.json
+    python3 -m ftqc_codes certify steane --legs A,B --workdir sat_out -o steane_sat.json
     python3 -m ftqc_codes verify golay.json --full
     python3 -m ftqc_codes construct pp256 -o pp256.construct.json
     python3 -m ftqc_codes basis lp6_2 -o lp6_2.basis.json
     python3 tools/ftqc_codes/selftest.py                 # battery
 
+When CaDiCaL or a built Lean-QEC checkout (`FTQC_CODES_LEANQEC`) is present,
+`--legs B` and `--legs C` add re-checked LRAT proofs and Lean 4 distance
+theorems (`ftqc_codes.leangen.render` emits the `.lean` file standalone).
 Static distance says nothing about circuits or decoders; see the
 [guide](GUIDE.md) for scope, gates and hazards and [`../FTQC.md`](../FTQC.md)
 for how the FTQC tools fit together.

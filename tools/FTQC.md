@@ -237,6 +237,27 @@ union bounds, and it is not a threshold for the codes of current experiments.
 The example's leaf counts are typed in from a Steane tree profile; a certified
 factory receipt can be supplied in their place.
 
+**All-level concatenation without postselection.** A second chain avoids
+purification trees and postselection altogether on the seven-qubit Steane code,
+and extends to arbitrary concatenation depth and universal Clifford+T
+programs. Goto's flagged encoders, Knill teleportation error correction and a
+three-ancilla cross-sector-compensated phase gate give a zero-postselection
+Clifford set whose single-fault channel coherence (including off-diagonal Pauli
+terms) and exact two-location extended-rectangle malignant-pair counts are
+checked by `ftqc_gadgets`. Feeding those exact pair matrices, recursive
+correcting 15-to-1 Reed–Muller distillation and an `ftqc_uncompute` HMR receipt
+into the `renormalize` study of `ftqc_compose` proves strict interior
+contraction of a nine-role quadratic upper map under local-stochastic noise for
+every p below `575922301/100000000000000` (5.759 × 10⁻⁶), and compiles a
+three-qubit reversible AND workload at p = 10⁻⁶ to level k = 4 with output
+variation at most 2.86 × 10⁻¹⁵ (see the
+[renormalization example](#certify-zero-postselection-extended-rectangles-and-renormalization-contraction)).
+As with `closure`, the Python receipt checks every finite gadget, pair matrix
+and rational contraction inequality on the instance, while the geometric
+disjointness of truncated extended rectangles on an arbitrary DAG and the
+all-level monotone induction (Aliferis, Gottesman and Preskill; He, Nguyen and
+Pattison) remain external mathematical theorems.
+
 **The exact companion.** For independent Pauli faults and a decoder that
 decodes each group of nearby fired checks on its own, the logical flip
 probability is (1 − λ)/2 with
@@ -341,46 +362,67 @@ circuits, after Rodatz, Poór and Kissinger). One battery covers both.
 The receipts are only as strong as the statements they check. These are the
 gaps to keep in mind before quoting a result.
 
-- **The end-to-end theorem is half quoted.** The [main theorem](#the-main-theorem)
-  leaves one probabilistic premise, but its deterministic premises are
-  arguments quoted from papers or printed in the receipt: the fault-cone
-  theorem, the filter rule for purification trees, and, in other studies,
-  level reduction (He, Nguyen and Pattison, Theorem 4.11) and the composition
-  theorem and locality lemma of `ftqc_gadgets`. The tools check the hypotheses
-  of these arguments on the instance and test their conclusions on small
-  cases. They do not prove them. The theorem covers two-level transversal
-  Clifford programs with tree-made ancillas; nothing turns an arbitrary code,
-  set of gadgets and noise rate into a proven logical error rate. The only
-  machine-checked proofs are the Lean 4 distance theorems of `ftqc_codes`,
-  which need a separate Lean-QEC build.
+- **The end-to-end theorem is half quoted.** Both end-to-end chains in
+  [The main theorem](#the-main-theorem) leave only the noise assumption on the
+  probabilistic side, while quoting general combinatorial reductions from the
+  literature on the deterministic side. In the two-level `closure` chain those
+  reductions are the fault-cone theorem and the purification-tree filter rule.
+  In the all-level zero-postselection Steane `renormalize` and
+  `verified-gadget` chain, `ftqc_gadgets` checks single-fault off-diagonal
+  channel coherence (Definition 4.8 of He, Nguyen and Pattison) and enumerates
+  all 16 extended-rectangle malignant-pair matrices, and `ftqc_compose` checks
+  typed wire joins, HMR uncomputation receipts and rational cone contraction,
+  while truncated extended-rectangle disjointness on an arbitrary DAG, the
+  cut-owner partition and the monotone degree-at-least-two induction across
+  concatenation levels (Aliferis, Gottesman and Preskill; He, Nguyen and
+  Pattison, Theorem 4.11) are external mathematical theorems rather than Python
+  derivations. Neither chain turns an arbitrary code, gadget set and noise rate
+  into a proven logical error rate automatically. Within this repository, the
+  only machine-checked Lean 4 theorems generated directly by a tool are the
+  static CSS code-distance proofs of `ftqc_codes` (leg C), which build against
+  a separate Lean-QEC checkout.
 - **Low fault orders.** Circuit and gadget properties hold for every set of at
   most j faulty locations, with j usually one to three. Higher orders are
   reached only through structure: the projected search of the gross-code
   measurement (exact distance 7), counting lemmas for verified-cat meters,
-  locality certificates. Beyond the proven order, probabilities come from union
-  bounds, which can be loose. The decoded surface-code ZZ measurement below has
-  no single-fault failure, and its pair union bound at p = 10⁻⁵ is still
-  about 1.2 × 10⁻⁴, because it charges every pair of its 1,542 locations.
+  locality certificates, or recursive concatenation of distance-3 extended
+  rectangles. Beyond the proven order at a single level, probabilities come
+  from union bounds, which can be loose. The decoded surface-code ZZ
+  measurement below has no single-fault failure, and its pair union bound at
+  p = 10⁻⁵ is still about 1.2 × 10⁻⁴, because it charges every pair of its
+  1,542 locations.
 - **Ideal boundaries and classical control.** Most circuit receipts start from
-  an ideal encoded input and end with an ideal syndrome measurement.
-  Classical processing, feed-forward and storage of records are ideal. Decoders
-  inside circuit receipts are often lookup tables or postselection.
-- **A narrow noise model.** Pauli faults at listed locations, correlated only
-  inside one location unless a joint law is supplied. Leakage, loss, coherent
-  errors, crosstalk and drift are not modelled. Independence and the
-  local-stochastic condition are hypotheses that the user declares; a finite
-  law is checked against the condition on up to 16 sites. Only the `closure`
-  chain and the local-stochastic studies it is built from avoid independence
-  altogether.
+  an ideal encoded input and end with an ideal syndrome measurement; closed
+  programs instead begin with encoded preparations and end with destructive
+  transversal measurements. Classical processing, feed-forward and storage of
+  records are ideal. Decoders inside circuit receipts are lookup tables,
+  procedural decoders from `ftqc_decoders` or postselection.
+- **A narrow noise model.** Faults act at listed locations, correlated only
+  inside one location unless a joint or local-stochastic law is supplied.
+  Leakage, loss, crosstalk, drift and deterministic every-tick unitary
+  rotations are not modelled. The `--coherent` gadget check covers off-diagonal
+  Pauli cross-terms P ρ P' at faulty locations, so coherent errors supported on
+  a local-stochastic fault set are covered when `verified-gadget` and
+  `renormalize` are used. Independence and the local-stochastic condition are
+  hypotheses that the user declares; a finite law is checked against the
+  condition on up to 16 sites. The `closure`, `syndrome-envelope` and
+  local-stochastic `renormalize` studies avoid both independence and acceptance
+  conditioning.
 - **Non-Clifford steps are special cases.** The circuit engines handle
-  Clifford operations and Z feed-forward from one bit. A logical T is checked
-  as a channel identity with an ideal or contract-described magic state. The
-  staged switched-T and pieceable-CCZ studies are exact through one fault but
-  rely on ideal seeds and ideal terminal recovery. Cultivation is analysed by a dedicated simulation of one subcircuit with an
-  ideal encoded |T⟩ input. Distillation factories use the standard model of
-  independent input errors and ideal Clifford checks. The pipeline composer of
-  `ftqc_magic` adds a surface-code error per rotation from the heuristic
-  formula 0.1·(100p)^((d+1)/2), which is not derived here.
+  Clifford operations and Pauli feed-forward from measurement records. A
+  logical T is checked as a channel identity with an ideal or
+  contract-described magic state, or recursively priced in `renormalize`
+  (`rm15-distill`), which charges both the 105 harmful two-slot Hamming pairs
+  and the 145 noisy encoded Clifford distillation-and-injection gadgets at each
+  concatenation level. The staged switched-T and pieceable-CCZ studies are
+  exact through one fault on ideal boundaries, and a raw distance-1 encoder has
+  a linear O(p) floor that `renormalize` flags as a counterexample below that
+  floor. Cultivation is analysed by a dedicated simulation of one subcircuit
+  with an ideal encoded |T⟩ input. Standalone distillation factories in
+  `ftqc_magic` use the standard model of independent input errors and ideal
+  Clifford checks. The pipeline composer of `ftqc_magic` adds a surface-code
+  error per rotation from the heuristic formula 0.1·(100p)^((d+1)/2), which is
+  not derived here.
 - **Decoders are certified only at small radius.** A radius certificate checks
   every pattern up to the radius, which is feasible for small radii (277
   patterns on Golay at radius 2). Trapping-set search uses targeted probes and
@@ -509,8 +551,29 @@ Steane has n = 7, k = 1, d = 3 and lightest stabilizers of weight 4. The
 weight 12. Both distances are proved by exhaustive information-set
 enumeration (leg A), and `--full` repeats it. Every upper end is a logical
 operator that `verify` checks with dot products. For codes beyond enumeration
-the receipt falls back to the BCH bound, disjoint logical cuts or the
-concatenation product bound, and records which one was used.
+the receipt falls back to the BCH bound, disjoint logical cuts, symmetry-orbit
+branch and bound, or the concatenation product bound, and records which leg was
+used.
+
+When CaDiCaL or a built Lean-QEC checkout is installed, `certify` can also
+emit solver-independent SAT refutations (leg B) and Lean 4 distance theorems
+(leg C):
+
+```sh
+python3 -m ftqc_codes certify steane --legs A,B --workdir "$out/sat" -o "$out/steane_sat.json"
+FTQC_CODES_LEANQEC=/path/to/Lean-QEC python3 -m ftqc_codes certify steane --legs C --workdir "$out/lean" -o "$out/steane_lean.json"
+python3 -c 'from ftqc_codes import codes, leangen; print(leangen.render(codes.load("steane"), {"d_x": 3, "d_z": 3}, "Steane"))'
+```
+
+Leg B writes a Sinz cardinality CNF per quantity, runs CaDiCaL to produce an
+LRAT proof, and re-checks every deduction step in `ftqc_codes/lrat.py` without
+trusting the solver. Leg C writes a Lean 4 file (`theorem Steane_dist : 3 ≤
+steane.toBSM.distance`), runs `lake env lean` in the Lean-QEC tree, and
+classifies `#print axioms` into `standard` (`propext`, `Classical.choice`,
+`Quot.sound`), `compiler_trust` (`Lean.ofReduceBool`, `Lean.trustCompiler` from
+Lean-QEC's `bv_decide` and `native_decide` tactics), and `unexpected`. Calling
+`leangen.render` directly emits the standalone `.lean` source even without a
+local Lean-QEC build.
 
 ### Find a hook in a surface-code schedule
 
@@ -979,20 +1042,33 @@ certify a noisy T source. [Injection study](ftqc_extractors/INJECTION.md) ·
 
 ## Certify zero-postselection extended rectangles and renormalization contraction
 
-Flagged Goto preparation paired with four-tick parallel dual checks and causal
-table decoders gives a complete Steane Clifford set without postselection.
-`ftqc_gadgets` certifies unconditional channel simulation and enumerates
-two-location malignant pairs; `ftqc_compose` discharges Definition 4.8 in
-`level` studies and proves rational threshold lower bounds in `renormalize`
-studies:
+Goto's eight-CNOT encoder with a three-CNOT weight-2 parity flag and three bare
+syndrome ancillas (`prep:steane,zero,goto`), paired with Knill teleportation
+error correction (`knill:steane,anc=goto`) and a three-ancilla
+cross-sector-compensated phase gate (`phase_s:steane,anc=goto`) with four
+terminal lookup tables, gives a complete Steane Clifford set with zero
+postselection (`detectors == 0`). `ftqc_gadgets` certifies unconditional
+off-diagonal channel simulation and enumerates exact two-location malignant
+pairs; `ftqc_compose` discharges Definition 4.8 in `level` studies and proves
+rational threshold lower bounds and compiled workload error ceilings in
+`renormalize` studies:
 
 ```sh
 python3 -m ftqc_gadgets analyze prep:steane,zero,goto,idles --sector --coherent prep:1:1 -o "$out/prep0.json"
 python3 -m ftqc_gadgets analyze phase_s:steane,anc=goto,idles --sector --coherent ec:1:1 -o "$out/phase_s.json"
 python3 -m ftqc_gadgets analyze exrec:steane,cnot --sector --malignant-pairs 1 -o "$out/exrec_cnot.json"
 python3 -m ftqc_gadgets verify "$out/exrec_cnot.json" --full
-python3 -m unittest ftqc_gadgets.test_exrec ftqc_compose.test_renorm
+python3 -m ftqc_compose check tools/ftqc_compose/examples/renormalize-steane-knill.json -o "$out/renorm.json"
+python3 -m ftqc_compose verify tools/ftqc_compose/examples/renormalize-steane-knill.json "$out/renorm.json"
 ```
+
+On the banked reversible AND workload (three logical qubits, one Toffoli
+uncomputed by HMR with a verified `ftqc_uncompute` receipt, recursive
+correcting 15-to-1 Reed–Muller distillation, target error 10⁻¹² at p = 10⁻⁶),
+the receipt certifies a local-stochastic threshold lower bound of
+`575922301/100000000000000` (5.759 × 10⁻⁶; 6.818 × 10⁻⁶ under `"noise":
+"depolarizing"`) and selects concatenation level k = 4 with output variation at
+most 2.86 × 10⁻¹⁵.
 
 [Gadget guide](ftqc_gadgets/GUIDE.md#unconditional-coherent-channels-and-extended-rectangle-malignant-pairs) ·
 [Composition guide](ftqc_compose/GUIDE.md#discharged-level-reduction-and-multivariate-renormalization)

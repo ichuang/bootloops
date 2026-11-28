@@ -12,13 +12,17 @@ stabilizer state. Built on the audit engine of `ftqc_faults` and on
     python3 -m ftqc_gadgets analyze knill:steane,anc=spec --check ec:1 --close 1
     python3 tools/ftqc_gadgets/selftest.py               # battery
 
-For codes too large to enumerate, the coordinate-locality certificate
-(`--local`) and `levels.py` carry the same properties to the outer level of a
-concatenated scheme, and the factory certificate (`--tree`) does so for the
-purification trees that make ancillas. `cones` gives the fault cone of every
-decoding event of a whole correction schedule. Signed surgery instruments
-([SURGERY.md](SURGERY.md)) and staged switched-T and pieceable-CCZ gates
-([STAGED.md](STAGED.md)) have their own guides.
+For zero-postselection Steane concatenation, Goto preparations and
+cross-sector-compensated phase gates carry unconditional coherent-channel
+certificates (`--coherent`) and exact extended-rectangle malignant-pair
+enumerators (`--malignant-pairs`). For codes too large to enumerate, the
+coordinate-locality certificate (`--local`) and `levels.py` carry the AGP
+properties to the outer level of a concatenated scheme, and the factory
+certificate (`--tree`) does so for the purification trees that make ancillas.
+`cones` gives the fault cone of every decoding event of a whole correction
+schedule. Signed surgery instruments ([SURGERY.md](SURGERY.md)) and staged
+switched-T and pieceable-CCZ gates ([STAGED.md](STAGED.md)) have their own
+guides.
 
 The statements hold for fault sets up to a small order; the lemmas that extend
 them are printed in the receipts and tested, not machine-checked. See the

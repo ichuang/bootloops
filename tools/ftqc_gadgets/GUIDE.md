@@ -29,10 +29,12 @@ did the right thing" is "no stabilizer of that state is violated". The errors an
 input arrives with are faults on one extra idle per input qubit, counted as input
 weight and never as gadget faults.
 
-Decoders. A decoder is a lookup table from check values to a lightest error, applied
-either to the measurement record (transversal measurement, then classical decoding,
-as in teleportation-based error correction) or as a Pauli frame on output qubits
-(syndrome extraction). Everything before the lookup is linear over GF(2), so fault
+Decoders. A decoder maps check parities to a correction mask (lightest
+minimum-weight coset error by default, or an explicit syndrome-to-mask table
+under `rule={"type": "table", "entries": ...}` verified to map syndrome zero to
+zero), applied either to the measurement record, as a terminal Pauli frame on
+output qubits, or causally mid-circuit at `at_tick` before subsequent Clifford
+gates propagate it. Everything before the lookup is linear over GF(2), so fault
 sets are still sums of columns; the lookup is applied to each sum.
 
 Outputs (as receipts, every failure with a replayable input error and fault set):
@@ -44,6 +46,15 @@ Outputs (as receipts, every failure with a replayable input error and fault set)
 - **close s**: for *any* input, j <= s faults leave each output block within weight
   j of its code space. `ec` and `close` together are the two error-correction
   properties of Aliferis, Gottesman and Preskill.
+- **coherent** (`--coherent KIND:T[:CLOSE_S]`): verifies that a zero-postselection
+  gadget (`detectors == 0`) defines an unconditional trace-preserving channel
+  satisfying `check(KIND, T)`, optional `close(CLOSE_S)`, and off-diagonal
+  single-location Pauli coherence (see
+  [below](#unconditional-coherent-channels-and-extended-rectangle-malignant-pairs)).
+- **malignant_pairs** (`--malignant-pairs [BOUND] [--pair-slice K/M]`): exact
+  two-location malignant support counts and rational depolarizing pair
+  coefficients by operation role for zero-postselection extended rectangles
+  (`exrec:CODE,ROLE`).
 - **refine IMPL SPEC, order w**: every accepted fault set of j faults in IMPL (with
   any input error of weight r' <= r, r' + j <= w) has exactly the effect of an
   accepted set of at most j faults in SPEC with the same input error. Two gadgets
@@ -202,11 +213,15 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
     python3 -m ftqc_gadgets analyze prep:qr:47,zero,tree=XZXZ,rounds=2 --tree --strict --light --wmin 11
     python3 -m ftqc_gadgets cones program.json -o cones.json     # {"layers": [[["CX","A","B"]], ...], "inputs": [...], "outputs": [...]}
     python3 -m ftqc_gadgets verify cones.json
+    python3 -m ftqc_gadgets analyze prep:steane,zero,goto,idles --sector --coherent prep:1:1 -o prep0.json
+    python3 -m ftqc_gadgets analyze phase_s:steane,anc=goto,idles --sector --coherent ec:1:1 -o phase_s.json
+    python3 -m ftqc_gadgets analyze exrec:steane,cnot --sector --malignant-pairs 1 -o exrec_cnot.json
 
-Library gadgets (`library.py`): `prep:CODE,STATE[,raw|spec|tree=SEQ][,rounds=K]`,
-`cnot:CODE[,leaky]`, `idle:CODE`, `knill:CODE[,anc=METHOD]`,
-`steane_ec:CODE[,anc=METHOD][,rounds=K]`, `measure:CODE[,x|z]`, `seq_syndrome:CODE`,
-`fc:AUDIT_SPEC` (an audit-engine library circuit); suffixes
+Library gadgets (`library.py`): `prep:CODE,STATE[,raw|spec|goto|tree=SEQ][,rounds=K]`,
+`cnot:CODE[,leaky]`, `idle:CODE`, `h:CODE`, `phase_s:CODE[,anc=goto]`,
+`knill:CODE[,anc=METHOD]`, `steane_ec:CODE[,anc=METHOD][,rounds=K]`,
+`measure:CODE[,x|z]`, `exrec:CODE,ROLE[,ec=knill|steane][,anc=goto][,trunc=...]`,
+`seq_syndrome:CODE`, `fc:AUDIT_SPEC` (an audit-engine library circuit); suffixes
 `,ideal` and `,idles`. CODE is a ftqc_codes spec without commas, or `rep3`.
 
 Your own gadget, in Python:

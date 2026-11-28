@@ -101,6 +101,8 @@ legs above. A published distance that no leg reaches stays in
 From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 
     python3 -m ftqc_codes certify golay -o golay.json             # leg A by default
+    python3 -m ftqc_codes certify steane --legs A,B --workdir sat_out -o steane_sat.json
+    FTQC_CODES_LEANQEC=/path/to/Lean-QEC python3 -m ftqc_codes certify steane --legs C --workdir lean_out -o steane_lean.json
     python3 -m ftqc_codes certify bb18 --legs G -o bb18_orbit.json
     python3 -m ftqc_codes certify qr:47 --legs A,D -o qr47.json
     python3 -m ftqc_codes verify golay.json [--full]                # --full re-runs the searches
@@ -124,16 +126,19 @@ search for quantity q once q ≥ v is proved; `--max-combos N` (leg A budget,
 default 5,000,000); `--workdir` (CNF, LRAT and Lean files); `--sat-timeout`;
 `--lean-timeout`. `basis --method binary|candidate|spectral`.
 
-Leg B: put `cadical` on `PATH` or set `FTQC_CODES_CADICAL`. Leg C: set
+Leg B: put `cadical` on `PATH` or set `FTQC_CODES_CADICAL`; `--workdir` retains
+the generated `.cnf` and `.lrat` files that `lrat.py` checks. Leg C: set
 `FTQC_CODES_LEANQEC` to a Lean-QEC checkout built with
 `lake exe cache get && lake build` (the generator follows commit
 `3ecc50283caa`), and make `lake` findable (`PATH`, `FTQC_CODES_LAKE` or
 `~/.elan/bin/lake`). `python3 tools/ftqc_codes/selftest.py --lean` adds the
-Lean tier.
+Lean tier. Without a Lean-QEC build, `leangen.render(code, {"d_x": 3, "d_z": 3},
+"Steane")` still emits the standalone `.lean` proof source in pure Python.
 
 Library: `ftqc_codes.codes.CSSCode`, `ftqc_codes.certify`,
-`ftqc_codes.concat.run_leg` (leg F), `ftqc_codes.hier.Hier`,
-`ftqc_codes.basis`, `ftqc_codes.automorphisms`.
+`ftqc_codes.lrat`, `ftqc_codes.leangen` (`render`, `run_leg`,
+`classify_axioms`), `ftqc_codes.concat.run_leg` (leg F),
+`ftqc_codes.hier.Hier`, `ftqc_codes.basis`, `ftqc_codes.automorphisms`.
 
 Exit codes: 0 ok; 1 refusal (not a CSS code, receipt fails verification, two
 legs disagree); 2 usage or malformed spec.
@@ -193,7 +198,13 @@ without CaDiCaL or Lean.
 - Leg D rests on the BCH theorem (cited, not kernel-checked) and an exact
   computation of the zeros; leg E on a five-line lemma; leg F on a ten-line
   product lemma. Leg C rests on the Lean kernel and the compiled-evaluation
-  axioms it prints.
+  axioms that Lean-QEC's `bv_decide` and `native_decide` tactics introduce:
+  `leangen.classify_axioms` partitions `#print axioms` into `standard`
+  (`propext`, `Classical.choice`, `Quot.sound`), `compiler_trust`
+  (`Lean.ofReduceBool`, `Lean.trustCompiler`), and `unexpected` (such as
+  `sorryAx`, which fails the leg). For small codes where a pure-kernel proof
+  without `compiler_trust` is desired, decide over finite vectors (`decide`)
+  in custom Lean 4 code instead of the BitVec/SAT template.
 - Reordering logical slots or dressing representatives by stabilizers keeps
   `code_sha256` and changes `basis_sha256` and the physical Paulis that a
   surgery measures. Consumers must bind both digests.

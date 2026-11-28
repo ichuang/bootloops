@@ -1,0 +1,568 @@
+{
+ "cone_weights": "auto",
+ "kind": "renormalize",
+ "max_levels": 5,
+ "noise": "local-stochastic",
+ "non_clifford": {
+  "clifford_counts": {
+   "cnot": 84,
+   "measure_x": 4,
+   "measure_z": 26,
+   "prep_plus": 5,
+   "prep_zero": 10,
+   "s": 16
+  },
+  "harmful_pairs": 105,
+  "injection_multiplier": "4",
+  "scheme": "rm15-distill",
+  "total_slots": 15
+ },
+ "p": "1/1000000",
+ "roles": {
+  "cnot": {
+   "depolarizing_pairs_by_role": {
+    "cnot,cnot": "1628281/225",
+    "cnot,idle": "488216/9",
+    "cnot,measure_x": "18152/15",
+    "cnot,measure_z": "17336/15",
+    "cnot,prep_plus": "2000/3",
+    "cnot,prep_zero": "32768/45",
+    "idle,idle": "904396/9",
+    "idle,measure_x": "13108/3",
+    "idle,measure_z": "12460/3",
+    "idle,prep_plus": "2460",
+    "idle,prep_zero": "23684/9",
+    "measure_x,measure_x": "88",
+    "measure_x,prep_plus": "364/3",
+    "measure_z,measure_z": "88",
+    "measure_z,prep_zero": "352/3",
+    "prep_plus,prep_plus": "36",
+    "prep_zero,prep_zero": "116/3"
+   },
+   "locations": 1375,
+   "one_rec_locations": 677,
+   "one_rec_role_counts": {
+    "cnot": 127,
+    "idle": 462,
+    "measure_x": 22,
+    "measure_z": 22,
+    "prep_plus": 22,
+    "prep_zero": 22
+   },
+   "qubits": 104,
+   "role_locations": {
+    "cnot": 247,
+    "idle": 952,
+    "measure_x": 44,
+    "measure_z": 44,
+    "prep_plus": 44,
+    "prep_zero": 44
+   },
+   "support_pairs_by_role": {
+    "cnot,cnot": 18911,
+    "cnot,idle": 116034,
+    "cnot,measure_x": 2249,
+    "cnot,measure_z": 2123,
+    "cnot,prep_plus": 1931,
+    "cnot,prep_zero": 2121,
+    "idle,idle": 172216,
+    "idle,measure_x": 6554,
+    "idle,measure_z": 6230,
+    "idle,prep_plus": 5535,
+    "idle,prep_zero": 5921,
+    "measure_x,measure_x": 88,
+    "measure_x,prep_plus": 182,
+    "measure_z,measure_z": 88,
+    "measure_z,prep_zero": 176,
+    "prep_plus,prep_plus": 81,
+    "prep_zero,prep_zero": 87
+   }
+  },
+  "h": {
+   "depolarizing_pairs_by_role": {
+    "cnot,cnot": "530138/225",
+    "cnot,h": "16802/45",
+    "cnot,idle": "897767/45",
+    "cnot,measure_x": "8704/15",
+    "cnot,measure_z": "6256/15",
+    "cnot,prep_plus": "10864/45",
+    "cnot,prep_zero": "10768/45",
+    "h,h": "49/3",
+    "h,idle": "12418/9",
+    "h,measure_x": "28",
+    "h,measure_z": "28",
+    "h,prep_plus": "56/3",
+    "h,prep_zero": "56/3",
+    "idle,idle": "122600/3",
+    "idle,measure_x": "6776/3",
+    "idle,measure_z": "4832/3",
+    "idle,prep_plus": "2984/3",
+    "idle,prep_zero": "2864/3",
+    "measure_x,measure_x": "44",
+    "measure_x,prep_plus": "128/3",
+    "measure_x,prep_zero": "16",
+    "measure_z,measure_z": "44",
+    "measure_z,prep_plus": "12",
+    "measure_z,prep_zero": "104/3",
+    "prep_plus,prep_plus": "32/3",
+    "prep_plus,prep_zero": "8",
+    "prep_zero,prep_zero": "32/3"
+   },
+   "locations": 691,
+   "one_rec_locations": 342,
+   "one_rec_role_counts": {
+    "cnot": 60,
+    "h": 7,
+    "idle": 231,
+    "measure_x": 11,
+    "measure_z": 11,
+    "prep_plus": 11,
+    "prep_zero": 11
+   },
+   "qubits": 52,
+   "role_locations": {
+    "cnot": 120,
+    "h": 7,
+    "idle": 476,
+    "measure_x": 22,
+    "measure_z": 22,
+    "prep_plus": 22,
+    "prep_zero": 22
+   },
+   "support_pairs_by_role": {
+    "cnot,cnot": 6169,
+    "cnot,h": 724,
+    "cnot,idle": 41393,
+    "cnot,measure_x": 1113,
+    "cnot,measure_z": 735,
+    "cnot,prep_plus": 728,
+    "cnot,prep_zero": 722,
+    "h,h": 21,
+    "h,idle": 2086,
+    "h,measure_x": 42,
+    "h,measure_z": 42,
+    "h,prep_plus": 42,
+    "h,prep_zero": 42,
+    "idle,idle": 66480,
+    "idle,measure_x": 3388,
+    "idle,measure_z": 2416,
+    "idle,prep_plus": 2238,
+    "idle,prep_zero": 2148,
+    "measure_x,measure_x": 44,
+    "measure_x,prep_plus": 64,
+    "measure_x,prep_zero": 24,
+    "measure_z,measure_z": 44,
+    "measure_z,prep_plus": 18,
+    "measure_z,prep_zero": 52,
+    "prep_plus,prep_plus": 24,
+    "prep_plus,prep_zero": 18,
+    "prep_zero,prep_zero": 24
+   }
+  },
+  "idle": {
+   "depolarizing_pairs_by_role": {
+    "cnot,cnot": "514621/225",
+    "cnot,idle": "59299/3",
+    "cnot,measure_x": "7888/15",
+    "cnot,measure_z": "7072/15",
+    "cnot,prep_plus": "10672/45",
+    "cnot,prep_zero": "10576/45",
+    "idle,idle": "370393/9",
+    "idle,measure_x": "6212/3",
+    "idle,measure_z": "5564/3",
+    "idle,prep_plus": "2980/3",
+    "idle,prep_zero": "2860/3",
+    "measure_x,measure_x": "44",
+    "measure_x,prep_plus": "164/3",
+    "measure_z,measure_z": "44",
+    "measure_z,prep_zero": "152/3",
+    "prep_plus,prep_plus": "44/3",
+    "prep_zero,prep_zero": "44/3"
+   },
+   "locations": 691,
+   "one_rec_locations": 342,
+   "one_rec_role_counts": {
+    "cnot": 60,
+    "idle": 238,
+    "measure_x": 11,
+    "measure_z": 11,
+    "prep_plus": 11,
+    "prep_zero": 11
+   },
+   "qubits": 52,
+   "role_locations": {
+    "cnot": 120,
+    "idle": 483,
+    "measure_x": 22,
+    "measure_z": 22,
+    "prep_plus": 22,
+    "prep_zero": 22
+   },
+   "support_pairs_by_role": {
+    "cnot,cnot": 5774,
+    "cnot,idle": 40169,
+    "cnot,measure_x": 987,
+    "cnot,measure_z": 861,
+    "cnot,prep_plus": 713,
+    "cnot,prep_zero": 707,
+    "idle,idle": 66091,
+    "idle,measure_x": 3106,
+    "idle,measure_z": 2782,
+    "idle,prep_plus": 2235,
+    "idle,prep_zero": 2145,
+    "measure_x,measure_x": 44,
+    "measure_x,prep_plus": 82,
+    "measure_z,measure_z": 44,
+    "measure_z,prep_zero": 76,
+    "prep_plus,prep_plus": 33,
+    "prep_zero,prep_zero": 33
+   }
+  },
+  "measure_x": {
+   "depolarizing_pairs_by_role": {
+    "cnot,cnot": "82064/225",
+    "cnot,idle": "18328/5",
+    "cnot,measure_x": "4796/15",
+    "cnot,prep_plus": "352/5",
+    "idle,idle": "78076/9",
+    "idle,measure_x": "3490/3",
+    "idle,prep_plus": "2876/9",
+    "measure_x,measure_x": "43",
+    "measure_x,prep_plus": "100/3",
+    "prep_plus,prep_plus": "16/3"
+   },
+   "locations": 356,
+   "one_rec_locations": 7,
+   "one_rec_role_counts": {
+    "measure_x": 7
+   },
+   "qubits": 30,
+   "role_locations": {
+    "cnot": 60,
+    "idle": 245,
+    "measure_x": 18,
+    "measure_z": 11,
+    "prep_plus": 11,
+    "prep_zero": 11
+   },
+   "support_pairs_by_role": {
+    "cnot,cnot": 1309,
+    "cnot,idle": 10393,
+    "cnot,measure_x": 589,
+    "cnot,prep_plus": 226,
+    "idle,idle": 19519,
+    "idle,measure_x": 1745,
+    "idle,prep_plus": 719,
+    "measure_x,measure_x": 43,
+    "measure_x,prep_plus": 50,
+    "prep_plus,prep_plus": 12
+   }
+  },
+  "measure_z": {
+   "depolarizing_pairs_by_role": {
+    "cnot,cnot": "75536/225",
+    "cnot,idle": "46184/15",
+    "cnot,measure_z": "4796/15",
+    "cnot,prep_zero": "1024/15",
+    "idle,idle": "61228/9",
+    "idle,measure_z": "3490/3",
+    "idle,prep_zero": "2564/9",
+    "measure_z,measure_z": "43",
+    "measure_z,prep_zero": "100/3",
+    "prep_zero,prep_zero": "16/3"
+   },
+   "locations": 356,
+   "one_rec_locations": 7,
+   "one_rec_role_counts": {
+    "measure_z": 7
+   },
+   "qubits": 30,
+   "role_locations": {
+    "cnot": 60,
+    "idle": 245,
+    "measure_x": 11,
+    "measure_z": 18,
+    "prep_plus": 11,
+    "prep_zero": 11
+   },
+   "support_pairs_by_role": {
+    "cnot,cnot": 1183,
+    "cnot,idle": 8431,
+    "cnot,measure_z": 589,
+    "cnot,prep_zero": 220,
+    "idle,idle": 15307,
+    "idle,measure_z": 1745,
+    "idle,prep_zero": 641,
+    "measure_z,measure_z": 43,
+    "measure_z,prep_zero": 50,
+    "prep_zero,prep_zero": 12
+   }
+  },
+  "prep_plus": {
+   "depolarizing_pairs_by_role": {
+    "cnot,cnot": "151456/225",
+    "cnot,idle": "29904/5",
+    "cnot,measure_x": "4144/15",
+    "cnot,prep_plus": "2048/15",
+    "idle,idle": "120556/9",
+    "idle,measure_x": "3332/3",
+    "idle,prep_plus": "4744/9",
+    "measure_x,measure_x": "23",
+    "measure_x,prep_plus": "92/3",
+    "prep_plus,prep_plus": "32/3"
+   },
+   "locations": 436,
+   "one_rec_locations": 423,
+   "one_rec_role_counts": {
+    "cnot": 83,
+    "idle": 281,
+    "measure_x": 15,
+    "measure_z": 11,
+    "prep_plus": 19,
+    "prep_zero": 14
+   },
+   "qubits": 33,
+   "role_locations": {
+    "cnot": 83,
+    "idle": 294,
+    "measure_x": 15,
+    "measure_z": 11,
+    "prep_plus": 19,
+    "prep_zero": 14
+   },
+   "support_pairs_by_role": {
+    "cnot,cnot": 2602,
+    "cnot,idle": 17775,
+    "cnot,measure_x": 563,
+    "cnot,prep_plus": 446,
+    "idle,idle": 30139,
+    "idle,measure_x": 1666,
+    "idle,prep_plus": 1186,
+    "measure_x,measure_x": 23,
+    "measure_x,prep_plus": 46,
+    "prep_plus,prep_plus": 24
+   }
+  },
+  "prep_zero": {
+   "depolarizing_pairs_by_role": {
+    "cnot,cnot": "129664/225",
+    "cnot,idle": "71488/15",
+    "cnot,measure_z": "3328/15",
+    "cnot,prep_zero": "1888/15",
+    "idle,idle": "91148/9",
+    "idle,measure_z": "2684/3",
+    "idle,prep_zero": "4024/9",
+    "measure_z,measure_z": "23",
+    "measure_z,prep_zero": "80/3",
+    "prep_zero,prep_zero": "32/3"
+   },
+   "locations": 436,
+   "one_rec_locations": 423,
+   "one_rec_role_counts": {
+    "cnot": 83,
+    "idle": 281,
+    "measure_x": 11,
+    "measure_z": 15,
+    "prep_plus": 14,
+    "prep_zero": 19
+   },
+   "qubits": 33,
+   "role_locations": {
+    "cnot": 83,
+    "idle": 294,
+    "measure_x": 11,
+    "measure_z": 15,
+    "prep_plus": 14,
+    "prep_zero": 19
+   },
+   "support_pairs_by_role": {
+    "cnot,cnot": 2110,
+    "cnot,idle": 13629,
+    "cnot,measure_z": 437,
+    "cnot,prep_zero": 410,
+    "idle,idle": 22787,
+    "idle,measure_z": 1342,
+    "idle,prep_zero": 1006,
+    "measure_z,measure_z": 23,
+    "measure_z,prep_zero": 40,
+    "prep_zero,prep_zero": 24
+   }
+  },
+  "s": {
+   "depolarizing_pairs_by_role": {
+    "cnot,cnot": "77417/15",
+    "cnot,idle": "215823/5",
+    "cnot,measure_x": "1167",
+    "cnot,measure_z": "13901/15",
+    "cnot,prep_plus": "2732/5",
+    "cnot,prep_zero": "7228/15",
+    "cnot,s": "21974/45",
+    "idle,idle": "267104/3",
+    "idle,measure_x": "4732",
+    "idle,measure_z": "11182/3",
+    "idle,prep_plus": "6442/3",
+    "idle,prep_zero": "17116/9",
+    "idle,s": "17770/9",
+    "measure_x,measure_x": "88",
+    "measure_x,measure_z": "42",
+    "measure_x,prep_plus": "316/3",
+    "measure_x,prep_zero": "16",
+    "measure_x,s": "56",
+    "measure_z,measure_z": "87",
+    "measure_z,prep_plus": "12",
+    "measure_z,prep_zero": "84",
+    "measure_z,s": "28",
+    "prep_plus,prep_plus": "92/3",
+    "prep_plus,prep_zero": "4",
+    "prep_plus,s": "64/3",
+    "prep_zero,prep_zero": "24",
+    "prep_zero,s": "68/3",
+    "s,s": "49/3"
+   },
+   "locations": 1190,
+   "one_rec_locations": 841,
+   "one_rec_role_counts": {
+    "cnot": 150,
+    "idle": 574,
+    "measure_x": 26,
+    "measure_z": 29,
+    "prep_plus": 30,
+    "prep_zero": 25,
+    "s": 7
+   },
+   "qubits": 85,
+   "role_locations": {
+    "cnot": 210,
+    "idle": 819,
+    "measure_x": 37,
+    "measure_z": 40,
+    "prep_plus": 41,
+    "prep_zero": 36,
+    "s": 7
+   },
+   "support_pairs_by_role": {
+    "cnot,cnot": 14000,
+    "cnot,idle": 91982,
+    "cnot,measure_x": 2228,
+    "cnot,measure_z": 1685,
+    "cnot,prep_plus": 1680,
+    "cnot,prep_zero": 1384,
+    "cnot,s": 1102,
+    "idle,idle": 146062,
+    "idle,measure_x": 6918,
+    "idle,measure_z": 5401,
+    "idle,prep_plus": 4715,
+    "idle,prep_zero": 4170,
+    "idle,s": 3658,
+    "measure_x,measure_x": 88,
+    "measure_x,measure_z": 42,
+    "measure_x,prep_plus": 158,
+    "measure_x,prep_zero": 24,
+    "measure_x,s": 84,
+    "measure_z,measure_z": 87,
+    "measure_z,prep_plus": 18,
+    "measure_z,prep_zero": 126,
+    "measure_z,s": 42,
+    "prep_plus,prep_plus": 69,
+    "prep_plus,prep_zero": 9,
+    "prep_plus,s": 48,
+    "prep_zero,prep_zero": 54,
+    "prep_zero,s": 48,
+    "s,s": 21
+   }
+  }
+ },
+ "workload": {
+  "logical_counts": {
+   "cnot": 7,
+   "h": 6,
+   "magic": 4,
+   "measure_z": 5,
+   "prep_zero": 5,
+   "s": 1
+  },
+  "logical_qubits": 3,
+  "target_eps": "1/1000000000000",
+  "uncompute": {
+   "kmx": "REGISTER r0 \"in\"\nAPPEND_TO_REGISTER q0 r0\nAPPEND_TO_REGISTER q1 r0\nINFO_TAG \"@enter:init_and\"\nCCX q0 q1 q2\nINFO_TAG \"@exit:init_and\"\nINFO_TAG \"@enter:del_and\"\nHMR q2 b0\nCZ q0 q1 if b0\nINFO_TAG \"@exit:del_and\"\n",
+   "receipt": {
+    "fiat_shamir_trajectories": {
+     "coherent_bound_valid": true,
+     "coherent_trace_distance_upper": "1",
+     "delta_neg_log2": 128,
+     "dirty_resets": 0,
+     "dqi_repetition_upper": "16.0000000000000001",
+     "epsilon_upper": "0.750000000000000000000001",
+     "failures": 0,
+     "fiat_shamir_seed_hex": "2237ec5d2e9e7b7c5c948de5498c8445fcd20608a67199eae90dd0597bbda89e",
+     "first_failure_witness": null,
+     "phase_tol_turns": "0/1",
+     "shots": 64,
+     "z_pow_budget": {
+      "direct_t_gates": 0,
+      "fine_rotations": 0,
+      "rotation_budget_neg_log2": 30,
+      "rotation_t_cost": 0,
+      "t_per_fine_rotation": 0,
+      "toffoli_like": 1,
+      "toffoli_t_cost": 4,
+      "total_t_upper": 4
+     }
+    },
+    "hmr_verification": {
+     "basis_outcome_independent": true,
+     "branch_global_phase_clean": true,
+     "branch_injective": true,
+     "dirty_reset_free": true,
+     "findings": [],
+     "num_hmr": 1,
+     "num_public_qubits": 2,
+     "output_degree_max": 1,
+     "phase_cancelled": true,
+     "proof_method": "exact_symbolic_anf",
+     "scratch_cleaned": true,
+     "valid": true
+    },
+    "kraus_verification": {
+     "branch_count_max": 2,
+     "exact_match": true,
+     "min_fidelity": "1",
+     "num_qubits": 3,
+     "trace_distance": "0",
+     "trace_preservation_error": "0"
+    },
+    "mask_verifications": [],
+    "schema": "ftqc_uncompute-receipt-1",
+    "source_name": "and_del.kmx",
+    "suggestions": [],
+    "summary": {
+     "num_bits": 1,
+     "num_qubits": 3,
+     "operation_statistics": {
+      "counts": {
+       "CCX": 1,
+       "CZ": 1,
+       "HMR": 1,
+       "INFO_TAG": 4
+      },
+      "num_clifford_2q": 1,
+      "num_hmr": 1,
+      "num_resets": 0,
+      "num_rotations": 0,
+      "num_t_like": 0,
+      "num_toffoli_like": 1
+     },
+     "reaction_depth": 1
+    },
+    "target_kind": "kmx_circuit",
+    "target_sha256": "8510208e21b1cc5886c00aba8bd997af47c78b053e3f268f215c0c9cd8c9e7b3",
+    "verdict": "CERTIFIED",
+    "verification_options": {
+     "run_kraus": true,
+     "salt": "ftqc_uncompute-fs-v1",
+     "shots": 64
+    }
+   }
+  }
+ }
+}
