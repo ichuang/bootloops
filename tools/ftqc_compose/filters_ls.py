@@ -56,6 +56,17 @@ first accepted attempt; families of bad fault sets and their algebra are those o
 and Pattison (arXiv:2508.08246).  It needs rho < 1 for every retried unit and does not cover
 postselection on the absence of any detected error in a whole computation.
 
+Shared sources.  In a tree of encoded blocks the survivor's latest correction may share
+sources with the partner's side of its next check (`carry_last`).  The rule is then valid
+under three conditions, found by formalizing the argument: the sharing is only at the same
+coordinate; the partner's side of a check uses none of the sources of the survivor's fresh
+dirt in that step (so the older dirt of a survivor is source-disjoint from the partner's side
+of its next check, which `filters.shared_sources` verifies on one column and the study
+refuses otherwise); and rejection of a check does not depend on those fresh-dirt sources.
+Without the second condition the multiplied term can be too small by a factor of two.  The
+contract that reproduces itself through retries is the joint one for older and latest dirt,
+sum_k w_k q_k^|A| last^|A'|, which is what (modes, last) encodes.
+
 Every weight is exact in rationals and rounded upward, the bound 1 - rho downward.
 """
 from fractions import Fraction

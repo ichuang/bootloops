@@ -46,7 +46,8 @@ DETERMINISTIC = [
     "physical locations, each location belongs to one coordinate of one column, and the noise condition holds "
     "jointly on the locations of all attempts, executed or not",
     "in a tree of encoded blocks, a survivor shares sources with the partner's side of a check only through its "
-    "latest correction and only at the same column (checked on one column of the tree)",
+    "latest correction and only at the same column (checked on one column of the tree), and neither the "
+    "partner's side of a check nor its rejection depends on the survivor's correction in that same step",
 ]
 DISCHARGED = [
     "the ancilla contracts (derived in steps 1 and 2 instead of declared)",
