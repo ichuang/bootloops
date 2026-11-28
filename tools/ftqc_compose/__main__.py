@@ -37,6 +37,9 @@ def evaluate(spec):
     if spec["kind"] == "crt-adder":
         from .crt_adder import crt_adder_result
         return crt_adder_result(spec)
+    if spec["kind"] == "packed-writeback":
+        from .packed_writeback import packed_writeback_result
+        return packed_writeback_result(spec)
     if spec["kind"] == "packed-fetch":
         from .packed_fetch import packed_fetch_result
         return packed_fetch_result(spec)
