@@ -18,3 +18,16 @@ Physical role conversion, an intermediate encoding mixing columns, cross-column 
 PYTHONPATH=tools python3 -B -m ftqc_compose.active_six_width --verify tools/ftqc_compose/examples/active-six-width.receipt.json
 PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_active_six_width
 ~~~
+
+## The reverse UMA also constrains a fixed Reed–Muller product encoding
+
+For the literal or project-folded reversible increment, suppose each retained CCX and CX individually preserves the prescribed product of punctured-RM code spaces on its wires. Analyze one concatenation layer with m Boolean variables. Let d_i be the polynomial degree on data bit i and c_i the degree of the carry entering it. A CX into a target needs its target degree at least the source degree. Otherwise a nonconstant monomial on a zero logical control and a zero representative on the target leave the specified target space. A CCX needs the sum of both control degrees at most the target degree, by the punctured polynomial product criterion. [Product proof and exact criterion](../ftqc_codes/CARRY_RM.md)
+
+The first carry copies data bit zero, so c₁ ≥ d₀. For i = 1 through N−2, the forward Toffoli gives c_{i+1} ≥ c_i + d_i. The reverse UMA later adds the incoming carry into that same data bit, requiring d_i ≥ c_i. Thus c_{i+1} ≥ 2c_i. The central top-bit CNOT requires d_{N−1} ≥ c_{N−1}. These inequalities force d_{N−1} ≥ 2^(N−2) d₀ in that layer, even if different layers use different grades. The tool also exhibits grades attaining these type inequalities in isolation.
+
+At least one layer on bit zero needs positive degree when its leaf is an ordinary d3 surface patch. With degree zero in every outer layer the bit's computational columns are repeated constants. A logical Z acts on any one leaf, and there it has a three-site representative. A terminal complementary-fault test at p = 0.0001 forces half-diamond error at least 2.9998 × 10⁻⁸. At width 512 a layer protecting this wire consequently needs at least **2^510 + 1 Boolean variables** if it is to support every retained gate with the same wire encodings. The length of this layer alone is at least 2^(2^510 + 1) − 1 coordinates. This is a resource lower bound for a fixed graded product implementation. A gauge conversion, changing output encoding, subsystem recovery, or fusing a compute-copy-uncompute sequence can remove its type premises. The bound gives no error verdict for such alternatives. [Exact width recurrence](examples/cuccaro-reversible-degrees.receipt.json)
+
+~~~sh
+PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_reversible_degrees --verify tools/ftqc_compose/examples/cuccaro-reversible-degrees.receipt.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_cuccaro_reversible_degrees
+~~~
