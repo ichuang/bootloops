@@ -40,6 +40,9 @@ def evaluate(spec):
     if spec["kind"] == "carry-handoff":
         from .carry_handoff import handoff_result
         return handoff_result(spec)
+    if spec["kind"] == "carry-relay":
+        from .carry_relay import relay_result
+        return relay_result(spec)
     if spec["kind"] == "graded-teleport":
         from ftqc_gadgets.graded_teleport import teleport_result
         return teleport_result(spec)
