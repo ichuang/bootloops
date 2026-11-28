@@ -85,7 +85,7 @@
   "cwd": "package"
  },
  "ftqc_codes": {
-  "cmd": "python3 tools/ftqc_codes/selftest.py && python3 -m unittest ftqc_codes.test_discovered_actions ftqc_codes.test_carry_rm ftqc_codes.test_packed_idle ftqc_codes.test_concatenated_idle ftqc_codes.test_bch_address",
+  "cmd": "python3 tools/ftqc_codes/selftest.py && python3 -m unittest ftqc_codes.test_discovered_actions ftqc_codes.test_carry_rm ftqc_codes.test_packed_idle ftqc_codes.test_concatenated_idle ftqc_codes.test_bch_address ftqc_codes.test_polynomial_digit",
   "cwd": "root"
  },
  "ftqc_compose": {
@@ -93,7 +93,7 @@
   "cwd": "root"
  },
  "ftqc_decoders": {
-  "cmd": "python3 tools/ftqc_decoders/selftest.py && python3 -m unittest ftqc_decoders.test_automorphisms ftqc_decoders.test_linked_cluster ftqc_decoders.test_web_series ftqc_decoders.test_carry_bound ftqc_decoders.test_carry_readout ftqc_decoders.test_rail_shift_bound",
+  "cmd": "python3 tools/ftqc_decoders/selftest.py && python3 -m unittest ftqc_decoders.test_automorphisms ftqc_decoders.test_linked_cluster ftqc_decoders.test_web_series ftqc_decoders.test_carry_bound ftqc_decoders.test_carry_readout ftqc_decoders.test_rail_shift_bound ftqc_decoders.test_transported_golay ftqc_decoders.test_packed_transport_replay ftqc_decoders.test_character_basis ftqc_decoders.test_polynomial_symbols ftqc_decoders.test_polynomial_channel_oracle",
   "cwd": "root"
  },
  "ftqc_extractors": {
@@ -105,7 +105,7 @@
   "cwd": "root"
  },
  "ftqc_gadgets": {
-  "cmd": "python3 tools/ftqc_gadgets/selftest.py && python3 -m unittest ftqc_gadgets.test_carry_tape ftqc_gadgets.test_carry_rails ftqc_gadgets.test_graded_teleport ftqc_gadgets.test_rail_shift_tape ftqc_gadgets.test_folded_rail_shift ftqc_gadgets.test_bch_fetch_tape ftqc_gadgets.test_bch_writeback ftqc_gadgets.test_crt_rotation ftqc_gadgets.test_crt_audit",
+  "cmd": "python3 tools/ftqc_gadgets/selftest.py && python3 -m unittest ftqc_gadgets.test_carry_tape ftqc_gadgets.test_carry_rails ftqc_gadgets.test_graded_teleport ftqc_gadgets.test_rail_shift_tape ftqc_gadgets.test_folded_rail_shift ftqc_gadgets.test_bch_fetch_tape ftqc_gadgets.test_bch_writeback ftqc_gadgets.test_crt_rotation ftqc_gadgets.test_crt_audit ftqc_gadgets.test_bch_fused ftqc_gadgets.test_packed_fourth ftqc_gadgets.test_cyclic_mesh ftqc_gadgets.test_polynomial_route_audit",
   "cwd": "root"
  },
  "ftqc_magic": {

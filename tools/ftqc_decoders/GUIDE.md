@@ -267,6 +267,8 @@ The [support bound](CARRY_BOUND.md) counts logical supports that can defeat mini
 
 [Rail-window decoding](RAIL_SHIFT_BOUND.md) propagates Pauli observables through the physical handoff and prices the corresponding terminal recovery.
 
+The [transported Golay decoder](TRANSPORTED_GOLAY.md) computes a whole-tape bound at a single terminal boundary. The [symbol error/erasure bound](POLYNOMIAL_SYMBOLS.md) accounts for a physical SWAP fault affecting two symbols.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
