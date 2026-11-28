@@ -8,7 +8,7 @@ See CUCCARO_SCREEN.md for the hypotheses of each inequality.
 import argparse
 import json
 from fractions import Fraction
-from math import comb
+from math import comb, isqrt
 from pathlib import Path
 
 from .__main__ import receipt
@@ -23,13 +23,17 @@ def patch_ambiguity(d, p):
     return heavier
 
 
+def independent_lower(separate, ambiguity):
+    return max(ambiguity, separate*ambiguity - comb(separate, 2)*ambiguity**2)
+
+
 def distance_test(width, distance, p, target):
     # A final two-site location can connect a string to at most one other
     # patch per string site. Greedy independent set in the conflict graph.
     separate = (width + distance) // (distance + 1)
     ambiguity = patch_ambiguity(distance, p)
     # Two Bonferroni terms suffice for this screen, avoid huge fractions.
-    lower = max(ambiguity, separate*ambiguity - comb(separate, 2)*ambiguity**2)
+    lower = independent_lower(separate, ambiguity)
     return dict(distance=distance, independent_strings_at_least=separate,
                 one_string_ambiguity=str(ambiguity),
                 whole_channel_lower=str(lower), excluded=lower >= target)
@@ -63,8 +67,51 @@ def cost_floor(width, d, stages, fixed_rounds=1):
                 forward_path_ticks=depth, qubit_ticks=qubits*depth)
 
 
+def mixed_space(width, first, p, target):
+    """Lower bound sum of areas from all short-distance prefix-count caps."""
+    caps = []
+    for d in range(1, first):
+        e = patch_ambiguity(d,p)
+        cap = width
+        for b in range(1, (width+d)//(d+1)+1):
+            if independent_lower(b,e) >= target:
+                cap = min(width, (d+1)*(b-1))
+                break
+        caps.append(cap)
+    # A cap on all patches of distance <=d also bounds every shorter prefix.
+    count = total = 0
+    for i in range(len(caps)):
+        cumulative = min(caps[i:])
+        total += (cumulative-count)*(i+1)**2
+        count = cumulative
+    total += (width-count)*first**2
+    return total,caps
+
+
+def gate_order_floor(n, first, p, target, data):
+    triples = forward_triples(n)
+    # After the first incoming->outgoing CX, every remaining CX among the
+    # first four stays on that outgoing wire. All stages admit both orders.
+    paths = [carry_cx_path(triples), carry_cx_path(triples, set(range(len(triples))))]
+    per_stage = [min(4-p[i][0] for p in paths) for i in range(len(triples))]
+    duration = sum(per_stage)
+    mixed,caps = mixed_space(n,first,p,target)
+    crossover = isqrt(data["physical_qubits"]//n)+1
+    cases = []
+    for label, area in (("mixed_final_distances",mixed), ("uniform_first",n*first**2),
+                        ("uniform_crossover",n*crossover**2), ("uniform_d25",n*25**2)):
+        cases.append(dict(scope=label, peak_qubits_lower=area, depth_lower=duration,
+                          product_lower=area*duration, strict_space=data["physical_qubits"]<area,
+                          strict_depth=data["deadline"]<duration,
+                          strict_product=data["qubit_ticks"]<area*duration))
+    return dict(ordered_target_cx_per_forward_stage_at_least=min(per_stage),
+                forward_stages=len(triples), extra_cx_latency_assumed=0,
+                prefix_patch_limits_by_max_distance={str(i+1):c for i,c in enumerate(caps)},
+                uniform_space_crossover_distance=crossover, costs=cases)
+
+
 def report(spec, archived):
-    if spec.get("kind") != "crt-adder":
+    if spec.get("kind") not in ("crt-adder","polynomial-adder"):
         raise ValueError("a CRT whole-adder input is required")
     rebuilt = receipt(spec)
     if rebuilt != archived:
@@ -96,7 +143,7 @@ def report(spec, archived):
         rows.append(row)
     # 18 reserved sites per elementary leaf in the named protected-T route.
     seed_sites = 18 * 15**7
-    return dict(benchmark_certified_baseline=False, width=n, addend_witness=1,
+    result = dict(benchmark_certified_baseline=False, width=n, addend_witness=1,
                 crt=data, terminal_distance_tests=tests[:first],
                 first_distance_surviving_necessary_test=first,
                 forward_chain_length=len(path), joined_ripple_rows=rows,
@@ -105,6 +152,10 @@ def report(spec, archived):
                     crt_space_below_floor=data["physical_qubits"] < seed_sites,
                     crt_depth_below_floor=data["deadline"] < len(path)),
                 crt_input_sha256=rebuilt["input_sha256"])
+    if spec["kind"] == "polynomial-adder":
+        result["challenger_kind"] = spec["kind"]
+        result["surgery_independent_gate_order"] = gate_order_floor(n,first,p,target,data)
+    return result
 
 
 def main():

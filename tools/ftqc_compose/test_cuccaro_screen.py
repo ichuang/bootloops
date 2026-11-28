@@ -4,7 +4,8 @@ import unittest
 from fractions import Fraction
 from itertools import product
 
-from .cuccaro_screen import carry_cx_path, cost_floor, distance_test, forward_triples, patch_ambiguity
+from .cuccaro_screen import (carry_cx_path, cost_floor, distance_test, forward_triples,
+                             gate_order_floor, mixed_space, patch_ambiguity)
 
 
 def folded_ccx_on_increment(n):
@@ -72,6 +73,32 @@ class CuccaroScreenTest(unittest.TestCase):
         self.assertEqual(cost_floor(4,3,2)["joined_cx_ticks"], 194)
         self.assertEqual(cost_floor(4,25,2)["joined_cx_ticks"], 1514)
         self.assertEqual(cost_floor(4,3,2,0)["joined_cx_ticks"], 182)
+
+    def test_three_cx_path_and_mixed_patches(self):
+        # Independent ASAP scheduling of every CNOT, with all 1q gates omitted.
+        for n in range(3, 10):
+            triples = folded_ccx_on_increment(n)[:n-2]
+            for order in product(range(2), repeat=n-2):
+                finish = {}
+                for swap, (a,b,t) in zip(order, triples):
+                    if swap:
+                        a,b = b,a
+                    for u,v in ((b,t),(a,t),(b,t),(a,t),(a,b),(a,b)):
+                        step = 1+max(finish.get(u,0),finish.get(v,0))
+                        finish[u] = finish[v] = step
+                self.assertGreaterEqual(max(finish.values()), 3*(n-2))
+        p,target = Fraction(1,10000), Fraction(1,10**10)
+        area,caps = mixed_space(512,7,p,target)
+        self.assertEqual(caps,[0,0,0,0,60,70])
+        # Exhaustively minimize the allowable 5,6,7 patch-size histogram.
+        oracle = min(25*a+36*b+49*(512-a-b)
+                     for a in range(61) for b in range(71-a))
+        self.assertEqual(area,oracle)
+        row = gate_order_floor(512,7,p,target,dict(physical_qubits=264034,
+            deadline=135,qubit_ticks=35644590))
+        self.assertEqual(row["costs"][0]["product_lower"],35982540)
+        self.assertEqual(row["costs"][1]["product_lower"],38384640)
+        self.assertEqual(row["uniform_space_crossover_distance"],23)
 
 
 if __name__ == "__main__":

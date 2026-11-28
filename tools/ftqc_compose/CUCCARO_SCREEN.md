@@ -1,4 +1,59 @@
-# A space–time lower bound for joined-surgery Cuccaro
+# Space–time lower bounds for a surface-code Cuccaro ripple
+
+The polynomial-field adder uses **264,034 physical qubits for 135 ticks**
+at 512 bits, or **35,644,590 qubit-ticks**. A Cuccaro increment retaining
+the standard six-CNOT/seven-T forward Toffolis and original per-wire
+gate order needs at least **35,982,540 qubit-ticks** under the final-patch
+conditions below. This bound permits mixed output distances, changing
+distances in the interior, and any implementation in which each retained
+logical CNOT occupies its endpoints for at least one tick. It assigns zero
+cost to every other operation. At uniform final distance 23 or above,
+both space and depth are strictly smaller for the polynomial-field adder.
+[Complete polynomial-adder certificate](examples/polynomial-adder-512.receipt.json) · [Comparison receipt](examples/cuccaro-polynomial-512.receipt.json)
+
+| Final data-patch family at 512 bits | Physical qubits, lower bound | Physical ticks, lower bound | Q × D, lower bound |
+|---|---:|---:|---:|
+| Arbitrary mixture of output distances | 23,518 | 1,530 | 35,982,540 |
+| Uniform final distance meeting the necessary terminal test | 25,088 | 1,530 | 38,384,640 |
+| Uniform distance 23 | 270,848 | 1,530 | 414,397,440 |
+| Uniform distance 25 | 320,000 | 1,530 | 489,600,000 |
+
+**Three consecutive CNOTs per carry.** The four CNOTs on each forward
+Toffoli target have controls $b,a,b,a$. The incoming carry occurs in
+one of the first two. Starting there, at least three ordered CNOTs
+remain through the fourth. All of them touch the new carry, which the
+next selected transition uses as an input. Their concatenation is a
+per-wire dependency path with at least $3(512-2)=1,530$ CNOTs. This
+argument allows the two controls to change order from gate to gate and
+permits temporal overlap on disjoint wires. It applies to the literal and
+project-folded increment and to a last carry written directly into the
+top bit with the same lowering. The physical duration proof no longer
+needs a joined-surgery CNOT, a magic factory or a uniform patch distance.
+A compiler that eliminates, merges or virtualizes these CNOTs needs a
+separate bound.
+
+**Different final patch distances.** The terminal ambiguity proof below
+works on any subset of output patches with string lengths at most $d$.
+Even one patch at distance four or smaller exceeds the error target.
+For length five or six, 11 strings with independent final locations
+give $11e_6-55e_6^2>10^{-10}$. On the distance-five subset the conflict
+graph has degree at most five, so at most 60 such patches can occur. On
+the combined distance-five and distance-six subset it has degree at most
+six, so the combined count is at most 70. Every other patch needs at least
+49 data sites. Even allowing even-distance patches, minimizing the total
+area under those two constraints gives
+$60(25)+10(36)+442(49)=23,518$. This bounds peak space from the single
+time when all output patches coexist. Multiplying by the independent
+duration bound gives the mixed-distance row. Comparison of qubit counts
+alone remains open below the uniform-distance crossover.
+
+Both the polynomial-field challenger and the one-hot CRT challenger below
+use their own encoded-word input and ideal decoded output with a failure
+flag. The results do not price a converter to or from packed BCH storage.
+The optimal certified surface-code Cuccaro baseline across other
+Toffoli decompositions and physical implementations remains open.
+
+## Earlier one-hot CRT and the installed joined CNOT
 
 At 512 bits, every qualifying member of the uniform-distance rotated-patch
 ripple family defined below needs at least **5,399,439,360 qubit-ticks**,
@@ -141,4 +196,5 @@ checks detect.
 export PYTHONPATH=tools
 python3 -B -m unittest ftqc_compose.test_cuccaro_screen
 python3 -B -m ftqc_compose.cuccaro_screen tools/ftqc_compose/examples/crt-adder-512.json tools/ftqc_compose/examples/crt-adder-512.receipt.json --verify tools/ftqc_compose/examples/cuccaro-screen-512.receipt.json
+python3 -B -m ftqc_compose.cuccaro_screen tools/ftqc_compose/examples/polynomial-adder-512.json tools/ftqc_compose/examples/polynomial-adder-512.receipt.json --verify tools/ftqc_compose/examples/cuccaro-polynomial-512.receipt.json
 ```
