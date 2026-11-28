@@ -74,3 +74,22 @@ A full-width physical receipt needs an encoded carry of the right degree
 at each gate, protected scratch supply and disposal, each carry-to-data sum,
 cleanup, and timed storage until the common endpoint. Multiplying the pair
 bound by a gate count assumes an interface that the pair receipt does not supply.
+
+### Comparison with all 512 data and 510 scratch slots reserved
+
+`carry-comparison-512.json` runs both designs on each of the four known-bit
+pairs and charges the full 1,022 logical slots of the peak logical workload.
+Five slots participate and 1,017 remain idle on every tick. The graded design
+uses the base degree for these idle slots and the rails design uses a single
+concatenated binary block for each. The subspace and decoder at entry and exit
+are specific to each design. Future conversions of stored slots into working
+ports belong to the subsequent schedule.
+
+| Two-stage implementation | Worst half-diamond upper | Physical qubits | Worst depth | Worst qubit-ticks |
+|---|---:|---:|---:|---:|
+| Graded blocks, three levels, native CCZ | 9.41870e-14 | 136,368,353,282 | 8 | 1,090,946,826,256 |
+| One-hot rails, four levels, nearest-neighbor CX | 1.1197e-14 | 655,625 | 102 | 66,873,750 |
+
+Both maxima occur at known bits (1,1). The 512-bit workload and the two-stage
+physical experiment have separate output fields. The resource totals in the
+table price the two stages between encoded endpoints.

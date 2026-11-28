@@ -116,3 +116,9 @@ omitted idle and rank-deficient checks each trigger a failure. The code
 uses the existing Pauli algebra, GF(2) rank and probability routines. Its
 new component connects physical SWAP tapes to the recursive recovery
 through a separate fault cone for each output rail.
+
+Optional `spectators` adds idle binary blocks in the same five-qubit
+concatenation. Each physical spectator site has one independent idle
+opportunity per tick. Its recursive failure bound therefore uses the same
+depth as an output rail. The union bound counts all 32 rails plus every
+spectator. The layout reserves and charges the added qubits for every tick.

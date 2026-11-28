@@ -34,6 +34,9 @@ def receipt(spec):
 
 
 def evaluate(spec):
+    if spec["kind"] == "carry-comparison":
+        from .carry_comparison import comparison_result
+        return comparison_result(spec)
     if spec["kind"] == "carry-handoff":
         from .carry_handoff import handoff_result
         return handoff_result(spec)

@@ -35,8 +35,8 @@ def handoff_result(spec):
         raise ValueError("expected carry-handoff with two integer bits")
     p, target = probability(spec["p"]), probability(spec["target"])
     spectators = spec["spectators"]
-    if type(spectators) is not int or not 0 <= spectators <= 512:
-        raise ValueError("expected a spectator count between zero and 512")
+    if type(spectators) is not int or not 0 <= spectators <= 1024:
+        raise ValueError("expected a spectator count between zero and 1024")
     if not isinstance(levels, list) or not 1 <= len(levels) <= 8:
         raise ValueError("supply one through eight levels, innermost first")
     profiles = []

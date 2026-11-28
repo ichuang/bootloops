@@ -152,7 +152,7 @@ def _audit(stages, constants):
     return cones, physical_count
 
 
-def _bounds(cone_size, p, levels):
+def _bounds(cone_size, p, levels, blocks=WIDTH):
     q = Fraction(sci(1 - (1 - p)**cone_size, 24))
     # The second cover is also valid for correlated local-stochastic locations.
     local_q = min(1, cone_size*p)
@@ -161,12 +161,17 @@ def _bounds(cone_size, p, levels):
         q = Fraction(sci(binomial_tail(5, 1, q), 24))
         local_q = min(1, Fraction(sci(10*local_q**2, 24)))
         per_level.append(sci(q, 24))
-    return sci(min(1, WIDTH*q), 24), per_level, sci(min(1, WIDTH*local_q), 24)
+    return sci(min(1, blocks*q), 24), per_level, sci(min(1, blocks*local_q), 24)
 
 
 def rails_result(spec):
     """Bound the two-stage decoded operation at its external one-hot code boundary."""
-    fields(spec, "kind", "constants", "levels", "p", "target")
+    fields(spec, "kind", "constants", "levels", "p", "target",
+           *(["spectators"] if "spectators" in spec else []))
+    spectators = spec.get("spectators", 0)
+    if type(spectators) is not int or not 0 <= spectators <= 1024:
+        raise ValueError("spectators must be an integer between zero and 1024")
+    blocks = WIDTH + spectators
     bits = spec["constants"]
     if spec["kind"] != "carry-rails" or not isinstance(bits, list) or len(bits) != 2:
         raise ValueError("expected carry-rails and two constant bits")
@@ -181,8 +186,8 @@ def rails_result(spec):
     stages = [[physical_round(lefts) for lefts in stage] for stage in rounds]
     cones, physical_count = _audit(stages, bits)
     prefix_cones, _ = _audit(stages[:1], bits[:1])
-    prefix_upper, _, _ = _bounds(max(map(len, prefix_cones)), p, levels)
-    upper, per_level, local_upper = _bounds(max(map(len, cones)), p, levels)
+    prefix_upper, _, _ = _bounds(max(map(len, prefix_cones)), p, levels, blocks)
+    upper, per_level, local_upper = _bounds(max(map(len, cones)), p, levels, blocks)
     coordinates = 5**levels
     stage_depths = [3*len(stage) for stage in stages]
     depth = sum(stage_depths)
@@ -197,8 +202,9 @@ def rails_result(spec):
         rail_count=WIDTH, coordinates=coordinates, swap_rounds=rounds, stage_depths=stage_depths,
         cone_sizes=[len(cone) for cone in cones], cone_locations_sha256=sha256(
             json.dumps(cones, separators=(",", ":")).encode()).hexdigest(),
-        physical_qubits=WIDTH*coordinates, depth=depth, qubit_ticks=WIDTH*coordinates*depth,
-        physical_locations=physical_count*coordinates, per_rail_upper_by_level=per_level,
+        spectators=spectators, physical_qubits=blocks*coordinates, depth=depth,
+        qubit_ticks=blocks*coordinates*depth,
+        physical_locations=(physical_count + spectators*depth)*coordinates, per_rail_upper_by_level=per_level,
         upper=upper, upper_sci=sci(Fraction(upper), 5), target_achieved=Fraction(upper) < target,
         local_stochastic_upper=local_upper, stage_one_ideal_decoder_upper=prefix_upper,
     )
