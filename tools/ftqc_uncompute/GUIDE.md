@@ -191,6 +191,8 @@ The [carry workload](CARRY_WORKLOAD.md) proves the all-addend logical action and
 
 [Signed rail-window cuts](RAIL_SHIFT.md) bind the physical transfer to the first three nonlinear carries in the compiled adder.
 
+The [CRT coset proof](CRT_COSET.md) bounds whole-word addition for every classical addend. The [Clifford order screen](CLIFFORD_ORDER.md) gives a space bound for an exact reusable increment on a fixed encoding.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

@@ -256,6 +256,8 @@ The [punctured Reed–Muller construction](CARRY_RM.md) proves both CSS distance
 
 [Concatenated idle memory](CONCATENATED_IDLE.md) prices an entire carry-shift interval with optional five-qubit inner blocks.
 
+The [BCH address certificate](BCH_ADDRESS.md) constructs a paired 63-site logical X and Z for packed slot 3 and checks its relation to all other slots.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

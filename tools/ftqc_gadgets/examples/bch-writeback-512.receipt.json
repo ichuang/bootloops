@@ -1,0 +1,531 @@
+{
+  "cases": [
+    {
+      "active_upper": "1",
+      "bits": [
+        0,
+        0,
+        0
+      ],
+      "compiler_prefix_sha256": "f5f19cf258501cb9984e2bc754ea17265ce501e531a3b553683d7b2de160d442",
+      "depth": 66,
+      "fetch_check_sha256": "d5d83664c37736c3fee1c2d6852f7a55c7705b869ce59df1221545dc146bd7ca",
+      "idle_upper_per_site": "1/1000000000000000000000000000000000000000000000000",
+      "joined_fault_evidence_sha256": "5eb358d4ce76e13ec927306c44094c454f58c2293e8846be473dfc26eb7405f8",
+      "joined_tape_sha256": "333f202c37beaa701724f378474f29b16ed2c3598426ea8dbed5b24935df4dcc",
+      "limiting_rail": {
+        "joint_path": [
+          "170315138825693111432607/1000000000000000000000000",
+          "567400696783829595483567/1000000000000000000000000",
+          "999980965231467810365243/1000000000000000000000000",
+          "1"
+        ],
+        "joint_sources": 1867,
+        "rail": 16,
+        "upper": "1",
+        "x_path": [
+          "131571913760345569981071/20000000000000000000000000",
+          "150060613302311336778697/10000000000000000000000000000",
+          "44890699689725767178411/100000000000000000000000000000000000000",
+          "1/1000000000000000000000000000000000000000000000000"
+        ],
+        "x_sources": 66,
+        "z_path": [
+          "170315138825693111432607/1000000000000000000000000",
+          "567400696783829595483567/1000000000000000000000000",
+          "999980965231467810365243/1000000000000000000000000",
+          "1"
+        ],
+        "z_sources": 1867
+      },
+      "physical_locations": 1690969660,
+      "physical_qubits": 25696704,
+      "qubit_ticks": 1695982464,
+      "upper": "1",
+      "writeback_check": {
+        "address_basis_sha256": "a81e5b22476b7d6eb14cbea2efaac3d1163f665f2174b9eb9588b24347536ec8",
+        "borrowed_port_restored": true,
+        "locations_by_stage": [
+          1440,
+          1016,
+          1440
+        ],
+        "other_slots_preserved": 1364,
+        "packed_slot": 3,
+        "phases_preserved": true,
+        "receiver_restored": true,
+        "selected_rails": 32,
+        "ticks_by_stage": [
+          12,
+          8,
+          12
+        ],
+        "verified_cuts": 3,
+        "verified_raw_generators": 128
+      }
+    },
+    {
+      "active_upper": "1",
+      "bits": [
+        0,
+        0,
+        1
+      ],
+      "compiler_prefix_sha256": "9073baf9ca082044e4de536e02ea252f4762116ee262f9b2c06f5a5773554e11",
+      "depth": 59,
+      "fetch_check_sha256": "55d373f3526b98997af3fe9d97f9f8369043f40a64cecf0a41204034b426634f",
+      "idle_upper_per_site": "1/1000000000000000000000000000000000000000000000000",
+      "joined_fault_evidence_sha256": "8638e207aab405f50602b3a60cf6911020bc5412372c4696e754d6ecca1a358f",
+      "joined_tape_sha256": "12e70b15faad8dec3d1bf8fb611c8c2f0b49023e91a5303267cf56633c683fe7",
+      "limiting_rail": {
+        "joint_path": [
+          "158533125184085836356799/1000000000000000000000000",
+          "126583651387582183110479/250000000000000000000000",
+          "499902126624050954915989/500000000000000000000000",
+          "1"
+        ],
+        "joint_sources": 1726,
+        "rail": 0,
+        "upper": "1",
+        "x_path": [
+          "588292246353741883661879/100000000000000000000000000",
+          "969849130224495524554903/100000000000000000000000000000",
+          "78332369824472728675409/1000000000000000000000000000000000000000",
+          "1/1000000000000000000000000000000000000000000000000"
+        ],
+        "x_sources": 59,
+        "z_path": [
+          "158533125184085836356799/1000000000000000000000000",
+          "126583651387582183110479/250000000000000000000000",
+          "499902126624050954915989/500000000000000000000000",
+          "1"
+        ],
+        "z_sources": 1726
+      },
+      "physical_locations": 1511177901,
+      "physical_qubits": 25696704,
+      "qubit_ticks": 1516105536,
+      "upper": "1",
+      "writeback_check": {
+        "address_basis_sha256": "a81e5b22476b7d6eb14cbea2efaac3d1163f665f2174b9eb9588b24347536ec8",
+        "borrowed_port_restored": true,
+        "locations_by_stage": [
+          1440,
+          508,
+          1440
+        ],
+        "other_slots_preserved": 1364,
+        "packed_slot": 3,
+        "phases_preserved": true,
+        "receiver_restored": true,
+        "selected_rails": 32,
+        "ticks_by_stage": [
+          12,
+          4,
+          12
+        ],
+        "verified_cuts": 3,
+        "verified_raw_generators": 128
+      }
+    },
+    {
+      "active_upper": "1",
+      "bits": [
+        0,
+        1,
+        0
+      ],
+      "compiler_prefix_sha256": "155ee11f4f5ebca503d4fb1d1cecf0b1d9907ce3dc1e3ca149a0dcdf6104d48d",
+      "depth": 66,
+      "fetch_check_sha256": "206d77fa35eb220b86600d25ddb5f507ee4e121070b8a981454d042e4e02970e",
+      "idle_upper_per_site": "1/1000000000000000000000000000000000000000000000000",
+      "joined_fault_evidence_sha256": "28d86aa5c59d4810ef06567f28dd05400fab722d376c113ef399ada43203295c",
+      "joined_tape_sha256": "6e37409bb2cfca38a3b814d8b1bfec2cc0e2af322d8b5294a01bef90df376584",
+      "limiting_rail": {
+        "joint_path": [
+          "170315138825693111432607/1000000000000000000000000",
+          "567400696783829595483567/1000000000000000000000000",
+          "999980965231467810365243/1000000000000000000000000",
+          "1"
+        ],
+        "joint_sources": 1867,
+        "rail": 16,
+        "upper": "1",
+        "x_path": [
+          "131571913760345569981071/20000000000000000000000000",
+          "150060613302311336778697/10000000000000000000000000000",
+          "44890699689725767178411/100000000000000000000000000000000000000",
+          "1/1000000000000000000000000000000000000000000000000"
+        ],
+        "x_sources": 66,
+        "z_path": [
+          "170315138825693111432607/1000000000000000000000000",
+          "567400696783829595483567/1000000000000000000000000",
+          "999980965231467810365243/1000000000000000000000000",
+          "1"
+        ],
+        "z_sources": 1867
+      },
+      "physical_locations": 1690385644,
+      "physical_qubits": 25696704,
+      "qubit_ticks": 1695982464,
+      "upper": "1",
+      "writeback_check": {
+        "address_basis_sha256": "a81e5b22476b7d6eb14cbea2efaac3d1163f665f2174b9eb9588b24347536ec8",
+        "borrowed_port_restored": true,
+        "locations_by_stage": [
+          1440,
+          1016,
+          1440
+        ],
+        "other_slots_preserved": 1364,
+        "packed_slot": 3,
+        "phases_preserved": true,
+        "receiver_restored": true,
+        "selected_rails": 32,
+        "ticks_by_stage": [
+          12,
+          8,
+          12
+        ],
+        "verified_cuts": 3,
+        "verified_raw_generators": 128
+      }
+    },
+    {
+      "active_upper": "1",
+      "bits": [
+        0,
+        1,
+        1
+      ],
+      "compiler_prefix_sha256": "9f740673b9b2476dcb46610f7c0834a1be8c8b0acf2c11a779fce594b6880e50",
+      "depth": 59,
+      "fetch_check_sha256": "b38290ed4689efb4b39cc39c31e96c2fe05e5c581420ad4bdd0d8d179fc0be8c",
+      "idle_upper_per_site": "1/1000000000000000000000000000000000000000000000000",
+      "joined_fault_evidence_sha256": "5189ee4d068cff070f3ac15b594b9beeffe90cddd765e21b51c80559a94486f1",
+      "joined_tape_sha256": "fcdda2ea9237b4a693af520b7dfdc84d592f31f2252a279b0eff1482e33a8272",
+      "limiting_rail": {
+        "joint_path": [
+          "158533125184085836356799/1000000000000000000000000",
+          "126583651387582183110479/250000000000000000000000",
+          "499902126624050954915989/500000000000000000000000",
+          "1"
+        ],
+        "joint_sources": 1726,
+        "rail": 0,
+        "upper": "1",
+        "x_path": [
+          "588292246353741883661879/100000000000000000000000000",
+          "969849130224495524554903/100000000000000000000000000000",
+          "78332369824472728675409/1000000000000000000000000000000000000000",
+          "1/1000000000000000000000000000000000000000000000000"
+        ],
+        "x_sources": 59,
+        "z_path": [
+          "158533125184085836356799/1000000000000000000000000",
+          "126583651387582183110479/250000000000000000000000",
+          "499902126624050954915989/500000000000000000000000",
+          "1"
+        ],
+        "z_sources": 1726
+      },
+      "physical_locations": 1510593885,
+      "physical_qubits": 25696704,
+      "qubit_ticks": 1516105536,
+      "upper": "1",
+      "writeback_check": {
+        "address_basis_sha256": "a81e5b22476b7d6eb14cbea2efaac3d1163f665f2174b9eb9588b24347536ec8",
+        "borrowed_port_restored": true,
+        "locations_by_stage": [
+          1440,
+          508,
+          1440
+        ],
+        "other_slots_preserved": 1364,
+        "packed_slot": 3,
+        "phases_preserved": true,
+        "receiver_restored": true,
+        "selected_rails": 32,
+        "ticks_by_stage": [
+          12,
+          4,
+          12
+        ],
+        "verified_cuts": 3,
+        "verified_raw_generators": 128
+      }
+    },
+    {
+      "active_upper": "1",
+      "bits": [
+        1,
+        0,
+        0
+      ],
+      "compiler_prefix_sha256": "62b56a60dbd7ce160290b785ff5114af53ee1b175ddf6bf97936e2d5e65ca5e4",
+      "depth": 66,
+      "fetch_check_sha256": "67c38e49820139a7f070723ac1d9adf414a0d2dbbb84f2814e54ee6efd149979",
+      "idle_upper_per_site": "1/1000000000000000000000000000000000000000000000000",
+      "joined_fault_evidence_sha256": "87301e8f825d7301be5c7468d8ac35537259fbdf7a4b63cfe4789525e1543c19",
+      "joined_tape_sha256": "1459b52649fe726db3dadb6cb58fc1f8a48a836d1f3e4ffcb4334c608ecab352",
+      "limiting_rail": {
+        "joint_path": [
+          "169817153628694872348819/1000000000000000000000000",
+          "564887975835430539173427/1000000000000000000000000",
+          "999978886055947613879259/1000000000000000000000000",
+          "1"
+        ],
+        "joint_sources": 1861,
+        "rail": 16,
+        "upper": "1",
+        "x_path": [
+          "131571913760345569981071/20000000000000000000000000",
+          "150060613302311336778697/10000000000000000000000000000",
+          "44890699689725767178411/100000000000000000000000000000000000000",
+          "1/1000000000000000000000000000000000000000000000000"
+        ],
+        "x_sources": 66,
+        "z_path": [
+          "169817153628694872348819/1000000000000000000000000",
+          "564887975835430539173427/1000000000000000000000000",
+          "999978886055947613879259/1000000000000000000000000",
+          "1"
+        ],
+        "z_sources": 1861
+      },
+      "physical_locations": 1690385644,
+      "physical_qubits": 25696704,
+      "qubit_ticks": 1695982464,
+      "upper": "1",
+      "writeback_check": {
+        "address_basis_sha256": "a81e5b22476b7d6eb14cbea2efaac3d1163f665f2174b9eb9588b24347536ec8",
+        "borrowed_port_restored": true,
+        "locations_by_stage": [
+          1440,
+          1016,
+          1440
+        ],
+        "other_slots_preserved": 1364,
+        "packed_slot": 3,
+        "phases_preserved": true,
+        "receiver_restored": true,
+        "selected_rails": 32,
+        "ticks_by_stage": [
+          12,
+          8,
+          12
+        ],
+        "verified_cuts": 3,
+        "verified_raw_generators": 128
+      }
+    },
+    {
+      "active_upper": "1",
+      "bits": [
+        1,
+        0,
+        1
+      ],
+      "compiler_prefix_sha256": "a3fe9afe6c2e8f84da04d430795a1943630a29ce07ebae406b609fce0afb061f",
+      "depth": 59,
+      "fetch_check_sha256": "dc82b0a686ae55896a0b528de61eb5476555b09630e16eee8e9ad4315ba64a2b",
+      "idle_upper_per_site": "1/1000000000000000000000000000000000000000000000000",
+      "joined_fault_evidence_sha256": "1c771d8bb36a292c6250976d795a0cf03b9be14dd59f3855f51116f733e31b8d",
+      "joined_tape_sha256": "8ccfe5ccf6e558e42f23755db86f96687d4902673b2c2c89a939cfcfd74c80a8",
+      "limiting_rail": {
+        "joint_path": [
+          "158028068304019826923439/1000000000000000000000000",
+          "125912236894483480368921/250000000000000000000000",
+          "499892468700772769794879/500000000000000000000000",
+          "1"
+        ],
+        "joint_sources": 1720,
+        "rail": 0,
+        "upper": "1",
+        "x_path": [
+          "588292246353741883661879/100000000000000000000000000",
+          "969849130224495524554903/100000000000000000000000000000",
+          "78332369824472728675409/1000000000000000000000000000000000000000",
+          "1/1000000000000000000000000000000000000000000000000"
+        ],
+        "x_sources": 59,
+        "z_path": [
+          "158028068304019826923439/1000000000000000000000000",
+          "125912236894483480368921/250000000000000000000000",
+          "499892468700772769794879/500000000000000000000000",
+          "1"
+        ],
+        "z_sources": 1720
+      },
+      "physical_locations": 1510593885,
+      "physical_qubits": 25696704,
+      "qubit_ticks": 1516105536,
+      "upper": "1",
+      "writeback_check": {
+        "address_basis_sha256": "a81e5b22476b7d6eb14cbea2efaac3d1163f665f2174b9eb9588b24347536ec8",
+        "borrowed_port_restored": true,
+        "locations_by_stage": [
+          1440,
+          508,
+          1440
+        ],
+        "other_slots_preserved": 1364,
+        "packed_slot": 3,
+        "phases_preserved": true,
+        "receiver_restored": true,
+        "selected_rails": 32,
+        "ticks_by_stage": [
+          12,
+          4,
+          12
+        ],
+        "verified_cuts": 3,
+        "verified_raw_generators": 128
+      }
+    },
+    {
+      "active_upper": "1",
+      "bits": [
+        1,
+        1,
+        0
+      ],
+      "compiler_prefix_sha256": "61a5da0a5384f26bbd46fbffc63f8e1f30f284a6424d4ff156c37088e2fa9040",
+      "depth": 66,
+      "fetch_check_sha256": "1890a862fa50d798239fb30a4ae07fe5dbd3b7a9ad2839f4414733df0a9301ff",
+      "idle_upper_per_site": "1/1000000000000000000000000000000000000000000000000",
+      "joined_fault_evidence_sha256": "ab9b8c7d58420d29ebd232c5158cab7898a3c3af8052f1003276352596ca1f95",
+      "joined_tape_sha256": "8865c60b58a72708af9e398955388adeafffe96778bff82b7981720e1e5c6e8e",
+      "limiting_rail": {
+        "joint_path": [
+          "169817153628694872348819/1000000000000000000000000",
+          "564887975835430539173427/1000000000000000000000000",
+          "999978886055947613879259/1000000000000000000000000",
+          "1"
+        ],
+        "joint_sources": 1861,
+        "rail": 16,
+        "upper": "1",
+        "x_path": [
+          "131571913760345569981071/20000000000000000000000000",
+          "150060613302311336778697/10000000000000000000000000000",
+          "44890699689725767178411/100000000000000000000000000000000000000",
+          "1/1000000000000000000000000000000000000000000000000"
+        ],
+        "x_sources": 66,
+        "z_path": [
+          "169817153628694872348819/1000000000000000000000000",
+          "564887975835430539173427/1000000000000000000000000",
+          "999978886055947613879259/1000000000000000000000000",
+          "1"
+        ],
+        "z_sources": 1861
+      },
+      "physical_locations": 1689801628,
+      "physical_qubits": 25696704,
+      "qubit_ticks": 1695982464,
+      "upper": "1",
+      "writeback_check": {
+        "address_basis_sha256": "a81e5b22476b7d6eb14cbea2efaac3d1163f665f2174b9eb9588b24347536ec8",
+        "borrowed_port_restored": true,
+        "locations_by_stage": [
+          1440,
+          1016,
+          1440
+        ],
+        "other_slots_preserved": 1364,
+        "packed_slot": 3,
+        "phases_preserved": true,
+        "receiver_restored": true,
+        "selected_rails": 32,
+        "ticks_by_stage": [
+          12,
+          8,
+          12
+        ],
+        "verified_cuts": 3,
+        "verified_raw_generators": 128
+      }
+    },
+    {
+      "active_upper": "1",
+      "bits": [
+        1,
+        1,
+        1
+      ],
+      "compiler_prefix_sha256": "8158dd62417fe286bd29bfc6ccb99f5684d6e5ec6a2db3da6fe6119dab8b238e",
+      "depth": 59,
+      "fetch_check_sha256": "c779e19749e201d7ad368fb82bd257564d48574d6c558be69b2babf70f3397ee",
+      "idle_upper_per_site": "1/1000000000000000000000000000000000000000000000000",
+      "joined_fault_evidence_sha256": "eadbbb2fe45006c8136421f540c9071eb2a0bb052294290978b88e72e58e648d",
+      "joined_tape_sha256": "efe051297486b0c797571e09187831d4ff693013ee8565a5e30e30ec20823828",
+      "limiting_rail": {
+        "joint_path": [
+          "158028068304019826923439/1000000000000000000000000",
+          "125912236894483480368921/250000000000000000000000",
+          "499892468700772769794879/500000000000000000000000",
+          "1"
+        ],
+        "joint_sources": 1720,
+        "rail": 0,
+        "upper": "1",
+        "x_path": [
+          "588292246353741883661879/100000000000000000000000000",
+          "969849130224495524554903/100000000000000000000000000000",
+          "78332369824472728675409/1000000000000000000000000000000000000000",
+          "1/1000000000000000000000000000000000000000000000000"
+        ],
+        "x_sources": 59,
+        "z_path": [
+          "158028068304019826923439/1000000000000000000000000",
+          "125912236894483480368921/250000000000000000000000",
+          "499892468700772769794879/500000000000000000000000",
+          "1"
+        ],
+        "z_sources": 1720
+      },
+      "physical_locations": 1510009869,
+      "physical_qubits": 25696704,
+      "qubit_ticks": 1516105536,
+      "upper": "1",
+      "writeback_check": {
+        "address_basis_sha256": "a81e5b22476b7d6eb14cbea2efaac3d1163f665f2174b9eb9588b24347536ec8",
+        "borrowed_port_restored": true,
+        "locations_by_stage": [
+          1440,
+          508,
+          1440
+        ],
+        "other_slots_preserved": 1364,
+        "packed_slot": 3,
+        "phases_preserved": true,
+        "receiver_restored": true,
+        "selected_rails": 32,
+        "ticks_by_stage": [
+          12,
+          4,
+          12
+        ],
+        "verified_cuts": 3,
+        "verified_raw_generators": 128
+      }
+    }
+  ],
+  "full_adder_certified": false,
+  "idle_sites": 1984,
+  "internal_recovery": false,
+  "levels": [
+    "golay",
+    "golay",
+    "golay"
+  ],
+  "p": "1/10000",
+  "packed_slot": 3,
+  "scope": "packed x3 fetch, three forward carries and immediate x3 sum update",
+  "target": "1/10000000000",
+  "target_achieved": false,
+  "width": 512,
+  "worst_upper": "1"
+}

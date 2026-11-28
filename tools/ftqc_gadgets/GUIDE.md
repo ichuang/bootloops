@@ -537,6 +537,8 @@ The [carry tape](CARRY_TAPE.md) checks the two ideal arithmetic maps and the occ
 
 The [folded exchange](FOLDED_RAIL_SHIFT.md) and [Fourier-borrow transfer](RAIL_SHIFT_TAPE.md) route the carry between two independent input banks.
 
+The [BCH fetch](BCH_FETCH_TAPE.md) and [selective writeback](BCH_WRITEBACK.md) check the physical maps on the receiving window and packed memory. The [CRT router](CRT_ROTATION.md) emits and verifies occupied elementary schedules for cyclic digit shifts.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
