@@ -27,3 +27,5 @@ guides.
 The statements hold for fault sets up to a small order; the lemmas that extend
 them are printed in the receipts and tested, not machine-checked. See the
 [guide](GUIDE.md) and [`../FTQC.md`](../FTQC.md).
+
+The [fused BCH fetch, carry and writeback](BCH_FUSED.md) gives a physical square-grid tape and terminal decoder certificate for the 512-bit forward prefix.

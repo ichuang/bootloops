@@ -6,6 +6,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-11-28. Added the [45-tick fused packed BCH fetch, carry and sum writeback](tools/ftqc_gadgets/BCH_FUSED.md) and a Golay/QR47 terminal decoder based on independent binary functions of the Pauli error.
+
 - 2026-11-28. Added a [protected packed BCH fetch with three carry stages](tools/ftqc_compose/PACKED_FETCH.md), a selective writeback diagnostic, and a [complete 512-bit adder on a fixed CRT coset encoding](tools/ftqc_compose/CRT_ADDER.md) with exhaustive digit routing and terminal decoder bounds.
 
 - 2026-11-28. Added [three consecutive carries with physical window transfer](tools/ftqc_compose/RAIL_WINDOW_SHIFT.md), signed intermediate-cut checks, a cyclic QR distance proof, and full spectator accounting at 512-bit occupancy.

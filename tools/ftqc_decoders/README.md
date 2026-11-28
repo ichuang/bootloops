@@ -52,3 +52,5 @@ python3 -m ftqc_decoders decode \
 The [joint carry decoder bound](CARRY_BOUND.md) certifies perfect minimum-weight CSS recovery for punctured Reed–Muller blocks sharing faulty coordinates. It includes coherent inter-block residuals and a composable local stochastic or independent-mark bound.
 
 See [GUIDE.md](GUIDE.md) for full CLI options, receipt fields, operational-vs-postselected semantics, and the complete bibliography, and [../FTQC.md](../FTQC.md) for cross-tool workflows with `ftqc_codes`, `ftqc_faults.audit`, `ftqc_extractors`, `ftqc_gadgets`, `ftqc_compose`, and `ftqc_uncompute`.
+
+The [terminal decoder for binary functions of Pauli errors](../ftqc_gadgets/BCH_FUSED.md#terminal-error-correction) uses measured stabilizers, minimum-weight Golay/QR cosets and a verified full-rank binary system.
