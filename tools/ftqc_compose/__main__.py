@@ -34,6 +34,9 @@ def receipt(spec):
 
 
 def evaluate(spec):
+    if spec["kind"] == "rail-window-shift":
+        from .rail_window_shift import shift_result
+        return shift_result(spec)
     if spec["kind"] == "carry-comparison":
         from .carry_comparison import comparison_result
         return comparison_result(spec)

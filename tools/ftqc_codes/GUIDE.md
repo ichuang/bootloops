@@ -254,6 +254,8 @@ with sites 0 to 6 in the Steane order.
 
 The [punctured Reed–Muller construction](CARRY_RM.md) proves both CSS distances and the degree condition for a transversal CCX. The [packed idle memory](PACKED_IDLE.md) holds spectators in dual-containing BCH blocks.
 
+[Concatenated idle memory](CONCATENATED_IDLE.md) prices an entire carry-shift interval with optional five-qubit inner blocks.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

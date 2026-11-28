@@ -1,0 +1,9 @@
+{
+  "kind": "rail-window-shift",
+  "width": 512,
+  "handoff": "fourier-borrow",
+  "levels": ["golay", "golay", "golay"],
+  "p": "1e-4",
+  "target": "1e-10",
+  "idle_budget": "1e-12"
+}

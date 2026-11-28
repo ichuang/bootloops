@@ -265,6 +265,8 @@ The [staged logical gate guide](../ftqc_gadgets/STAGED.md) describes the Steane/
 
 The [support bound](CARRY_BOUND.md) counts logical supports that can defeat minimum-weight decoding, including a conservative charge covering every higher weight. The [classical readout circuit](CARRY_READOUT.md) supplies the clock for a destructive logical measurement.
 
+[Rail-window decoding](RAIL_SHIFT_BOUND.md) propagates Pauli observables through the physical handoff and prices the corresponding terminal recovery.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

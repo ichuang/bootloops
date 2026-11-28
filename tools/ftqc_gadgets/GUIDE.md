@@ -535,6 +535,8 @@ reference gadget.
 
 The [carry tape](CARRY_TAPE.md) checks the two ideal arithmetic maps and the occupied grid locations. The [rail implementation](CARRY_RAILS.md) checks the same maps on a one-excitation register. The [Bell transfer](GRADED_TELEPORT.md) lowers the polynomial degree using encoded quantum resources.
 
+The [folded exchange](FOLDED_RAIL_SHIFT.md) and [Fourier-borrow transfer](RAIL_SHIFT_TAPE.md) route the carry between two independent input banks.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

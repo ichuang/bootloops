@@ -115,3 +115,5 @@ next working bits, physically shifting a five-bit rail window, preparing
 scratch, and completing the sums and cleanup require a further circuit.
 The [graded carry relay](CARRY_RELAY.md) shows how the hardware time and
 fault bound change when the next physical carry interface is included.
+
+The subsequent [three-stage study](RAIL_WINDOW_SHIFT.md) implements a physical window shift with an independently supplied receiving register and charges the third carry and return.
