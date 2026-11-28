@@ -50,7 +50,11 @@ rejection is faulty, an event covered with weight rho = nu_A + nu_B + rho_step, 
 nu = pi + n * sum_k w_k (q_k + last).  An event of the delivered block is covered by the
 union over k of (attempts 1..k-1 rejected) and (the event in attempt k), of weight
 (weight of the event) / (1 - rho).  This is where the division by an acceptance bound comes
-from; no probability is conditioned.
+from; no probability is conditioned.  The device is that of Ng and Preskill (Phys. Rev. A 79,
+032318, 2009), who bound a postselected step under correlated local-stochastic noise by the
+first accepted attempt; families of bad fault sets and their algebra are those of He, Nguyen
+and Pattison (arXiv:2508.08246).  It needs rho < 1 for every retried unit and does not cover
+postselection on the absence of any detected error in a whole computation.
 
 Every weight is exact in rationals and rounded upward, the bound 1 - rho downward.
 """
