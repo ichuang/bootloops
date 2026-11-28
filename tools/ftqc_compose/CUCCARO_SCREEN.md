@@ -198,3 +198,19 @@ python3 -B -m unittest ftqc_compose.test_cuccaro_screen
 python3 -B -m ftqc_compose.cuccaro_screen tools/ftqc_compose/examples/crt-adder-512.json tools/ftqc_compose/examples/crt-adder-512.receipt.json --verify tools/ftqc_compose/examples/cuccaro-screen-512.receipt.json
 python3 -B -m ftqc_compose.cuccaro_screen tools/ftqc_compose/examples/polynomial-adder-512.json tools/ftqc_compose/examples/polynomial-adder-512.receipt.json --verify tools/ftqc_compose/examples/cuccaro-polynomial-512.receipt.json
 ```
+
+## Reversible UMA with any retained Toffoli implementation
+
+For literal reversible Cuccaro and the project's constant-control folding, **37,227,796 qubit-ticks** is a lower bound even when each logical Toffoli takes just one occupied tick. This comparison permits native three-site gates at the last physical tick and mixed output distances. It requires the original per-wire MAJ/UMA order and a nonoverlapping occupied interval on shared patch operands for each retained logical operation.
+
+For increment there are 510 forward Toffolis, one CNOT from the last carry to the top bit, and 510 reverse Toffolis. At reverse position i, the UMA also applies a CNOT from the incoming carry into data bit i. This CNOT survives constant folding: the carry takes both values on allowed inputs. It shares the incoming carry with the preceding reverse Toffoli and with the next lower reverse Toffoli (where that carry is the target). These gates and the central CNOT supply one ordered path of 1,531 ticks. A measurement-based or reordered cleanup needs its own path analysis. The earlier seven-T forward-only result covers some such cleanups.
+
+To allow three-site terminal gates, use the disjoint straight logical Z rows of each standard rotated data patch. The installed checks commute with each row and the straight logical X crosses each once. Select a uniformly random logical row on each patch of distance 5 through d, where d is 5 or 6. Choices are independent across patches. A row contains at most d sites; each chosen site can share its operation with at most two sites of other patches. Each such site's chance of belonging to its patch's chosen row is at most 1/5. Thus the expected mean conflict degree is at most 2d/5. Some choice attains at most this mean. A graph on M vertices of mean degree h has an independent set of size at least M/(1+h): take vertices that precede every neighbor in a random ordering and apply convexity to the sum of reciprocal closed-neighborhood sizes. This selects strings whose final fault locations are disjoint.
+
+The terminal ambiguity bound above rules out eleven independent distance-six-or-lower strings, and rules out even one patch of distance at most four. Hence at most 30 patches can have distance five, and at most 34 can have distance five or six. The other output patches have at least 49 data qubits. Even at the cheapest distribution the 512 final outputs need at least 24,316 qubits. Multiplication by the path depth gives the stated peak-qubits-times-ticks bound. The 512-bit polynomial circuit uses 35,644,590. [Separate native-Toffoli-compatible receipt](examples/cuccaro-reverse-512.receipt.json).
+
+From the BootLoops root run
+
+```sh
+PYTHONPATH=tools python3 -m ftqc_compose.cuccaro_reverse tools/ftqc_compose/examples/polynomial-adder-512.json tools/ftqc_compose/examples/polynomial-adder-512.receipt.json --verify tools/ftqc_compose/examples/cuccaro-reverse-512.receipt.json
+```

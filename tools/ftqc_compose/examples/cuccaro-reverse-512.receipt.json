@@ -1,0 +1,25 @@
+{
+  "width": 512,
+  "addend": 1,
+  "producer_input_sha256": "9819d952e74df8eb575d8e2f762987a77b633f023f7b0f299743665f28a985b6",
+  "status": "necessary resource lower bound",
+  "max_terminal_operands": 3,
+  "final_patch_caps_up_to_5_and_6": [
+    30,
+    34
+  ],
+  "path_digest": "63514e5b792fc14702bd45e3d3b9a5215ef0818ea9cad22e57ef4c4d59930341",
+  "ordered_logical_ccx": 1020,
+  "ordered_logical_cx": 511,
+  "mixed_output_peak_lower": 24316,
+  "depth_lower": 1531,
+  "product_lower": 37227796,
+  "challenger_qubits": 264034,
+  "challenger_depth": 135,
+  "challenger_product": 35644590,
+  "challenger_upper": "5399121492588625102548816182160991470363/100000000000000000000000000000000000000000000000000",
+  "strict_depth": true,
+  "strict_product": true,
+  "hypotheses": "literal or project-folded reversible Cuccaro increment, retained MAJ and UMA orders, at least one occupied tick per retained logical gate; final independent rotated output patches",
+  "complete_baseline_noise_certificate": false
+}
