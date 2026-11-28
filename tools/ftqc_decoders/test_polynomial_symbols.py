@@ -24,8 +24,12 @@ class SymbolTests(unittest.TestCase):
                             self.assertIsNone(recovered)
 
     def test_empty_and_saturated_tapes(self):
-        profile = symbol_profile(8,"affine24")
+        profile = symbol_profile(7,"affine24")
         self.assertEqual(Fraction(digit_fault_bound(127,0,Fraction(0),profile)["upper"]),0)
         self.assertEqual(Fraction(digit_fault_bound(127,100,Fraction(1),profile)["upper"]),1)
         with self.assertRaises(ValueError):
             digit_fault_bound(10,2,Fraction(1,2),profile)
+        with self.assertRaises(ValueError):
+            digit_fault_bound(9,2,Fraction(1,2),profile)
+        with self.assertRaises(ValueError):
+            digit_fault_bound(127,2,Fraction(1,2),dict(profile,flag_at_marks=7))

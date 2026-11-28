@@ -1,14 +1,13 @@
 """Inner CSS symbol error/erasure decoder and read-two moment bounds."""
 
 from fractions import Fraction
-from functools import lru_cache
 from math import isqrt
 
+from ftqc_codes.polynomial_digit import polynomial_digit
 from ftqc_codes.gf2 import dot, rank, nullspace, Echelon
 from ftqc_compose.tails import binomial_tail, up
 
 
-@lru_cache(None)
 def symbol_profile(bits, name):
     if type(bits) is not int or not 1 <= bits <= 12:
         raise ValueError("polynomial symbol requires one through twelve logical bits")
@@ -63,15 +62,16 @@ def _sqrt_up(x):
 
 def digit_fault_bound(modulus, depth, p, profile):
     """A common fixed deadline, all shifts, disjoint bit copies, at most two symbols per location."""
-    if type(modulus) is not int or modulus < 3 or modulus % 2 == 0:
-        raise ValueError("expected an odd field order")
+    parameters = polynomial_digit(modulus)
+    if profile != symbol_profile(parameters["symbol_qubits"],profile["name"]):
+        raise ValueError("inner decoder profile differs from the verified field-symbol code")
     if type(depth) is not int or depth < 0 or not 0 <= p <= 1:
         raise ValueError("invalid physical depth or elementary fault probability")
     q = up(1-(1-p)**depth,24)
     n, t = profile["n"], profile["flag_at_marks"]
     one = binomial_tail(n,t-1,q)
     two = binomial_tail(n,t,q)
-    distance = (modulus+1)//2
+    distance = parameters["distance"]
     # Evaluate squared tilts on the read-two moment, then take its square root.
     # Since every field order is odd, only sqrt of one small moment is needed.
     best, selected = Fraction(1), Fraction(1)
