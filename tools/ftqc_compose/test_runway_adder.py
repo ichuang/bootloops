@@ -1,6 +1,7 @@
 import itertools
 import json
 import unittest
+from collections import Counter
 from fractions import Fraction as F
 from math import prod
 from pathlib import Path
@@ -87,9 +88,8 @@ class RunwayTests(unittest.TestCase):
                                 incidence[final].add((tick,pos))
                                 rail = a+b-rail
                                 break
-                reverse = [3*sum(bool(incidence[f].intersection({e}) and
-                                 any(e in incidence[h] for h in place if h != f))
-                                 for e in incidence[f]) for f in place]
+                users = Counter(edge for cone in incidence.values() for edge in cone)
+                reverse = [3*sum(users[edge] == 2 for edge in incidence[f]) for f in place]
                 forward = shared_ticks(m,route)
                 self.assertEqual(reverse,[forward[(j-s)%m] for j in range(m)])
 

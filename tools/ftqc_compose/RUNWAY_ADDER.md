@@ -59,3 +59,9 @@ python3 -B -m unittest ftqc_compose.test_runway_adder
 ```
 
 The small-word oracle builds every column explicitly, then evaluates every matrix element of the projected ideal addition for every command. Further tests enumerate all weight-one and weight-two affine-block Paulis, compare the moment polynomial with direct enumeration on two replicated fault tapes, and trace output cones in reverse on all shifts of three small meshes. Replacing a shared tick by a private one changes the replicated moment strictly. Insufficient CRT capacity and duplicate primes cause certification to fail. The new evaluator wraps the existing mesh, polynomial code and parity decoder because the full-word compiler and its fault bound do not represent radix carries or distinguish private CX/idle faults.
+
+An independent paired-copy audit evaluates the one-symbol moments with a 55-digit dynamic program over line marks, traces both output cones of every shared gate backwards for every shift, and recomputes the full cost and bound. Its three scaled radix instances also exercise signed offsets, top overflow and a deliberate CRT collision. From the BootLoops root run
+
+```sh
+PYTHONPATH=tools python3 -B -m ftqc_compose.runway_audit tools/ftqc_compose/examples/runway-adder-512.receipt.json
+```
