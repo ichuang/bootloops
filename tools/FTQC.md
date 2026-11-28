@@ -197,7 +197,7 @@ the members adding up to at most w. Three rules do all the work.
 - If a procedure is repeated on fresh locations until it accepts, an event of
   the delivered output is covered with the weight of the event in one attempt
   divided by one minus the weight of rejection. This is a geometric series
-  over the attempts, and it replaces conditioning.
+  over the attempts, and it replaces conditioning (Ng and Preskill, 2009).
 
 The filter rule is not monotone (making one input bad can make the output
 better), but each of its cases is an intersection of covered events on
