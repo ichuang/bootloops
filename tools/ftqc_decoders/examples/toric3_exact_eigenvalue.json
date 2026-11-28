@@ -1,0 +1,10 @@
+{
+  "problem": {
+    "kind": "toric",
+    "length": 3
+  },
+  "study": "exact_eigenvalue",
+  "decoder": "mwpm",
+  "physical_p": "1/100",
+  "series_order": 6
+}

@@ -147,9 +147,33 @@ four-core Linux virtual machine.
   distance it fails on low-weight sets that the base decoder corrects (`rep7` with
   range 1 fails on two faults). The `enclose_linked_cluster` receipt reports the size
   through which every connected set is corrected; read it before the bounds.
+- **An exact eigenvalue needs every syndrome.** `exact_eigenvalue` is exact but costs
+  2^D decodes; it is for problems with at most about twenty detectors.
 - **The linked-cluster radius is small.** The enclosure holds for activities below
   1 / (e (D + 1) + e² D) with D the degree of the mechanism graph at range r + 1, and a
   nonzero lower bound needs rates far below that (`toric3`: p = 10⁻⁷).
+
+## Exact eigenvalue by the web expansion
+
+The study kind `exact_eigenvalue` (module `web_series.py`) decodes every syndrome of a
+small problem once and returns the exact logical eigenvalue λ and flip probability
+(1 − λ)/2 of an observable parity, to all orders in the fault probabilities. It uses
+the dual of the sum over fault sets: λ = 2^−D Σ_u ĝ(u) Π (1 − 2p_m) over the mechanisms
+that the web u crosses, with ĝ the Walsh transform of the decoder's sign. Nothing about
+the decoder is assumed and no weight is truncated; the cost is 2^D decodes, so the
+default cap is 16 detectors (`max_detectors`). Given `physical_p`, every mechanism has
+that probability and the receipt adds the signed count of fault sets at every weight,
+the weight through which all faults are corrected, and the coefficients of log λ in the
+activity p/(1 − p); the fault and web expansions are compared before the receipt is
+written. Without `physical_p` the problem's own priors are used. `per_round_series`
+takes the series of memories with consecutive round numbers and returns the
+coefficients of the logical decay rate per round, marking those that have settled; they
+settle when the decoder acts independently on separated fault clusters.
+
+```json
+{"study": "exact_eigenvalue", "problem": {"kind": "toric", "length": 3}, "decoder": "mwpm",
+ "physical_p": "1/100", "series_order": 6}
+```
 
 ## Linked-cluster enclosure
 

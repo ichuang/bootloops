@@ -226,6 +226,20 @@ def evaluate_study(study: dict[str, Any], *, base_dir: Path | None = None) -> tu
         )
         return problem, res_p
 
+    if kind == "exact_eigenvalue":
+        from .web_series import exact_eigenvalue
+
+        res_w = exact_eigenvalue(
+            problem,
+            decoder_spec,
+            physical_p=study.get("physical_p"),
+            kappa=int(study.get("observable_mask", 1)),
+            series_order=int(study.get("series_order", 6)),
+            max_detectors=int(study.get("max_detectors", 16)),
+            digits=int(study.get("digits", 30)),
+        )
+        return problem, res_w
+
     if kind == "enclose_linked_cluster":
         from .linked_cluster import enclose_linked_cluster
 
