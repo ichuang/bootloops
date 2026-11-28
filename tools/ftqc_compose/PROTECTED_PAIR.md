@@ -25,3 +25,5 @@ export PYTHONPATH=tools
 python3 -B -m ftqc_compose.protected_pair --verify tools/ftqc_compose/examples/protected-pair-512.receipt.json
 python3 -B -m unittest ftqc_compose.test_protected_pair
 ~~~
+
+The [graded carry reentry instrument](GRADED_CARRY_REENTRY.md) gives the noiseless correction for every incoming syndrome before another pair. The [26-tick midpoint circuit](PROTECTED_PAIR_SUBSYSTEM.md) instead uses the updated carry through the reverse sum.
