@@ -540,6 +540,22 @@ def renormalize_result(spec):
                 "uncompute": uncomp_info,
             }
 
+    def _sci_down(x: Fraction, digits: int = 5) -> str:
+        """Format a positive rational lower bound in scientific notation rounded strictly downward."""
+        if x <= 0:
+            return "0"
+        e = ((x.numerator.bit_length() - x.denominator.bit_length()) * 30103) // 100000
+        while (Fraction(10) ** e) > x:
+            e -= 1
+        while (Fraction(10) ** (e + 1)) <= x:
+            e += 1
+        scale = (digits - 1) - e
+        scaled = x * (Fraction(10) ** scale)
+        mant = scaled.numerator // scaled.denominator
+        s = str(mant)
+        head = s[0] if digits == 1 else f"{s[0]}.{s[1:]}"
+        return f"{head}e{e}"
+
     return {
         "status": status,
         "rule": "multivariate extended-rectangle renormalization with non-overlapping truncated regions",
@@ -547,7 +563,7 @@ def renormalize_result(spec):
         "p": str(p),
         "below_certified_threshold": bool(not has_linear_floor and p <= threshold_lower),
         "threshold_lower": str(threshold_lower),
-        "threshold_lower_sci": sci(threshold_lower, 5) if threshold_lower > 0 else "0",
+        "threshold_lower_sci": _sci_down(threshold_lower, 5) if threshold_lower > 0 else "0",
         "has_linear_floor": has_linear_floor,
         "contraction_certificate": contraction_witness,
         "verified_subreceipts": verified_receipts,
