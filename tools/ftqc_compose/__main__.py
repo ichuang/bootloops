@@ -34,6 +34,12 @@ def receipt(spec):
 
 
 def evaluate(spec):
+    if spec["kind"] == "packed-fetch":
+        from .packed_fetch import packed_fetch_result
+        return packed_fetch_result(spec)
+    if spec["kind"] == "clifford-order":
+        from ftqc_uncompute.clifford_order import clifford_order_result
+        return clifford_order_result(spec)
     if spec["kind"] == "rail-window-shift":
         from .rail_window_shift import shift_result
         return shift_result(spec)
