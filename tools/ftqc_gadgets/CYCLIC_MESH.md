@@ -68,3 +68,25 @@ The tests check every small shift, the uniform deadline through modulus
 600, malformed permutations and direct physical CX propagation of every
 basis generator for representative large routes. From the BootLoops root,
 run `PYTHONPATH=tools python3 -m unittest ftqc_gadgets.test_cyclic_mesh`.
+
+### Exhaustive polynomial route audit
+
+The 512-bit polynomial architecture uses consecutive prime moduli starting
+at 79 until their product reaches (2³⁶+1)2⁵¹². The last prime is 467.
+Its 70 fixed meshes have 20,324 sites, including 1,456 dummy sites, and
+share a 135-tick deadline. The audit checks every one of the 18,868
+distinct digit shifts. For each public digit value it derives the physical
+shift from the monic polynomial action, traces the actual matchings, and
+checks the destination of each indexed and dummy input. The indexed
+positions can carry arbitrary quantum field symbols. Each symbol uses
+ceil(log₂ p) binary coordinates before any further code concatenation.
+[Polynomial digit construction](../ftqc_codes/polynomial_digit.py).
+
+The [audit receipt](examples/polynomial-routes-512.receipt.json) records
+the full prime list, per-prime placement, route and dummy-permutation
+hashes, min/max SWAP counts, and numbers of checked columns. To regenerate
+every route and compare the complete receipt, run
+
+```sh
+PYTHONPATH=tools python3 -m ftqc_gadgets.polynomial_route_audit --verify tools/ftqc_gadgets/examples/polynomial-routes-512.receipt.json
+```
