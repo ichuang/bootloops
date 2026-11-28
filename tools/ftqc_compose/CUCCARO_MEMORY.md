@@ -25,3 +25,5 @@ export PYTHONPATH=tools
 python3 -B -m unittest ftqc_compose.test_cuccaro_memory
 python3 -B -m ftqc_compose.cuccaro_memory --verify tools/ftqc_compose/examples/cuccaro-bank-memory.receipt.json
 ~~~
+
+The same witness applies to the seven-level direct-Toffoli option with serial coherent role conversions and a passive top input. Its 510 forward Toffolis take 16 ticks each. The 509 intermediate dual-to-ordinary conversions each require at least 23 nearest-neighbor unitary ticks for that input and output encoding. The top bit's wait is therefore at least 19,867 ticks before the central Cuccaro CNOT. Even a perfect converter and an arbitrarily large initial top-bit code cannot rescue this passive schedule. Maintaining an active storage history changes the physical circuit and removes this witness. [Whole-increment replay and assumptions](examples/cuccaro-carry-cut-512.receipt.json)

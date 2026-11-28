@@ -6,6 +6,9 @@ from pathlib import Path
 
 from .cuccaro_screen import patch_ambiguity
 from .cuccaro_reverse import logical_rows
+from .cuccaro_memory import passive_limit
+from .cuccaro_role_bounds import nested_bounds
+from .surface_universal import schedule
 
 
 def increment_witness(n):
@@ -48,11 +51,20 @@ def increment_witness(n):
     logical_rows(3)
     p,target = Fraction(1,10_000),Fraction(1,10**10)
     lower = patch_ambiguity(3,p)
+    gate_ticks = len(schedule())
+    conversion_ticks = nested_bounds(7)["min_square_grid_layers"]
+    wait = (n-2)*gate_ticks + len(sites)*conversion_ticks
+    eb = passive_limit()
     return dict(width=n,addend=1,control_words=list(map(str,words)),ideal_outputs=states,
                 inter_toffoli_carries_tested=len(sites),first_and_last_cut_wire=[sites[0],sites[-1]],
                 permitted_cut="one carry is stored as its unmasked computational value on one d3 rotated patch at a fixed tick",
                 p=str(p),target=str(target),allowed_whole_adder_half_diamond_lower=str(lower),
-                target_exceeded_by=str(lower/target),systematic_route_refuted=lower>=target)
+                target_exceeded_by=str(lower/target),systematic_route_refuted=lower>=target,
+                passive_top_patch=dict(coherent_seven_level_gate_ticks=gate_ticks,
+                                       coherent_role_switch_ticks_at_least=conversion_ticks,
+                                       forward_wait_lower=wait,entanglement_breaking_after=eb,
+                                       half_diamond_lower="1/2" if wait>=eb else "0",
+                                       assumptions="top bit's full input block idles until central CNOT, serial installed Toffolis and separate coherent grid role conversions"))
 
 
 if __name__ == "__main__":

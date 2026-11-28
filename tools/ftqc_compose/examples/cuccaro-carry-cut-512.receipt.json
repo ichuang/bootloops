@@ -19,5 +19,13 @@
   "target": "1/10000000000",
   "allowed_whole_adder_half_diamond_lower": "14999/500000000000",
   "target_exceeded_by": "14999/50",
-  "systematic_route_refuted": true
+  "systematic_route_refuted": true,
+  "passive_top_patch": {
+    "coherent_seven_level_gate_ticks": 16,
+    "coherent_role_switch_ticks_at_least": 23,
+    "forward_wait_lower": 19867,
+    "entanglement_breaking_after": 8240,
+    "half_diamond_lower": "1/2",
+    "assumptions": "top bit's full input block idles until central CNOT, serial installed Toffolis and separate coherent grid role conversions"
+  }
 }
