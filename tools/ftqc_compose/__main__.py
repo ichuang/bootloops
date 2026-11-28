@@ -43,6 +43,9 @@ def evaluate(spec):
     if spec["kind"] == "carry-rails":
         from ftqc_gadgets.carry_rails import rails_result
         return rails_result(spec)
+    if spec["kind"] == "fourier-add":
+        from ftqc_uncompute.fourier_add import fourier_result
+        return fourier_result(spec)
     if spec["kind"] == "carry-workload":
         from ftqc_uncompute.carry_workload import workload_result
         return workload_result(spec)

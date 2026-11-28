@@ -1,6 +1,7 @@
 """Arithmetic, wire restoration, and placement checks for the graded ripple."""
 
 from dataclasses import replace
+import json
 import unittest
 
 from ftqc_uncompute.carry_workload import constant_adder, workload_result
@@ -75,7 +76,7 @@ class CarryWorkloadTests(unittest.TestCase):
             self.assertEqual(report["direct_ripple"]["all_forward_carries_fit"], m >= 9)
             self.assertEqual(report["seed_boundary"]["next_carry_required_degree"], 8)
         self.assertIsNone(study(4)["seed_boundary"]["next_carry_required_degree"])
-        for bad in ((3,1,4), (513,1,4), (4,0,4), (4,2,2), (4,1.0,4)):
+        for bad in ((3,1,4), (513,1,4), (4,0,4), (4,2,2), (4,json.loads("1.0"),4)):
             with self.assertRaises(ValueError):
                 study(*bad)
 
