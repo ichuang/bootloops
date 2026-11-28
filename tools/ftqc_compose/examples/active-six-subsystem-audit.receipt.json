@@ -1,0 +1,104 @@
+{
+  "scope": "ideal high-to-low CNOT output encoding on an arbitrary logical pair",
+  "producer_levels": [
+    [
+      3,
+      0,
+      1,
+      1
+    ],
+    [
+      6,
+      2,
+      0,
+      0
+    ],
+    [
+      6,
+      0,
+      2,
+      3
+    ],
+    [
+      5,
+      4,
+      0,
+      0
+    ],
+    [
+      9,
+      1,
+      2,
+      0
+    ],
+    [
+      9,
+      1,
+      3,
+      4
+    ]
+  ],
+  "nested_local_dressed_lower_X": 1845585,
+  "nested_local_dressed_lower_Z": 1953,
+  "checks": [
+    {
+      "m": 3,
+      "low": 1,
+      "high": 2,
+      "gauge_dimension": 8,
+      "joint_computational_terms": 2048,
+      "dressed_X": 1,
+      "dressed_Z": 3,
+      "minimum_X_count": 7,
+      "minimum_Z_count": 7
+    },
+    {
+      "m": 4,
+      "low": 1,
+      "high": 2,
+      "gauge_dimension": 64,
+      "joint_computational_terms": 65536,
+      "dressed_X": 3,
+      "dressed_Z": 3,
+      "minimum_X_count": 35,
+      "minimum_Z_count": 35
+    }
+  ],
+  "crossed": [
+    {
+      "coordinates": 9,
+      "shared_generators_added": 0,
+      "H": 64,
+      "L": 4,
+      "J": 1,
+      "common_gauge_dimension": 64,
+      "verified_terms": 1024,
+      "C_dressed_XZ": [
+        3,
+        1
+      ],
+      "D_dressed_XZ": [
+        1,
+        3
+      ]
+    },
+    {
+      "coordinates": 9,
+      "shared_generators_added": 1,
+      "H": 64,
+      "L": 8,
+      "J": 2,
+      "common_gauge_dimension": 32,
+      "verified_terms": 2048,
+      "C_dressed_XZ": [
+        3,
+        1
+      ],
+      "D_dressed_XZ": [
+        1,
+        3
+      ]
+    }
+  ],
+  "future_nonlinear_handoff_certified": false
+}
