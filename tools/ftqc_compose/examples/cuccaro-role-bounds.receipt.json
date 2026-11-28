@@ -1,0 +1,97 @@
+{
+  "ordinary_rm_x": 7,
+  "dual_rm_x": 3,
+  "surface_x": 3,
+  "coherent_role_conversion": [
+    {
+      "levels": 1,
+      "input_x_weight": 9,
+      "output_x_weight": 21,
+      "min_two_qubit_layers": 2,
+      "min_square_grid_layers": 1,
+      "coherent_monomial_output_workspace_qubits": 6
+    },
+    {
+      "levels": 7,
+      "input_x_weight": 6561,
+      "output_x_weight": 2470629,
+      "min_two_qubit_layers": 9,
+      "min_square_grid_layers": 23,
+      "coherent_monomial_output_workspace_qubits": 73225446
+    },
+    {
+      "levels": 8,
+      "input_x_weight": 19683,
+      "output_x_weight": 17294403,
+      "min_two_qubit_layers": 10,
+      "min_square_grid_layers": 35,
+      "coherent_monomial_output_workspace_qubits": 1098381696
+    }
+  ],
+  "systematic_decode_cut_d3_half_diamond_lower": "14999/500000000000",
+  "one_bare_qubit_cut_lower": "1/10000",
+  "exhaustive_css_ordinary_roles": [
+    {
+      "length": 1,
+      "css_cosets": 1,
+      "preserving_ccx": 1
+    },
+    {
+      "length": 2,
+      "css_cosets": 6,
+      "preserving_ccx": 5
+    },
+    {
+      "length": 3,
+      "css_cosets": 35,
+      "preserving_ccx": 22
+    },
+    {
+      "length": 4,
+      "css_cosets": 240,
+      "preserving_ccx": 99
+    },
+    {
+      "length": 5,
+      "css_cosets": 2077,
+      "preserving_ccx": 471
+    }
+  ],
+  "clean_commutator_controls": [
+    {
+      "controls": 3,
+      "clean_work_bits": 1,
+      "logical_ccx_count": 3,
+      "tested_basis_columns": 16,
+      "final_action": "X on target"
+    },
+    {
+      "controls": 4,
+      "clean_work_bits": 2,
+      "logical_ccx_count": 5,
+      "tested_basis_columns": 32,
+      "final_action": "X on target"
+    },
+    {
+      "controls": 5,
+      "clean_work_bits": 3,
+      "logical_ccx_count": 7,
+      "tested_basis_columns": 64,
+      "final_action": "X on target"
+    },
+    {
+      "controls": 8,
+      "clean_work_bits": 6,
+      "logical_ccx_count": 13,
+      "tested_basis_columns": 512,
+      "final_action": "X on target"
+    },
+    {
+      "controls": 10,
+      "clean_work_bits": 8,
+      "logical_ccx_count": 17,
+      "tested_basis_columns": 2048,
+      "final_action": "X on target"
+    }
+  ]
+}

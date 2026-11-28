@@ -1,0 +1,47 @@
+{
+  "width": 512,
+  "benchmark_addend": 1,
+  "challenger_all_addends": true,
+  "p": "1/10000",
+  "target": "1/10000000000",
+  "new_polynomial_qubits": 93720,
+  "new_polynomial_ticks": 54,
+  "new_polynomial_product": 5060880,
+  "new_polynomial_upper": "5362380701204104056411258981701686561314921482988177431565758657573327439063207874336231661654701843004545828822559126456008091374454582984295463361662455515317502704814900986290164362955332478874787580336716209594651139524655908255199654274351284056137277898397406527592192748057954108545137575767574227161735174635145823470498591313/55226957511618555978341413741614616565859642594518083716447861271163981182669478157874748891298431500356998092077790792674408059804089864842897561040869043818533828660030745774250221015521849788096604355253222986235831695425201454539645775000584460114137484592349384369813568608880307869640987927802316705480250000000000000000000000000000000000",
+  "original_polynomial_product": 35644590,
+  "original_polynomial_upper": "5399121492588625102548816182160991470363/100000000000000000000000000000000000000000000000000",
+  "old_to_new_ratio": "132017/18744",
+  "baseline_lower_bounds": [
+    {
+      "scope": "terminal output patches",
+      "peak_qubits_lower": 24316,
+      "depth_lower": 1531,
+      "product_lower": 37227796,
+      "ratio_lower": "9306949/1265220",
+      "fractional_savings_lower": "8041729/9306949",
+      "strict_space": false,
+      "strict_depth": true
+    },
+    {
+      "scope": "restored forward midpoint patches",
+      "peak_qubits_lower": 49355,
+      "depth_lower": 1531,
+      "product_lower": 75562505,
+      "ratio_lower": "15112501/1012176",
+      "fractional_savings_lower": "14100325/15112501",
+      "strict_space": false,
+      "strict_depth": true
+    },
+    {
+      "scope": "restored midpoint with one dedicated meter per stabilizer generator",
+      "peak_qubits_lower": 97687,
+      "depth_lower": 1531,
+      "product_lower": 149558797,
+      "ratio_lower": "149558797/5060880",
+      "fractional_savings_lower": "144497917/149558797",
+      "strict_space": true,
+      "strict_depth": true
+    }
+  ],
+  "full_surface_cuccaro_certified": false
+}

@@ -1,0 +1,31 @@
+{
+  "width": 512,
+  "addend": 1,
+  "control_words": [
+    "0",
+    "13407807929942597099574024998205846127479365820592393377723561443721764030073546976801874298166903427690031858186486050853753882811946569946433649006084095"
+  ],
+  "ideal_outputs": [
+    1,
+    0
+  ],
+  "inter_toffoli_carries_tested": 509,
+  "first_and_last_cut_wire": [
+    513,
+    1021
+  ],
+  "permitted_cut": "one carry is stored as its unmasked computational value on one d3 rotated patch at a fixed tick",
+  "p": "1/10000",
+  "target": "1/10000000000",
+  "allowed_whole_adder_half_diamond_lower": "14999/500000000000",
+  "target_exceeded_by": "14999/50",
+  "systematic_route_refuted": true,
+  "passive_top_patch": {
+    "coherent_seven_level_gate_ticks": 16,
+    "coherent_role_switch_ticks_at_least": 23,
+    "forward_wait_lower": 19867,
+    "entanglement_breaking_after": 8240,
+    "half_diamond_lower": "1/2",
+    "assumptions": "top bit's full input block idles until central CNOT, serial installed Toffolis and separate coherent grid role conversions"
+  }
+}

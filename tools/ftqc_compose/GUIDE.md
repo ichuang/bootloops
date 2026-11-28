@@ -15,6 +15,8 @@ In-situ factory: `insitu.py`, `bicycle_*.py`, `pivot.py`. Staged gates:
 `compare_bicycle_compiler.py`. Tests `test_*.py`, `examples/`. Battery class:
 selftest.
 
+The [512-bit comparison](CUCCARO_COMPARISON.md) includes the [54-tick polynomial adder](RUNWAY_ADDER.md), [surface-based Toffoli](surface_universal.md), [protected phase-gate handoff](CUCCARO_CONTROL_TAIL.md), [active memory](CUCCARO_MEMORY.md), and [carry conversion limits](CUCCARO_ROLE_BOUNDS.md).
+
 ## PURPOSE
 
 Join operations whose receipts come from the other tools and compute what
