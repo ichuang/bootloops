@@ -4,6 +4,8 @@ from fractions import Fraction
 from itertools import product
 import unittest
 
+from ftqc_codes import gf2
+
 from .graded_teleport import TAPE, bell_branches, dirty_upper, teleport_result
 
 
@@ -59,6 +61,59 @@ class GradedTeleport(unittest.TestCase):
             self.assertLess(result - exact, Fraction(1, 10 ** 48))
         self.assertEqual(dirty_upper(p, 1 << 48), 1)
         self.assertEqual(dirty_upper(0, 1 << 48, incoming), incoming)
+
+    def test_cold_systematic_plus_single_location(self):
+        # Start from the full state-specific V_r systematic generator. There
+        # is no extra encoder stage for a logical seed that is known to be +.
+        examples = [(5, 1, 32, (2, 11), [4, 8, 12]),
+                    (9, 2, 1650, (6, 55), [8, 16, 24, 32, 40, 48, 56])]
+        for m, degree, k, fault_gate, expected_coords in examples:
+            n = (1 << m) - 1
+            masks = [u for u in range(n + 1) if u.bit_count() <= degree]
+            monomials = [sum(1 << (x - 1) for x in range(1, n + 1) if x & u == u)
+                         for u in masks]
+            generators, pivots = gf2.systematic(monomials, n, range(n))
+            self.assertEqual(len(generators), len(masks))
+            gates = [(c, t) for c, row in zip(pivots, generators)
+                     for t in gf2.supp(row ^ (1 << c))]
+            # Verify that the linear encoder maps every pivot seed to its
+            # complete generator. Thus independent plus seeds prepare V_r.
+            for c, expected in zip(pivots, generators):
+                word = 1 << c
+                for control, target in gates:
+                    word ^= ((word >> control) & 1) << target
+                self.assertEqual(word, expected)
+            self.assertEqual(gates[k], fault_gate)
+            z = 1 << gates[k][1]
+            for control, target in gates[k+1:]:
+                z ^= ((z >> target) & 1) << control
+            self.assertEqual([i + 1 for i in gf2.supp(z)], expected_coords)
+            # This tests the entire phase functional, including every nonconstant
+            # coefficient, even in the larger example with 2**46 codewords.
+            self.assertEqual([gf2.dot(z, row) for row in monomials],
+                             [int(u == 0) for u in masks])
+            if m == 5:
+                for seed in range(1 << len(pivots)):
+                    word = sum(1 << c for j, c in enumerate(pivots) if seed >> j & 1)
+                    for index, (control, target) in enumerate(gates):
+                        word ^= ((word >> control) & 1) << target
+                        if index == k:
+                            phase_bit = (word >> target) & 1
+                    # For these polynomials the final punctured-word parity is
+                    # the logical value. Direct phase injection agrees on all 64.
+                    self.assertEqual(phase_bit, word.bit_count() & 1)
+        # Direct bare logical Bell circuit with the resulting |-> resource.
+        # Physically remove the measured frame and compare both amplitudes.
+        for a, b in product(range(2), repeat=2):
+            columns = []
+            for j in range(2):
+                vector = [0, 0]
+                for t in range(2):
+                    if (t ^ j) == b:
+                        post_x = t ^ b
+                        vector[post_x] += (-1) ** (t + a*j + a*post_x)
+                columns.append(vector)
+            self.assertEqual(columns, [[(-1) ** b, 0], [0, -((-1) ** b)]])
 
     def test_sources_and_scoped_result(self):
         spec = dict(kind='graded-teleport', m=5, low_degree=1, high_degree=3,
