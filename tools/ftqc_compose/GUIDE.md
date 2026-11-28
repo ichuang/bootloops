@@ -456,6 +456,8 @@ and Kitaev's 15-to-1 protocol.
 
 Replay [two successive carries](CARRY_HANDOFF.md) across a physical handoff, compare both encodings with the full workload held live, or attach a [cross-grade Bell relay](CARRY_RELAY.md). The [Fourier study](../ftqc_uncompute/FOURIER_ADD.md) gives a separate logical approximation budget for the whole addition.
 
+The [rail-window shift study](RAIL_WINDOW_SHIFT.md) replays three consecutive carries, every noisy wait, and the physical return of a borrowed data bit.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

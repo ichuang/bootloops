@@ -74,9 +74,6 @@ class RailShiftBoundTests(unittest.TestCase):
                 rail_shift_bound([[[("I",0)]]], "1e-4",codes,1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 class CyclicRadiusTests(unittest.TestCase):
     def test_cyclic_witness_and_corrupted_order(self):
         from ftqc_codes.codes import qr
@@ -84,8 +81,19 @@ class CyclicRadiusTests(unittest.TestCase):
         for n, t in [(7,1),(23,3),(47,5)]:
             self.assertEqual(cyclic_css_radius(qr(n)),t)
         code = qr(47)
+        # Independent exhaustive coset enumeration yielded a weight-eleven
+        # vector. Check it is a logical, independent of the distance argument.
+        witness = 0x7c0400818044
+        self.assertEqual(witness.bit_count(), 11)
+        self.assertEqual(syndrome(witness,code.hz),0)
+        self.assertTrue(witness.bit_count() % 2)  # all stabilizers have even weight
+
         def swap(x):
             return x ^ 3 if (x & 3) in (1,2) else x
         code.hx = code.hz = [swap(x) for x in code.hx]
         with self.assertRaisesRegex(ValueError,"cyclic shift"):
             cyclic_css_radius(code)
+
+
+if __name__ == "__main__":
+    unittest.main()

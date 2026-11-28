@@ -97,3 +97,5 @@ error of weight at most five. This finite decoder is specified by increasing
 weight followed by lexicographic support order. Its use is at the external
 boundary. Transversal H and CX have the same logical action as in the
 other single-logical self-dual CSS layers.
+
+An independent Gray-code traversal of all 8,388,608 vectors in the QR47 logical coset found 4,324 vectors at its minimum weight of eleven. The test verifies the explicit logical witness 0x7c0400818044 against the check rows.

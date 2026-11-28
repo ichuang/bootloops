@@ -189,6 +189,8 @@ CREDIT: Implemented from the published specifications; no third-party source is 
 
 The [carry workload](CARRY_WORKLOAD.md) proves the all-addend logical action and checks the degree of each projected physical port. The [Fourier workload](FOURIER_ADD.md) counts controlled rotations and bounds coherent approximation error.
 
+[Signed rail-window cuts](RAIL_SHIFT.md) bind the physical transfer to the first three nonlinear carries in the compiled adder.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

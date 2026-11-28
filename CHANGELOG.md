@@ -6,6 +6,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-11-28. Added [three consecutive carries with physical window transfer](tools/ftqc_compose/RAIL_WINDOW_SHIFT.md), signed intermediate-cut checks, a cyclic QR distance proof, and full spectator accounting at 512-bit occupancy.
+
 - Added replayable [protected carry handoffs](tools/ftqc_compose/CARRY_HANDOFF.md), graded Reed–Muller decoder bounds, six-tick one-hot rail circuits with packed BCH spectator storage, a timed cross-grade Bell relay, and a 512-bit logical Fourier approximation budget.
 
 - Zero-postselection Steane extended rectangles and multivariate renormalization. `ftqc_gadgets` adds explicit lookup-table and causal mid-circuit Pauli-frame decoders (`Decoder.rule` type `"table"` and `at_tick`), zero-postselection flagged Goto Steane preparations (`prep:steane,zero,goto`, `prep:steane,plus,goto`), unconditional Knill and Steane error correction (`anc=goto`), cross-sector-compensated logical `S` (`phase_s:steane,anc=goto`), extended rectangles (`exrec:steane,ROLE`), unconditional coherent channel certificates (`--coherent`), and exact two-location malignant-pair and rational depolarizing-pair enumerators (`--malignant-pairs`, `exrec_malignant_pairs`). `ftqc_compose` adds `"op": "verified-gadget"` in `level` studies (discharging Definition 4.8 without `assume-4.8` premises) and the `renormalize` study certifying positive rational threshold lower bounds, level-by-level rate trajectories and workload compilation coupled to `rm15-distill`, `staged-gadget` and `ftqc_uncompute` receipts.

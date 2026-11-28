@@ -85,7 +85,7 @@
   "cwd": "package"
  },
  "ftqc_codes": {
-  "cmd": "python3 tools/ftqc_codes/selftest.py && python3 -m unittest ftqc_codes.test_discovered_actions ftqc_codes.test_carry_rm ftqc_codes.test_packed_idle",
+  "cmd": "python3 tools/ftqc_codes/selftest.py && python3 -m unittest ftqc_codes.test_discovered_actions ftqc_codes.test_carry_rm ftqc_codes.test_packed_idle ftqc_codes.test_concatenated_idle",
   "cwd": "root"
  },
  "ftqc_compose": {
@@ -93,7 +93,7 @@
   "cwd": "root"
  },
  "ftqc_decoders": {
-  "cmd": "python3 tools/ftqc_decoders/selftest.py && python3 -m unittest ftqc_decoders.test_automorphisms ftqc_decoders.test_linked_cluster ftqc_decoders.test_web_series ftqc_decoders.test_carry_bound ftqc_decoders.test_carry_readout",
+  "cmd": "python3 tools/ftqc_decoders/selftest.py && python3 -m unittest ftqc_decoders.test_automorphisms ftqc_decoders.test_linked_cluster ftqc_decoders.test_web_series ftqc_decoders.test_carry_bound ftqc_decoders.test_carry_readout ftqc_decoders.test_rail_shift_bound",
   "cwd": "root"
  },
  "ftqc_extractors": {
@@ -105,7 +105,7 @@
   "cwd": "root"
  },
  "ftqc_gadgets": {
-  "cmd": "python3 tools/ftqc_gadgets/selftest.py && python3 -m unittest ftqc_gadgets.test_carry_tape ftqc_gadgets.test_carry_rails ftqc_gadgets.test_graded_teleport",
+  "cmd": "python3 tools/ftqc_gadgets/selftest.py && python3 -m unittest ftqc_gadgets.test_carry_tape ftqc_gadgets.test_carry_rails ftqc_gadgets.test_graded_teleport ftqc_gadgets.test_rail_shift_tape ftqc_gadgets.test_folded_rail_shift",
   "cwd": "root"
  },
  "ftqc_magic": {
@@ -113,7 +113,7 @@
   "cwd": "root"
  },
  "ftqc_uncompute": {
-  "cmd": "python3 tools/ftqc_uncompute/selftest.py && python3 -m unittest ftqc_uncompute.test_carry_workload ftqc_uncompute.test_fourier_add",
+  "cmd": "python3 tools/ftqc_uncompute/selftest.py && python3 -m unittest ftqc_uncompute.test_carry_workload ftqc_uncompute.test_fourier_add ftqc_uncompute.test_rail_shift",
   "cwd": "root"
  },
  "galois": {
