@@ -1,0 +1,48 @@
+{
+  "width": 512,
+  "addend": 1,
+  "independent_quantum_input_factors": 511,
+  "final_live_carry": "product of x_0 through x_(width-2)",
+  "necessary_transversal_columns": "6703903964971298549787012499102923063739682910296196688861780721860882015036773488400937149083451713845015929093243025426876941405973284973216824503042048",
+  "one_input_register_physical_qubits_at_least": "60335135684741686948083112491926307573657146192665770199756026496747938135330961395608434341751065424605143361839187228841892472653759564758951420527378432",
+  "input_coordinate_exposure_lower": "14999/500000000000",
+  "p": "1/10000",
+  "required_upper_strictly_below": "1/10000000000",
+  "hypotheses": "one fixed partition into common scalar binary surface-patch coordinates throughout a pointwise product ladder; independent CSS input code columns and positive target logical-X coset weight",
+  "explicit_examples": [
+    {
+      "factors": 1,
+      "coordinates": 3,
+      "enumerated_input_tuples": 4,
+      "product_weight_histogram": {
+        "1": 3,
+        "3": 1
+      },
+      "mean_weight": "3/2"
+    },
+    {
+      "factors": 2,
+      "coordinates": 7,
+      "enumerated_input_tuples": 64,
+      "product_weight_histogram": {
+        "1": 42,
+        "3": 21,
+        "7": 1
+      },
+      "mean_weight": "7/4"
+    },
+    {
+      "factors": 3,
+      "coordinates": 15,
+      "enumerated_input_tuples": 4096,
+      "product_weight_histogram": {
+        "1": 2520,
+        "3": 1470,
+        "7": 105,
+        "15": 1
+      },
+      "mean_weight": "15/8"
+    }
+  ],
+  "complete_adder_certificate": false
+}

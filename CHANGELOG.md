@@ -6,6 +6,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-11-28. Certified a [native surface carry pair with measured feedback](tools/ftqc_compose/PROTECTED_PAIR.md), the [512-bit Cuccaro midpoint and reverse sum](tools/ftqc_compose/PROTECTED_PAIR_SUBSYSTEM.md), and [eight complete 512-bit commands](tools/ftqc_compose/CUCCARO_TOP_SLICE.md) on both menus.
+
 - 2026-11-28. Certified a [512-bit radix polynomial adder](tools/ftqc_compose/RUNWAY_ADDER.md) at 5,060,880 qubit-ticks. The [Cuccaro comparison](tools/ftqc_compose/CUCCARO_COMPARISON.md) includes a physical non-Clifford handoff, a complete surface-based Toffoli, a long-duration quantum memory bank and lower bounds on the protected carry interface.
 
 - 2026-11-28. Certified [four forward carries and a packed x₃ sum](tools/ftqc_compose/PACKED_FOUR_WINDOW.md) on a revised receiving bank using physical zero-bus preparations, terminal raw-bus readout, and a conditional Golay margin bound.

@@ -1,0 +1,23 @@
+# Crossing the top of the surface-patch Cuccaro ripple
+
+On the native connected-CCZ menu a **23-tick** circuit performs two consecutive forward carry Toffolis, the central top-bit CNOT, and the first reverse Toffoli. The six registers may start in arbitrary encoded states entangled with a reference. At elementary rates up to 0.0001 the half-diamond error at one external decoding boundary is at most **7.015543 × 10⁻²¹**. This circuit includes the two active boundary checks and noisy physical feedback used at the first handoff. It uses **62,289,868,807,110 occupied qubits**. A separately itemized bank of the remaining 1,019 literal registers brings the peak to 9,911,606,883,117,555 qubits at the same deadline and displayed error. The bank result covers an ideally encoded interval of a 512-bit circuit. [Exact receipt](examples/protected-pair-turn-512.receipt.json) · [Two forward Toffolis and active checks](PROTECTED_PAIR.md)
+
+For register order $(A,B,C,D,E,F)$ write $C'=C+AB$. The final values are $(A,B,C',D,E,F+E+C'D)$ over binary scalars. The middle gate acts on the *computed* carry $E+C'D$ before the physical second Toffoli is reversed. The input $E$ can be dirty.
+
+## Physical circuit and decoder
+
+Interleave the three columns of the top-bit surface patch $F$ with those of $E$. Column zero of $E$ stays in place at the CCZ junction. The forward and reverse gates only need that column for the surface-target logical X. In this placement the nine corresponding $E,F$ qubit pairs are grid neighbors.
+
+The second Toffoli conjugates a physical corner CCZ by a parity-basis circuit on $C,D,E$. Keep these parities in place through the top-bit CNOT and the reverse CCZ. Apply the same local parity-basis transform to $F$ as to $E$, then reverse both at the end. In this frame all nine transversal top-bit CNOTs run simultaneously. On the three qubits of the X column in each patch their direction reverses. Indeed the initial Hadamards reverse controls and targets on that column and leave all other pairs unchanged. Identical subsequent CNOT networks on the two columns commute with the transversal column addition in either direction. A signed Clifford oracle verifies the resulting identity on all 108 physical X and Z generators, and detects omission of the three reversals. Three physical CCZ pulses occur over the entire circuit. The central transformed pulse sequence is CCZ, transversal CNOT, CCZ. The unchanged outer $E,F$ degrees make the logical top-bit CNOT an exact coset permutation.
+
+Starting at the surface leaves and working outwards, the five outer levels specify $(m,\deg A,\deg B,\deg D)$ as $(9,2,2,2),(7,1,1,2),(8,2,2,2),(9,2,2,2),(7,2,2,1)$. Both $C$ and its undo use degree $\deg A+\deg B$. Both $E$ and $F$ use degree $\deg C+\deg D$. All the signed ideal additions therefore preserve the assigned graded product encoding. There are 1,073,963,255,295 independent leaf cells, each occupying up to 58 sites on a 12-by-9 square. The reserve for complete rectangles exceeds the occupied-site count.
+
+The endpoint decoder undoes the full installed compressed suffix in its mathematical boundary map, corrects the six blocks at the point just after the measured carry checks, and re-applies the ideal logical suffix. No physical root is decoded or replaced at that point. Transport the elementary Pauli possibilities through the prefix forward, and through the suffix backwards. The half-diamond proof uses the same per-sector covers and independent-coordinate recursion as the protected forward pair. The six final sector *pairs* are summed without assuming independence between registers. For each additional held register, a data-site mark means at least one of its 23 idles failed. Enumerate all 512 mark masks on each ordinary surface patch, and treat a mask as bad for the sector if it contains at least one wrong-sign subset. The held grades are the first control's grades at each outer level. All 1,019 registers' contributions add.
+
+The next folded UMA CNOT would add higher-grade $C$ to lower-grade $D$. For the innermost level let the zero-valued controls use $x_1x_2$ and $x_3x_4$, and give $C,D$ zero polynomials. Then the incoming carry contains $x_1x_2x_3x_4$. Copying it into $D$ moves that word outside the degree-two target codespace. Thus the presented product encoding has a concrete noiseless interface issue at the next gate. A changed output encoding or a protected grade reduction needs its own proof. This remains distinct from the full role reversal in the RM15 six-pivot schedule.
+
+~~~sh
+export PYTHONPATH=tools
+python3 -B -m ftqc_compose.protected_pair_turn --verify tools/ftqc_compose/examples/protected-pair-turn-512.receipt.json
+python3 -B -m unittest ftqc_compose.test_protected_pair_turn
+~~~
