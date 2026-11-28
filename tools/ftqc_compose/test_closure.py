@@ -107,6 +107,12 @@ class Closure(unittest.TestCase):
 
     def test_banked_example(self):
         r = closure_result(self.spec)
+        # the formal bound for this study: evaluated in Lean, never below what the study prints
+        inst = r["formalization"]["instance"]
+        self.assertEqual(inst["theorem"], "Main.steane_bound")
+        self.assertLess(F(r["upper"]), F(inst["upper"]))
+        self.assertLess(F(inst["upper"]), F(r["upper"]) * F(105, 100))
+        self.assertIsNone(closure_result(dict(self.spec, p="1/10000000"))["formalization"]["instance"])
         self.assertEqual(r["status"], "conditional")
         self.assertEqual(r["upper_sci"], "5.121e-13")
         self.assertEqual([s["ancilla"] for s in r["stages"]], ["plus", "zero", "plus2", "zero2"])

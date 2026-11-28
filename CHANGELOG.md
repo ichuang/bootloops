@@ -6,6 +6,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-11-28. The `closure` study of `ftqc_compose` reports a `formalization` field: the Lean theorem that proves its probabilistic step, how the formal bound differs from `upper`, and, for the banked two-level Steane example, the formally evaluated bound 5.299e-13 against the printed 5.121e-13 ([guide](tools/ftqc_compose/GUIDE.md)).
+
 - 2026-11-28. Certified [four forward carries and a packed x₃ sum](tools/ftqc_compose/PACKED_FOUR_WINDOW.md) on a revised receiving bank using physical zero-bus preparations, terminal raw-bus readout, and a conditional Golay margin bound.
 
 - 2026-11-28. Extended the [surface comparison](tools/ftqc_compose/CUCCARO_SCREEN.md) to reversible MAJ/UMA with native Toffolis and certified a [first physical gauge switch](tools/ftqc_compose/CUCCARO_GAUGE.md) in the surface-based T and H sequence.
