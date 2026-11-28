@@ -27,17 +27,25 @@ uses of a tape. The known bits are Python integers 0 or 1.
 | Primitive | Known bit | Ticks per stage | Locations including idles |
 | --- | ---: | ---: | ---: |
 | `native_ccz` | 0 | 3 | 13 |
-| `native_ccz` | 1 | 6 | 25 |
+| `native_ccz` | 1 | 4 | 18 |
 | `clifford_t` | 0 | 11 | 47 |
 | `clifford_t` | 1 | 14 | 59 |
 
 The native circuit sandwiches a connected three-site CCZ between two
-target Hadamards. The Clifford+T circuit implements the same CCZ with
+target Hadamards. For known bit 1 the controls are complemented during
+each Hadamard tick and a fourth tick complements the target. De Morgan's
+identity then gives the OR of the original controls. Retaining the final
+target complement gives the specified carry at the intermediate boundary
+even when stage two begins by complementing the same site. The verifier
+also accepts the earlier six-tick native OR built from a CCX and three
+neighbor CXs.
+
+The Clifford+T circuit implements the same CCZ with
 four T, three T† and eight nearest-neighbor CX gates. In units of π/4 its
 phase is the sum of the three input bits and their joint parity, less the
 three pair parities. This equals four times their product. Alternating
 the left and right neighbor CXs exposes the required parities and restores
-all three wires. For known bit 1, three further CXs XOR the control parity
+all three wires. In this synthesis, for known bit 1 three further CXs XOR the control parity
 into the target. Each declared primitive, including an idle, occupies one
 tick in this discrete model.
 

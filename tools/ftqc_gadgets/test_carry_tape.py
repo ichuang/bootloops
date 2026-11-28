@@ -33,16 +33,32 @@ class CarryTapeTests(unittest.TestCase):
             verify_schedule(tape, 1, 1, "clifford_t")
 
     def test_all_maps_and_locations(self):
-        for primitive, depth in (("native_ccz", 3), ("clifford_t", 11)):
+        for primitive, depth, extra in (("native_ccz", 3, 1), ("clifford_t", 11, 3)):
             for a in (0, 1):
                 for b in (0, 1):
                     with self.subTest(primitive=primitive, a=a, b=b):
                         tape = carry_schedule(a, b, primitive)
                         self.assertTrue(verify_schedule(json.loads(json.dumps(tape)), a, b, primitive))
-                        self.assertEqual(list(map(len, tape)), [depth + 3*a, depth + 3*b])
+                        self.assertEqual(list(map(len, tape)), [depth + extra*a, depth + extra*b])
                         ids = [loc for loc, _ in locations(tape)]
                         self.assertEqual(len(ids), len(set(ids)))
                         self.assertEqual(len(ids), sum(len(tick) for stage in tape for tick in stage))
+
+    def test_native_or_legacy_and_stage_boundary(self):
+        # The previous six-tick tape first forms an AND then adds the control parity.
+        tape = carry_schedule(0, 0, "native_ccz")
+        for s, left in enumerate((0, 2)):
+            for c, t in ((left, left + 1), (left + 1, left + 2), (left, left + 1)):
+                tape[s].append([("CX", c, t), *(("I", q) for q in range(5) if q not in (c, t))])
+        self.assertTrue(verify_schedule(tape, 1, 1, "native_ccz"))
+        tape = carry_schedule(1, 1, "native_ccz")
+        self.assertEqual([sum(map(len, stage)) for stage in tape], [18, 18])
+        # The adjacent Xs on carry site 2 would cancel in the full unitary.
+        # Deleting them erases the required exact intermediate carry.
+        tape[0].pop()
+        tape[1][0] = [("I", 2) if op == ("X", 2) else op for op in tape[1][0]]
+        with self.assertRaisesRegex(ValueError, "carry mismatch after stage 0"):
+            verify_schedule(tape, 1, 1, "native_ccz")
 
     def test_physical_defects(self):
         for defect, message in (("idle", "every site"), ("overlap", "every site"),

@@ -24,23 +24,29 @@ def _stage(left, bit, primitive):
     x, y, z = left, left + 1, left + 2
     xy, yz = ("CX", x, y), ("CX", y, z)
     if primitive == "native_ccz":
-        stage = [_tick(("H", z)), _tick(("CCZ", x, y, z)), _tick(("H", z))]
-    else:
-        # CCZ phase: +x+y+z -(x^y)-(x^z)-(y^z) +(x^y^z) modulo 8.
-        # The eight alternating neighbor CXs restore all three parity wires.
-        stage = [
-            _tick(("H", z), ("T", x), ("T", y)),
-            _tick(("T", z), xy),
-            _tick(("TDG", y)),
-            _tick(yz),
-            _tick(("T", z), xy),
-            _tick(yz),
-            _tick(("TDG", z), xy),
-            _tick(yz),
-            _tick(("TDG", z), xy),
-            _tick(yz),
-            _tick(("H", z)),
-        ]
+        # x OR y = 1 XOR ((1 XOR x) AND (1 XOR y)). Both control
+        # complements can share each target-H tick; the final X has its own tick.
+        controls = (("X", x), ("X", y)) if bit else ()
+        stage = [_tick(("H", z), *controls), _tick(("CCZ", x, y, z)),
+                 _tick(("H", z), *controls)]
+        if bit:
+            stage.append(_tick(("X", z)))
+        return stage
+    # CCZ phase: +x+y+z -(x^y)-(x^z)-(y^z) +(x^y^z) modulo 8.
+    # The eight alternating neighbor CXs restore all three parity wires.
+    stage = [
+        _tick(("H", z), ("T", x), ("T", y)),
+        _tick(("T", z), xy),
+        _tick(("TDG", y)),
+        _tick(yz),
+        _tick(("T", z), xy),
+        _tick(yz),
+        _tick(("TDG", z), xy),
+        _tick(yz),
+        _tick(("TDG", z), xy),
+        _tick(yz),
+        _tick(("H", z)),
+    ]
     if bit:
         # XOR the control parity into z, restoring y even for a dirty target.
         stage.extend((_tick(xy), _tick(yz), _tick(xy)))
