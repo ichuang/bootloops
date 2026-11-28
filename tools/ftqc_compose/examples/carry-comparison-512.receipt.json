@@ -1,0 +1,622 @@
+{
+  "input_sha256": "cfce64411db2636a6cb92cb087f12c90fe66592f316797ea0d82f5002652fdc6",
+  "result": {
+    "active_ports": 5,
+    "designs": {
+      "graded": {
+        "all_pairs_pass": true,
+        "cases": [
+          {
+            "constants": [
+              0,
+              0
+            ],
+            "depth": 6,
+            "physical_locations": 817676388368,
+            "physical_qubits": 136368353282,
+            "qubit_ticks": 818210119692,
+            "target_achieved": true,
+            "upper": "482234358117343/50000000000000000000000000000000000",
+            "upper_sci": "9.64469e-21"
+          },
+          {
+            "constants": [
+              0,
+              1
+            ],
+            "depth": 7,
+            "physical_locations": 954044741650,
+            "physical_qubits": 136368353282,
+            "qubit_ticks": 954578472974,
+            "target_achieved": true,
+            "upper": "36087988444252117/50000000000000000000000000000000000",
+            "upper_sci": "7.21760e-19"
+          },
+          {
+            "constants": [
+              1,
+              0
+            ],
+            "depth": 7,
+            "physical_locations": 954044741650,
+            "physical_qubits": 136368353282,
+            "qubit_ticks": 954578472974,
+            "target_achieved": true,
+            "upper": "54844988225786412489/25000000000000000000000000000000000",
+            "upper_sci": "2.19380e-15"
+          },
+          {
+            "constants": [
+              1,
+              1
+            ],
+            "depth": 8,
+            "physical_locations": 1090413094932,
+            "physical_qubits": 136368353282,
+            "qubit_ticks": 1090946826256,
+            "target_achieved": true,
+            "upper": "4709347469616271226627/50000000000000000000000000000000000",
+            "upper_sci": "9.41870e-14"
+          }
+        ],
+        "worst": {
+          "constants": [
+            1,
+            1
+          ],
+          "depth": 8,
+          "physical_locations": 1090413094932,
+          "physical_qubits": 136368353282,
+          "qubit_ticks": 1090946826256,
+          "target_achieved": true,
+          "upper": "4709347469616271226627/50000000000000000000000000000000000",
+          "upper_sci": "9.41870e-14"
+        }
+      },
+      "rails": {
+        "all_pairs_pass": true,
+        "cases": [
+          {
+            "constants": [
+              0,
+              0
+            ],
+            "depth": 6,
+            "physical_locations": 783750,
+            "physical_qubits": 131125,
+            "qubit_ticks": 786750,
+            "target_achieved": true,
+            "upper": "1.74995250273810168974425e-16",
+            "upper_sci": "1.7500e-16"
+          },
+          {
+            "constants": [
+              0,
+              1
+            ],
+            "depth": 6,
+            "physical_locations": 780750,
+            "physical_qubits": 131125,
+            "qubit_ticks": 786750,
+            "target_achieved": true,
+            "upper": "1.74995250273810168974425e-16",
+            "upper_sci": "1.7500e-16"
+          },
+          {
+            "constants": [
+              1,
+              0
+            ],
+            "depth": 6,
+            "physical_locations": 780750,
+            "physical_qubits": 131125,
+            "qubit_ticks": 786750,
+            "target_achieved": true,
+            "upper": "1.74995250273810168974425e-16",
+            "upper_sci": "1.7500e-16"
+          },
+          {
+            "constants": [
+              1,
+              1
+            ],
+            "depth": 6,
+            "physical_locations": 777750,
+            "physical_qubits": 131125,
+            "qubit_ticks": 786750,
+            "target_achieved": true,
+            "upper": "1.74995250273810168974425e-16",
+            "upper_sci": "1.7500e-16"
+          }
+        ],
+        "worst": {
+          "constants": [
+            0,
+            0
+          ],
+          "depth": 6,
+          "physical_locations": 783750,
+          "physical_qubits": 131125,
+          "qubit_ticks": 786750,
+          "target_achieved": true,
+          "upper": "1.74995250273810168974425e-16",
+          "upper_sci": "1.7500e-16"
+        }
+      },
+      "rails_packed_idle": {
+        "all_pairs_pass": true,
+        "cases": [
+          {
+            "active_upper": "5.33827264896275062648388e-18",
+            "constants": [
+              0,
+              0
+            ],
+            "depth": 6,
+            "memory_upper": "3.1734263943442938002e-17",
+            "physical_locations": 30204,
+            "physical_qubits": 5534,
+            "qubit_ticks": 33204,
+            "target_achieved": true,
+            "upper": "926813414810142215712097/25000000000000000000000000000000000000000",
+            "upper_sci": "3.70726e-17"
+          },
+          {
+            "active_upper": "5.33827264896275062648388e-18",
+            "constants": [
+              0,
+              1
+            ],
+            "depth": 6,
+            "memory_upper": "3.1734263943442938002e-17",
+            "physical_locations": 27204,
+            "physical_qubits": 5534,
+            "qubit_ticks": 33204,
+            "target_achieved": true,
+            "upper": "926813414810142215712097/25000000000000000000000000000000000000000",
+            "upper_sci": "3.70726e-17"
+          },
+          {
+            "active_upper": "5.33827264896275062648388e-18",
+            "constants": [
+              1,
+              0
+            ],
+            "depth": 6,
+            "memory_upper": "3.1734263943442938002e-17",
+            "physical_locations": 27204,
+            "physical_qubits": 5534,
+            "qubit_ticks": 33204,
+            "target_achieved": true,
+            "upper": "926813414810142215712097/25000000000000000000000000000000000000000",
+            "upper_sci": "3.70726e-17"
+          },
+          {
+            "active_upper": "5.33827264896275062648388e-18",
+            "constants": [
+              1,
+              1
+            ],
+            "depth": 6,
+            "memory_upper": "3.1734263943442938002e-17",
+            "physical_locations": 24204,
+            "physical_qubits": 5534,
+            "qubit_ticks": 33204,
+            "target_achieved": true,
+            "upper": "926813414810142215712097/25000000000000000000000000000000000000000",
+            "upper_sci": "3.70726e-17"
+          }
+        ],
+        "memory_by_depth": {
+          "6": {
+            "bits": 1017,
+            "block_groups": [
+              {
+                "count": 1,
+                "distance_lower": 31,
+                "dual_generator": "0x38c19a7a0269595aef84d8df0d1d9aa66c790ee343c9fd3e793a4cda35494fbbb5e342a5d71826722f6c39e0e02b4144ee9c48c96a2be52be924c4982316493f75223b9060be87fd8a3390e6cbdfebc316262d6faab86922a9148790178df819d9b525341b1acd62a54011fa3ed",
+                "field": "0x409",
+                "first_logical_slot": 0,
+                "first_site": 0,
+                "generator": "0x5f7bb5c05d5ac00289b97e1040ff529180151b",
+                "k": 723,
+                "n": 1023,
+                "parity_check_rank": 150,
+                "primitive_element": "0x2",
+                "radius": 15,
+                "single_block_upper": "9.7307314010367787600e-18",
+                "zero_cosets": [
+                  [
+                    1,
+                    2,
+                    4,
+                    8,
+                    16,
+                    32,
+                    64,
+                    128,
+                    256,
+                    512
+                  ],
+                  [
+                    3,
+                    6,
+                    12,
+                    24,
+                    48,
+                    96,
+                    192,
+                    384,
+                    768,
+                    513
+                  ],
+                  [
+                    5,
+                    10,
+                    20,
+                    40,
+                    80,
+                    160,
+                    320,
+                    640,
+                    257,
+                    514
+                  ],
+                  [
+                    7,
+                    14,
+                    28,
+                    56,
+                    112,
+                    224,
+                    448,
+                    896,
+                    769,
+                    515
+                  ],
+                  [
+                    9,
+                    18,
+                    36,
+                    72,
+                    144,
+                    288,
+                    576,
+                    129,
+                    258,
+                    516
+                  ],
+                  [
+                    11,
+                    22,
+                    44,
+                    88,
+                    176,
+                    352,
+                    704,
+                    385,
+                    770,
+                    517
+                  ],
+                  [
+                    13,
+                    26,
+                    52,
+                    104,
+                    208,
+                    416,
+                    832,
+                    641,
+                    259,
+                    518
+                  ],
+                  [
+                    15,
+                    30,
+                    60,
+                    120,
+                    240,
+                    480,
+                    960,
+                    897,
+                    771,
+                    519
+                  ],
+                  [
+                    17,
+                    34,
+                    68,
+                    136,
+                    272,
+                    544,
+                    65,
+                    130,
+                    260,
+                    520
+                  ],
+                  [
+                    19,
+                    38,
+                    76,
+                    152,
+                    304,
+                    608,
+                    193,
+                    386,
+                    772,
+                    521
+                  ],
+                  [
+                    21,
+                    42,
+                    84,
+                    168,
+                    336,
+                    672,
+                    321,
+                    642,
+                    261,
+                    522
+                  ],
+                  [
+                    23,
+                    46,
+                    92,
+                    184,
+                    368,
+                    736,
+                    449,
+                    898,
+                    773,
+                    523
+                  ],
+                  [
+                    25,
+                    50,
+                    100,
+                    200,
+                    400,
+                    800,
+                    577,
+                    131,
+                    262,
+                    524
+                  ],
+                  [
+                    27,
+                    54,
+                    108,
+                    216,
+                    432,
+                    864,
+                    705,
+                    387,
+                    774,
+                    525
+                  ],
+                  [
+                    29,
+                    58,
+                    116,
+                    232,
+                    464,
+                    928,
+                    833,
+                    643,
+                    263,
+                    526
+                  ]
+                ]
+              },
+              {
+                "count": 1,
+                "distance_lower": 25,
+                "dual_generator": "0x92436e6fa10564ae6ba5677067e5e53b397a77a2f0b223cc87f24f060794ee4519f5ea820f7f8c7c149e88aa8fcbd826b1eb5",
+                "field": "0x203",
+                "first_logical_slot": 723,
+                "first_site": 1023,
+                "generator": "0x14f199500fb7a03a66aab2c65009",
+                "k": 295,
+                "n": 511,
+                "parity_check_rank": 108,
+                "primitive_element": "0x7",
+                "radius": 12,
+                "single_block_upper": "2.2003532542406159242e-17",
+                "zero_cosets": [
+                  [
+                    1,
+                    2,
+                    4,
+                    8,
+                    16,
+                    32,
+                    64,
+                    128,
+                    256
+                  ],
+                  [
+                    3,
+                    6,
+                    12,
+                    24,
+                    48,
+                    96,
+                    192,
+                    384,
+                    257
+                  ],
+                  [
+                    5,
+                    10,
+                    20,
+                    40,
+                    80,
+                    160,
+                    320,
+                    129,
+                    258
+                  ],
+                  [
+                    7,
+                    14,
+                    28,
+                    56,
+                    112,
+                    224,
+                    448,
+                    385,
+                    259
+                  ],
+                  [
+                    9,
+                    18,
+                    36,
+                    72,
+                    144,
+                    288,
+                    65,
+                    130,
+                    260
+                  ],
+                  [
+                    11,
+                    22,
+                    44,
+                    88,
+                    176,
+                    352,
+                    193,
+                    386,
+                    261
+                  ],
+                  [
+                    13,
+                    26,
+                    52,
+                    104,
+                    208,
+                    416,
+                    321,
+                    131,
+                    262
+                  ],
+                  [
+                    15,
+                    30,
+                    60,
+                    120,
+                    240,
+                    480,
+                    449,
+                    387,
+                    263
+                  ],
+                  [
+                    17,
+                    34,
+                    68,
+                    136,
+                    272,
+                    33,
+                    66,
+                    132,
+                    264
+                  ],
+                  [
+                    19,
+                    38,
+                    76,
+                    152,
+                    304,
+                    97,
+                    194,
+                    388,
+                    265
+                  ],
+                  [
+                    21,
+                    42,
+                    84,
+                    168,
+                    336,
+                    161,
+                    322,
+                    133,
+                    266
+                  ],
+                  [
+                    23,
+                    46,
+                    92,
+                    184,
+                    368,
+                    225,
+                    450,
+                    389,
+                    267
+                  ]
+                ]
+              }
+            ],
+            "blocks": 2,
+            "boundary": "ideally encoded arbitrary joint input; ideal external block recovery",
+            "budget": "1/1000000000000",
+            "capacity": 1018,
+            "capacity_relaxation_lower_qubits": 1534,
+            "catalogue_codes": 75,
+            "catalogue_lengths": [
+              127,
+              255,
+              511,
+              1023,
+              2047
+            ],
+            "coordinates_per_idle_site": 1,
+            "depth": 6,
+            "dirty_site_upper": "5.9985001999850006000e-4",
+            "grid": {
+              "columns": 40,
+              "placement": "site j is (j % columns,j // columns); unused sites unoccupied",
+              "rows": 39
+            },
+            "kind": "packed-idle",
+            "minimum_over_arbitrary_catalogue_mixtures": true,
+            "operations": "single-site idles only; independent physical indicators, arbitrary Pauli labels",
+            "p": "1/10000",
+            "physical_locations": 9204,
+            "physical_qubits": 1534,
+            "qubit_ticks": 9204,
+            "target_achieved": true,
+            "upper": "3.1734263943442938002e-17"
+          }
+        },
+        "worst": {
+          "active_upper": "5.33827264896275062648388e-18",
+          "constants": [
+            0,
+            0
+          ],
+          "depth": 6,
+          "memory_upper": "3.1734263943442938002e-17",
+          "physical_locations": 30204,
+          "physical_qubits": 5534,
+          "qubit_ticks": 33204,
+          "target_achieved": true,
+          "upper": "926813414810142215712097/25000000000000000000000000000000000000000",
+          "upper_sci": "3.70726e-17"
+        }
+      }
+    },
+    "input": "ideally encoded register in each design's own format, known frame",
+    "live_logical_ports": 1022,
+    "output": "external ideal recovery, including all idle spectators",
+    "peak_scratch": 510,
+    "scope": "two forward carry stages with all other ports held idle",
+    "spectators": 1017,
+    "status": "conditional",
+    "target": "1e-10",
+    "whole_adder_certified": false,
+    "width": 512
+  },
+  "schema": "ftqc_compose-1"
+}

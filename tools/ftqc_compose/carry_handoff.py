@@ -43,7 +43,7 @@ def handoff_result(spec):
     for level in levels:
         fields(level, "m", "r")
         m, r = level["m"], level["r"]
-        if type(m) is not int or type(r) is not int or not 1 <= r < 3*r < m <= 9:
+        if type(m) is not int or type(r) is not int or not (r >= 1 and 3*r < m <= 9):
             raise ValueError("supported graded blocks require 1 <= r and 3r < m <= 9")
         profiles.append(carry_profile(m, r))
 

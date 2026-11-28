@@ -80,16 +80,38 @@ bound by a gate count assumes an interface that the pair receipt does not supply
 `carry-comparison-512.json` runs both designs on each of the four known-bit
 pairs and charges the full 1,022 logical slots of the peak logical workload.
 Five slots participate and 1,017 remain idle on every tick. The graded design
-uses the base degree for these idle slots and the rails design uses a single
-concatenated binary block for each. The subspace and decoder at entry and exit
-are specific to each design. Future conversions of stored slots into working
-ports belong to the subsequent schedule.
+uses the base degree for idle slots. The square-grid rail designs place one
+carry on each axis of eight four-site squares. Each stage consists of a single
+matching of nearest-neighbor swaps across the squares. Three physical CX
+gates realize each swap. The rail layout works on the primary Clifford+T
+menu using only CX and idle gates.
 
 | Two-stage implementation | Worst half-diamond upper | Physical qubits | Worst depth | Worst qubit-ticks |
 |---|---:|---:|---:|---:|
 | Graded blocks, three levels, native CCZ | 9.41870e-14 | 136,368,353,282 | 8 | 1,090,946,826,256 |
-| One-hot rails, four levels, nearest-neighbor CX | 1.1197e-14 | 655,625 | 102 | 66,873,750 |
+| One-hot rails on a line, four levels, individual spectator blocks | 1.1197e-14 | 655,625 | 102 | 66,873,750 |
+| One-hot rails on squares, three levels, individual spectator blocks | 1.7500e-16 | 131,125 | 6 | 786,750 |
+| One-hot rails on squares, three levels, two packed BCH spectator blocks | 3.70726e-17 | 5,534 | 6 | 33,204 |
 
-Both maxima occur at known bits (1,1). The 512-bit workload and the two-stage
-physical experiment have separate output fields. The resource totals in the
-table price the two stages between encoded endpoints.
+For the last row 4,000 qubits implement the two active stages. Two CSS blocks,
+of lengths 1,023 and 511, provide 1,018 spectator slots using 1,534 physical
+qubits. The checker bounds failure on the entire packed register in six ticks
+by 3.17343e-17 and on the active register by 5.33828e-18. Adding these bounds
+covers arbitrary entanglement between the registers. All four public-bit
+pairs have the same depth and upper bound in the square layouts.
+[Packed idle code and decoder proof](../ftqc_codes/PACKED_IDLE.md).
+
+The [archived 512-bit-context receipt](examples/carry-comparison-512.receipt.json) contains the four individual cases for each current design. Replay the three current rows with the example below. The line comparison
+uses `carry-comparison-line-512.json` with the same command.
+
+```sh
+PYTHONPATH=tools python3 -m ftqc_compose check tools/ftqc_compose/examples/carry-comparison-512.json -o /tmp/carry-comparison.json
+PYTHONPATH=tools python3 -m ftqc_compose verify tools/ftqc_compose/examples/carry-comparison-512.json /tmp/carry-comparison.json
+```
+
+The subspace and decoder at entry and exit are specific to each design.
+The packed blocks store idle data during these two stages. Extracting the
+next working bits, physically shifting a five-bit rail window, preparing
+scratch, and completing the sums and cleanup require a further circuit.
+The [graded carry relay](CARRY_RELAY.md) shows how the hardware time and
+fault bound change when the next physical carry interface is included.
