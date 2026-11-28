@@ -185,6 +185,10 @@ Pass `installed_action_per_reaction=spec` to `estimate_reaction_decoder_latency`
 
 CREDIT: Implemented from the published specifications; no third-party source is bundled. KickMix gate model, `.kmx` grammar, Fiat-Shamir trajectory verification, coherent trace-distance theorem, and 0-Toffoli $\mathrm{GF}(2^m)$ / DQI MBUC constructions follow T. Khattar, C. Gidney, M. P. Harrigan, R. Babbush and co-authors [Khattar26] (whose upstream `kickmix` package is Apache-2.0 and is never bundled here). Temporary logical-AND (`init_and`/`del_and`), ripple-carry HMR addition, and phase-gradient catalysis follow C. Gidney [Gid18]; QROM `del_lookup` follows D. W. Berry, C. Gidney, M. Motta, J. R. McClean and R. Babbush [BCB19] and M. B. Mansky et al.; sequential spooky pebbling and carry runways follow C. Gidney [Gid19a] and N. Kornerup, J. Sadun and D. Soloveichik [KSS25]; parallel spooky pebbling (`Blast`/`Unblast`, $A$-sequence, and canonical backward-$A^*$) follows G. D. Kahanamoku-Meyer, S. Ragavan and K. Van Kirk [KMRV26]; superposition masking ($\lvert M_N\rangle$, $\lvert R_N\rangle$), streaming Fibonacci traveling-eigenstate ladders, and the worst-case Euclidean Dialog support bound follow K. Van Kirk and C. Gidney [VKG26]. Bracketed keys resolve in `REFERENCES.md` at the repository root.
 
+## Wide constant addition
+
+The [carry workload](CARRY_WORKLOAD.md) proves the all-addend logical action and checks the degree of each projected physical port. The [Fourier workload](FOURIER_ADD.md) counts controlled rotations and bounds coherent approximation error.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

@@ -15,6 +15,8 @@ result is a receipt that lists the premises it rests on, and is marked
 conditional when it rests on a quoted theorem, a supplied contract or a
 declared noise law.
 
+The [carry examples](CARRY_HANDOFF.md) compare two physical implementations of a carry pair with all 512 data and 510 scratch slots reserved.
+
 From the BootLoops root:
 
 ```sh

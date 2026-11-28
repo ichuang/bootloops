@@ -531,6 +531,10 @@ witness and the CLI exits 1. Believe it when slice sums match the unsliced run
 and agree with direct `an.replay` propagation over all location pairs on a
 reference gadget.
 
+## Arithmetic handoffs
+
+The [carry tape](CARRY_TAPE.md) checks the two ideal arithmetic maps and the occupied grid locations. The [rail implementation](CARRY_RAILS.md) checks the same maps on a one-excitation register. The [Bell transfer](GRADED_TELEPORT.md) lowers the polynomial degree using encoded quantum resources.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

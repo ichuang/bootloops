@@ -261,6 +261,10 @@ Select `{"algorithm":"automorphism_ensemble","base":"bp_osd","permutations":[...
 
 The [staged logical gate guide](../ftqc_gadgets/STAGED.md) describes the Steane/RM15 switch, pieceable CCZ, single-fault model and cross-tool replay.
 
+## Decoding graded carries
+
+The [support bound](CARRY_BOUND.md) counts logical supports that can defeat minimum-weight decoding, including a conservative charge covering every higher weight. The [classical readout circuit](CARRY_READOUT.md) supplies the clock for a destructive logical measurement.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

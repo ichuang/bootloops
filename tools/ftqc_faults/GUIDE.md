@@ -172,6 +172,19 @@ CREDIT: the engines credit their sources in their own guides: Chen et al.
 (CAV 2025) and Aaronson–Gottesman for the audit engine, Rodatz, Poór and
 Kissinger for the ZX engine, Stim (Gidney) for the optional cross-checks.
 
+## Carry-stage fault sources
+
+`carry_sources.advance` accepts a fully occupied physical stage and the preceding
+stage's per-wire X/Z source sets. It propagates Pauli-expansion support through
+H, X, T, T-dagger, CX and CCZ, inserting one named source per gate or idle
+after ideal action. A CCZ can propagate an incoming X into a CZ on the other
+legs. Both resulting phase supports inherit the original source. A source
+occurring on multiple wires still denotes one elementary fault. Distinct stage
+instance IDs keep successive physical ticks separate. The output is an
+envelope for correlated errors on data, including arbitrary entangled inputs.
+`python3 -m unittest ftqc_faults.test_carry_sources` tests control direction,
+phase spread, idle coverage, source aliasing and preservation of input cuts.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

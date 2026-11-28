@@ -1,0 +1,11 @@
+{
+  "kind": "carry-relay",
+  "constants": [1, 1],
+  "primitive": "native_ccz",
+  "levels": [{"m": 9, "r": 2}, {"m": 9, "r": 2}, {"m": 9, "r": 2}, {"m": 9, "r": 2}],
+  "spectators": 1017,
+  "service_ticks": "lookup",
+  "apply_frame": true,
+  "p": "1e-4",
+  "target": "1e-10"
+}
