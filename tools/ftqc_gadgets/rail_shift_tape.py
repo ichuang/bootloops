@@ -24,17 +24,17 @@ def geometry():
     return points
 
 
-def _occupied(operations):
+def _occupied(operations, width=WIDTH):
     used = {q for _, *sites in operations for q in sites}
-    return operations + [("I", q) for q in range(WIDTH) if q not in used]
+    return operations + [("I", q) for q in range(width) if q not in used]
 
 
-def _swaps(edges, signs=()):
+def _swaps(edges, signs=(), width=WIDTH):
     forward = [("CX", i, j) for i, j in edges]
     reverse = [("CX", j, i) for i, j in edges]
     # The sign sites are disjoint from every swapped pair.
-    return [_occupied(forward + [("Z", q) for q in signs]),
-            _occupied(reverse), _occupied(forward)]
+    return [_occupied(forward + [("Z", q) for q in signs], width),
+            _occupied(reverse, width), _occupied(forward, width)]
 
 
 def shift_tape(constants):
@@ -69,10 +69,11 @@ def shift_tape(constants):
     return stages
 
 
-def _checked_operations(tape):
-    if not isinstance(tape, (list, tuple)) or len(tape) != 6 or not all(tape):
-        raise ValueError("expected six nonempty physical stages")
-    points = geometry()
+def _physical_operations(tape, points, active_sites):
+    """Strip idles after verifying a complete local schedule and its section domains."""
+    if not isinstance(tape, (list, tuple)) or len(tape) != len(active_sites) or not all(tape):
+        raise ValueError("expected a nonempty physical stage at every cut")
+    width = len(points)
     stages = []
     for stage, ticks in enumerate(tape):
         operations = []
@@ -84,20 +85,20 @@ def _checked_operations(tape):
                 name, *sites = op
                 if name not in ("CX", "I", "H", "Z") or len(sites) != (2 if name == "CX" else 1):
                     raise ValueError("unsupported physical gate or arity")
-                if (any(type(q) is not int or not 0 <= q < WIDTH for q in sites)
+                if (any(type(q) is not int or not 0 <= q < width for q in sites)
                         or len(set(sites)) != len(sites) or used.intersection(sites)):
                     raise ValueError("invalid or overlapping physical site")
                 used.update(sites)
                 if name == "I":
                     continue
-                if (stage < 2 and max(sites) >= OLD) or (stage in (2, 4) and min(sites) < OLD):
+                if any(q not in active_sites[stage] for q in sites):
                     raise ValueError("operation bypasses the window boundary")
                 if name == "CX":
                     a, b = (points[q] for q in sites)
                     if sum(abs(x-y) for x,y in zip(a,b)) != 1:
                         raise ValueError("nonlocal physical gate")
                 operations.append(tuple(op))
-            if len(used) != WIDTH:
+            if len(used) != width:
                 raise ValueError("missing occupied site or idle")
         stages.append(operations)
     return stages
@@ -125,7 +126,9 @@ def _apply(state, op):
 def verify_shift_tape(constants, tape):
     """Verify the physical map and relative signs at all six committed cuts."""
     bits = _bits(constants)
-    operations = _checked_operations(tape)
+    old_sites, new_sites, all_sites = range(OLD), range(OLD, WIDTH), range(WIDTH)
+    operations = _physical_operations(tape, geometry(),
+                                      [old_sites,old_sites,new_sites,all_sites,new_sites,all_sites])
     for start in range(OLD):
         for incoming in range(8):
             old, new = start, incoming
