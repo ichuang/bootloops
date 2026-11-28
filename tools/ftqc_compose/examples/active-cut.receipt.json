@@ -1,0 +1,119 @@
+{
+  "source_step_zero_based": 309,
+  "active_tape_sha256": "a2d28a5a483481c9ed16c7bd32d5ec3abdcb8e6cdd8c59bf50d292942b2d116f",
+  "one_based_native_tick": 2252,
+  "source_pauli": {
+    "419": "X",
+    "464": "X",
+    "500": "Z",
+    "509": "Z"
+  },
+  "native_faults": [
+    {
+      "gate": [
+        "I",
+        3386
+      ],
+      "label": "X"
+    },
+    {
+      "gate": [
+        "I",
+        3467
+      ],
+      "label": "X"
+    },
+    {
+      "gate": [
+        "CX",
+        4260,
+        4259
+      ],
+      "label": "IZ"
+    },
+    {
+      "gate": [
+        "CX",
+        3547,
+        3548
+      ],
+      "label": "IZ"
+    }
+  ],
+  "ingress": [
+    {
+      "outer_x": [],
+      "outer_z": [],
+      "logical": "I"
+    },
+    {
+      "outer_x": [],
+      "outer_z": [],
+      "logical": "I"
+    },
+    {
+      "outer_x": [
+        7,
+        11,
+        12
+      ],
+      "outer_z": [],
+      "logical": "X"
+    },
+    {
+      "outer_x": [],
+      "outer_z": [],
+      "logical": "I"
+    },
+    {
+      "outer_x": [],
+      "outer_z": [],
+      "logical": "I"
+    }
+  ],
+  "egress": [
+    {
+      "outer_x": [],
+      "outer_z": [],
+      "logical": "I"
+    },
+    {
+      "outer_x": [],
+      "outer_z": [],
+      "logical": "I"
+    },
+    {
+      "outer_x": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "outer_z": [
+        1,
+        3,
+        4,
+        7,
+        8,
+        9
+      ],
+      "logical": "X"
+    },
+    {
+      "outer_x": [],
+      "outer_z": [],
+      "logical": "I"
+    },
+    {
+      "outer_x": [],
+      "outer_z": [],
+      "logical": "I"
+    }
+  ],
+  "independent_rate": "1/10000",
+  "half_diamond_lower": "14999/500000000000",
+  "target_excluded": true
+}

@@ -1,0 +1,13 @@
+# The carry has a four-location logical at a monitored arithmetic cut
+
+At elementary tick 2,252 of the active two-carry circuit, four independent locations suffice to implement a nontrivial logical operation with no syndrome. For rate 0.0001 this forces whole-pair half-diamond error of at least **2.9998 × 10⁻⁸** for any decoder, including one receiving the entire measurement transcript. This test concerns the moving carry inside the fourth gauge pivot. [Active circuit](active_six.py) · [Cut receipt](examples/active-cut.receipt.json)
+
+Immediately after converter step 309 (zero-based), use X on source sites 419 and 464, and Z on 500 and 509. The four native fault locations consist of two data idles and two separate CXs with Z on just the data target. They occur together after the parity network's four-tick bridge has restored its intermediate qubits. Every earlier check cycle has finished. Transport the proposed Pauli backwards through the coherent converter to the output of the first Toffoli. On each nine-qubit patch it commutes with every stabilizer. Its outer X word is supported on carry coordinates 7, 11, 12 and is an odd logical word of the dual code. The other four registers have trivial logical action. Independent forward transport through the converter suffix gives an ordinary-code logical X on that same carry. In particular both error alternatives lie in the same instantaneous code sector before any subsequent observations. Clean active observations of known signed stabilizers preserve the logical subspace. The proof applies also if the receiver is handed a perfect syndrome at this cut.
+
+Entangle the data with a reference in a logical Bell test. Rate p is applied only at the four specified physical locations, with all other locations perfect. Errors from any subset differ from errors from its complement by the logical X. Reveal which complementary pair occurred. The two alternatives then amount to identity and a logical X on the unknown code input, up to a known isometry. The sum of their Bell-acceptance probabilities under a common trace-preserving recovery is at most one, since the Bell projectors before recovery on the reference axis are orthogonal. Later physical operations and readouts are included in that recovery. Averaging the smaller posterior weights gives 3p²(1−p)²+4p³(1−p)+p⁴ = 3p²−2p³. Choosing a new detector ordering or adding more checks wholly before or after this cut preserves the witness. The coherent parity network itself needs a different installation.
+
+Replay from the BootLoops root.
+
+~~~sh
+PYTHONPATH=tools python3 -B -m ftqc_compose.active_cut --verify tools/ftqc_compose/examples/active-cut.receipt.json
+~~~
