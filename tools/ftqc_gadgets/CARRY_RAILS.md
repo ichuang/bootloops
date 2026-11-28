@@ -20,19 +20,36 @@ implementation of the terminal decoder would require additional circuits.
 
 ## Physical tape
 
-The odd-even transposition router sorts each rail by its desired
-destination. Each retained round consists of disjoint neighbor SWAPs. Each
-SWAP uses three CXs, with control directions forward, reverse, forward.
-Every other site has one idle per tick. There are 5^L parallel lines of
-32 sites, one for each leaf coordinate. Distinct lines use distinct sites
-and elementary fault locations. A location is identified by its line,
-tick, and slot within the tick. The same physical layout and rail labeling
-apply to all four constant pairs.
+For `layout="plaquettes"`, each of the eight choices of bits 0, 1 and 3
+gets a 2×2 square on the hardware grid. These bits stay constant through
+both stages. Within each square the horizontal coordinate is bit 2 and
+the vertical coordinate is bit 4. Arrange the eight squares in four
+columns and two rows. A word with bits b₀ through b₄ occupies grid site
+(2(b₀ + 2b₁) + b₂, 2b₃ + b₄). Stage one toggles bit 2 on precisely the
+required horizontal edges. Stage two toggles bit 4 on the required
+vertical edges, using the updated column. Each selected edge represents
+one unconditional SWAP of its two rails. There is one disjoint matching
+per stage, so the total depth is six for every choice of the constants.
 
-The receipt stores the left endpoints of every SWAP round in execution
-order. `physical_round` expands each matching into the full physical tape
-for one line. The auditor reads the expanded ticks, checks occupancy and
-connectivity, and computes the binary linear transformation of each round.
+The default `layout="line"` uses an odd-even transposition router. Rails
+start on a straight line in label order. Each sorting round exchanges
+disjoint neighbors to move the labels toward their destinations. The
+line receipt records the left endpoints of those pairs. The plaquette
+receipt records both endpoints of each edge and the grid coordinates of
+every rail.
+
+Both layouts implement a SWAP as three CXs with control directions
+forward, reverse, forward. Every other site has one idle per tick.
+There are 5^L identical copies of the layout, one per leaf coordinate.
+The copies occupy disjoint sites. For example, the 8×4 plaquette
+rectangles can be tiled side by side. A physical location is identified
+by its coordinate copy, tick and slot.
+
+`physical_round(matching, layout=...)` expands either matching format into
+three physical ticks. The auditor reads these ticks, checks occupancy and
+locality, and computes the binary linear transformation of each round.
+On the grid it checks both the axis assigned to the stage and membership
+of both endpoints in the same square.
 CX and idle introduce no phase. After each stage, its excitation
 permutation must agree on all 32 input words with integer addition of the
 controls and the known bit. A transversal permutation of matching
@@ -45,9 +62,9 @@ A fault within a SWAP can affect either or both of its outputs. Every
 later ideal SWAP transports each error to the permuted rail. Tracing an
 output rail backwards collects all three CX locations of each SWAP
 traversed and three single-site idle locations in every round it sits out.
-The resulting cone on a given line contains one location per tick. Two
+The resulting cone in one coordinate copy contains one location per tick. Two
 output rails can share a faulty location. For a *fixed* rail, the cones on
-different coordinate lines are disjoint.
+different coordinate copies are disjoint.
 
 The four printed stabilizers commute and have rank four. The auditor checks
 that the fifteen single-site Paulis have distinct nonzero four-bit
@@ -70,7 +87,7 @@ evaluates the same diagnostic on the prefix alone.
 The second reported bound permits local-stochastic correlations between
 indicators. It starts at Dp and uses the pair-cover recurrence 10qⱼ²,
 capped at one. Every pair of child witnesses on one rail uses disjoint
-coordinate lines, so the local-stochastic subset condition bounds the
+coordinate copies, so the local-stochastic subset condition bounds the
 weight of their joint witnesses. Both calculations round upper bounds
 upward to 24 significant decimal digits.
 
@@ -83,7 +100,20 @@ callable directly as `ftqc_gadgets.carry_rails.rails_result(spec)`.
 The evaluator accepts one through twelve levels. Exact rational work in the
 binomial calculation grows with the denominator at each level. The upper
 limit bounds replay work and already includes registers of 7,812,500,000
-qubits. At four levels, all cases occupy 20,000 physical qubits.
+qubits before adding spectators.
+
+With `layout="plaquettes"`, three levels and 510 binary spectator blocks,
+the full working register occupies 67,750 qubits and 406,500 qubit-ticks.
+At p = 10⁻⁴, the two-stage upper bound is 9.0417 × 10⁻¹⁷ for all four
+constant pairs. Every output rail and spectator has six physical locations
+in its single-coordinate cone. The total number of distinct physical
+locations is 403,500 for 00, 400,500 for 01 or 10, and 397,500 for 11.
+More simultaneous SWAPs reduce the location count because one CX
+occupies two sites. At two levels the same depth gives an upper bound of
+7.0005 × 10⁻⁸, above the 10⁻¹⁰ target.
+
+For comparison, the legacy line with four levels and zero spectators
+occupies 20,000 qubits. Its routing depths and two-stage bounds follow.
 
 | Constants | Stage depths in ticks | Qubit-ticks | Two-stage upper at p = 10⁻⁴ |
 | --- | --- | ---: | ---: |
@@ -111,7 +141,8 @@ The battery routes all permutations of five elements, checks a hand-entered
 SWAP and a known syndrome, injects Pauli faults, and independently computes
 a one-level binomial bound. An independent backward propagation of each
 output rail's X and Z observables recovers every elementary location in
-its cone for all four schedules. Corrupted SWAPs, a missing stage round, an
+its cone for all four schedules on both layouts. Cross-square and wrong-axis
+grid edges, corrupted SWAPs, a missing stage round, an
 omitted idle and rank-deficient checks each trigger a failure. The code
 uses the existing Pauli algebra, GF(2) rank and probability routines. Its
 new component connects physical SWAP tapes to the recursive recovery

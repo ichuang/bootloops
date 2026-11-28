@@ -1,5 +1,5 @@
 from fractions import Fraction
-from itertools import permutations
+from itertools import permutations, product
 import unittest
 
 from .carry_rails import (
@@ -66,10 +66,11 @@ class CarryRailTests(unittest.TestCase):
     def test_exhaustive_backward_pauli_cones(self):
         # Exact Heisenberg propagation at every elementary location, independent
         # of the production round decomposition and transported rail labels.
-        for a, b in ((0, 0), (0, 1), (1, 0), (1, 1)):
+        for a, b, layout in product((0, 1), (0, 1), ("line", "plaquettes")):
             bits = [a, b]
-            stages = [[physical_round(x) for x in _stage_route(s, bit)] for s, bit in enumerate(bits)]
-            cones, _ = _audit(stages, bits)
+            stages = [[physical_round(x, layout=layout) for x in _stage_route(s, bit, layout)]
+                      for s, bit in enumerate(bits)]
+            cones, _ = _audit(stages, bits, layout)
             ticks = [tick for stage in stages for rnd in stage for tick in rnd]
             for rail, cone in enumerate(cones):
                 x_support = z_support = 1 << rail
@@ -84,6 +85,44 @@ class CarryRailTests(unittest.TestCase):
                             x_support ^= ((x_support >> c) & 1) << d
                             z_support ^= ((z_support >> d) & 1) << c
                 self.assertEqual(set(cone), exact)
+
+    def test_plaquette_tampered_edge(self):
+        # Rails 0 and 16 are vertical neighbors; stage 0 permits horizontal only.
+        # Rails 4 and 1 are horizontal neighbors in different squares.
+        for edge in ((0, 16), (4, 1), (0, 20)):
+            ticks = physical_round([edge], layout="plaquettes")
+            with self.subTest(edge=edge), self.assertRaisesRegex(ValueError, "plaquette edge"):
+                _audit([[ticks]], [0], "plaquettes")
+        with self.assertRaises(ValueError):
+            rails_result(dict(kind="carry-rails", constants=[0, 1], levels=2, p=0, target=0,
+                              layout="diagonal"))
+
+    def test_full_register_plaquette_prices(self):
+        for a, b in product((0, 1), repeat=2):
+            spec = dict(kind="carry-rails", layout="plaquettes", constants=[a,b], levels=3,
+                        p="1e-4", target="1e-10", spectators=510)
+            r = rails_result(spec)
+            positions = r["rail_coordinates"]
+            self.assertEqual(set(positions), set(product(range(8), range(4))))
+            self.assertEqual(r["stage_depths"], [3,3])
+            self.assertEqual(r["stage_columns_checked"], [32,32])
+            self.assertEqual(r["cone_sizes"], [6]*32)
+            self.assertEqual([len(stage[0]) for stage in r["swap_rounds"]], [4 + 8*a, 4 + 8*b])
+            self.assertEqual(r["physical_qubits"], 542*125)
+            self.assertEqual(r["qubit_ticks"], 6*542*125)
+            self.assertEqual(r["physical_locations"], (6*542 - 3*(8 + 8*a + 8*b))*125)
+            self.assertTrue(r["target_achieved"])
+            self.assertFalse(rails_result(dict(spec, levels=2))["target_achieved"])
+            # CXs have two endpoint cones and idle locations have one.
+            stages = [[physical_round(x, layout="plaquettes") for x in stage] for stage in r["swap_rounds"]]
+            cones, _ = _audit(stages, [a,b], "plaquettes")
+            counts = {}
+            for cone in cones:
+                for site in cone:
+                    counts[site] = counts.get(site, 0) + 1
+            for t, tick in enumerate(tick for stage in stages for rnd in stage for tick in rnd):
+                for slot, (name, *_) in enumerate(tick):
+                    self.assertEqual(counts[t,slot], 2 if name == "CX" else 1)
 
     def test_results(self):
         for a in (0, 1):
