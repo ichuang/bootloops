@@ -29,3 +29,5 @@ them are printed in the receipts and tested, not machine-checked. See the
 [guide](GUIDE.md) and [`../FTQC.md`](../FTQC.md).
 
 The [fused BCH fetch, carry and writeback](BCH_FUSED.md) gives a physical square-grid tape and terminal decoder certificate for the 512-bit forward prefix.
+
+The [two-pass cyclic mesh](CYCLIC_MESH.md) rotates arbitrary entangled indexed registers on a rectangular patch of the square lattice with a uniform deadline for all public shifts.
