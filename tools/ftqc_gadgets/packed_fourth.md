@@ -1,0 +1,53 @@
+# A fourth forward carry on the packed BCH layout
+
+The restored receiver stores the first five label bits in computational order and the third forward-carry target in the Fourier basis of its sixth label bit. The independent binary borrower holds x₄. The fourth forward-carry target (wire 515 at width 512) occupies slot 508 of the same BCH block as x₃. This construction implements the fourth carry on these ports, preserves its two controls, and returns the same encoding. It applies after the [three-carry prefix](../ftqc_compose/PACKED_FETCH.md), including after the existing [x₃ sum writeback](BCH_WRITEBACK.md) when that update is scheduled. Its noiseless circuit is exact. A single elementary fault can flip its packed output with trivial syndrome, so this particular circuit cannot meet the stated error budget.
+
+The earlier packed fetch proves a three-carry operation, the writeback implements a Clifford update, and the five-site [carry circuit](CARRY_TAPE.md) supplies an exact native Toffoli synthesis. A fourth carry also needs to use the Fourier label as a *control* and act on a distinct, named packed target. The new construction composes the native Toffoli synthesis with these operations. From the BootLoops root run
+
+```sh
+PYTHONPATH=tools python3 -m unittest ftqc_gadgets.test_packed_fourth
+PYTHONPATH=tools python3 -m ftqc_gadgets.packed_fourth
+```
+
+### Isolating physical ports without a recovery
+
+Call the X and Z representatives of the packed target Sₓ and S𝓏. They have respective weights 1014 and 124. The smallest coordinate of their intersection is 5. Choose this pivot p. Execute CX(q,p) for the other sites q in S𝓏, then CX(p,q) for the other sites in Sₓ. The first set of gates sends Z(S𝓏) to Z(p). Its new X bit at p is the intersection parity, which is one. The second set sends X(Sₓ) to X(p) and preserves Z(p). The two transformed Pauli operators therefore generate the full qubit algebra on just that pivot. Every commuting spectator or stabilizer is the identity there. This isolates the qubit coherently, including from CSS gauge degrees of freedom, even on entangled inputs. Execute each such CX transversally over the 23³ inner coordinates.
+
+Each of the 64 receiver sites, the borrower, and the packed pivot is now a separate concatenated Golay qubit with all-ones X and Z representatives. To isolate each of these 66 logical qubits on a physical pivot, consider consecutive tiles left, middle, right. Apply CX(middle,right), CX(left,middle), CX(right,left). These gates transform XXX to XII and ZZZ to ZII. Starting at the right, contract every pair of tiles into the next tile to its left. The odd tile count leaves tile zero as the pivot. The construction explicitly applies and reverses both the inner and outer CNOT circuits. All operations and occupied idles are noisy under the physical noise model.
+
+### The non-Clifford core
+
+Let h be x₄, k the public fourth-stage bit, c the third carry, and u the X-basis branch of the packed target after applying a Hadamard to its physical pivot. For fixed old label w, the two receiver rails w and w+32 have amplitudes proportional to 1 and (−1)ᶜ. Swapping all 32 pairs acts with eigenvalue (−1)ᶜ. Swap them when u(h XOR k)=1. For k=1 also apply CZ(h,u). The net phase is
+
+```
+(−1)^[u ((h XOR k)c XOR hk)] = (−1)^[u majority(c,h,k)].
+```
+
+The final Hadamard on the packed target adds this majority to its original computational value. To realize each doubly controlled swap with no fresh input, first XOR its high rail into its low rail. Toggle the high rail by the product of the low rail and the two external controls, then repeat the first XOR. Implement this three-control toggle by alternating twice (i) a Toffoli that adds the two external controls' product to an arbitrary different rail and (ii) a Toffoli from that rail and the low rail to the high rail. The borrowed rail returns to its input, and its original contribution cancels. Each Toffoli uses the phase-exact [seven-T synthesis](CARRY_TAPE.md).
+
+### Geometry, cost and a fault that survives decoding
+
+All coordinates of the registered active tile retain their positions. The remaining 1,984 BCH sites fill its unoccupied positions, in row-major order, in the 16-by-132 rectangle with x from 0 to 15 and y from −128 to 3. The 23³ rectangles sit next to each other horizontally. This fixes previously unspecified storage positions without a new input resource. For a remote CX along the horizontal-then-vertical path of d edges, let the edges be numbered 0 to d−1 from the control. Execute forward all edges, backward d−2 through 0, forward 1 through d−1, then backward d−2 through 1. Each pulse points from its lower to higher path index. The first two sweeps restore the internal wires and put the whole prefix XOR into the far endpoint. The other two sweeps cancel the unwanted internal bits at that endpoint and restore them again. For d=1 use one CX. Every site outside the scheduled gates takes one idle that tick.
+
+The circuit serializes its 66 inner extractions. No storage is released. The public cases below charge the fourth operation on its own. A joined tape adds the actual preceding fetch and any writeback time. The figures count the full allocation of 25,696,704 qubits throughout.
+
+| Public k | Fourth-operation depth | Physical locations including idles | Qubit-ticks |
+|---|---:|---:|---:|
+| 0 | 196,458,486 | 5,048,329,055,971,284 | 5,048,335,563,030,144 |
+| 1 | 196,458,518 | 5,048,329,878,265,784 | 5,048,336,385,324,672 |
+
+The function `physical_tick(k,index)` gives random access to each actual elementary tick. It returns a gate and a copy count. For each copy i, translate its coordinates by (16i,0) and give every remaining site an idle. The reported cost is for this explicit serial route. Improvements in parallel depth would leave the following fault in place.
+
+Place a physical X immediately after the last H on the isolated packed target and allow only that elementary location to fail, with probability p. This is an allowed independent-indicator process with all other rates zero. The reverse inner and outer CNOTs lift X exactly to the packed logical X of slot 508, leave all other logical slots intact, and produce trivial syndrome. Any noiseless decoder required to act as identity on arbitrary valid encoded outputs passes it through. On a computational input the flipped and intended outputs are orthogonal. This allowed noise process therefore gives half-diamond distance p, including after an error-free preceding prefix. At p = 10⁻⁴ the **worst-case error is at least 10⁻⁴**. This is a constructive lower bound for this circuit and the prescribed output interface.
+
+### Why a Clifford continuation cannot replace this core
+
+This obstruction holds even with clean scratch for all 16 choices of the first four public stage bits. Write a₃ for the third-stage public bit, set x₀=x₁=x₂=d=1−a₃, put x₃ and x₄ independently in |+⟩ and set other data and scratch to zero. The first two carries equal d and the third equals x₃. The ordinary receiver label is fixed. On this slice the Fourier target’s two codewords (|10⟩±|01⟩)/√2 form a Clifford encoding of one binary qubit. All remaining nonconstant quantum inputs live in binary CSS codes. The third-carry endpoint is consequently a stabilizer state, with x₃ copied into the third target. Optional x₃ writeback toggles x₃ by the known constant one on this slice, preserving the statement.
+
+The fourth target must now contain the AND or OR of the two independent superposed bits. Clifford decoding on this fixed-label slice, reversal of the redundant copy, local X gates in the OR case, and H on the fourth target take the required pure state to CCZ|+++⟩ with separate stabilizer spectators. Clifford circuits, even with fresh stabilizer states, Pauli measurements, feedforward, discarded qubits and changes of routing, can only produce mixtures of stabilizer states on this input. A fresh bank in a nonstabilizer encoded resource state would change that premise.
+
+For completeness, the maximum squared overlap of CCZ|+++⟩ with a three-qubit stabilizer state is 9/16. A stabilizer state's computational support is an affine subspace and the magnitudes on that support are equal. These facts follow by using its diagonal Pauli generators to cut out the support and the remaining generators as translations with unit phases. Support of size at most four gives squared overlap at most 1/2 by Cauchy–Schwarz. On full support pick a stabilizer generator for each of the three single-axis translations. Its relative phase is a fixed power of i times a sign linear in the other bits. Integrating these three phase differences gives amplitudes proportional to i to the power of a linear polynomial modulo four plus twice a binary quadratic. A nonzero linear imaginary parity splits the eight terms into four real and four imaginary contributions, giving squared overlap at most 1/2. For purely real signs, every quadratic has even Hamming weight modulo two, whereas the cubic sign of CCZ changes on exactly one word. The signed sum has magnitude at most six. The all-plus stabilizer attains six, giving 36/64. Convexity extends the bound to mixtures; projection on the desired state gives trace distance at least **7/16**.
+
+For a raw encoded-output claim, take the overlap directly with the encoded witness, or Clifford-decode the fixed control slice and trace out spectators. For the registered terminal decoder, impose the correct old label and one excitation in its two rails as a success test. This test measures Z on every other rail and the two-rail parity, all commuting Paulis. On this slice the inverse Fourier dual-rail isometry is Clifford. CSS syndrome decoding is also a stabilizer operation. Therefore neither leakage (which fails the witness projection) nor the standard ideal decoder changes the fidelity bound. A new ideal endpoint decoder allowed to compute a nonlinear carry on its own would change the task. The lower bound concerns physical implementations restoring the stated output encoding or using this registered readout.
+
+The tests check dirty remote routing and the Pauli-pair concentrators, compare all 512 signed core columns with integer majority, remove a rail gate and add a spurious relative phase, bind the clean witness to the emitted compiler, check the named slot's pairing with every logical Z, and enumerate full-support three-qubit stabilizers independently of the parity proof. These checks leave a **protected fourth carry open**. A fault-tolerant non-Clifford implementation needs an error-controlled operation before the target is exposed at a single physical site.

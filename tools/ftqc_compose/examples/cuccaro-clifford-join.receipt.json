@@ -1,0 +1,584 @@
+{
+  "research_reference_commit": "80e353bee18a3b5b921fa6406bf22d89797d387a",
+  "research_git_blobs": {
+    "joined.py": "197beb4f4a2d6f8c59a20048ff023de43c660361",
+    "joined_cnot.py": "32b75427783b6c00065bfcbee42d3f301154b415",
+    "joined_proof.py": "671706bb10bdae44df8b6c93f4f8a61f63a04d91",
+    "joined_replay.py": "4920c7dd68f6fdc27f3b38ba9bcd852c5aafed59",
+    "parity_graph.py": "b3318750a62ded68579118374db796b6109cde64",
+    "raw_t.py": "c132cea65779fbd504869e2ce603a5d37bcce326",
+    "raw_t_outer.py": "a7816c32e388879bab8ba34671d2fc0ce575e054",
+    "raw_t.json": "5ed3d7adf77b8065309bb2e5b648aa96879732e2",
+    "raw_t_outer.json": "e4aaf4b9e706247d0c8afbce124b9104e34d4e62",
+    "joined_d3.json": "aff845fc58b28a0c9c914e79906e369a706b213b",
+    "joined_d25.json": "f7adbb6649f83697689ead35f89a8c38e790a094"
+  },
+  "t_then_h": {
+    "output_code": "all CSS layers dual; logical X and Z names swapped",
+    "logical_action": "T then H; conjugate raw T and S_IF for odd RM height",
+    "final_h_sites": [
+      0,
+      1,
+      2,
+      6,
+      7,
+      8,
+      12,
+      13,
+      14
+    ],
+    "charged_leaf_locations": 491,
+    "leaf_ticks": 35,
+    "leaf_decoder": {
+      "single_sites": 77,
+      "pairs_without_singles": 65526,
+      "triple_cover": 11740764,
+      "upper": "2091750191/250000000000"
+    },
+    "css_walsh_entries_checked": {
+      "surface": 1024,
+      "rm": 65536
+    },
+    "rm_reentry": {
+      "z_checks_one_based": [
+        [
+          2,
+          3,
+          4,
+          5
+        ],
+        [
+          1,
+          3,
+          4,
+          6
+        ],
+        [
+          1,
+          2,
+          4,
+          7
+        ],
+        [
+          2,
+          3,
+          8,
+          9
+        ],
+        [
+          1,
+          3,
+          8,
+          10
+        ],
+        [
+          1,
+          5,
+          8,
+          12
+        ]
+      ],
+      "x_correction_one_based_by_syndrome": [
+        [],
+        [
+          2,
+          4,
+          5,
+          6,
+          9,
+          12
+        ],
+        [
+          1,
+          7,
+          10,
+          12
+        ],
+        [
+          1,
+          2,
+          8,
+          11
+        ],
+        [
+          1,
+          2,
+          3,
+          7,
+          11,
+          12
+        ],
+        [
+          1,
+          3,
+          8,
+          10
+        ],
+        [
+          2,
+          3,
+          10,
+          11
+        ],
+        [
+          3,
+          7,
+          8,
+          12
+        ],
+        [
+          1,
+          3,
+          5,
+          7
+        ],
+        [
+          1,
+          4,
+          8,
+          13
+        ],
+        [
+          3,
+          5,
+          10,
+          12
+        ],
+        [
+          2,
+          3,
+          4,
+          6,
+          9,
+          10
+        ],
+        [
+          2,
+          5,
+          11,
+          12
+        ],
+        [
+          5,
+          7,
+          8,
+          10
+        ],
+        [
+          1,
+          2,
+          4,
+          6,
+          8,
+          9
+        ],
+        [
+          1,
+          5,
+          8,
+          12
+        ],
+        [
+          2,
+          3,
+          6,
+          7
+        ],
+        [
+          3,
+          4,
+          5,
+          7,
+          9,
+          12
+        ],
+        [
+          1,
+          2,
+          3,
+          6,
+          10,
+          12
+        ],
+        [
+          1,
+          3,
+          4,
+          5,
+          9,
+          10
+        ],
+        [
+          1,
+          6,
+          11,
+          12
+        ],
+        [
+          1,
+          2,
+          6,
+          7,
+          8,
+          10
+        ],
+        [
+          4,
+          5,
+          8,
+          9
+        ],
+        [
+          2,
+          6,
+          8,
+          12
+        ],
+        [
+          1,
+          2,
+          5,
+          6
+        ],
+        [
+          1,
+          4,
+          9,
+          12
+        ],
+        [
+          2,
+          5,
+          6,
+          7,
+          10,
+          12
+        ],
+        [
+          4,
+          7,
+          9,
+          10
+        ],
+        [
+          3,
+          4,
+          8,
+          9,
+          10,
+          12
+        ],
+        [
+          2,
+          3,
+          5,
+          6,
+          8,
+          10
+        ],
+        [
+          1,
+          3,
+          4,
+          7,
+          8,
+          9
+        ],
+        [
+          1,
+          5,
+          9,
+          13
+        ],
+        [
+          4,
+          5,
+          6,
+          7
+        ],
+        [
+          2,
+          7,
+          9,
+          12
+        ],
+        [
+          1,
+          4,
+          5,
+          6,
+          10,
+          12
+        ],
+        [
+          1,
+          2,
+          9,
+          10
+        ],
+        [
+          1,
+          6,
+          10,
+          13
+        ],
+        [
+          1,
+          3,
+          9,
+          11
+        ],
+        [
+          2,
+          3,
+          8,
+          9
+        ],
+        [
+          3,
+          4,
+          5,
+          6,
+          8,
+          12
+        ],
+        [
+          1,
+          3,
+          4,
+          6
+        ],
+        [
+          1,
+          2,
+          3,
+          5,
+          9,
+          12
+        ],
+        [
+          3,
+          4,
+          6,
+          7,
+          10,
+          12
+        ],
+        [
+          2,
+          3,
+          5,
+          7,
+          9,
+          10
+        ],
+        [
+          2,
+          5,
+          8,
+          9,
+          10,
+          12
+        ],
+        [
+          4,
+          6,
+          8,
+          10
+        ],
+        [
+          1,
+          2,
+          5,
+          7,
+          8,
+          9
+        ],
+        [
+          1,
+          4,
+          6,
+          7,
+          8,
+          12
+        ],
+        [
+          2,
+          3,
+          4,
+          5
+        ],
+        [
+          3,
+          6,
+          9,
+          12
+        ],
+        [
+          1,
+          7,
+          11,
+          13
+        ],
+        [
+          1,
+          3,
+          6,
+          7,
+          9,
+          10
+        ],
+        [
+          1,
+          6,
+          8,
+          9,
+          10,
+          12
+        ],
+        [
+          1,
+          2,
+          4,
+          5,
+          8,
+          10
+        ],
+        [
+          6,
+          7,
+          8,
+          9
+        ],
+        [
+          2,
+          4,
+          5,
+          7,
+          8,
+          12
+        ],
+        [
+          1,
+          2,
+          4,
+          7
+        ],
+        [
+          1,
+          5,
+          6,
+          7,
+          9,
+          12
+        ],
+        [
+          2,
+          4,
+          10,
+          12
+        ],
+        [
+          5,
+          6,
+          9,
+          10
+        ],
+        [
+          3,
+          4,
+          11,
+          12
+        ],
+        [
+          2,
+          3,
+          4,
+          7,
+          8,
+          10
+        ],
+        [
+          1,
+          3,
+          5,
+          6,
+          8,
+          9
+        ],
+        [
+          1,
+          2,
+          3,
+          4,
+          8,
+          12
+        ]
+      ],
+      "verified_basis_branches": 128,
+      "each_probability": "1/64",
+      "each_kraus": "I/8",
+      "direct_original_codespace_probability": "1/64",
+      "physical_switch_installed": false
+    },
+    "levels": [
+      "6837259964208250628622014880157261/1000000000000000000000000000000000000",
+      "2313231374124964836073364087715651/500000000000000000000000000000000000",
+      "53979354078549519687175199840731/25000000000000000000000000000000000",
+      "480441725199147755905486206242603/1000000000000000000000000000000000000",
+      "24135847444163747668029179946699/1000000000000000000000000000000000000",
+      "61153815564770655868332552427/1000000000000000000000000000000000000",
+      "392677653484543225646093/1000000000000000000000000000000000000"
+    ],
+    "peak_sites": 3075468750,
+    "depth": 35,
+    "occupied_qubit_ticks": 92264062500,
+    "joined_tape_sha256": "e6076c411bb3f85cc91a7d392c3450feab32b401192070e2b0d4b637c29264a2"
+  },
+  "cnot_then_h": [
+    {
+      "distance": 3,
+      "target_final_h_count": 9,
+      "tape_geometry_with_pre_H_logical_names": {
+        "sha256": "ed94c9579980a2d6b8c4c4a4454cc9663d8714f48970da90a0a38e7988a4257a",
+        "reserved_sites": 53,
+        "couplers": 84,
+        "ticks": 194,
+        "locations": 6390,
+        "occupied_qubit_ticks": 7578,
+        "controller_wait_ticks": 12,
+        "controller_target": "reserved fixed extraction round",
+        "input_boundary_opportunities": 18,
+        "final_decoder": "mathematical ideal check syndrome on A and B plus physical transcript",
+        "terminal_code": "ordinary control, CSS-dual target; conjugate target frame by H"
+      },
+      "output_X_control_from": "X_control",
+      "output_Z_control_from": "Z_control",
+      "output_X_target_from": "Z_target",
+      "output_Z_target_from": "X_target",
+      "half_diamond_upper": "44713420702250455243093526703592607/125000000000000000000000000000000000"
+    },
+    {
+      "distance": 25,
+      "target_final_h_count": 625,
+      "tape_geometry_with_pre_H_logical_names": {
+        "sha256": "a63aa76a2f7523c654cd9dacbf2f3482ce2d7ea4de0b3f8467c9d0ba22583b75",
+        "reserved_sites": 3749,
+        "couplers": 7300,
+        "ticks": 1514,
+        "locations": 3344582,
+        "occupied_qubit_ticks": 4254282,
+        "controller_wait_ticks": 12,
+        "controller_target": "reserved fixed extraction round",
+        "input_boundary_opportunities": 1250,
+        "final_decoder": "mathematical ideal check syndrome on A and B plus physical transcript",
+        "terminal_code": "ordinary control, CSS-dual target; conjugate target frame by H"
+      },
+      "output_X_control_from": "X_control",
+      "output_Z_control_from": "Z_control",
+      "output_X_target_from": "Z_target",
+      "output_Z_target_from": "X_target",
+      "half_diamond_upper": "368618788879435446783617/125000000000000000000000000000000000"
+    }
+  ]
+}

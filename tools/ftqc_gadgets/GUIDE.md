@@ -539,6 +539,8 @@ The [folded exchange](FOLDED_RAIL_SHIFT.md) and [Fourier-borrow transfer](RAIL_S
 
 The [BCH fetch](BCH_FETCH_TAPE.md) and [selective writeback](BCH_WRITEBACK.md) check the physical maps on the receiving window and packed memory. The [CRT router](CRT_ROTATION.md) emits and verifies occupied elementary schedules for cyclic digit shifts.
 
+The [45-tick BCH writeback](BCH_FUSED.md) fuses the fetch and update. A [fourth-carry test](packed_fourth.md) identifies the non-Clifford operation and a single-fault limit of exposing its target. [Two-pass cyclic meshes](CYCLIC_MESH.md) route protected polynomial digits on the square lattice.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

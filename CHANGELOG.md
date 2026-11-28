@@ -6,6 +6,16 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-11-28. Certified [four forward carries and a packed x₃ sum](tools/ftqc_compose/PACKED_FOUR_WINDOW.md) on a revised receiving bank using physical zero-bus preparations, terminal raw-bus readout, and a conditional Golay margin bound.
+
+- 2026-11-28. Extended the [surface comparison](tools/ftqc_compose/CUCCARO_SCREEN.md) to reversible MAJ/UMA with native Toffolis and certified a [first physical gauge switch](tools/ftqc_compose/CUCCARO_GAUGE.md) in the surface-based T and H sequence.
+
+- 2026-11-28. Verified the [original packed writeback](tools/ftqc_compose/PACKED_WRITEBACK.md) with a transported terminal decoder, a [complete polynomial-field adder](tools/ftqc_compose/POLYNOMIAL_ADDER.md) on 264,034 qubits, [mixed-distance Cuccaro resource bounds](tools/ftqc_compose/CUCCARO_SCREEN.md), and [physical gate joins](tools/ftqc_compose/CUCCARO_CLIFFORD_JOIN.md) for the baseline.
+
+- 2026-11-28. Added a [two-pass square-lattice cyclic router](tools/ftqc_gadgets/CYCLIC_MESH.md) with fixed positions for arbitrary quantum symbols and a uniform 129-tick deadline through modulus 433. The [512-bit polynomial route audit](tools/ftqc_gadgets/examples/polynomial-routes-512.receipt.json) replays all 18,868 shifts through modulus 467.
+
+- 2026-11-28. Added the [45-tick fused packed BCH fetch, carry and sum writeback](tools/ftqc_gadgets/BCH_FUSED.md) and a Golay/QR47 terminal decoder based on independent binary functions of the Pauli error.
+
 - 2026-11-28. Added a [protected packed BCH fetch with three carry stages](tools/ftqc_compose/PACKED_FETCH.md), a selective writeback diagnostic, and a [complete 512-bit adder on a fixed CRT coset encoding](tools/ftqc_compose/CRT_ADDER.md) with exhaustive digit routing and terminal decoder bounds.
 
 - 2026-11-28. Added [three consecutive carries with physical window transfer](tools/ftqc_compose/RAIL_WINDOW_SHIFT.md), signed intermediate-cut checks, a cyclic QR distance proof, and full spectator accounting at 512-bit occupancy.

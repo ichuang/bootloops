@@ -258,6 +258,8 @@ The [punctured Reed–Muller construction](CARRY_RM.md) proves both CSS distance
 
 The [BCH address certificate](BCH_ADDRESS.md) constructs a paired 63-site logical X and Z for packed slot 3 and checks its relation to all other slots.
 
+[Polynomial field digits](POLYNOMIAL_DIGIT.md) encode logical residues in evaluation symbols and implement logical addition by physically rotating those symbols.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

@@ -460,6 +460,8 @@ The [rail-window shift study](RAIL_WINDOW_SHIFT.md) replays three consecutive ca
 
 The [packed BCH fetch](PACKED_FETCH.md) includes the memory read and three forward carries. The [complete CRT coset adder](CRT_ADDER.md) checks the uniform 512-bit channel and physical costs on its fixed encoded interface.
 
+The [joined packed writeback](PACKED_WRITEBACK.md) includes faults on both sides of a transported syndrome. The [polynomial 512-bit adder](POLYNOMIAL_ADDER.md) prices an entire encoded channel. A [Cuccaro comparison](CUCCARO_SCREEN.md) proves space–time lower bounds for specified surface-patch implementations, and the [Clifford joins](CUCCARO_CLIFFORD_JOIN.md) replay two physical operations in the baseline.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
