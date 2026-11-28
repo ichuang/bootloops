@@ -458,6 +458,8 @@ Replay [two successive carries](CARRY_HANDOFF.md) across a physical handoff, com
 
 The [rail-window shift study](RAIL_WINDOW_SHIFT.md) replays three consecutive carries, every noisy wait, and the physical return of a borrowed data bit.
 
+The [packed BCH fetch](PACKED_FETCH.md) includes the memory read and three forward carries. The [complete CRT coset adder](CRT_ADDER.md) checks the uniform 512-bit channel and physical costs on its fixed encoded interface.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
