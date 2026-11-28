@@ -1,0 +1,23 @@
+{
+  "m": 9,
+  "low": 2,
+  "high": 6,
+  "levels": 3,
+  "gauges_per_node": 420,
+  "nodes": 261633,
+  "total_gauge_bits": 109885860,
+  "code_basis_columns_checked": 466,
+  "check_weight_counts": {
+    "8": 84,
+    "16": 126,
+    "32": 126,
+    "64": 84
+  },
+  "gauge_rows_sha256": "10eb042db04a179d1191eb0162b40d3e052a8f2b8cbc12048643a0be1e45bd9b",
+  "clear_branch_probability": "2^(-109885860)",
+  "input_x_weight": 1029,
+  "output_x_weight": 6145149,
+  "exact_coherent_square_grid_ticks_at_least": 94,
+  "noiseless_branch_map": "identity on carry with input-independent syndrome probability",
+  "physical_noisy_conversion_certified": false
+}
