@@ -6,6 +6,10 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-11-28. Certified [four forward carries and a packed x₃ sum](tools/ftqc_compose/PACKED_FOUR_WINDOW.md) on a revised receiving bank using physical zero-bus preparations, terminal raw-bus readout, and a conditional Golay margin bound.
+
+- 2026-11-28. Extended the [surface comparison](tools/ftqc_compose/CUCCARO_SCREEN.md) to reversible MAJ/UMA with native Toffolis and certified a [first physical gauge switch](tools/ftqc_compose/CUCCARO_GAUGE.md) in the surface-based T and H sequence.
+
 - 2026-11-28. Verified the [original packed writeback](tools/ftqc_compose/PACKED_WRITEBACK.md) with a transported terminal decoder, a [complete polynomial-field adder](tools/ftqc_compose/POLYNOMIAL_ADDER.md) on 264,034 qubits, [mixed-distance Cuccaro resource bounds](tools/ftqc_compose/CUCCARO_SCREEN.md), and [physical gate joins](tools/ftqc_compose/CUCCARO_CLIFFORD_JOIN.md) for the baseline.
 
 - 2026-11-28. Added a [two-pass square-lattice cyclic router](tools/ftqc_gadgets/CYCLIC_MESH.md) with fixed positions for arbitrary quantum symbols and a uniform 129-tick deadline through modulus 433. The [512-bit polynomial route audit](tools/ftqc_gadgets/examples/polynomial-routes-512.receipt.json) replays all 18,868 shifts through modulus 467.

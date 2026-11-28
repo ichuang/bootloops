@@ -107,6 +107,8 @@ channels end on explicitly identified dual blocks. They establish individual
 gate sequences for a Cuccaro decomposition and leave the additional
 non-Clifford and two-block handoffs of a full Toffoli open.
 
+A [first physical gauge pivot](CUCCARO_GAUGE.md) continues the T and H sequence on one innermost node. Its receipt includes all previous faults and the other nodes’ waits.
+
 The optional full client replay uses the
 `RESEARCH-fault-tolerant-quantum-arithmetic-2026` checkout. The source
 reference is commit `80e353bee18a3b5b921fa6406bf22d89797d387a`. The

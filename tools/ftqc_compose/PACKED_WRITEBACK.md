@@ -6,6 +6,8 @@ The verifier checks the [physical fetch](PACKED_FETCH.md) and three forward carr
 
 The decoder uses one common frame per circuit, after tick 41 for a third public bit of zero and after tick 38 for one. It infers the syndrome in that frame at the end and compares physical weights of both logical classes at every Golay level. Under the permitted independent location indicators, the largest single-sector cone is 581 or 558 locations respectively. The bound includes faults occurring after the chosen frame. No physical measurements, correction, or new qubits are inserted between the operations. An extension must include its own later faults in the analysis. [Decoder and proof](../ftqc_decoders/TRANSPORTED_GOLAY.md).
 
+A [45-tick fused implementation](../ftqc_gadgets/BCH_FUSED.md) uses 2,283,072 physical qubits and also passes the three-carry target. The [certified four-carry window](PACKED_FOUR_WINDOW.md) places x₄ in the receiver at input and explicitly prepares its temporary sites.
+
 From the BootLoops root run
 
 ```sh
