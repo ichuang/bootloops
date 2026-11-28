@@ -1,0 +1,172 @@
+{
+  "operation": "two consecutive CCX carry updates with a complete one-layer RM role switch",
+  "levels": 1,
+  "ancillary_qubits": 0,
+  "physical_data_qubits": 675,
+  "rectangle": [
+    45,
+    21
+  ],
+  "pivots": [
+    {
+      "u": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "v": [
+        1,
+        3,
+        8,
+        10
+      ],
+      "root": 248,
+      "central_phase": "SDG",
+      "physical_pauli_weight": 23,
+      "depth": 99
+    },
+    {
+      "u": [
+        1,
+        3,
+        8,
+        10
+      ],
+      "v": [
+        2,
+        3,
+        4,
+        5
+      ],
+      "root": 248,
+      "central_phase": "SDG",
+      "physical_pauli_weight": 23,
+      "depth": 101
+    },
+    {
+      "u": [
+        2,
+        3,
+        8,
+        9
+      ],
+      "v": [
+        1,
+        3,
+        4,
+        6
+      ],
+      "root": 246,
+      "central_phase": "SDG",
+      "physical_pauli_weight": 23,
+      "depth": 99
+    },
+    {
+      "u": [
+        2,
+        5,
+        11,
+        12
+      ],
+      "v": [
+        1,
+        2,
+        4,
+        7
+      ],
+      "root": 239,
+      "central_phase": "SDG",
+      "physical_pauli_weight": 23,
+      "depth": 127
+    },
+    {
+      "u": [
+        1,
+        3,
+        4,
+        6
+      ],
+      "v": [
+        2,
+        3,
+        8,
+        9
+      ],
+      "root": 246,
+      "central_phase": "SDG",
+      "physical_pauli_weight": 23,
+      "depth": 91
+    },
+    {
+      "u": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "v": [
+        1,
+        5,
+        8,
+        12
+      ],
+      "root": 518,
+      "central_phase": "SDG",
+      "physical_pauli_weight": 23,
+      "depth": 103
+    }
+  ],
+  "conversion_depth": 620,
+  "full_depth": 652,
+  "full_occupied_qubit_ticks": 440100,
+  "full_physical_locations": 437456,
+  "nonidentity_full_tape_single_location_modes": 1344096,
+  "gate_histogram": {
+    "H": 324,
+    "CX": 2644,
+    "T": 120,
+    "TDG": 90,
+    "SDG": 12,
+    "S": 6
+  },
+  "single_fault_conversion_audit": {
+    "full_tape_syndromes": 14470,
+    "full_tape_incompatible_syndromes": 0,
+    "full_tape_distinct_prefix_span_signatures": 4891,
+    "full_tape_distinct_suffix_span_signatures": 4891,
+    "locations": 416456,
+    "nonidentity_single_label_tests": 1273896,
+    "distinct_syndromes": 8313,
+    "syndromes_with_incompatible_logicals": 0,
+    "undetectable_nontrivial_single": null,
+    "complementary_locations": null
+  },
+  "full_tape_memory_witness": {
+    "block": "first ordinary control",
+    "outer_sites_one_based": [
+      1,
+      2,
+      3
+    ],
+    "nine_physical_Z_sites": [
+      0,
+      1,
+      2,
+      9,
+      10,
+      11,
+      18,
+      19,
+      20
+    ],
+    "independent_idle_ticks_per_site": 652,
+    "site_odd_error_lower": "15283398031301841/250000000000000000",
+    "half_diamond_lower": "43663876927391/500000000000000000",
+    "first_duration_failing_strict_target": 39,
+    "previous_duration_upper": "19355296099203/200000000000000000000000",
+    "first_duration_lower": "55053368953983/500000000000000000000000"
+  },
+  "native_tape_sha256": "635b3d3c6540362c42428c37cbd7973e64d4a25abf563a421cd4034aa9666e24",
+  "idle_convention": "one idle on every other live data wire each tick"
+}
