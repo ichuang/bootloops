@@ -81,3 +81,19 @@ including two successive CX gates whose action cancels, independently sum
 the seven-site probability law, and check every advertised syndrome leader.
 A tape with an uncharged idle, an overlapping location, or a gate outside the
 verified transversal menu is rejected.
+
+The optional `qr47` layer uses the single-logical, length-47 quadratic-residue
+CSS code. The checker verifies equality of the two check spaces, dimension,
+orthogonality, generator weights divisible by four, and closure under one
+cyclic shift. If S is the stabilizer support space, its words all have weights
+divisible by four. This follows by induction on row additions since every row
+pair has even intersection. The odd all-ones word represents the nontrivial
+coset of S in its dual. Thus every nontrivial sector logical has support of
+weight w congruent to 47 modulo four. Its binary dot product with *each* of
+its cyclic translates is one. Consequently its ordered differences cover all
+46 nonzero shifts and w(w−1) ≥ 46. Together the two inequalities imply w ≥ 11.
+Minimum-weight correction in each syndrome therefore corrects every sector
+error of weight at most five. This finite decoder is specified by increasing
+weight followed by lexicographic support order. Its use is at the external
+boundary. Transversal H and CX have the same logical action as in the
+other single-logical self-dual CSS layers.

@@ -6,7 +6,7 @@ from itertools import combinations
 from math import prod
 
 from ftqc_codes import gf2
-from ftqc_codes.codes import golay, steane
+from ftqc_codes.codes import golay, qr, steane
 from ftqc_compose.stochastic import probability
 from ftqc_compose.tails import binomial_tail, sci
 from .staged import syndrome
@@ -34,6 +34,32 @@ def _sector_recovery(name):
     if -1 in leaders:
         raise ValueError("incomplete perfect-code syndrome table")
     return code, t, tuple(leaders)
+
+
+def cyclic_css_radius(code):
+    """Prove a sector radius by cyclic intersections and weight modulo four."""
+    n = code.n
+    rows = gf2.Echelon(code.hx)
+    full = (1 << n) - 1
+    if (code.hx != code.hz or n % 2 != 1 or 2 * rows.rank + 1 != n
+            or any(x.bit_count() % 4 for x in rows.basis)
+            or any(gf2.dot(x,y) for x in rows.basis for y in rows.basis)):
+        raise ValueError("requires a doubly even self-orthogonal single-logical CSS code")
+    if any((((x << 1) & full) | (x >> (n-1))) not in rows for x in rows.basis):
+        raise ValueError("check space must be closed under cyclic shift")
+    minimum = next(w for w in range(1, n+1) if w % 4 == n % 4 and w*(w-1) >= n-1)
+    return (minimum-1)//2
+
+
+@lru_cache(maxsize=3)
+def _profile(name):
+    if name == "qr47":
+        code = qr(47)
+        return dict(name=name, n=code.n, radius=cyclic_css_radius(code),
+                    css_sha256=code.sha256(), decoder="minimum weight per sector, lexicographic support ties",
+                    proof="cyclic intersections and doubly even stabilizers")
+    code, t, leaders = _sector_recovery(name)
+    return dict(name=name, n=code.n, radius=t, css_sha256=code.sha256(), syndromes=len(leaders))
 
 
 def _enumerate_ticks(stages, width):
@@ -102,11 +128,7 @@ def rail_shift_bound(stages, p, levels, width=40):
     p = p if isinstance(p, Fraction) else probability(p)
     if not 0 <= p <= 1:
         raise ValueError("probability outside [0,1]")
-    profiles = []
-    for name in levels:
-        code, t, leaders = _sector_recovery(name)
-        profiles.append(dict(name=name, n=code.n, radius=t, css_sha256=code.sha256(),
-                             syndromes=len(leaders)))
+    profiles = [_profile(name) for name in levels]
     cones, depth, locations = rail_cones(stages, width)
 
     @lru_cache(None)

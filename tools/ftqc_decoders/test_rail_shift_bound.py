@@ -76,3 +76,16 @@ class RailShiftBoundTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class CyclicRadiusTests(unittest.TestCase):
+    def test_cyclic_witness_and_corrupted_order(self):
+        from ftqc_codes.codes import qr
+        from .rail_shift_bound import cyclic_css_radius
+        for n, t in [(7,1),(23,3),(47,5)]:
+            self.assertEqual(cyclic_css_radius(qr(n)),t)
+        code = qr(47)
+        def swap(x):
+            return x ^ 3 if (x & 3) in (1,2) else x
+        code.hx = code.hz = [swap(x) for x in code.hx]
+        with self.assertRaisesRegex(ValueError,"cyclic shift"):
+            cyclic_css_radius(code)
