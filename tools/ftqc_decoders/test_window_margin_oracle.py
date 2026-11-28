@@ -7,6 +7,7 @@ from math import comb, prod
 from decimal import Decimal, ROUND_CEILING, localcontext
 from pathlib import Path
 import json
+from hashlib import sha256
 import unittest
 
 
@@ -142,15 +143,15 @@ def forward_histogram(bits,masks):
                     signatures[q+WIDTH]|=1<<(4*source+2*s+1)
                 source+=1
     selectors=((1<<(4*source))-1)//15
-    hist=Counter()
+    sizes=[]
     for mask in masks:
         joint=0
         while mask:
             bit=mask&-mask
             joint^=signatures[bit.bit_length()-1]
             mask-=bit
-        hist[((joint|joint>>1|joint>>2|joint>>3)&selectors).bit_count()]+=1
-    return hist,source
+        sizes.append(((joint|joint>>1|joint>>2|joint>>3)&selectors).bit_count())
+    return sizes,source
 
 
 class WindowMarginOracle(unittest.TestCase):
@@ -186,7 +187,9 @@ class WindowMarginOracle(unittest.TestCase):
         receipt=json.loads(path.read_text())
         worst=Decimal(0)
         for row in receipt['cases']:
-            hist,locations=forward_histogram(row['public'],[int(s,16) for s in row['masks']])
+            sizes,locations=forward_histogram(row['public'],[int(s,16) for s in row['masks']])
+            self.assertEqual(row['source_count_sha256'],sha256(json.dumps(sizes,separators=(',',':')).encode()).hexdigest())
+            hist=Counter(sizes)
             self.assertEqual(sorted(hist.items()),[tuple(r) for r in row['source_histogram']])
             self.assertEqual(sum(hist.values()),640)
             self.assertEqual(row['physical_locations'],(locations+1984*row['depth'])*23**4)
