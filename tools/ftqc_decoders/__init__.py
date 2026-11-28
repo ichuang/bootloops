@@ -41,6 +41,7 @@ from .enclosures import (
 )
 from .linked_cluster import decode_localized, enclose_linked_cluster
 from .mwpm import MWPMResult, decode_mwpm
+from .web_series import exact_eigenvalue, per_round_series
 from .relay_bp import decode_relay_bp
 from .sat_mwd import (
     SyndromeFormula,
@@ -91,6 +92,8 @@ __all__ = [
     "decode_localized",
     "enclose_exact_shells",
     "enclose_linked_cluster",
+    "exact_eigenvalue",
+    "per_round_series",
     "enclose_peierls_cluster",
     "enclose_stratified_shells",
     "estimate_reaction_decoder_latency",
