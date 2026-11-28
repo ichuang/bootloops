@@ -75,9 +75,8 @@ def compressed():
     center=toggle+[("I",q) for q in sorted(DATA-busy)]
     return start,checks,layers,second[3],center
 
-def covers():
-    start,checks,prep,ccz,copy=compressed()
-    end=prep+[ccz,copy,ccz]+prep[::-1]
+def projected_covers(start,checks,end,pullback):
+    """Visit physical locations; pull each suffix fault to the shared cut."""
     locs=[]
     for t,row in enumerate(start+checks+end):
         for op in row:
@@ -95,7 +94,7 @@ def covers():
             else:
                 k=t-len(start)-len(checks)
                 terms={(x,z) for x,z,_ in modes}
-                later=end[:k+1][::-1]
+                later=pullback(k)
             for layer in later:
                 for g in layer:
                     terms=pair.transport(terms,g)
@@ -112,10 +111,16 @@ def covers():
     return [pair.count_cover(s,tabs[i%2]) for i,s in enumerate(sources)]
 
 
+def covers():
+    start,checks,prep,ccz,copy=compressed()
+    end=prep+[ccz,copy,ccz]+prep[::-1]
+    return projected_covers(start,checks,end,lambda k:end[:k+1][::-1])
+
+
 LEVELS=((9,2,2,2),(7,1,1,2),(8,2,2,2),(9,2,2,2),(7,2,2,1))
 
 
-def held_bank(ticks,coords):
+def held_bank(ticks,coords,levels=LEVELS):
     # Distinct idle opportunities for every qubit at every tick. Mark a site
     # if any idle fails; a logical-sector adversary may choose any submask.
     code=rotated_surface(3)
@@ -127,7 +132,7 @@ def held_bank(ticks,coords):
         q=sum(site**w.bit_count()*(1-site)**(9-w.bit_count()) for w in bad)
         q=_ceil_probability(q)
         path=[str(q)]
-        for m,a,_,_ in LEVELS:
+        for m,a,_,_ in levels:
             q=_ceil_probability(carry_sector_bound(m,m-a-1 if axis else a,q,independent=True))
             path.append(str(q))
         histories.append(path)
