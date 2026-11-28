@@ -172,13 +172,6 @@ CREDIT: the engines credit their sources in their own guides: Chen et al.
 (CAV 2025) and Aaronson–Gottesman for the audit engine, Rodatz, Poór and
 Kissinger for the ZX engine, Stim (Gidney) for the optional cross-checks.
 
-## License
-
-MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
-code written by Claude (Anthropic) under his supervision. Documentation is
-licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
-root.
-
 ## Carry-stage fault sources
 
 `carry_sources.advance` accepts a fully occupied physical stage and the preceding
@@ -191,3 +184,10 @@ instance IDs keep successive physical ticks separate. The output is an
 envelope for correlated errors on data, including arbitrary entangled inputs.
 `python3 -m unittest ftqc_faults.test_carry_sources` tests control direction,
 phase spread, idle coverage, source aliasing and preservation of input cuts.
+
+## License
+
+MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
+code written by Claude (Anthropic) under his supervision. Documentation is
+licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
+root.

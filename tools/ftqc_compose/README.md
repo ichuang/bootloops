@@ -12,6 +12,8 @@ volumes; and factory bounds carried into a logical T. Every result is a receipt 
 is marked conditional when it rests on a quoted theorem, a supplied contract or
 a declared noise law.
 
+The [carry examples](CARRY_HANDOFF.md) compare two physical implementations of a carry pair with all 512 data and 510 scratch slots reserved.
+
 From the BootLoops root:
 
 ```sh

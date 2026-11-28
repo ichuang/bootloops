@@ -17,6 +17,8 @@ each tool is for, what the tools do not do, how their receipts connect, and
 worked examples from the smallest to the largest. Inputs, gates and hazards of
 each package are in its `GUIDE.md`.
 
+A worked [two-stage arithmetic comparison](ftqc_compose/CARRY_HANDOFF.md) follows a physical fault through two nonlinear carry gates and into the terminal decoder.
+
 ## Fault tolerance for a field theorist
 
 ### The problem

@@ -102,7 +102,7 @@ binary gates of a small node within a supplied gate budget. `run_readout`
 executes its schedule with disjointness checks. From the project root run
 
 ```sh
-PYTHONPATH=bootloops/tools python3 -m unittest ftqc_decoders.test_carry_readout
+PYTHONPATH=tools python3 -m unittest ftqc_decoders.test_carry_readout
 ```
 
 The tests compare every word through $m=3$ to an independent nearest-codeword

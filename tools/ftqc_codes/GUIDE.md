@@ -239,6 +239,10 @@ signed GB fold and optional external discovery. `certify rm15` gives the
 punctured Reed–Muller code of the [staged logical gates](../ftqc_gadgets/STAGED.md),
 with sites 0 to 6 in the Steane order.
 
+## Transversal arithmetic on graded blocks
+
+The [punctured Reed–Muller construction](CARRY_RM.md) proves both CSS distances and the degree condition for a transversal CCX. The [packed idle memory](PACKED_IDLE.md) holds spectators in dual-containing BCH blocks.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

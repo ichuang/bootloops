@@ -139,7 +139,7 @@ independent bit-packed simulator for an in-place adder with coherent inverse
 gates. Run its regression checks from the repository root.
 
 ```sh
-PYTHONPATH=bootloops/tools python3 -m unittest ftqc_uncompute.test_carry_workload
+PYTHONPATH=tools python3 -m unittest ftqc_uncompute.test_carry_workload
 ```
 
 The tests exhaust every $(x,a)$ for widths 4, 5 and 6, check wraparound and

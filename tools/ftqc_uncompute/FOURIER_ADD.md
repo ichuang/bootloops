@@ -117,10 +117,10 @@ Use `ftqc_uncompute.fourier_add.fourier_result` with a study of the form
 {"kind":"fourier-add","width":512,"cutoff":45,"target":"1e-10"}
 ```
 
-From the project root run
+From the BootLoops root run
 
 ```sh
-PYTHONPATH=bootloops/tools python3 -m unittest ftqc_uncompute.test_fourier_add
+PYTHONPATH=tools python3 -m unittest ftqc_uncompute.test_fourier_add
 ```
 
 The tests use the toolkit's exact eighth-root ring to compare every signed

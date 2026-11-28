@@ -429,6 +429,10 @@ Propositions 4.9, 5.2 and 7.9. The cone and filter studies use the cone and
 factory certificates of `ftqc_gadgets`; the distillation check follows Bravyi
 and Kitaev's 15-to-1 protocol.
 
+## Protected carries and Fourier addition
+
+Replay [two successive carries](CARRY_HANDOFF.md) across a physical handoff, compare both encodings with the full workload held live, or attach a [cross-grade Bell relay](CARRY_RELAY.md). The [Fourier study](../ftqc_uncompute/FOURIER_ADD.md) gives a separate logical approximation budget for the whole addition.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
