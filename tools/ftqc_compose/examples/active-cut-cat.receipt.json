@@ -59,6 +59,20 @@
   "cold_cat_hook_search": {
     "native_faults": [
       {
+        "one_based_tick": 59,
+        "gate": [
+          "CX",
+          862,
+          861
+        ],
+        "label": "IX",
+        "physical_data_Z": [
+          228,
+          229,
+          230
+        ]
+      },
+      {
         "one_based_tick": 124,
         "gate": [
           "CX",
@@ -73,20 +87,6 @@
           264,
           265,
           266
-        ]
-      },
-      {
-        "one_based_tick": 59,
-        "gate": [
-          "CX",
-          862,
-          861
-        ],
-        "label": "IX",
-        "physical_data_Z": [
-          228,
-          229,
-          230
         ]
       }
     ],
