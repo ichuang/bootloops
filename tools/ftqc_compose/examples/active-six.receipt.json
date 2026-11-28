@@ -1,0 +1,64 @@
+{
+  "input": "five ideally encoded one-level ordinary/dual registers and arbitrary reference",
+  "primary_noise_rate": "1/10000",
+  "extraction_spacing_source_ticks": 4,
+  "source_depths": [
+    16,
+    620,
+    16
+  ],
+  "measured_checks_by_register": [
+    17998,
+    16954,
+    14716,
+    17910,
+    18166
+  ],
+  "positive_ideal_records": 85744,
+  "negative_ideal_records": 0,
+  "end_of_conversion_step_309_one_based_tick": 2252,
+  "witness_site_X_checks_by_site": [
+    163,
+    326,
+    163,
+    163,
+    326,
+    163,
+    163,
+    326,
+    163
+  ],
+  "native_tape_sha256": "a2d28a5a483481c9ed16c7bd32d5ec3abdcb8e6cdd8c59bf50d292942b2d116f",
+  "ideal_record_sha256": "c04be7115c41d1d18f1b17ea6f16c580fdc6d56f97152fe67a758dbaf1c26db5",
+  "reserved_sites": 1347,
+  "depth": 4510,
+  "qubit_ticks": 6074970,
+  "locations": 5807374,
+  "gates": {
+    "H": 324,
+    "I": 5367738,
+    "CX": 267596,
+    "T": 120,
+    "RX": 42876,
+    "R": 42868,
+    "MX": 42876,
+    "M": 42868,
+    "TDG": 90,
+    "SDG": 12,
+    "S": 6
+  },
+  "physical_witness_sites": [
+    2183,
+    2262,
+    2341,
+    2894,
+    2973,
+    3052,
+    3605,
+    3684,
+    3763
+  ],
+  "sampled_fault_ticks": 2554,
+  "any_decoder_half_diamond_lower": "2299919914421085696475192042148004654446128359210942320903870581014875997299/500000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+  "fails_target": true
+}
