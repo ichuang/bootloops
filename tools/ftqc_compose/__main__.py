@@ -34,6 +34,15 @@ def receipt(spec):
 
 
 def evaluate(spec):
+    if spec["kind"] == "carry-handoff":
+        from .carry_handoff import handoff_result
+        return handoff_result(spec)
+    if spec["kind"] == "carry-rails":
+        from ftqc_gadgets.carry_rails import rails_result
+        return rails_result(spec)
+    if spec["kind"] == "carry-workload":
+        from ftqc_uncompute.carry_workload import workload_result
+        return workload_result(spec)
     if spec["kind"] == "staged-program":
         from .staged import program
         return program(spec)
