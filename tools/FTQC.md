@@ -1163,6 +1163,22 @@ most 2.86 × 10⁻¹⁵.
 [Gadget guide](ftqc_gadgets/GUIDE.md#unconditional-coherent-channels-and-extended-rectangle-malignant-pairs) ·
 [Composition guide](ftqc_compose/GUIDE.md#discharged-level-reduction-and-multivariate-renormalization)
 
+## Certify whole-algorithm space-time and error bounds
+
+`ftqc_compose` `algorithm-cert` joins intrinsic algorithmic error (`exact-zero`,
+exact dyadic Chebyshev Grover error `grover-exact`, `runway-tent`, or
+`fourier-add`), symbolic `ftqc_uncompute` cleanup receipts, physical 2D-grid or
+macro-box schedules with mandatory live-wire idles and bounded factory retries,
+and fault-tail bounds (`cone-tail`, `composed-cone-stages`, `exrec-renorm`,
+`verified-envelope`, `direct-clifford-audit`, or `multi-call-runway-adder`) into
+one deterministic receipt (`ftqc_algo_cert-1`):
+
+```sh
+python3 -m unittest ftqc_compose.test_algorithm_cert ftqc_compose.test_multi_call_runway
+```
+
+[Algorithm certification guide](ftqc_compose/GUIDE.md#algorithm-space-time-and-error-certification)
+
 ## Run all FTQC batteries
 
 ```sh

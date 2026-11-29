@@ -131,9 +131,11 @@ Outputs (as receipts, every failure with a replayable input error and fault set)
   independent faults; it is feasible when the state has few classes (Steane) and is what
   that calculus is tested against.
 - **cones** (`cones` command, `cones.py`): fault cones of a whole program. A program
-  is a list of layers of transversal operations on code blocks, with error
-  correction placed wherever the schedule puts it (`ECa`, `ECb`), classically
-  controlled gates, decoded measurements and delivered resources. For every decoding
+  is a list of layers of transversal operations on code blocks (`CX`, `CZ`,
+  single-block `H`, `S`, `X`, `Z`, and classically controlled `CXg`, `CZg`,
+  `Sg`, `Xg`, `Zg`, refusing `H`/`S`/`Sg` on codes without self-dual CSS checks
+  `hx == hz`), with error correction placed wherever the schedule puts it
+  (`ECa`, `ECb`), decoded measurements and delivered resources (including `t1`). For every decoding
   event the receipt gives its cone: the location classes and ancilla atoms whose
   faults can be part of the pattern its decoder sees, with the weight per coordinate
   that a probability bound needs. With an outer level it gives the outer cones too,

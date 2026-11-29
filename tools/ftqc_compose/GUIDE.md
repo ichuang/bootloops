@@ -6,8 +6,9 @@ KIND: package (Python 3.10+, standard library; imports the sibling FTQC
 packages, whose receipts it re-verifies). Support families, contracts and
 renormalization: `supports.py`, `contracts.py`, `hgp.py`, `level.py`,
 `stochastic.py`, `renorm.py`.
-Schedules: `tails.py` (cone bounds), `filters.py` and `filter_models.py`
-(purification trees), `volumes.py`. Distillation and logical T: `distill.py`,
+Schedules and algorithm envelopes: `tails.py` (cone bounds), `filters.py` and
+`filter_models.py` (purification trees), `volumes.py`, `algorithm_cert.py`,
+`magic_factories_physical.py`, `multi_call_runway.py`. Distillation and logical T: `distill.py`,
 `logical_t.py`, `magic_*.py`, `addressable_magic.py`. Measurement residuals
 and channels: `gross_residual.py`, `surgery.py`, `injection_batch.py`.
 In-situ factory: `insitu.py`, `bicycle_*.py`, `pivot.py`. Staged gates:
@@ -473,6 +474,39 @@ The [rail-window shift study](RAIL_WINDOW_SHIFT.md) replays three consecutive ca
 The [packed BCH fetch](PACKED_FETCH.md) includes the memory read and three forward carries. The [complete CRT coset adder](CRT_ADDER.md) checks the uniform 512-bit channel and physical costs on its fixed encoded interface.
 
 The [joined packed writeback](PACKED_WRITEBACK.md) includes faults on both sides of a transported syndrome. The [polynomial 512-bit adder](POLYNOMIAL_ADDER.md) prices an entire encoded channel. A [Cuccaro comparison](CUCCARO_SCREEN.md) proves space–time lower bounds for specified surface-patch implementations, and the [Clifford joins](CUCCARO_CLIFFORD_JOIN.md) replay two physical operations in the baseline.
+
+## Algorithm space-time and error certification
+
+An `algorithm-cert` study (`algorithm_cert.py`, receipt schema `ftqc_algo_cert-1`)
+prices a physical tick schedule (`explicit-ticks`, `macro-boxes` or `native-study`)
+and bounds total algorithmic error `eps_total_upper = eps_alg + eps_ft_upper`
+against `target_eps` in exact rationals and outward-rounded decimals. Supporting
+modules `magic_factories_physical.py` and `multi_call_runway.py` (`kind:
+"multi-call-runway-adder"`) compute physical bottom-up `and2` factory contracts
+from elementary error rate `p` and compose `K` consecutive public additions on a
+radix-CRT polynomial digit mesh without intermediate decoding.
+
+Reach for `algorithm-cert` when certifying both physical space-time
+(`Q_peak * D_ticks`, `V_active`) and total algorithmic error (`Type-I` classical
+output, `Track-II-S` standard CSS blocks, or `Track-II-C` `K`-call channels)
+with closed-box ancilla and magic-state retry accounting; reach for `closure` or
+`renormalize` instead when bounding logical error alone without physical grid and
+factory box layout.
+
+Output fields in `result` report integer `Q_peak`, `D_ticks`, `V_QxD`,
+`V_QxD_per_call` and `V_active`, exact rational strings `eps_alg`, `eps_ft_upper`
+and `eps_total_upper`, outward-rounded scientific strings, `uncosted`,
+`assumed_contracts` and boolean `competition_eligible`. **Any schedule collision,
+missing mandatory live-wire idle, non-adjacent `2D-Grid` gate, float literal in
+JSON, unverified decoder radius, batch-correlated factory treated as independent,
+uncosted resource in `closed_box` mode, or `eps_total_upper` exceeding
+`target_eps` raises `ValueError` and exits nonzero rather than emitting a partial
+receipt.**
+
+Believe it when `python3 -m ftqc_compose verify SPEC.json RECEIPT.json` replays
+every logical check (`kmx-hmr`, `block-program` with `bind_ft_program`,
+`pebbling`), box sweep and fault-tail sum cleanly, and when the negative controls
+in `test_algorithm_cert.py` and `test_multi_call_runway.py` fail as expected.
 
 ## License
 
