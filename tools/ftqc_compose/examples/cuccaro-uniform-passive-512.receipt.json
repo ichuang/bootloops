@@ -1,0 +1,13 @@
+{
+  "width": 512,
+  "public_addend": 1,
+  "elementary_rate": "1/10000",
+  "forward_toffolis": 510,
+  "native_toffoli_ticks": 7,
+  "top_input_passive_ticks_at_least": 3570,
+  "first_broadcast_tick": 3041,
+  "bloch_contraction_per_tick": "7499/7500",
+  "symmetric_extension_bell_overlap_at_most": "3/4",
+  "proven_half_diamond_lower": "1/4",
+  "premises": "independent encoded top input idles throughout serial native forward Toffolis"
+}
