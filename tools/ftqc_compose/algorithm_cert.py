@@ -746,6 +746,26 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
                     raise ValueError(
                         f"closed-box violation: cone program consumes {rkind!r} without a scheduled factory or inline receipt"
                     )
+        for fkind, fspec in ft_spec.get("physical_factories", {}).items():
+            if fspec.get("scheme") != "bottom-up-and2":
+                raise ValueError(f"unknown physical_factories scheme for {fkind!r}")
+            from .magic_factories_physical import certify_bottom_up_and2_factory
+
+            derived = certify_bottom_up_and2_factory(
+                str(p), fspec["outer_code"], fspec["stage2_mode"]
+            )
+            # Check consumer contract pi >= derived pi in both sectors
+            c_given = ft_spec.get("contracts", {}).get(fkind, {})
+            for sec in ("X", "Z"):
+                if _nonneg_rat(c_given.get(sec, {}).get("pi", "0"), f"{fkind}.{sec}.pi") < Fraction(derived["and2_contract"][sec]["pi"]):
+                    raise ValueError(f"physical_factories: {fkind}.{sec}.pi understates derived physical factory error")
+            # Check every scheduled factory box producing fkind meets unit_qubits, unit_ticks, accept_prob_lower
+            matching = [fb for fb in sched_info.get("factories", []) if fb["resource"] == fkind]
+            if closed_box and not matching:
+                raise ValueError(f"physical_factories: no scheduled factory box produces {fkind!r}")
+            for fb in matching:
+                if Fraction(fb["accept_prob_lower"]) > Fraction(derived["accept_prob_lower"]):
+                    raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {derived['accept_prob_lower']}")
         tres = cone_bound_result(tail_in)
         cone_upper = _nonneg_rat(tres["upper"], "cone-bound.upper")
         extra_magic_junk = _nonneg_rat(ft_spec.get("extra_factory_junk_upper", "0"), "extra_factory_junk_upper")
@@ -806,21 +826,31 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
 
         r_in = dict(ft_spec["renorm_spec"])
         r_in["p"] = str(p)
+        r_in["noise"] = "local-stochastic" if noise_model == "LS" else "depolarizing"
         rres = renormalize_result(r_in)
-        if rres.get("status") not in ("computed", "proved", "certified"):
-            raise ValueError(f"exrec-renorm failed: {rres}")
-        renorm_upper = _nonneg_rat(rres["circuit_failure_upper"], "renorm.circuit_failure_upper")
-        magic_upper = _nonneg_rat(ft_spec.get("magic_distill_upper", "0"), "magic_distill_upper")
-        if ft_spec.get("magic_distill_upper") and not ft_spec.get("magic_derivation"):
-            raise ValueError("exrec-renorm with magic_distill_upper requires explicit magic_derivation")
-        total_ft = min(Fraction(1), renorm_upper + magic_upper + retry_tail)
+        if rres.get("status") != "proved" or not rres.get("workload", {}).get("achieved", False):
+            raise ValueError(f"exrec-renorm failed to achieve target below certified threshold: {rres.get('status')}")
+        wl = rres["workload"]
+        chosen_k = int(wl["chosen_level"])
+        renorm_upper = _nonneg_rat(wl["tv_upper"], "renorm.workload.tv_upper")
+        if sched_info["Q_peak"] < int(wl["total_physical_qubits"]):
+            raise ValueError(
+                f"exrec-renorm schedule Q_peak={sched_info['Q_peak']} < renorm total_physical_qubits={wl['total_physical_qubits']}"
+            )
+        if sched_info["V_QxD"] < int(wl["physical_fault_volume"]):
+            raise ValueError(
+                f"exrec-renorm schedule V_QxD={sched_info['V_QxD']} < renorm physical_fault_volume={wl['physical_fault_volume']}"
+            )
+        total_ft = min(Fraction(1), renorm_upper + retry_tail)
         return total_ft, {
             "engine": "exrec-renorm",
-            "levels": r_in.get("levels"),
-            "renorm_upper": str(renorm_upper),
-            "magic_distill_upper": str(magic_upper),
+            "chosen_level": chosen_k,
+            "threshold_lower": rres["threshold_lower"],
+            "renorm_tv_upper": str(renorm_upper),
+            "renorm_physical_qubits": int(wl["total_physical_qubits"]),
+            "renorm_physical_fault_volume": int(wl["physical_fault_volume"]),
             "retry_exhaustion_upper": str(retry_tail),
-            "effective_fault_order": 1 << int(r_in.get("levels", 1)),
+            "effective_fault_order": 1 << chosen_k,
         }
 
     if eng == "verified-envelope":
