@@ -21,3 +21,11 @@ export PYTHONPATH=tools
 python3 -B -m unittest ftqc_compose.test_cuccaro_measured_eval
 python3 -B -m ftqc_compose.cuccaro_measured_eval --verify tools/ftqc_compose/examples/cuccaro-measured-eval-512.receipt.json
 ~~~
+
+## Primary Clifford+T menu
+
+The same evaluator on the primary hardware uses the installed phase-exact seven-T circuit on the three-site line to replace each native CCZ. Its ten adjacent CNOT and phase layers include all idle sites. The exact phase in units of π/4 is four on input 111 and zero modulo eight on each other column, with every bit restored. The enclosing two target Hadamards implement the Toffoli with the same positive output columns as the native gate. The independent test checks all eight phases, catches a reversed T, and validates every two-site edge and disjoint time layer. A Toffoli lane now has 37 elementary locations over 15 quantum ticks, or 59 ticks with classical service. The full evaluation costs **84,810 ticks**, including public masks, or 14,135 six-tick storage rounds. The all-command record error is at most **2.305489 × 10⁻¹³**. The peak remains 45 quantum sites. [Primary pulse list and exact probability](examples/cuccaro-measured-eval-primary-512.receipt.json)
+
+~~~sh
+PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_measured_eval --primary --verify tools/ftqc_compose/examples/cuccaro-measured-eval-primary-512.receipt.json
+~~~

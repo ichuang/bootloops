@@ -37,6 +37,37 @@ class MeasuredCuccaroTests(unittest.TestCase):
                 self.assertEqual(noiseless_column(bits),bits[-1]^int(all(bits[:-1])))
         self.assertNotEqual(noiseless_column((1,1,0)),noiseless_column((1,1,0),True))
 
+    def test_primary_lane_exact_phase_and_permutation(self):
+        rows=lane(3,primary=True)
+        self.assertEqual(rows[2],[("I",0),("I",1),("H",2)])
+        self.assertEqual(rows[-2],rows[2])
+        center=rows[3:-2]
+        self.assertEqual(sum(op[0] in ("T","TDG") for r in center for op in r),7)
+        for row in center:
+            self.assertEqual(sorted(q for op in row for q in op[1:]),[0,1,2])
+            self.assertTrue(all(abs(op[1]-op[2])==1 for op in row if op[0]=="CX"))
+        failed_plant=False
+        for basis in range(8):
+            for plant in (False,True):
+                word=basis
+                phase=0
+                for t,row in enumerate(center):
+                    for g,q,*rest in row:
+                        bit=(word>>q)&1
+                        if g=="CX":
+                            word^=bit<<rest[0]
+                        elif g in ("T","TDG"):
+                            phase+=bit*(1 if g=="T" else -1)*(-1 if plant and (t,q)==(0,0) else 1)
+                        elif g!="I":
+                            self.fail(g)
+                self.assertEqual(word,basis)
+                expected=4 if basis==7 else 0
+                if plant:
+                    failed_plant |= phase%8!=expected
+                else:
+                    self.assertEqual(phase%8,expected)
+        self.assertTrue(failed_plant)
+
     def test_all_vote_columns_and_disjoint_fanout(self):
         network=sorting_network()
         total=1<<15
@@ -74,3 +105,11 @@ class MeasuredCuccaroTests(unittest.TestCase):
         self.assertEqual(row['deadline_ticks'],75630)
         self.assertLess(Fraction(row['all_command_record_failure_upper']),Fraction(283,10**18))
         self.assertEqual(row['required_six_tick_storage_rounds']*6,row['deadline_ticks'])
+
+    def test_primary_receipt(self):
+        row=report(primary=True)
+        path=Path(__file__).parent/"examples/cuccaro-measured-eval-primary-512.receipt.json"
+        self.assertEqual(row,json.loads(path.read_text()))
+        self.assertEqual(row["deadline_ticks"],84810)
+        self.assertEqual(row["gate_service"]["CCX"]["lane_elementary_locations"],37)
+        self.assertLess(Fraction(row["all_command_record_failure_upper"]),Fraction(231,10**15))

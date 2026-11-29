@@ -7,12 +7,13 @@ from pathlib import Path
 
 from .__main__ import digest
 from .cuccaro_public_frame import compile_addend
+from .surface_universal import path_ccz
 
 P = Fraction(1,10_000)
 LANES = 15
 
 
-def lane(arity):
+def lane(arity, *, primary=False):
     """One line of neighboring sites. I includes a disabled X_IF at load."""
     if arity not in (2,3):
         raise ValueError("expected CX or CCX")
@@ -21,7 +22,12 @@ def lane(arity):
                [("X_IF",q) for q in range(arity)]]
     if arity==3:
         h = [("I",0), ("I",1), ("H",2)]
-        circuit.extend([h, [("CCZ",0,1,2)], h])
+        center = path_ccz(0,1,2) if primary else [[("CCZ",0,1,2)]]
+        circuit.append(h)
+        for layer in center:
+            used = {q for op in layer for q in op[1:]}
+            circuit.append(layer+[("I",q) for q in range(arity) if q not in used])
+        circuit.append(h)
     else:
         circuit.append([("CX",0,1)])
     circuit.append([("M",q) for q in range(arity)])
@@ -60,8 +66,8 @@ def voter(readings, network):
     return wires[8]
 
 
-def service(arity):
-    tape = lane(arity)
+def service(arity, *, primary=False):
+    tape = lane(arity, primary=primary)
     locations = sum(map(len,tape))
     # If eight lanes have any faulty location, charge their specified
     # 8-subset. This event only involves elementary indicators.
@@ -91,7 +97,7 @@ def run_on_records(width, addend, word, read_targets):
     return state
 
 
-def report(width=512):
+def report(width=512, *, primary=False):
     _,path,_ = compile_addend(width,0)
     if any(len(set(g))!=len(g) for g in path):
         raise ValueError("classical fanout gates require distinct operand registers")
@@ -99,7 +105,7 @@ def report(width=512):
     cx_count = sum(len(g)==2 for g in path)
     # Two low-bit CNOTs occur in the prefixes for odd commands.
     cx_worst = cx_count+2
-    cx,ccx = service(2),service(3)
+    cx,ccx = service(2, primary=primary),service(3, primary=primary)
     # One tick initializes the reliable scratch and constants, two copies
     # per command bit are available in two more ticks, then adjacent XORs.
     # One parallel layer of controlled XORs at entry and another at exit
@@ -108,7 +114,7 @@ def report(width=512):
     total_ticks = public_ticks + ccx_count*ccx["ticks_including_classical_service"]+cx_worst*cx["ticks_including_classical_service"]
     upper = ccx_count*Fraction(ccx["per_gate_bad_support_upper"])+cx_worst*Fraction(cx["per_gate_bad_support_upper"])
     return dict(width=width, boundary="given reliable classical input records and public command; output in reliable classical records",
-                p=str(P), native_connected_CCZ=True, physical_lanes=LANES,
+                p=str(P), native_connected_CCZ=not primary, physical_lanes=LANES,
                 peak_quantum_sites=3*LANES, width_of_lane=3,
                 common_gates=len(path), common_path_sha256=digest(path),
                 wire_records=2*width-1, common_ccx=ccx_count, common_cx=cx_count,
@@ -125,8 +131,9 @@ def report(width=512):
 if __name__=="__main__":
     cli=argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--verify",type=Path)
+    cli.add_argument("--primary",action="store_true",help="use the Clifford+T menu")
     args=cli.parse_args()
-    row=report()
+    row=report(primary=args.primary)
     if args.verify:
         if row!=json.loads(args.verify.read_text()):
             raise SystemExit("measured Cuccaro evaluation receipt mismatch")

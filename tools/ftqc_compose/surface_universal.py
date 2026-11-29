@@ -22,15 +22,20 @@ ROOTS = tuple(line[-1] for line in LINES)
 P = Fraction(1, 10_000)
 
 
+def path_ccz(a,b,c):
+    """A phase-exact seven-T CCZ on the adjacent path a,b,c."""
+    # The T phases implement 4abc=a+b+c-(a^b)-(b^c)-(a^c)+(a^b^c) mod 8.
+    return [[('T',i) for i in (a,b,c)], [('CX',a,b)], [('TDG',b)],
+              [('CX',b,c)], [('T',c),('CX',a,b)], [('CX',b,c)],
+              [('TDG',c),('CX',a,b)], [('CX',b,c)], [('TDG',c),('CX',a,b)],
+              [('CX',b,c)]]
+
+
 def schedule():
     a,b,c = ROOTS
     basis = [('H',q) for q in LINES[2]]
     prep = [[('CX',line[i],line[i+1]) for line in LINES] for i in range(2)]
-    # The T phases implement 4abc=a+b+c-(a^b)-(b^c)-(a^c)+(a^b^c) mod 8.
-    center = [[('T',i) for i in ROOTS], [('CX',a,b)], [('TDG',b)],
-              [('CX',b,c)], [('T',c),('CX',a,b)], [('CX',b,c)],
-              [('TDG',c),('CX',a,b)], [('CX',b,c)], [('TDG',c),('CX',a,b)],
-              [('CX',b,c)]]
+    center = path_ccz(a,b,c)
     raw = [basis,*prep,*center,*reversed(prep),basis]
     live = set().union(*PATCHES)
     tape = []
