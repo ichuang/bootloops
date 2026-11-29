@@ -109,11 +109,12 @@ class Closure(unittest.TestCase):
         r = closure_result(self.spec)
         # the formal bound for this study: evaluated in Lean, never below what the study prints
         inst = r["formalization"]["instance"]
-        self.assertEqual(inst["theorem"], "Main.steane_bound")
+        self.assertEqual(inst["theorem"], "FTQC.Main.steane_bound")
+        self.assertIn("Lean-FTQC", r["formalization"]["source"]["repository"])
         self.assertLess(F(r["upper"]), F(inst["upper"]))
         self.assertLess(F(inst["upper"]), F(r["upper"]) * F(105, 100))
         e2e = inst["end_to_end"]
-        self.assertEqual(e2e["theorem"], "Main.steane_circuit_bound")
+        self.assertEqual(e2e["theorem"], "FTQC.Main.steane_circuit_bound")
         self.assertLess(Fraction(inst["upper"]), Fraction(e2e["upper"]))
         self.assertLess(Fraction(e2e["upper"]), 10 * Fraction(r["upper"]))
         self.assertIsNone(closure_result(dict(self.spec, p="1/10000000"))["formalization"]["instance"])
