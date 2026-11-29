@@ -9,7 +9,9 @@ bounds (`renormalize`); probability bounds under declared local-stochastic or
 independent noise; tail bounds over the fault cones of a correction schedule;
 contracts for purification trees, under independent faults or under
 local-stochastic noise alone; the closure of a two-level program, a bound whose
-only probabilistic premise is the noise condition; regions of several noise
+only probabilistic premise is the noise condition (its receipt reports the Lean
+theorems that prove the probabilistic step and, for the banked Steane example,
+the deterministic premises as well, at a weaker bound); regions of several noise
 rates; schedule volumes; and factory bounds carried into a logical T. Every
 result is a receipt that lists the premises it rests on, and is marked
 conditional when it rests on a quoted theorem, a supplied contract or a

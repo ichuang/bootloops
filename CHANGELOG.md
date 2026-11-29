@@ -6,6 +6,7 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-11-29. Documentation: `tools/FTQC.md` gains a passage, "What is machine-checked", on the two Lean results behind the `closure` chain (the probabilistic theorem, and for the banked two-level Steane example the deterministic premises as well, with the bound 3.450e-12 for an X-type logical error), what the proof changed (retried checks enlarge the cones, the Z sector has only a gauge statement, the sharing premise is weaker than stated) and what it does not cover. The gap lists of `FTQC.md` and of the `ftqc_compose` and `ftqc_gadgets` guides say the same.
 - 2026-11-28. The `formalization` field of the `closure` study gains an `end_to_end` entry for the banked two-level Steane example: the Lean theorem `Main.steane_circuit_bound`, which proves the cone theorem, the filter rule and the acceptance rule in a circuit-level pattern model and bounds the X-type logical error of the output by 3.450e-12 with no deterministic premise. The entry lists how that bound differs from `upper` (5.121e-13), which the formal proof does not derive from the circuits.
 
 - 2026-11-28. Certified the [six- and seven-gate shared-gauge Cuccaro midpoint](tools/ftqc_compose/PROTECTED_REVERSE.md), [three protected forward stages](tools/ftqc_compose/PROTECTED_FORWARD_THREE.md) and [whole 512-bit adders with a measured modular share](tools/ftqc_compose/MEASURED_SHARE_ADDER.md), including two consecutive calls.
