@@ -152,7 +152,9 @@ what a faulty location does may be chosen adversarially.
 
 **The deterministic assumptions.** Four statements about what fault patterns
 do, with no probability in them. The tools check their hypotheses on the
-instance; the general arguments are quoted, not proved here.
+instance; the general arguments are quoted, not proved here. For the instance
+below they are proved in Lean, in a model of its circuits: see
+[What is machine-checked](#what-is-machine-checked).
 
 1. *The cone theorem.* If every decoding event has at most its radius of dirty
    coordinates, every decoder returns the pattern it faces, and the same holds
@@ -228,10 +230,73 @@ python3 -m ftqc_compose verify tools/ftqc_compose/examples/closure-two-level-ste
 The receipt gives U = 5.121 × 10⁻¹³ at p = 10⁻⁶ and lists the noise assumption,
 the deterministic statements, and the premises the chain no longer needs.
 At p = 10⁻⁵ and 10⁻⁷ the bound is 5.15 × 10⁻⁹ and 5.12 × 10⁻¹⁷: fourth order,
-as two levels with t = 1 should give.
+as two levels with t = 1 should give. The receipt's `formalization` field gives
+the two formal bounds for this instance, 5.299 × 10⁻¹³ with the deterministic
+statements assumed and 3.450 × 10⁻¹² with none assumed, and how each differs
+from U.
+
+<a id="what-is-machine-checked"></a>
+**What is machine-checked.** Two Lean 4 developments (with Mathlib; no
+`sorry`, no added axiom) stand behind this section. They are kept outside
+this repository, the tools do not generate or rebuild them, and the `closure`
+receipt reports them in its `formalization` field.
+
+- *The probabilistic theorem.* `Main.two_level_closure` proves the theorem
+  above with statements 1 to 4 as hypotheses: the event of the conclusion is
+  covered by sets of locations of total weight U. Its U charges the junk of an
+  inner ancilla at every inner event whose cone holds it, where the `closure`
+  study charges each ancilla once, and it gives every check a finite number of
+  attempts. Evaluated on the instance above (`Main.steane_bound`), U is
+  5.299 × 10⁻¹³, 3.5% above the number the study prints. The once-per-ancilla
+  accounting of the study is not formalized.
+- *The deterministic half, for the instance above.*
+  `Main.steane_circuit_bound` assumes none of statements 1 to 4. It is proved
+  in a circuit-level pattern model: one finite set of locations holds the
+  program, the three outer purification trees and every inner tree; a run is
+  fixed by the set of faulty locations and an adversary that picks the Pauli
+  error of each; X-type and Z-type error patterns are followed block by block;
+  decoders are syndrome decoders that are never assumed to succeed. In that
+  model the cone theorem at both levels, the filter rule and the acceptance
+  rule of the inner and outer trees, the disjointness of sources and the
+  smallness condition are theorems. For every adversary and every noise
+  satisfying the noise assumption at p = 10⁻⁶, the noiselessly decoded output
+  has an X-type logical error with probability at most 3.450 × 10⁻¹².
+
+The proof changed three things that a reader of the receipts should know.
+
+- *The number.* An event that reads a block delivered by a check with several
+  attempts depends on the latest correction of every attempt, because the
+  faults decide which attempt is delivered. The `closure` study counts one
+  copy. With all copies in the cones the bound is 3.450 × 10⁻¹², 6.7 times
+  the printed 5.121 × 10⁻¹³, which the formal proof therefore does not derive
+  from the circuits. A theorem that follows the delivered attempt should come
+  close to the single-copy value; it has not been formalized.
+- *The sectors.* "Every decoder returns the pattern it faces" cannot be read
+  as "no logical error in either sector". A |0⟩ block may carry a logical Z,
+  which acts trivially on the state, and the Z-type statement that holds is
+  that the output's logical value is such a gauge term
+  (`Main.steane_circuit_Z`). The bound above is for the X sector.
+- *Statement 4.* Consecutive Steane corrections of one block have overlapping
+  cones, so the real outer check does not satisfy the sharing clause as
+  written. At the same column, the cone of the partner's measurement holds the
+  partner's latest correction, and the cone of the survivor's fresh correction
+  holds the transversal gate of the check and the latest corrections of both
+  sides. The formal theorem allows this sharing and gives the same numbers.
+  Only the partner's measurements can reject, so the rejection weight of the
+  study is an overestimate.
+
+What the formal result does not cover: any other program or noise strength;
+the link from patterns to quantum states; idle locations for data during a
+correction or for ancillas that wait, which the model (like the study) does
+not have; the acceptance circuit of an outer check, whose rule is a definition
+of the model; and more than a fixed number of attempts per check (four inner,
+three outer, the last survivor delivered if none accepts). The circuits of the
+model are those of the study up to a relabelling of qubits and columns.
 
 **What is not claimed.** The theorem closes the probabilistic half of an
-end-to-end argument. The deterministic half is quoted. It covers transversal
+end-to-end argument. The deterministic half is quoted by the tools; it is
+proved in Lean only for the instance above, in a pattern model, for the X
+sector and at a weaker number than the receipt prints. The theorem covers transversal
 Clifford programs whose ancillas come from purification trees; lattice
 surgery, magic states and the logical T gate are composed by other studies
 with their own premises. It is a bound, loose by the combinatorial factors of
@@ -369,6 +434,10 @@ gaps to keep in mind before quoting a result.
   probabilistic side, while quoting general combinatorial reductions from the
   literature on the deterministic side. In the two-level `closure` chain those
   reductions are the fault-cone theorem and the purification-tree filter rule.
+  For the banked two-level Steane example alone they are proved in Lean, with
+  a bound of 3.450 × 10⁻¹² in place of the receipt's 5.121 × 10⁻¹³
+  ([What is machine-checked](#what-is-machine-checked)); that proof is not
+  produced by a tool and does not transfer to another `closure` study.
   In the all-level zero-postselection Steane `renormalize` and
   `verified-gadget` chain, `ftqc_gadgets` checks single-fault off-diagonal
   channel coherence (Definition 4.8 of He, Nguyen and Pattison) and enumerates
@@ -382,7 +451,9 @@ gaps to keep in mind before quoting a result.
   into a proven logical error rate automatically. Within this repository, the
   only machine-checked Lean 4 theorems generated directly by a tool are the
   static CSS code-distance proofs of `ftqc_codes` (leg C), which build against
-  a separate Lean-QEC checkout.
+  a separate Lean-QEC checkout. The Lean theorems behind the `closure` chain
+  were written by hand for one study and are reported by its receipt, not
+  rebuilt by it.
 - **Low fault orders.** Circuit and gadget properties hold for every set of at
   most j faulty locations, with j usually one to three. Higher orders are
   reached only through structure: the projected search of the gross-code
@@ -800,7 +871,8 @@ python3 -m ftqc_compose check tools/ftqc_compose/examples/volume-two-level.json 
 ```
 
 The cone theorem, the filter rule and the independence of columns are
-premises of these receipts. With `"noise": "local-stochastic"` the
+premises of these receipts (the first two are proved in Lean for the banked
+two-level Steane `closure` example only). With `"noise": "local-stochastic"` the
 `cone-bound` and `filter-contract` studies drop independence and conditioning,
 and the `closure` study chains them so that no contract is declared: see
 [the main theorem](#the-main-theorem) and the

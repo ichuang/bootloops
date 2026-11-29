@@ -407,7 +407,15 @@ fails on each. The last was a real bug found this way.
 - **The cone theorem's induction is an argument.** The tool checks its hypotheses on
   the program (rule against algebra) and tests its conclusion on physical circuits
   of small programs. Non-Clifford locations and outer operations are not built
-  physically; they enter by rule only.
+  physically; they enter by rule only. For programs of transversal CX, Steane
+  error correction and decoded measurement, at one and two levels, the theorem
+  is proved in Lean in a binary pattern model (reported by the `closure` study
+  of `ftqc_compose`; see [FTQC.md](../FTQC.md#what-is-machine-checked)). That
+  proof gives the conclusion in the X sector and, in the Z sector, only up to a
+  logical operator that acts trivially on the prepared state. It also shows
+  that an event reading a block from a check with several attempts must hold
+  the latest correction of every attempt in its cone; the `cones` receipt
+  counts one.
 - **A program's cones depend on its schedule.** The receipt is bound to the layers by
   hash; moving one correction changes it.
 - **A factory contract is not a refinement order.** It says nothing about a run in
