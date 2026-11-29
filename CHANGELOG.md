@@ -6,6 +6,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-11-28. The `formalization` field of the `closure` study gains an `end_to_end` entry for the banked two-level Steane example: the Lean theorem `Main.steane_circuit_bound`, which proves the cone theorem, the filter rule and the acceptance rule in a circuit-level pattern model and bounds the X-type logical error of the output by 3.450e-12 with no deterministic premise. The entry lists how that bound differs from `upper` (5.121e-13), which the formal proof does not derive from the circuits.
+
 - 2026-11-28. Certified the [six- and seven-gate shared-gauge Cuccaro midpoint](tools/ftqc_compose/PROTECTED_REVERSE.md), [three protected forward stages](tools/ftqc_compose/PROTECTED_FORWARD_THREE.md) and [whole 512-bit adders with a measured modular share](tools/ftqc_compose/MEASURED_SHARE_ADDER.md), including two consecutive calls.
 
 - 2026-11-28. Certified a [native surface carry pair with measured feedback](tools/ftqc_compose/PROTECTED_PAIR.md), the [512-bit Cuccaro midpoint and reverse sum](tools/ftqc_compose/PROTECTED_PAIR_SUBSYSTEM.md), and [eight complete 512-bit commands](tools/ftqc_compose/CUCCARO_TOP_SLICE.md) on both menus.
