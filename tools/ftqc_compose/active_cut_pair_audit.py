@@ -33,7 +33,7 @@ def fault_alphabet(op):
             for v in product(range(4),repeat=len(w))]
 
 
-def move(elements,gates):
+def move(elements,gates,checks=CHECKS):
     for g,*w in gates:
         if g=="I":
             continue
@@ -62,7 +62,7 @@ def move(elements,gates):
                 x&=~(1<<q)
                 z&=~(1<<q)
             elif g in ("X_IF","Z_IF"):
-                s=next(s for _,a,_,_,s in CHECKS if q==a)
+                s=next(s for _,a,_,_,s in checks if q==a)
                 if (h>>s)&1:
                     if g=="X_IF":x^=1<<q
                     else:z^=1<<q

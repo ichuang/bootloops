@@ -1,6 +1,6 @@
 import unittest
 
-from .reverse_shared_audit import coherent_columns
+from .reverse_shared_audit import coherent_columns, reduced_top_columns
 
 
 class ReverseSharedAuditTest(unittest.TestCase):
@@ -17,3 +17,9 @@ class ReverseSharedAuditTest(unittest.TestCase):
             coherent_columns(False, omit_reverse=True)
         with self.assertRaisesRegex(ValueError, "distinguishable gauge"):
             coherent_columns(False, omit_mixed=True)
+
+    def test_low_top_grade_with_joint_correction(self):
+        for flag in (False, True):
+            self.assertEqual(reduced_top_columns(flag), 16384)
+        with self.assertRaisesRegex(ValueError, "top gauge"):
+            reduced_top_columns(True, drop_mixed=True)

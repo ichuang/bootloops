@@ -32,3 +32,25 @@ The independent finite check uses seven punctured positions. Both control words 
 PYTHONPATH=tools python3 -B -m ftqc_compose.reverse_shared_audit --verify
 PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_reverse_shared_audit
 ~~~
+
+## A top register with smaller input grade
+
+The 33- and 36-tick [reverse circuits](PROTECTED_REVERSE.md) allow the top register F to have input grade below the transient product grade. A joint output gauge correction can give the exact ideal isometry in this case as well. First extract all six logical constants by local parity. Each intermediate polynomial degree is below the number of variables at its layer, as required by the checker. If the last reverse CNOT adds A into B, undo that XOR on the two extracted labels and on their two residuals **for the calculation of the gauge correction**. Keep all six actual output labels. The A, B, C and E residuals $u,v,w,j$ are now known coherently. From the final D label obtain its initial logical value $d$ by adding $Q=c+ab$. Write $R_D,R_F$ for the two remaining output residuals and set
+
+$$
+W=w+uv+av+bu,\qquad t=R_D+W,\qquad k=R_F+j+Qt+dW+Wt.
+$$
+
+Here $W$ is the gauge part of the first forward carry. The six recovered residuals $(u,v,w,t,j,k)$ are precisely the six independent *initial* residual words, as follows by expanding the physical coordinate operations. This triangular permutation of residuals leaves all extracted logical output bits fixed and is injective on their joint support. Its reversible extension provides a coherent output isometry even when the input F zero space is too small to absorb the product $Wt$. The stronger factorization requirement of discarding residuals immediately after the local parity extractions can fail for these grades. Two additional seven-position examples put F in degree zero and audit all 64 columns of both the six- and seven-gate circuits. Dropping the $Wt$ correction fails the planted test.
+
+## Independent physical fault calculation
+
+The noise audit takes the literal gate tape and input grades as its specification. It conjugates every single-location Pauli label backwards through the entire executed unitary suffix. The independent Walsh expansion uses integer coefficients with a common denominator of eight at each CCZ. Contributions to the same Pauli label interfere, including the sign of a Y conjugated by a Hadamard. The circuit simplifications in the production checker are unnecessary in this replay. Before the cut the audit visits the ordered extraction operations with the physical output-to-meter wiring on the widened grid. It rebuilds the minimum-weight leaf decoder, the three location counts in each of the twelve sectors, and then the outer bound. At low quadratic degree it counts alternating forms by adding one row at a time. At low dual degree it uses a direct binomial MacWilliams sum. The unrestricted shells use the minimum-flat count. Finally it enumerates all 512 marked idle masks of a held patch and sums both sectors of all 1,019 held registers. All final probabilities use exact rational arithmetic.
+
+Both full-bank fractions and all 72 singleton, pair and triple counts across the two schedules match the production receipts. Applying the same 33-tick screen at the *previous* 26-tick circuit's six archived grades instead saturates at one in four sectors (A phase, B phase, D phase and F bit). This leaves the original grades unresolved.
+
+~~~sh
+PYTHONPATH=tools python3 -B -m ftqc_compose.reverse_shared_noise_audit --verify tools/ftqc_compose/examples/protected-reverse-six.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_compose.reverse_shared_noise_audit --sum --verify tools/ftqc_compose/examples/protected-reverse-seven.receipt.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_reverse_shared_noise_audit
+~~~

@@ -76,9 +76,49 @@ def coherent_columns(compatible, *, omit_reverse=False, omit_mixed=False):
                 passive_plus_state_trace_distance=str((1-overlap)/2))
 
 
+def reduced_top_columns(include_sum, *, drop_mixed=False):
+    # The punctured three-cube contains x*y in its allowed space although
+    # the initial independent top register has only the constant polynomial.
+    s = 127
+    x = sum(1 << (i-1) for i in range(1, 8) if i & 1)
+    y = sum(1 << (i-1) for i in range(1, 8) if i & 2)
+    spaces = (space(x),space(y),space(x,y,x&y),space(x,y),space(y),[0])
+    gauges = list(product(*spaces))
+    count = 0
+    for bits in product((1,0),repeat=6):
+        a,b,c,d,e,f = bits
+        q = c ^ (a*b)
+        labels = (a,b^a if include_sum else b,c,d^q,e,f^e^(q*d))
+        for original in gauges:
+            words = [i*s^g for i,g in zip(bits,original)]
+            out = list(midpoint(words))
+            if include_sum:
+                out[1] ^= out[0]
+            decoded = tuple(map(constant,out))
+            if decoded != labels:
+                raise ValueError("signed computational label failed")
+            aa,bb,cc,ds,_,_ = decoded
+            u,v,w,r,j,k = [g ^ s*i for g,i in zip(out,decoded)]
+            if include_sum:
+                v ^= u
+                bb ^= aa
+            Q = cc ^ (aa*bb)
+            dd = ds ^ Q
+            W = w ^ (u&v) ^ (aa*v) ^ (bb*u)
+            t = r ^ W
+            k ^= j ^ (Q*t) ^ (dd*W)
+            if not drop_mixed:
+                k ^= W&t
+            if (u,v,w,t,j,k) != original:
+                raise ValueError("top gauge depends on a logical label or input residual")
+            count += 1
+    return count
+
+
 def report():
     return dict(low_contains_controls=coherent_columns(True),
-                crossing_controls=coherent_columns(False))
+                crossing_controls=coherent_columns(False),
+                reduced_top_columns=[reduced_top_columns(flag) for flag in (False,True)])
 
 
 if __name__ == "__main__":
@@ -90,6 +130,6 @@ if __name__ == "__main__":
         if (result["low_contains_controls"]["passive_gauge_overlap"] != "1" or
                 result["crossing_controls"]["passive_plus_state_trace_distance"] != "1/4"):
             parser.exit(1, "shared-gauge controls failed\n")
-        print("Verified all 128 columns and the 1/4 dephasing witness.")
+        print("Verified 256 computational columns across four examples and the 1/4 dephasing witness.")
     else:
         print(json.dumps(result, indent=2))
