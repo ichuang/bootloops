@@ -8,7 +8,7 @@ At elementary rates up to 0.0001, the following circuit adds **any public 512-bi
 | Native connected CCZ | 27 | 750,592 | 75,666 | 56,794,294,272 | 4.342814 × 10⁻¹² | 8.820686 × 10⁻¹² |
 | Clifford+T | 27 | 750,592 | 84,846 | 63,684,728,832 | 5.097304 × 10⁻¹² | 1.032967 × 10⁻¹¹ |
 
-The two-call construction uses the same layout at both calls and any ordered pair of public addends. All rounding in the table is upward. At distance 25 the Clifford+T single-call bound is 1.079255 × 10⁻¹⁰, above the strict target. The receipts preserve that outcome. [Native exact bounds](examples/cuccaro-measured-share-native-512.receipt.json) · [Clifford+T exact bounds](examples/cuccaro-measured-share-primary-512.receipt.json)
+The two-call construction uses the same layout at both calls and any ordered pair of public addends. All rounding in the table is upward. At distance 25 the Clifford+T single-call bound is 1.079255 × 10⁻¹⁰, above the strict target. The receipts preserve that outcome. An independent ledger audit reconstructs all eight single- and two-call rows, including the continuous memory and the three locations per copy at a write–read boundary. [Independent ledger audit](measured_share_ledger_audit.py) · [Native exact bounds](examples/cuccaro-measured-share-native-512.receipt.json) · [Clifford+T exact bounds](examples/cuccaro-measured-share-primary-512.receipt.json)
 
 ## How measuring a share preserves the quantum word
 
