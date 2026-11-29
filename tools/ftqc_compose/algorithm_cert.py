@@ -181,7 +181,7 @@ def _eval_intrinsic(intrinsic: dict) -> tuple[Fraction, dict]:
     raise ValueError(f"unknown intrinsic mode {mode!r}")
 
 
-def _run_logical_checks(checks: list) -> list[dict]:
+def _run_logical_checks(checks: list, ft_program: dict | None = None) -> list[dict]:
     if not isinstance(checks, list):
         raise ValueError("logical_checks must be a list")
     out = []
@@ -233,7 +233,12 @@ def _run_logical_checks(checks: list) -> list[dict]:
         elif ck == "block-program":
             from ftqc_uncompute import blocks
 
-            bres = blocks.certify(chk["spec"])
+            bspec = dict(chk["spec"])
+            if chk.get("bind_ft_program", False):
+                if not isinstance(ft_program, dict) or "layers" not in ft_program:
+                    raise ValueError("bind_ft_program=True requires ft_bound.program.layers")
+                bspec["layers"] = ft_program["layers"]
+            bres = blocks.certify(bspec)
             if bres.get("status") != "proved":
                 raise ValueError(f"logical_checks[{idx}] block-program refused: {bres.get('deletions')}")
             out.append({
@@ -783,6 +788,55 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             ),
         }
 
+    if eng == "composed-cone-stages":
+        # Triangle-inequality composition of post-EC-aligned cone stages (e.g. sliced arithmetic + spectator memory)
+        stages = ft_spec.get("stages")
+        if not isinstance(stages, list) or not stages:
+            raise ValueError("composed-cone-stages requires non-empty stages list")
+        acc_cone = Fraction(0)
+        stage_summaries = []
+        min_order = None
+        agg_resources: dict[str, int] = {}
+        for s_idx, st in enumerate(stages):
+            mult = _pos_int(st.get("multiplicity", 1), f"stages[{s_idx}].multiplicity")
+            sub_ft = dict(st["cone_spec"], engine="cone-tail")
+            # Evaluate single-stage cone bound without double-counting schedule-wide retry_tail
+            sub_val, sub_info = _eval_ft_bound(sub_ft, p, noise_model, dict(sched_info, retry_exhaustion_upper=Fraction(0)), closed_box)
+            acc_cone += mult * sub_val
+            min_order = sub_info["effective_fault_order"] if min_order is None else min(min_order, sub_info["effective_fault_order"])
+            led = sub_info["ledger"]
+            n2_here = _pos_int(sub_ft["outer"]["n"], f"stages[{s_idx}].outer.n") if "outer" in sub_ft else 1
+            for rk, rcnt in led["resources"].items():
+                if rk != "std":
+                    agg_resources[rk] = agg_resources.get(rk, 0) + mult * rcnt
+            if led["inner_corrections"]:
+                agg_resources["plus"] = agg_resources.get("plus", 0) + mult * led["inner_corrections"] * n2_here
+                agg_resources["zero"] = agg_resources.get("zero", 0) + mult * led["inner_corrections"] * n2_here
+            stage_summaries.append({
+                "name": st.get("name", f"stage_{s_idx}"),
+                "multiplicity": mult,
+                "program_sha256": sub_info["program_sha256"],
+                "single_upper": sub_info["cone_total_upper"],
+                "multiplied_upper": str(up(mult * sub_val, SIG)),
+            })
+        if closed_box:
+            produced_totals: dict[str, int] = {}
+            for fb in sched_info.get("factories", []):
+                produced_totals[fb["resource"]] = produced_totals.get(fb["resource"], 0) + int(fb["total_outputs"])
+            for rk, needed in agg_resources.items():
+                if produced_totals.get(rk, 0) < needed:
+                    raise ValueError(
+                        f"composed-cone-stages closed-box violation: {rk!r} needs {needed} across stages, factories produce {produced_totals.get(rk, 0)}"
+                    )
+        total_ft = min(Fraction(1), up(acc_cone, SIG) + retry_tail)
+        return total_ft, {
+            "engine": "composed-cone-stages",
+            "stages": stage_summaries,
+            "aggregated_resources": agg_resources,
+            "retry_exhaustion_upper": str(retry_tail),
+            "effective_fault_order": min_order or 2,
+        }
+
     if eng == "direct-clifford-audit":
         # Direct fault-enumeration audit on explicit-ticks Clifford schedule via ftqc_faults.audit
         if sched_info["mode"] != "explicit-ticks":
@@ -1038,12 +1092,47 @@ def algorithm_cert_result(spec: dict) -> dict:
                 "study_sha256": _digest(nstudy),
                 "effective_fault_order": 5,
             }
-            logical_out = _run_logical_checks(spec.get("logical_checks", []))
+            logical_out = _run_logical_checks(spec.get("logical_checks", []), spec.get("ft_bound", {}).get("program"))
+        elif skind == "multi-call-runway-adder":
+            from .multi_call_runway import certify_multi_call_runway
+
+            if noise_model != "IID-Dep":
+                raise ValueError("multi-call-runway-adder requires IID-Dep noise model")
+            mres = certify_multi_call_runway(nstudy)
+            if int(mres["calls"]) != calls:
+                raise ValueError("calls mismatch with multi-call-runway-adder addends length")
+            q_peak = int(mres["physical_qubits"])
+            d_ticks = int(mres["total_ticks"])
+            sched_info = {
+                "mode": "native-study",
+                "study_kind": "multi-call-runway-adder",
+                "Q_peak": q_peak,
+                "peak_live_qubits": q_peak,
+                "D_ticks": d_ticks,
+                "V_QxD": int(mres["total_qubit_ticks"]),
+                "V_active": int(mres["total_qubit_ticks"]),
+                "location_counts": {
+                    "cx": int(mres["compiled_cx"]),
+                    "idle": int(mres["compiled_idles"]),
+                    "total": int(mres["compiled_locations"]),
+                },
+                "factories": [],
+                "retry_exhaustion_upper": Fraction(0),
+            }
+            eps_alg = _nonneg_rat(mres["intrinsic_upper"], "multi_call_runway.intrinsic_upper")
+            intrinsic_info = {"mode": "runway-tent-multicall", "calls": calls, "exact": True}
+            eps_ft = _nonneg_rat(mres["physical_upper"], "multi_call_runway.physical_upper")
+            ft_info = {
+                "engine": "native-multi-call-runway-adder",
+                "study_sha256": _digest(nstudy),
+                "effective_fault_order": 5,
+            }
+            logical_out = _run_logical_checks(spec.get("logical_checks", []), spec.get("ft_bound", {}).get("program"))
         else:
             raise ValueError(f"unsupported native-study kind {skind!r}")
     else:
         eps_alg, intrinsic_info = _eval_intrinsic(spec["intrinsic"])
-        logical_out = _run_logical_checks(spec.get("logical_checks", []))
+        logical_out = _run_logical_checks(spec.get("logical_checks", []), spec.get("ft_bound", {}).get("program"))
         if smode == "explicit-ticks":
             sched_info = _validate_explicit_ticks(sched, interface, hardware, connectivity)
         elif smode == "macro-boxes":

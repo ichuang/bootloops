@@ -35,6 +35,7 @@ Resolves the pre-distillation 11-CNOT raw-fanout obstruction documented in
 from __future__ import annotations
 
 from fractions import Fraction
+from functools import lru_cache
 
 from ftqc_gadgets import cones
 from .stochastic import probability
@@ -241,6 +242,7 @@ def jones_cube_fourier(r_in: Fraction) -> tuple[Fraction, Fraction]:
     return p_acc, cond_err
 
 
+@lru_cache(maxsize=64)
 def certify_bottom_up_and2_factory(
     p_str: str = "1/10000",
     outer_code: str = "golay",
@@ -250,9 +252,37 @@ def certify_bottom_up_and2_factory(
     p = probability(p_str)
     if outer_code not in OUTER_CONTRACTS:
         raise ValueError(f"outer_code must be one of {sorted(OUTER_CONTRACTS)}")
-    if stage2_mode not in ("cube_only", "four_t2_selinger", "rm15_plus_cube", "direct_golay_rm15_cube"):
+    if stage2_mode not in ("cube_only", "four_t2_selinger", "rm15_plus_cube", "rm15_plus_cube_64leaf", "direct_golay_rm15_cube"):
         raise ValueError("unknown stage2_mode")
-    ocfg = OUTER_CONTRACTS[outer_code]
+    ocfg = dict(OUTER_CONTRACTS[outer_code])
+    if stage2_mode == "rm15_plus_cube_64leaf":
+        if outer_code == "qr47":
+            # 64-leaf XZXZXZ outer QR-47 tree (4 x 16-leaf XZXZ trees + pairwise X and Z checks):
+            # Squares order-4 junk (2.50e-14)^2 < 1e-26 while outer t2=5 check bound is C(47,6)*(6e-6)^6 < 1e-24!
+            ocfg = dict(
+                ocfg,
+                unit_anc_qubits=4 * 34592,
+                unit_anc_ticks=88,
+                zero2={"X": {"pi": "1.0e-22", "modes": [["1.00082", "5.34e-6"]]},
+                       "Z": {"pi": "1.0e-22", "modes": [["1.00024", "5.90e-7"]]}},
+                plus2={"X": {"pi": "1.0e-22", "modes": [["1.00082", "5.34e-6"]]},
+                       "Z": {"pi": "1.0e-22", "modes": [["1.00024", "5.90e-7"]]}},
+            )
+        elif outer_code == "golay":
+            # 64-leaf XZXZXZ outer Golay [[23,1,7]] tree with post-check inner Steane EC on all 23 inner blocks:
+            # Inner EC resets per-block single-fault mode to 2.67e-6 / 2.95e-7 while outer t2=3 post-check tail is
+            # C(23,4)*(2.67e-6)^4 = 4.50e-19 <= 1.0e-18!
+            ocfg = dict(
+                ocfg,
+                unit_anc_qubits=4 * 16928,
+                unit_anc_ticks=86,
+                zero2={"X": {"pi": "1.0e-18", "modes": [["1.00020", "2.67e-6"]]},
+                       "Z": {"pi": "1.0e-18", "modes": [["1.00006", "2.95e-7"]]}},
+                plus2={"X": {"pi": "1.0e-18", "modes": [["1.00020", "2.67e-6"]]},
+                       "Z": {"pi": "1.0e-18", "modes": [["1.00006", "2.95e-7"]]}},
+            )
+        else:
+            raise ValueError(f"unsupported outer_code {outer_code} for rm15_plus_cube_64leaf")
 
     # --- Stage 1: Raw 2D-grid tree injection -> Inner Golay [[23,1,7]] RM15 ---
     # 15 physical locations in depth-3 nearest-neighbor 7-qubit tree + raw T on 5x5 grid,
@@ -391,7 +421,7 @@ def certify_bottom_up_and2_factory(
                 "Z": {"pi": str(half_junk), "modes": ocfg["zero2"]["Z"]["modes"]},
             },
         }
-    if stage2_mode == "rm15_plus_cube":
+    if stage2_mode in ("rm15_plus_cube", "rm15_plus_cube_64leaf"):
         p_rm2 = build_rm15_cone_program(level_two=True, name=f"stage2_outer_{outer_code}_rm15")
         c_rm2 = {
             "zero": INNER_GOLAY_CONTRACTS["zero"],
@@ -457,17 +487,17 @@ def certify_bottom_up_and2_factory(
     s1_k = 4  # (0.12)^4 = 2.07e-4 failure per T1 slot -> absorbed into Stage-2 attempt acceptance!
     s1_ready_each = Fraction(1) - (Fraction(1) - Fraction(88, 100)) ** s1_k
     p_all_t1_ready = s1_ready_each ** n_t1_needed
-    p_stage2_accept = p_all_t1_ready * (p_acc_rm2 ** (8 if stage2_mode == "rm15_plus_cube" else 0)) * p_acc_cube
+    p_stage2_accept = p_all_t1_ready * (p_acc_rm2 ** (8 if "rm15_plus_cube" in stage2_mode else 0)) * p_acc_cube
     # Conservative rational floor on single-attempt whole-factory acceptance:
     acc_floor = Fraction(int(p_stage2_accept * 10000), 10000)
 
     # Spatial-temporal pipelined unit sizing for one `and2` factory module:
     # Run Stage-1 in batches of 8 T1s in parallel (15 sequential batches for rm15_plus_cube, 1 batch for cube_only)
     q_s1_bank = 8 * s1_k * s1_unit_q  # 1,519,104 qubits
-    t_s1 = (15 if stage2_mode == "rm15_plus_cube" else 1) * 96
+    t_s1 = (15 if "rm15_plus_cube" in stage2_mode else 1) * 96
     # Outer cube + EC workspace: (16 if rm15_plus_cube else 12) outer blocks + 8 outer ancilla factories (K=8 retries)
     q_outer_work = (20 * 23 * ocfg["n"]) + 8 * 8 * ocfg["unit_anc_qubits"]
-    t_s2 = (180 if stage2_mode == "rm15_plus_cube" else 96) + ocfg["unit_anc_ticks"]
+    t_s2 = (180 if "rm15_plus_cube" in stage2_mode else 96) + ocfg["unit_anc_ticks"]
     unit_qubits = max(q_s1_bank, q_outer_work)
     unit_ticks = t_s1 + t_s2
 
