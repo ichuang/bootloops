@@ -70,7 +70,8 @@ FORMAL = dict(
         "this study charges each ancilla once, at the correction that consumes it, so U is the larger number",
         "a check has a finite number K of attempts and the failure of all of them counts as junk, which adds "
         "rho^K to a junk weight",
-        "the deterministic premises are hypotheses of the formal theorem, not proved in it",
+        "the deterministic premises are hypotheses of the formal theorem, not proved in it; for the studies "
+        "listed with an `end_to_end` entry they are proved in a model of the circuits",
     ],
 )
 # studies on which the formal bound has been evaluated, by the digest of the study
@@ -84,6 +85,29 @@ FORMAL_INSTANCES = {
                   "inner event, inner events of every column, events of the raw preparations and of the steps "
                   "of checks, consumed and delivered outer ancillas) that satisfies the deterministic hypotheses "
                   "of the formal theorem has the event of the conclusion with probability at most `upper`",
+        end_to_end=dict(
+            theorem="Main.steane_circuit_bound",
+            upper="3450/1000000000000000",
+            upper_sci="3.450e-12",
+            statement="in a circuit-level binary pattern model of this study (one finite set of locations holding "
+                      "the program, the three outer purification trees and every inner tree; an adversary chooses "
+                      "the Pauli error of every faulty location; decoders act on the honest patterns), for every "
+                      "adversary and every local-stochastic noise of weight p, the probability that the noiselessly "
+                      "decoded output has a logical error of X type is at most `upper`; no deterministic premise "
+                      "is assumed",
+            proved=["the cone theorem at both levels", "the filter rule and the acceptance rule for the inner and "
+                    "the outer trees", "disjointness of sources", "rejection weight below one at every check"],
+            differences=[
+                "an event that reads a block delivered by a check with several attempts holds, in its cone, the "
+                "latest correction of every attempt; this study counts one copy, so its `upper` is not derived "
+                "from the circuits by the formal proof",
+                "the Z sector has only a gauge statement: a logical Z acts trivially on the prepared state",
+                "the acceptance rule of an outer check (the decoded bits of the partner form a trivial pattern) "
+                "is a definition of the model",
+                "locations are those of this study: a correction has no separate idle location for the data and "
+                "delivered ancillas do not wait",
+            ],
+        ),
     ),
 }
 
