@@ -47,6 +47,37 @@ def shor_cover(side, active, idle):
     return _ceil_probability(min(1, bad_shift+bad_phase))
 
 
+def difference_witness(modulus, command, order):
+    """First nonzero mixed unit difference of the carry on a sum of row shares."""
+    if modulus < 2 or not 0 <= command < modulus or order < 2:
+        raise ValueError("invalid public carry or difference order")
+    for base in range(modulus):
+        delta = sum((-1)**(order-j)*comb(order,j)
+                    * (((base+j)%modulus+command)//modulus) for j in range(order+1))
+        if delta % modulus:
+            return [base,delta%modulus]
+    return None
+
+
+def interface():
+    rows = []
+    for k in range(1,16):
+        witnesses = [difference_witness(16,k,s) for s in (2,7,21)]
+        if None in witnesses:
+            raise ValueError("cross-word mixed difference vanished")
+        rows.append(dict(low_word_command=k, orders=[2,7,21], base_and_residue=witnesses))
+    long_case = difference_witness(16,1,15)
+    if long_case != [0,1]:
+        raise ValueError("missing odd factor in the long increment")
+    return dict(alphabet="Z/16Z", incoming_carries=rows,
+                full_increment=dict(independent_lower_words=127,
+                                    tested_shares_per_word=15,
+                                    total_distinct_input_shares=127*15,
+                                    mixed_difference_mod_16=pow(long_case[1],127,16)),
+                scope="exact code-preserving computational permutations from independent word shares",
+                fault_threshold_result=False)
+
+
 def report():
     sides = (3,7)
     width = 512
@@ -80,12 +111,14 @@ def report():
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--interface",action="store_true",help="test cross-word carry locality")
     parser.add_argument("--verify",type=Path)
     args=parser.parse_args()
-    result=report()
+    result=interface() if args.interface else report()
     if args.verify:
         if result != json.loads(args.verify.read_text()):
             parser.exit(2,"four-bit cyclic-word receipt mismatch\n")
-        print("Verified sixteen full-register translations over surface carry cells.")
+        print("Verified the cross-word carry witnesses." if args.interface else
+              "Verified sixteen full-register translations over surface carry cells.")
     else:
         print(json.dumps(result,indent=2))

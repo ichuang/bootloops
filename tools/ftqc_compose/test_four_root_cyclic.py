@@ -4,7 +4,7 @@ import unittest
 
 from .cuccaro_four_root import circuit, PATCHES, CORNERS
 from .four_root_audit import pauli_step
-from .four_root_cyclic import mark_count, report, shor_cover
+from .four_root_cyclic import difference_witness, interface, mark_count, report, shor_cover
 
 
 def rows_for_column(x,side,modulus):
@@ -78,3 +78,32 @@ class CyclicWordTests(unittest.TestCase):
         self.assertEqual(len(data["commands"]),16)
         self.assertEqual(data["peak_qubits"],2032149)
         self.assertLess(Fraction(data["whole_register_upper"]),Fraction(704,10**14))
+
+
+class CrossWordTests(unittest.TestCase):
+    def test_differences_by_repeated_subtraction(self):
+        rows=interface()["incoming_carries"]
+        for row in rows:
+            k=row["low_word_command"]
+            v=[(x+k)//16 for x in range(16)]
+            linear=[3*x%16 for x in range(16)]
+            for n in range(1,22):
+                v=[(v[(i+1)%16]-v[i])%16 for i in range(16)]
+                linear=[(linear[(i+1)%16]-linear[i])%16 for i in range(16)]
+                if n in row["orders"]:
+                    i=next(j for j,value in enumerate(v) if value)
+                    self.assertEqual([i,v[i]],row["base_and_residue"][row["orders"].index(n)])
+                    self.assertFalse(any(linear))
+        self.assertIsNone(difference_witness(16,0,21))
+
+    def test_increment_product(self):
+        # For two independent words, five tested shares each: the 10-cube
+        # alternating sum of the actual carry equals the product of two deltas.
+        total=0
+        for bits in product(range(2),repeat=10):
+            small_word=(sum(bits[:5])+10)%16
+            high_word=(sum(bits[5:])+10)%16
+            carry=(16*high_word+small_word+1)//256
+            total+=(-1)**(10-sum(bits))*carry
+        self.assertEqual(total%16,1)
+        self.assertEqual(interface()["full_increment"]["total_distinct_input_shares"],1905)
