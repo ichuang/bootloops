@@ -62,7 +62,9 @@ CONCLUSION = (
 
 FORMAL = dict(
     proof_assistant="Lean 4 with Mathlib",
-    theorem="Main.two_level_closure",
+    source=dict(repository="https://github.com/QMITcode/Lean-FTQC", commit="b223ffd37d80bc3a8e3abf91621fa821defcd0a7",
+                files=["FTQC/Main.lean", "FTQC/MainCircuit.lean"]),
+    theorem="FTQC.Main.two_level_closure",
     proves="from the deterministic premises and the noise premise, the event of the conclusion is covered by "
            "sets of physical locations of total weight U, so its probability is at most U",
     differences=[
@@ -77,7 +79,7 @@ FORMAL = dict(
 # studies on which the formal bound has been evaluated, by the digest of the study
 FORMAL_INSTANCES = {
     "bb5ac67b1ee017dd5b300db34b45b46a26317649bcd62cab9f87e6cd04e28ad9": dict(
-        theorem="Main.steane_bound",
+        theorem="FTQC.Main.steane_bound",
         upper="5299/10000000000000000",
         upper_sci="5.299e-13",
         attempts=dict(inner=4, outer=3),
@@ -86,7 +88,7 @@ FORMAL_INSTANCES = {
                   "of checks, consumed and delivered outer ancillas) that satisfies the deterministic hypotheses "
                   "of the formal theorem has the event of the conclusion with probability at most `upper`",
         end_to_end=dict(
-            theorem="Main.steane_circuit_bound",
+            theorem="FTQC.Main.steane_circuit_bound",
             upper="3450/1000000000000000",
             upper_sci="3.450e-12",
             statement="in a circuit-level binary pattern model of this study (one finite set of locations holding "

@@ -237,20 +237,21 @@ from U.
 
 <a id="what-is-machine-checked"></a>
 **What is machine-checked.** Two Lean 4 developments (with Mathlib; no
-`sorry`, no added axiom) stand behind this section. They are kept outside
-this repository, the tools do not generate or rebuild them, and the `closure`
-receipt reports them in its `formalization` field.
+`sorry`, no added axiom) stand behind this section. They are kept in a separate repository,
+[Lean-FTQC](https://github.com/QMITcode/Lean-FTQC), which builds with `lake
+build`; the tools do not generate or rebuild them, and the `closure` receipt
+reports them, with the repository and commit, in its `formalization` field.
 
-- *The probabilistic theorem.* `Main.two_level_closure` proves the theorem
+- *The probabilistic theorem.* `FTQC.Main.two_level_closure` proves the theorem
   above with statements 1 to 4 as hypotheses: the event of the conclusion is
   covered by sets of locations of total weight U. Its U charges the junk of an
   inner ancilla at every inner event whose cone holds it, where the `closure`
   study charges each ancilla once, and it gives every check a finite number of
-  attempts. Evaluated on the instance above (`Main.steane_bound`), U is
+  attempts. Evaluated on the instance above (`FTQC.Main.steane_bound`), U is
   5.299 × 10⁻¹³, 3.5% above the number the study prints. The once-per-ancilla
   accounting of the study is not formalized.
 - *The deterministic half, for the instance above.*
-  `Main.steane_circuit_bound` assumes none of statements 1 to 4. It is proved
+  `FTQC.Main.steane_circuit_bound` assumes none of statements 1 to 4. It is proved
   in a circuit-level pattern model: one finite set of locations holds the
   program, the three outer purification trees and every inner tree; a run is
   fixed by the set of faulty locations and an adversary that picks the Pauli
@@ -275,7 +276,7 @@ The proof changed three things that a reader of the receipts should know.
   as "no logical error in either sector". A |0⟩ block may carry a logical Z,
   which acts trivially on the state, and the Z-type statement that holds is
   that the output's logical value is such a gauge term
-  (`Main.steane_circuit_Z`). The bound above is for the X sector.
+  (`FTQC.Main.steane_circuit_Z`). The bound above is for the X sector.
 - *Statement 4.* Consecutive Steane corrections of one block have overlapping
   cones, so the real outer check does not satisfy the sharing clause as
   written. At the same column, the cone of the partner's measurement holds the
