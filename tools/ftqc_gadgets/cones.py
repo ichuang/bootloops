@@ -6,8 +6,10 @@ A program is a list of layers of operations on code blocks (logical qubits):
                           std: a block just after a full error correction; and1: three std
                           blocks carrying an AND resource; any other kind is an outer resource
                           (two levels): std blocks sharing one outer atom per sector
-    ('CX', c, t) ('CZ', u, v)            transversal gates
+    ('CX', c, t) ('CZ', u, v)            transversal two-block gates
     ('CXg', c, t[, bit]) ('CZg', ...)    the same, classically controlled
+    ('H', b) ('S', b) ('X', b) ('Z', b)  transversal one-block Clifford gates
+    ('Sg', b[, bit]) ('Xg', ...) ('Zg', ...)  the same, classically controlled
     ('MZ', b[, bit]) ('MX', b[, bit])    destructive transversal measurement, decoded
     ('ECa', b) ('ECb', b)                the two halves of Steane's error correction: X
                                          errors against a |+_L> ancilla, then Z against |0_L>
@@ -73,9 +75,10 @@ THEOREM = (
     "sector of the ideal state.  One level up, a failed inner event is a fault of the outer "
     "program in one column, and the same statement holds with columns for coordinates.")
 
-ARITY = {"CX": 2, "CXg": 2, "CZ": 2, "CZg": 2, "MZ": 1, "MX": 1, "DROP": 1,
+ARITY = {"CX": 2, "CXg": 2, "CZ": 2, "CZg": 2, "H": 1, "S": 1, "Sg": 1,
+         "X": 1, "Z": 1, "Xg": 1, "Zg": 1, "MZ": 1, "MX": 1, "DROP": 1,
          "ECa": 1, "ECb": 1, "EC2a": 1, "EC2b": 1}
-INNER_KINDS = ("zero", "plus", "cat", "std", "and1")
+INNER_KINDS = ("zero", "plus", "cat", "t1", "std", "and1")
 
 
 def _bits(mask):
@@ -270,7 +273,7 @@ class Flow:
         if kind in INNER_KINDS:
             res = self.counts["resources"]
             res[kind] = res.get(kind, 0) + (1 if kind == "and1" else len(names))
-        if kind in ("zero", "plus", "cat"):
+        if kind in ("zero", "plus", "cat", "t1"):
             for b in names:
                 self._blank(b)
                 self.S[b] = {s: self._node((), [self._atom(kind, s, b)]) for s in "XZ"}
@@ -300,6 +303,18 @@ class Flow:
             self.O[b] = {s: self._node((), [at[s]]) for s in "XZ"}
         self.terms.append(dict(tick=self.tick, tag="junk:" + kind, blocks=list(names)))
         return at
+
+    def _one_q(self, b, kind):
+        g = self._cls(("gate", kind), [b], 1)
+        for store, srcs in ((self.S, [g]), (self.O, [])) if self.two else ((self.S, [g]),):
+            sb = store[b]
+            if kind == "H":
+                nx, nz = self._node([sb["Z"]], srcs), self._node([sb["X"]], srcs)
+            elif kind == "S":
+                nx, nz = self._node([sb["X"]], srcs), self._node([sb["Z"], sb["X"]], srcs)
+            else:
+                nx, nz = self._node([sb["X"]], srcs), self._node([sb["Z"]], srcs)
+            sb["X"], sb["Z"] = nx, nz
 
     def _gate(self, c, t, kind, weight):
         g = self._cls(("gate", kind), [c, t], weight)
@@ -392,12 +407,16 @@ class Flow:
                 used.add(b)
             if k in ("CXg", "CZg") and len(op) > 3 and op[3] not in self.known:
                 raise ConeError(f"tick {self.tick}: control {op[3]} is not measured yet")
+            if k in ("Sg", "Xg", "Zg") and len(op) > 2 and op[2] not in self.known:
+                raise ConeError(f"tick {self.tick}: control {op[2]} is not measured yet")
             if k in ("MZ", "MX") and len(op) > 2:
                 if op[2] in self.known or op[2] in newbits:
                     raise ConeError(f"tick {self.tick}: classical record {op[2]} reused")
                 newbits.append(op[2])
             if k in ("CX", "CXg", "CZ", "CZg"):
                 self._gate(op[1], op[2], k[:2], 2 if k.endswith("g") else 1)
+            elif k in ("H", "S", "Sg", "X", "Z", "Xg", "Zg"):
+                self._one_q(op[1], k[:1])
             elif k in ("MZ", "MX"):
                 self._measure(op[1], "X" if k == "MZ" else "Z", "meas")
                 del self.S[op[1]]
@@ -505,6 +524,16 @@ def exact(program, flow, acts=None):
         x[b] = gen(c[0]) ^ gen(c[1]) ^ gen(c[2]) ^ gen(ap) ^ gen(a0x)
         z[b] = gen(c[2]) ^ gen(c[3]) ^ gen(a0z)
 
+    def one_q(b, kind, on):
+        g = take("class", ("gate", kind))
+        if on:
+            if kind == "H":
+                x[b], z[b] = z[b], x[b]
+            elif kind == "S":
+                z[b] ^= x[b]
+        x[b] ^= gen(g)
+        z[b] ^= gen(g)
+
     def gate(c, t, kind, on):
         g = take("class", ("gate", kind))
         if on:
@@ -538,7 +567,7 @@ def exact(program, flow, acts=None):
             k = op[0]
             if k == "NEW":
                 kind, names = op[1], list(op[2:])
-                if kind in ("zero", "plus", "cat"):
+                if kind in ("zero", "plus", "cat", "t1"):
                     for b in names:
                         x[b], z[b] = gen(take("atom", kind)), gen(take("atom", kind))
                         out.append(None)
@@ -558,6 +587,10 @@ def exact(program, flow, acts=None):
                 gate(op[1], op[2], k, True)
             elif k in ("CXg", "CZg"):
                 gate(op[1], op[2], k[:2], True if acts is None else bool(acts(tick, op)))
+            elif k in ("H", "S", "X", "Z"):
+                one_q(op[1], k, True)
+            elif k in ("Sg", "Xg", "Zg"):
+                one_q(op[1], k[:1], True if acts is None else bool(acts(tick, op)))
             elif k in ("MZ", "MX"):
                 measure(op[1], "X" if k == "MZ" else "Z")
                 del x[op[1]], z[op[1]]
@@ -660,6 +693,13 @@ class Direct:
         self.flow = flow or Flow(program, two=False)
         if self.flow.two:
             raise ConeError("the physical test is for single-level programs")
+        ops_seen = {op[0] for layer in program.layers for op in layer}
+        if ops_seen & {"H", "S", "Sg"}:
+            sx, sz = gf2.Echelon(code.hx), gf2.Echelon(code.hz)
+            if any(r not in sz for r in code.hx) or any(r not in sx for r in code.hz):
+                raise ConeError("transversal H/S in Direct requires a self-dual CSS code")
+            if (ops_seen & {"S", "Sg"}) and any(r.bit_count() % 4 != 0 for r in code.hx):
+                raise ConeError("transversal S in Direct requires doubly-even CSS stabilizers")
         n = self.n
         ticks, tags, nq = [], [], [0]
         level1 = list(range(len(self.flow.sources)))
@@ -701,7 +741,7 @@ class Direct:
             q[b] = fresh("zero")
         for t, layer in enumerate(program.layers):
             used = set()
-            pre, gates, post = [], [], []              # deliveries, then gates and idles, then measurements
+            pre, one_gates, gates, post = [], [], [], []  # deliveries, then 1Q/2Q gates and idles, then measurements
             for op in layer:
                 k = op[0]
                 if k == "NEW":
@@ -727,6 +767,10 @@ class Direct:
                     g = take()
                     on = True if not k.endswith("g") or acts is None else bool(acts(t, op))
                     gates.append((k[:2], q[op[1]], q[op[2]], g, on))
+                elif k in ("H", "S", "Sg", "X", "Z", "Xg", "Zg"):
+                    g = take()
+                    on = True if not k.endswith("g") or acts is None else bool(acts(t, op))
+                    one_gates.append((k[:1], q[op[1]], g, on))
                 elif k in ("MZ", "MX"):
                     post.append((k, q.pop(op[1]), take(), op[1], nxt()))
                 elif k == "DROP":
@@ -753,6 +797,15 @@ class Direct:
                         tg.append(tag + (c,))
                 tick(ops, lambda i, tg=tg: tg[i])
             ops, tg, hs = [], [], []
+            for kind, A, g, on in one_gates:
+                for c in range(n):
+                    if on and kind == "H":
+                        ops.append(("H", A[c]))
+                    elif on and kind == "S":
+                        ops.append(("SDG" if n % 8 == 7 else "S", A[c]))
+                    else:
+                        ops.append(("I", A[c]))
+                    tg.append(("class", g, c))
             for kind, A, B, g, on in gates:
                 for c in range(n):
                     if on:
@@ -1050,6 +1103,12 @@ def _strict(program, outer_after=None):
                 xu, xv = cone[u][0], cone[v][0]
                 cone[u][1] |= xv
                 cone[v][1] |= xu
+            elif k == "H":
+                b = op[1]
+                cone[b] = [cone[b][1], cone[b][0]]
+            elif k in ("S", "Sg"):
+                b = op[1]
+                cone[b][1] |= cone[b][0]
             elif k == "TOF":
                 bs = list(op[2:])
                 both = [0, 0]
@@ -1096,7 +1155,7 @@ def count(program):
             k = op[0]
             if k == "NEW":
                 kind = op[1]
-                res[kind] = res.get(kind, 0) + (len(op) - 2 if kind in ("zero", "plus", "cat", "std") else 1)
+                res[kind] = res.get(kind, 0) + (len(op) - 2 if kind in ("zero", "plus", "cat", "t1", "std") else 1)
                 live |= set(op[2:])
             elif k in ("MZ", "MX", "DROP"):
                 live.discard(op[1])

@@ -1779,6 +1779,46 @@ def t_cones(heavy):
     rt = cones.Program.from_json(json.loads(json.dumps(P2.to_json())))
     check("cones: a two-level program survives a JSON round trip", rt.sha256() == P2.sha256()
           and cones.build(rt)["stats"] == cones.build(P2)["stats"])
+    # ---- 1Q transversal Clifford operations (H, S, Sg, X, Z, Xg, Zg) and Grover-2
+    g2 = cones.Program([
+        [("NEW", "plus", "q0", "q1"), ("NEW", "zero", "anc")],
+        [("CZ", "q0", "q1"), ("MZ", "anc", "m0")],
+        [("H", "q0"), ("H", "q1")],
+        [("X", "q0"), ("Z", "q1")],
+        [("CZ", "q0", "q1")],
+        [("Sg", "q0", "m0"), ("Xg", "q1", "m0")],
+        [("ECa", "q0"), ("ECa", "q1")],
+        [("ECb", "q0"), ("ECb", "q1")],
+        [("H", "q0"), ("S", "q1")],
+        [("MZ", "q0", "y0"), ("MX", "q1", "y1")],
+    ], [], [], "grover2_1q_test")
+    fg2 = cones.Flow(g2)
+    cg2 = cones.contained(g2, fg2, samples=4)
+    check("cones, 1Q Cliffords: exact linear propagation is contained in Flow cones across controls",
+          not cg2["outside"])
+    for lbl, acts in (("on", None), ("off", lambda t, op: False)):
+        rg2 = cones.Direct(g2, steane, acts).test(exhaustive=1, samples=1500, seed=11)
+        check(f"cones, physical 1Q Cliffords ({lbl}): zero violations within t and failure at t + 1",
+              rg2["violations"] == 0 and rg2["beyond"] is not None, str(rg2)[:300])
+    # planted removal of H swaps X/Z cones: removing an upstream Z-source before H must be caught at MZ
+    ph = cones.Program([[("ECa", "A")], [("ECb", "A")], [("H", "A")], [("MZ", "A")]], ["A"], [], "h_swap_plant")
+    fph = cones.Flow(ph)
+    meas_ev = next(e for e in fph.events if e["kind"] == "meas")
+    ecb_src = next(i for i in cones._bits(fph.cone(meas_ev)) if fph.sources[i]["what"] == ("ecb", "m2"))
+    fph.cone_of[meas_ev["node"]] &= ~(1 << ecb_src)
+    rph = cones.Direct(ph, steane, flow=fph).test(exhaustive=2, samples=0, search=0)
+    check("cones, physical 1Q planted defect: omitting Z-to-X flow across H is caught", rph["violations"] > 0)
+    # non-self-dual / non-doubly-even codes are refused in Direct for H/S
+    from ftqc_codes import codes as _fcodes
+    nonsd = _fcodes.rotated_surface(3)
+    refuses("cones, physical: transversal H on non-self-dual code is refused",
+            lambda: cones.Direct(cones.Program([[("H", "A")], [("MZ", "A")]], ["A"], []), nonsd),
+            "self-dual", exc=GadgetError)
+    # strict_schedule and t1 counting
+    st_h, _ = cones.strict_schedule(cones.Program([[("NEW", "t1", "T"), ("H", "A")], [("CX", "A", "T")],
+                                                   [("MZ", "T", "m")], [("Sg", "A", "m")]], ["A"], ["A"]), outer_after=2)
+    check("cones: strict_schedule and ledger support H, Sg, and t1",
+          cones.count(st_h) == cones.ledger(cones.Flow(st_h)) and cones.ledger(cones.Flow(st_h))["resources"]["t1"] == 1)
 
 
 def ftqc_codes_concat():

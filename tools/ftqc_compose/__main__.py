@@ -34,6 +34,9 @@ def receipt(spec):
 
 
 def evaluate(spec):
+    if spec["kind"] == "algorithm-cert":
+        from .algorithm_cert import algorithm_cert_result
+        return algorithm_cert_result(spec)
     if spec["kind"] == "runway-adder":
         from .runway_adder import certify
         return certify(spec)

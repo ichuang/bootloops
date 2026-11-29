@@ -39,7 +39,7 @@ def cost_of(value, where):
 
 def price(counts, n1, n2, costs, uncosted=()):
     """Parts and total of a ledger.  n2 is 1 for a single-level program."""
-    inner = ("zero", "plus", "cat")
+    inner = ("zero", "plus", "cat", "t1")
     parts = dict(online=Fraction(n1 * n2 * counts["block_ticks"]))
     if counts["inner_corrections"]:
         for k in ("plus", "zero"):

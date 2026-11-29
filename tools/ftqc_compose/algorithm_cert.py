@@ -1,0 +1,1122 @@
+"""Unified algorithm-level fault-tolerance certification (`kind: "algorithm-cert"`).
+
+Binds four objects into one deterministic `ftqc_algo_cert-1` certificate inside
+`ftqc_compose`:
+  1. Logical specification & exact intrinsic error `eps_alg` (exact zero, exact
+     Chebyshev rational Grover error, tent-runway overlap, or Fourier truncation),
+     plus symbolic cleanup/injectivity verification via `ftqc_uncompute`.
+  2. Tick-scheduled physical realization (`PhysSchedule`, either gate-level
+     `explicit-ticks`, rectangular `macro-boxes`, or audited `native-study`)
+     enforcing per-tick qubit disjointness, mandatory live-wire `Idle` coverage,
+     `2D-Grid` nearest-neighbor adjacency, hardware gate-menu compliance, and
+     closed-box ancilla/magic production with finite retry caps `K`.
+  3. Verified component code/decoder/cone/factory receipts (rejecting bare
+     unverified radii or heuristic surface formulas).
+  4. Exact / outward-rounded rational composition `eps_total = eps_alg + eps_ft`
+     against `target_eps`, alongside `Q_peak`, `D_ticks`, `V_QxD = Q_peak * D_ticks`,
+     and `V_active`.
+
+Zero IEEE-754 float literals or float conversions are permitted in specifications
+or internal arithmetic.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from fractions import Fraction
+from math import comb
+from pathlib import Path
+
+from .filters import decimal
+from .stochastic import probability
+from .tails import SIG, binomial_tail, cone_bound_result, local_stochastic_tail, sci, up
+
+CERT_SCHEMA = "ftqc_algo_cert-1"
+INTERFACES = {"Type-I", "Track-II-S", "Track-II-C"}
+NOISE_MODELS = {"IID-Dep", "LS"}
+HARDWARE_MENUS = {"Clifford+T", "native-CCZ", "2Q-Clifford+T"}
+CONNECTIVITIES = {"2D-Grid", "All-to-All"}
+
+PREP_OPS = {"R", "RX", "T_RAW"}
+ONE_Q_OPS = {"H", "S", "SDG", "X", "Y", "Z", "T", "TDG"}
+ONE_Q_CTRL_OPS = {"Xg", "Zg", "Sg"}
+IDLE_OPS = {"Idle", "I"}
+TWO_Q_OPS = {"CX", "CZ", "SWAP"}
+TWO_Q_CTRL_OPS = {"CXg", "CZg"}
+THREE_Q_OPS = {"CCZ", "CCX"}
+MEAS_OPS = {"MZ", "MX"}
+
+VERIFIED_BUILTIN_CODES = {
+    "steane": {"n": 7, "k": 1, "d": 3, "t": 1, "self_dual": True, "doubly_even": True},
+    "golay": {"n": 23, "k": 1, "d": 7, "t": 3, "self_dual": True, "doubly_even": True},
+    "qr47": {"n": 47, "k": 1, "d": 11, "t": 5, "self_dual": True, "doubly_even": True},
+}
+
+
+def _canonical(value) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def _digest(value) -> str:
+    return hashlib.sha256(_canonical(value).encode()).hexdigest()
+
+
+def _reject_floats(obj, path="spec") -> None:
+    if type(obj) is float:
+        raise ValueError(f"{path}: IEEE-754 float literal {obj!r} forbidden in algorithm-cert")
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _reject_floats(v, f"{path}.{k}")
+    elif isinstance(obj, (list, tuple)):
+        for idx, v in enumerate(obj):
+            _reject_floats(v, f"{path}[{idx}]")
+
+
+def _rat(val, where: str) -> Fraction:
+    if type(val) is bool or type(val) not in (int, str):
+        raise ValueError(f"{where}: expected int or rational/decimal string, got {type(val).__name__}")
+    try:
+        return Fraction(val)
+    except (ValueError, ZeroDivisionError):
+        raise ValueError(f"{where}: invalid rational {val!r}") from None
+
+
+def _nonneg_rat(val, where: str) -> Fraction:
+    r = _rat(val, where)
+    if r < 0:
+        raise ValueError(f"{where}: negative value {r} forbidden")
+    return r
+
+
+def _pos_int(val, where: str) -> int:
+    if type(val) is not int or val < 1:
+        raise ValueError(f"{where}: expected positive integer, got {val!r}")
+    return val
+
+
+def _nonneg_int(val, where: str) -> int:
+    if type(val) is not int or val < 0:
+        raise ValueError(f"{where}: expected nonnegative integer, got {val!r}")
+    return val
+
+
+def grover_exact_error(n: int, r: int, marked: int = 1) -> Fraction:
+    """Exact ideal Grover failure probability `cos^2((2r + 1) * theta)` via Chebyshev `T_{2r+1}`.
+
+    Since `sin^2(theta) = M / 2^n`, `u = cos(2*theta) = 1 - 2*M / 2^n` is an exact dyadic
+    rational, and `cos^2((2r+1)*theta) = (1 + T_{2r+1}(u)) / 2` is always an exact Fraction.
+    """
+    _pos_int(n, "grover.n")
+    _nonneg_int(r, "grover.r")
+    _pos_int(marked, "grover.marked")
+    N = 1 << n
+    if marked >= N:
+        raise ValueError("grover.marked must be strictly less than 2^n")
+    u = Fraction(N - 2 * marked, N)
+    # Compute T_{2r+1}(u) via T_0 = 1, T_1 = u, T_{k+1} = 2*u*T_k - T_{k-1}
+    deg = 2 * r + 1
+    t_prev, t_cur = Fraction(1), u
+    for _ in range(1, deg):
+        t_prev, t_cur = t_cur, 2 * u * t_cur - t_prev
+    eps = (Fraction(1) + t_cur) / 2
+    if not (0 <= eps <= 1):
+        raise ValueError("internal: Chebyshev Grover probability outside [0, 1]")
+    return eps
+
+
+def _eval_intrinsic(intrinsic: dict) -> tuple[Fraction, dict]:
+    if not isinstance(intrinsic, dict) or "mode" not in intrinsic:
+        raise ValueError("intrinsic must be a dict with a mode")
+    mode = intrinsic["mode"]
+    if mode == "exact-zero":
+        return Fraction(0), {"mode": "exact-zero", "exact": True}
+    if mode == "grover-exact":
+        n = _pos_int(intrinsic["n"], "intrinsic.n")
+        r = _nonneg_int(intrinsic["r"], "intrinsic.r")
+        marked = _pos_int(intrinsic.get("marked", 1), "intrinsic.marked")
+        eps = grover_exact_error(n, r, marked)
+        return eps, {
+            "mode": "grover-exact",
+            "n": n,
+            "r": r,
+            "marked": marked,
+            "exact": True,
+            "success_probability": str(Fraction(1) - eps),
+        }
+    if mode == "runway-tent":
+        from .runway_adder import tent_overlap
+
+        blocks = _pos_int(intrinsic["blocks"], "intrinsic.blocks")
+        height = _pos_int(intrinsic["height"], "intrinsic.height")
+        ov = tent_overlap(height)
+        deficit = Fraction(1) - ov ** blocks
+        eps = min(Fraction(1), deficit + (Fraction(1) - (Fraction(1) - deficit) ** 2) / 2)
+        return eps, {
+            "mode": "runway-tent",
+            "blocks": blocks,
+            "height": height,
+            "one_carry_overlap": str(ov),
+            "exact": True,
+        }
+    if mode == "fourier-add":
+        from ftqc_uncompute.fourier_add import fourier_result
+
+        fres = fourier_result(intrinsic["spec"])
+        eps = _nonneg_rat(fres["half_diamond_upper"], "fourier-add.half_diamond_upper")
+        return eps, {"mode": "fourier-add", "fourier_sha256": _digest(fres), "exact": False}
+    if mode == "rational-bound":
+        # Only permitted when accompanied by an explicit derivation receipt hash
+        if "derivation_sha256" not in intrinsic or not intrinsic.get("premise"):
+            raise ValueError("intrinsic rational-bound requires derivation_sha256 and premise")
+        eps = _nonneg_rat(intrinsic["upper"], "intrinsic.upper")
+        return eps, {
+            "mode": "rational-bound",
+            "derivation_sha256": str(intrinsic["derivation_sha256"]),
+            "premise": str(intrinsic["premise"]),
+            "exact": bool(intrinsic.get("exact", False)),
+        }
+    raise ValueError(f"unknown intrinsic mode {mode!r}")
+
+
+def _run_logical_checks(checks: list) -> list[dict]:
+    if not isinstance(checks, list):
+        raise ValueError("logical_checks must be a list")
+    out = []
+    for idx, chk in enumerate(checks):
+        if not isinstance(chk, dict) or "kind" not in chk:
+            raise ValueError(f"logical_checks[{idx}]: expected dict with kind")
+        ck = chk["kind"]
+        if ck == "kmx-hmr":
+            from ftqc_uncompute.hmr import verified_quantum_action, verify_hmr_circuit
+            from ftqc_uncompute.ir_kickmix import KickMixCircuit
+
+            circuit = KickMixCircuit.from_kmx(chk["kmx"])
+            res = verify_hmr_circuit(
+                circuit,
+                allow_branch_global_phase=bool(chk.get("allow_branch_global_phase", False)),
+                check_scratch_clean=True,
+                max_monomials=int(chk.get("max_monomials", 8192)),
+            )
+            if not res.valid or not res.phase_cancelled or not res.branch_injective or not res.scratch_cleaned:
+                codes = [f.code for f in res.findings]
+                raise ValueError(
+                    f"logical_checks[{idx}] kmx-hmr failed ({codes}): uncompensated HMR phase or non-injective cleanup"
+                )
+            summary = {
+                "kind": "kmx-hmr",
+                "name": chk.get("name", f"kmx_{idx}"),
+                "circuit_sha256": circuit.sha256(),
+                "num_public_qubits": res.num_public_qubits,
+                "num_hmr": res.num_hmr,
+                "valid": True,
+            }
+            if "expected_phase_monomials" in chk:
+                outputs, phase = verified_quantum_action(circuit)
+                # Verify public wires are identity permutation if requested
+                if chk.get("expect_basis_identity", False):
+                    from ftqc_uncompute.gf2 import anf_var
+
+                    expected_out = tuple(anf_var(i) for i in range(len(outputs)))
+                    if outputs != expected_out:
+                        raise ValueError(f"logical_checks[{idx}]: basis action is not identity")
+                exp_phase = {int(k): _rat(v, "expected_phase") % Fraction(2) for k, v in chk["expected_phase_monomials"].items()}
+                exp_phase = {k: v for k, v in exp_phase.items() if v != 0}
+                if phase != exp_phase:
+                    raise ValueError(
+                        f"logical_checks[{idx}]: phase polynomial {phase} != expected {exp_phase}"
+                    )
+                summary["verified_phase_terms"] = len(phase)
+            out.append(summary)
+        elif ck == "block-program":
+            from ftqc_uncompute import blocks
+
+            bres = blocks.certify(chk["spec"])
+            if bres.get("status") != "proved":
+                raise ValueError(f"logical_checks[{idx}] block-program refused: {bres.get('deletions')}")
+            out.append({
+                "kind": "block-program",
+                "name": chk.get("name", f"blocks_{idx}"),
+                "program_sha256": bres["program_sha256"],
+                "status": "proved",
+            })
+        elif ck == "pebbling":
+            from ftqc_uncompute.pebbling import PebbleDAG, PebbleStep, validate_pebbling_schedule
+
+            dag = PebbleDAG.from_dict(chk["dag"])
+            steps = [PebbleStep.from_dict(s) for s in chk["steps"]]
+            pres = validate_pebbling_schedule(dag, steps, allow_spooky=bool(chk.get("allow_spooky", True)))
+            if not pres.valid:
+                raise ValueError(f"logical_checks[{idx}] pebbling invalid: {pres.errors}")
+            out.append({
+                "kind": "pebbling",
+                "name": chk.get("name", f"pebble_{idx}"),
+                "peak_pebbles": pres.peak_pebbles,
+                "peak_ghosts": pres.peak_ghosts,
+                "valid": True,
+            })
+        else:
+            raise ValueError(f"logical_checks[{idx}]: unknown check kind {ck!r}")
+    return out
+
+
+def _check_grid_coords(grid: dict, q_peak: int) -> list[tuple[int, int]]:
+    if not isinstance(grid, dict) or not {"rows", "cols", "coords"} <= set(grid):
+        raise ValueError("2D-Grid connectivity requires schedule.grid with rows, cols, coords")
+    rows = _pos_int(grid["rows"], "grid.rows")
+    cols = _pos_int(grid["cols"], "grid.cols")
+    coords_raw = grid["coords"]
+    if not isinstance(coords_raw, list) or len(coords_raw) != q_peak:
+        raise ValueError("grid.coords must list one [r, c] coordinate per physical qubit 0..Q_peak-1")
+    coords = []
+    seen = set()
+    for q, rc in enumerate(coords_raw):
+        if not isinstance(rc, list) or len(rc) != 2 or type(rc[0]) is not int or type(rc[1]) is not int:
+            raise ValueError(f"grid.coords[{q}] must be [int, int]")
+        r, c = rc[0], rc[1]
+        if not (0 <= r < rows and 0 <= c < cols):
+            raise ValueError(f"grid.coords[{q}] = {(r, c)} outside {rows}x{cols} grid")
+        if (r, c) in seen:
+            raise ValueError(f"duplicate grid coordinate {(r, c)}")
+        seen.add((r, c))
+        coords.append((r, c))
+    return coords
+
+
+def _manhattan(a: tuple[int, int], b: tuple[int, int]) -> int:
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+
+def _validate_explicit_ticks(sched: dict, interface: str, hardware: str, connectivity: str) -> dict:
+    q_peak = _pos_int(sched["Q_peak"], "schedule.Q_peak")
+    d_ticks = _pos_int(sched["D_ticks"], "schedule.D_ticks")
+    ticks = sched.get("ticks")
+    if not isinstance(ticks, list) or len(ticks) != d_ticks:
+        raise ValueError("schedule.ticks must be a list of length D_ticks")
+    inputs = sched.get("input_qubits", [])
+    outputs = sched.get("output_qubits", [])
+    if interface == "Type-I" and (inputs or outputs):
+        raise ValueError("Type-I classical-output algorithms must have empty input_qubits and output_qubits")
+    for name, ql in (("input_qubits", inputs), ("output_qubits", outputs)):
+        if not isinstance(ql, list) or len(set(ql)) != len(ql):
+            raise ValueError(f"schedule.{name} must be a list of distinct qubit indices")
+        for q in ql:
+            if type(q) is not int or not (0 <= q < q_peak):
+                raise ValueError(f"schedule.{name}: qubit {q!r} outside 0..{q_peak - 1}")
+
+    coords = _check_grid_coords(sched.get("grid"), q_peak) if connectivity == "2D-Grid" else None
+    latency = _nonneg_int(sched.get("reaction_latency", 0), "schedule.reaction_latency")
+
+    live = set(inputs)
+    ready_tick_of_rec: dict[str, int] = {}
+    counts = {"prep": 0, "one_q": 0, "two_q": 0, "three_q": 0, "idle": 0, "meas": 0}
+    v_active = 0
+    peak_live_observed = len(live)
+
+    for t, row in enumerate(ticks):
+        if not isinstance(row, list):
+            raise ValueError(f"tick {t}: expected list of operations")
+        touched = set()
+        born = set()
+        died = set()
+        new_recs = {}
+
+        for op in row:
+            if not isinstance(op, list) or not op or type(op[0]) is not str:
+                raise ValueError(f"tick {t}: malformed operation {op!r}")
+            k = op[0]
+            if k in PREP_OPS:
+                if len(op) != 2 or type(op[1]) is not int:
+                    raise ValueError(f"tick {t}: {k} takes 1 qubit")
+                if k == "T_RAW" and hardware not in ("Clifford+T", "2Q-Clifford+T", "native-CCZ"):
+                    raise ValueError(f"tick {t}: T_RAW not in hardware menu {hardware}")
+                q = op[1]
+                if not (0 <= q < q_peak):
+                    raise ValueError(f"tick {t}: qubit {q} out of range")
+                if q in touched:
+                    raise ValueError(f"tick {t}: same-tick physical qubit collision on qubit {q}")
+                if q in live:
+                    raise ValueError(f"tick {t}: prep {k} on already-live qubit {q} without measurement")
+                touched.add(q)
+                born.add(q)
+                counts["prep"] += 1
+            elif k in ONE_Q_OPS or k in IDLE_OPS:
+                if len(op) != 2 or type(op[1]) is not int:
+                    raise ValueError(f"tick {t}: {k} takes 1 qubit")
+                q = op[1]
+                if q in touched:
+                    raise ValueError(f"tick {t}: same-tick physical qubit collision on qubit {q}")
+                if q not in live:
+                    raise ValueError(f"tick {t}: {k} on non-live qubit {q}")
+                touched.add(q)
+                counts["idle" if k in IDLE_OPS else "one_q"] += 1
+            elif k in ONE_Q_CTRL_OPS:
+                if len(op) != 3 or type(op[1]) is not int or type(op[2]) is not str:
+                    raise ValueError(f"tick {t}: {k} takes (qubit, record)")
+                q, rec = op[1], op[2]
+                if q in touched:
+                    raise ValueError(f"tick {t}: same-tick physical qubit collision on qubit {q}")
+                if q not in live:
+                    raise ValueError(f"tick {t}: {k} on non-live qubit {q}")
+                if rec not in ready_tick_of_rec or t < ready_tick_of_rec[rec]:
+                    raise ValueError(f"tick {t}: classical record {rec!r} not ready yet")
+                touched.add(q)
+                counts["one_q"] += 1
+            elif k in TWO_Q_OPS or k in TWO_Q_CTRL_OPS:
+                need = 3 if k in TWO_Q_OPS else 4
+                if len(op) != need or type(op[1]) is not int or type(op[2]) is not int:
+                    raise ValueError(f"tick {t}: {k} arity mismatch")
+                q1, q2 = op[1], op[2]
+                if q1 == q2:
+                    raise ValueError(f"tick {t}: {k} requires distinct qubits")
+                for q in (q1, q2):
+                    if q in touched:
+                        raise ValueError(f"tick {t}: same-tick physical qubit collision on qubit {q}")
+                    if q not in live:
+                        raise ValueError(f"tick {t}: {k} on non-live qubit {q}")
+                    touched.add(q)
+                if k in TWO_Q_CTRL_OPS:
+                    rec = op[3]
+                    if type(rec) is not str or rec not in ready_tick_of_rec or t < ready_tick_of_rec[rec]:
+                        raise ValueError(f"tick {t}: classical record {rec!r} not ready yet")
+                if coords is not None and _manhattan(coords[q1], coords[q2]) != 1:
+                    raise ValueError(
+                        f"tick {t}: non-adjacent 2D-Grid {k} between q{q1}{coords[q1]} and q{q2}{coords[q2]}"
+                    )
+                counts["two_q"] += 1
+            elif k in THREE_Q_OPS:
+                if hardware != "native-CCZ":
+                    raise ValueError(f"tick {t}: {k} forbidden under hardware menu {hardware}")
+                if len(op) != 4 or any(type(x) is not int for x in op[1:]):
+                    raise ValueError(f"tick {t}: {k} takes 3 qubits")
+                qs = op[1:]
+                if len(set(qs)) != 3:
+                    raise ValueError(f"tick {t}: {k} requires 3 distinct qubits")
+                for q in qs:
+                    if q in touched:
+                        raise ValueError(f"tick {t}: same-tick physical qubit collision on qubit {q}")
+                    if q not in live:
+                        raise ValueError(f"tick {t}: {k} on non-live qubit {q}")
+                    touched.add(q)
+                if coords is not None:
+                    dists = sorted([_manhattan(coords[qs[0]], coords[qs[1]]),
+                                    _manhattan(coords[qs[1]], coords[qs[2]]),
+                                    _manhattan(coords[qs[0]], coords[qs[2]])])
+                    if dists[:2] != [1, 1]:
+                        raise ValueError(f"tick {t}: non-local 2D-Grid {k} on {qs}")
+                counts["three_q"] += 1
+            elif k in MEAS_OPS:
+                if len(op) not in (2, 3) or type(op[1]) is not int:
+                    raise ValueError(f"tick {t}: {k} takes qubit and optional record name")
+                q = op[1]
+                if q in touched:
+                    raise ValueError(f"tick {t}: same-tick physical qubit collision on qubit {q}")
+                if q not in live:
+                    raise ValueError(f"tick {t}: {k} on non-live qubit {q}")
+                touched.add(q)
+                died.add(q)
+                if len(op) == 3:
+                    rec = op[2]
+                    if type(rec) is not str or rec in ready_tick_of_rec or rec in new_recs:
+                        raise ValueError(f"tick {t}: invalid or duplicate measurement record {rec!r}")
+                    new_recs[rec] = t + 1 + latency
+                counts["meas"] += 1
+            else:
+                raise ValueError(f"tick {t}: unknown operation {k!r}")
+
+        missing_idles = sorted(live - touched)
+        if missing_idles:
+            raise ValueError(
+                f"tick {t}: live qubit(s) {missing_idles[:5]} missing mandatory live-wire Idle location"
+            )
+        v_active += len(touched)
+        live = (live - died) | born
+        peak_live_observed = max(peak_live_observed, len(live), len(touched))
+        ready_tick_of_rec.update(new_recs)
+
+    if live != set(outputs):
+        raise ValueError(f"end of schedule: live qubits {sorted(live)} != declared output_qubits {sorted(outputs)}")
+
+    total_locs = sum(counts.values())
+    return {
+        "mode": "explicit-ticks",
+        "Q_peak": q_peak,
+        "peak_live_qubits": peak_live_observed,
+        "D_ticks": d_ticks,
+        "V_QxD": q_peak * d_ticks,
+        "V_active": v_active,
+        "location_counts": dict(counts, total=total_locs),
+        "factories": [],
+        "retry_exhaustion_upper": Fraction(0),
+    }
+
+
+def _validate_macro_boxes(sched: dict, interface: str, hardware: str, connectivity: str, closed_box: bool) -> dict:
+    q_peak = _pos_int(sched["Q_peak"], "schedule.Q_peak")
+    d_ticks = _pos_int(sched["D_ticks"], "schedule.D_ticks")
+    boxes = sched.get("boxes")
+    live_intervals = sched.get("live_intervals")
+    if not isinstance(boxes, list) or not boxes:
+        raise ValueError("macro-boxes schedule requires non-empty boxes list")
+    if not isinstance(live_intervals, list) or not live_intervals:
+        raise ValueError("macro-boxes schedule requires non-empty live_intervals list")
+
+    if connectivity == "2D-Grid":
+        grid = sched.get("grid")
+        if not isinstance(grid, dict) or "rows" not in grid or "cols" not in grid:
+            raise ValueError("2D-Grid macro-boxes schedule requires grid {rows, cols, couplings}")
+        rows = _pos_int(grid["rows"], "grid.rows")
+        cols = _pos_int(grid["cols"], "grid.cols")
+        if rows * cols < q_peak:
+            raise ValueError(f"2D-Grid {rows}x{cols} has fewer sites than Q_peak={q_peak}")
+        for idx, edge in enumerate(grid.get("couplings", [])):
+            if (not isinstance(edge, list) or len(edge) != 2
+                    or any(not isinstance(p, list) or len(p) != 2 for p in edge)):
+                raise ValueError(f"grid.couplings[{idx}] must be [[r1,c1],[r2,c2]]")
+            (r1, c1), (r2, c2) = edge[0], edge[1]
+            if not (0 <= r1 < rows and 0 <= c1 < cols and 0 <= r2 < rows and 0 <= c2 < cols):
+                raise ValueError(f"grid.couplings[{idx}] out of bounds")
+            if _manhattan((r1, c1), (r2, c2)) != 1:
+                raise ValueError(
+                    f"grid.couplings[{idx}]: non-adjacent 2D-Grid coupling {(r1, c1)} <-> {(r2, c2)}"
+                )
+
+    # Discretize Q and T onto elementary coordinate breakpoints for exact 2D rectangle sweep
+    q_cuts = {0, q_peak}
+    t_cuts = {0, d_ticks}
+    parsed_boxes = []
+    factories_out = []
+    retry_exhaustion = Fraction(0)
+    produced_events: list[tuple[int, str, int, bool]] = []  # (ready_tick, kind, count, batch_correlated)
+    consumed_events: list[tuple[int, str, int, str]] = []   # (use_tick, kind, count, batch_mode)
+
+    total_locs = 0
+    idle_locs = 0
+    for idx, b in enumerate(boxes):
+        if not isinstance(b, dict):
+            raise ValueError(f"boxes[{idx}] must be a dict")
+        bkind = b.get("kind")
+        if bkind not in ("active", "idle", "factory"):
+            raise ValueError(f"boxes[{idx}].kind must be active, idle, or factory")
+        qs = _nonneg_int(b["q_start"], f"boxes[{idx}].q_start")
+        qe = _pos_int(b["q_end"], f"boxes[{idx}].q_end")
+        ts = _nonneg_int(b["t_start"], f"boxes[{idx}].t_start")
+        te = _pos_int(b["t_end"], f"boxes[{idx}].t_end")
+        if not (0 <= qs < qe <= q_peak and 0 <= ts < te <= d_ticks):
+            raise ValueError(f"boxes[{idx}] rectangle [{qs},{qe})x[{ts},{te}) outside [0,{q_peak})x[0,{d_ticks})")
+        if b.get("requires_native_ccz", False) and hardware != "native-CCZ":
+            raise ValueError(f"boxes[{idx}] uses native-CCZ on hardware {hardware}")
+        locs = _pos_int(b["locations"], f"boxes[{idx}].locations")
+        area = (qe - qs) * (te - ts)
+        if bkind == "idle" and locs < area:
+            raise ValueError(f"boxes[{idx}] idle box has {locs} locations < {area} qubit-ticks")
+        total_locs += locs
+        if bkind == "idle":
+            idle_locs += locs
+        q_cuts.update((qs, qe))
+        t_cuts.update((ts, te))
+        parsed_boxes.append((qs, qe, ts, te, bkind, b.get("name", f"box_{idx}")))
+
+        if bkind == "factory":
+            prod_spec = b.get("produces")
+            if not isinstance(prod_spec, dict):
+                raise ValueError(f"boxes[{idx}] factory requires produces dict")
+            rkind = str(prod_spec["kind"])
+            out_per = _pos_int(prod_spec.get("outputs_per_delivery", 1), f"boxes[{idx}].outputs_per_delivery")
+            deliveries = _pos_int(prod_spec.get("deliveries", 1), f"boxes[{idx}].deliveries")
+            p_acc = _nonneg_rat(prod_spec["accept_prob_lower"], f"boxes[{idx}].accept_prob_lower")
+            if not (0 < p_acc <= 1):
+                raise ValueError(f"boxes[{idx}]: accept_prob_lower must be in (0, 1]")
+            retry_cap = _pos_int(prod_spec.get("retry_cap", 1), f"boxes[{idx}].retry_cap")
+            retry_mode = prod_spec.get("retry_mode", "parallel")
+            unit_q = _pos_int(prod_spec["unit_qubits"], f"boxes[{idx}].unit_qubits")
+            unit_t = _pos_int(prod_spec["unit_ticks"], f"boxes[{idx}].unit_ticks")
+            if retry_mode == "parallel":
+                if (qe - qs) < deliveries * retry_cap * unit_q or (te - ts) < unit_t:
+                    raise ValueError(f"boxes[{idx}] footprint too small for parallel retry_cap={retry_cap}")
+            elif retry_mode == "sequential":
+                if (qe - qs) < unit_q or (te - ts) < deliveries * retry_cap * unit_t:
+                    raise ValueError(f"boxes[{idx}] footprint too small for sequential retry_cap={retry_cap}")
+            else:
+                raise ValueError(f"boxes[{idx}]: retry_mode must be parallel or sequential")
+            if p_acc < 1 and not bool(prod_spec.get("account_rejection", True)):
+                raise ValueError(
+                    f"boxes[{idx}]: postselection-conditioned error omits rejection / retry exhaustion probability"
+                )
+            p_rej = Fraction(1) - p_acc
+            exhaust = deliveries * (p_rej ** retry_cap)
+            retry_exhaustion += exhaust
+            batch_corr = bool(prod_spec.get("batch_correlated", out_per > 1))
+            if out_per > 1 and not batch_corr and not prod_spec.get("decoupling_receipt_sha256"):
+                raise ValueError(f"boxes[{idx}]: multi-output batch requires batch_correlated=True or decoupling receipt")
+            produced_events.append((te, rkind, deliveries * out_per, batch_corr))
+            factories_out.append({
+                "name": b.get("name", f"factory_{idx}"),
+                "resource": rkind,
+                "total_outputs": deliveries * out_per,
+                "retry_cap": retry_cap,
+                "retry_mode": retry_mode,
+                "accept_prob_lower": str(p_acc),
+                "retry_exhaustion_upper": str(exhaust),
+                "batch_correlated": batch_corr,
+            })
+
+        for cspec in b.get("consumes", []):
+            ckind = str(cspec["kind"])
+            ccount = _pos_int(cspec["count"], f"boxes[{idx}].consumes.count")
+            bmode = str(cspec.get("batch_mode", "single"))
+            consumed_events.append((ts, ckind, ccount, bmode))
+
+    parsed_live = []
+    has_input_at_0 = False
+    has_output_at_end = False
+    for idx, lv in enumerate(live_intervals):
+        if not isinstance(lv, list) or len(lv) not in (4, 5):
+            raise ValueError(f"live_intervals[{idx}] must be [q_start, q_end, t_start, t_end[, role]]")
+        qs = _nonneg_int(lv[0], f"live_intervals[{idx}].q_start")
+        qe = _pos_int(lv[1], f"live_intervals[{idx}].q_end")
+        ts = _nonneg_int(lv[2], f"live_intervals[{idx}].t_start")
+        te = _pos_int(lv[3], f"live_intervals[{idx}].t_end")
+        role = str(lv[4]) if len(lv) == 5 else "wire"
+        if not (0 <= qs < qe <= q_peak and 0 <= ts < te <= d_ticks):
+            raise ValueError(f"live_intervals[{idx}] out of bounds")
+        if role == "input" and ts == 0:
+            has_input_at_0 = True
+        if role == "output" and te == d_ticks:
+            has_output_at_end = True
+        q_cuts.update((qs, qe))
+        t_cuts.update((ts, te))
+        parsed_live.append((qs, qe, ts, te, role))
+
+    if interface == "Type-I" and (has_input_at_0 or has_output_at_end):
+        raise ValueError("Type-I classical-output schedule cannot declare unmeasured input/output boundary wires")
+
+    # Exact elementary-cell check for pairwise box disjointness and complete live coverage
+    qs_sorted = sorted(q_cuts)
+    ts_sorted = sorted(t_cuts)
+    q_idx = {v: i for i, v in enumerate(qs_sorted)}
+    t_idx = {v: i for i, v in enumerate(ts_sorted)}
+    nq_cells = len(qs_sorted) - 1
+    nt_cells = len(ts_sorted) - 1
+    owner = [[-1] * nt_cells for _ in range(nq_cells)]
+
+    for b_i, (qs, qe, ts, te, _, bname) in enumerate(parsed_boxes):
+        for qi in range(q_idx[qs], q_idx[qe]):
+            row = owner[qi]
+            for ti in range(t_idx[ts], t_idx[te]):
+                if row[ti] != -1:
+                    other_name = parsed_boxes[row[ti]][5]
+                    raise ValueError(
+                        f"same-tick physical qubit collision between {other_name!r} and {bname!r} "
+                        f"on qubits [{qs_sorted[qi]},{qs_sorted[qi+1]}) ticks [{ts_sorted[ti]},{ts_sorted[ti+1]})"
+                    )
+                row[ti] = b_i
+
+    live_mask = [[False] * nt_cells for _ in range(nq_cells)]
+    for qs, qe, ts, te, _, _ in parsed_boxes:
+        for qi in range(q_idx[qs], q_idx[qe]):
+            for ti in range(t_idx[ts], t_idx[te]):
+                live_mask[qi][ti] = True
+
+    for qs, qe, ts, te, role in parsed_live:
+        for qi in range(q_idx[qs], q_idx[qe]):
+            for ti in range(t_idx[ts], t_idx[te]):
+                live_mask[qi][ti] = True
+                if owner[qi][ti] == -1:
+                    raise ValueError(
+                        f"live region ({role}) uncovered on qubits [{qs_sorted[qi]},{qs_sorted[qi+1]}) "
+                        f"ticks [{ts_sorted[ti]},{ts_sorted[ti+1]}): missing mandatory live-wire Idle box"
+                    )
+
+    v_active = 0
+    peak_live = 0
+    for ti in range(nt_cells):
+        dt = ts_sorted[ti + 1] - ts_sorted[ti]
+        live_q_at_t = sum((qs_sorted[qi + 1] - qs_sorted[qi]) for qi in range(nq_cells) if live_mask[qi][ti])
+        peak_live = max(peak_live, live_q_at_t)
+        v_active += live_q_at_t * dt
+
+    # Check causal supply vs consumption and batch-correlation honesty
+    kinds_used = {c[1] for c in consumed_events} | {p[1] for p in produced_events}
+    for rk in sorted(kinds_used):
+        prods = sorted((t_r, cnt, bcorr) for t_r, k, cnt, bcorr in produced_events if k == rk)
+        cons = sorted((t_u, cnt, bmode) for t_u, k, cnt, bmode in consumed_events if k == rk)
+        any_corr = any(bcorr for _, _, bcorr in prods)
+        for t_u, cnt, bmode in cons:
+            if any_corr and bmode == "independent":
+                raise ValueError(
+                    f"resource {rk!r}: batch-correlated magic outputs treated as independent"
+                )
+        if closed_box:
+            # Verify cumulative ready supply >= cumulative consumption at every consumption tick
+            avail = 0
+            p_ptr = 0
+            for t_u, cnt, _ in cons:
+                while p_ptr < len(prods) and prods[p_ptr][0] <= t_u:
+                    avail += prods[p_ptr][1]
+                    p_ptr += 1
+                if avail < cnt:
+                    raise ValueError(
+                        f"closed-box violation: resource {rk!r} needs {cnt} at tick {t_u}, only {avail} physically produced"
+                    )
+                avail -= cnt
+
+    return {
+        "mode": "macro-boxes",
+        "Q_peak": q_peak,
+        "peak_live_qubits": peak_live,
+        "D_ticks": d_ticks,
+        "V_QxD": q_peak * d_ticks,
+        "V_active": v_active,
+        "box_count": len(parsed_boxes),
+        "location_counts": {"total": total_locs, "idle_boxes": idle_locs},
+        "factories": factories_out,
+        "retry_exhaustion_upper": retry_exhaustion,
+    }
+
+
+def _verify_code_params(code_spec: dict, where: str) -> dict:
+    if not isinstance(code_spec, dict):
+        raise ValueError(f"{where}: code spec must be a dict")
+    if "verified_component_radius" in code_spec and "receipt" not in code_spec and "builtin" not in code_spec:
+        raise ValueError(f"{where}: bare verified_component_radius forbidden without code/decoder receipt")
+    if "builtin" in code_spec:
+        bname = code_spec["builtin"]
+        if bname not in VERIFIED_BUILTIN_CODES:
+            raise ValueError(f"{where}: unknown builtin code {bname!r}")
+        info = VERIFIED_BUILTIN_CODES[bname]
+        if code_spec.get("n", info["n"]) != info["n"] or code_spec.get("t", info["t"]) != info["t"]:
+            raise ValueError(f"{where}: n/t mismatch against verified {bname} parameters")
+        return dict(info, source=f"ftqc_codes.builtin:{bname}")
+    if "receipt" in code_spec:
+        rec = code_spec["receipt"]
+        if not isinstance(rec, dict) or rec.get("result", {}).get("status") not in ("proved", "verified", "certified"):
+            raise ValueError(f"{where}: embedded code/decoder receipt is not proved")
+        n = _pos_int(code_spec["n"], f"{where}.n")
+        t = _nonneg_int(code_spec["t"], f"{where}.t")
+        d = _pos_int(code_spec.get("d", 2 * t + 1), f"{where}.d")
+        if 2 * t + 1 > d:
+            raise ValueError(f"{where}: claimed radius t={t} exceeds floor((d-1)/2) for d={d}")
+        return {"n": n, "t": t, "d": d, "receipt_sha256": _digest(rec), "source": "embedded-receipt"}
+    raise ValueError(f"{where}: code parameters must reference a verified builtin or proved receipt")
+
+
+def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dict, closed_box: bool) -> tuple[Fraction, dict]:
+    if not isinstance(ft_spec, dict) or "engine" not in ft_spec:
+        raise ValueError("ft_bound must be a dict with an engine")
+    if ft_spec.get("heuristic", False) or ft_spec.get("engine") == "heuristic-surface":
+        raise ValueError("heuristic surface-code error formulas are forbidden in certified bounds")
+    if not bool(ft_spec.get("unconditional", True)):
+        raise ValueError("postselection-conditioned error bound forbidden: must report unconditional error")
+
+    eng = ft_spec["engine"]
+    retry_tail = sched_info.get("retry_exhaustion_upper", Fraction(0))
+
+    if eng == "cone-tail":
+        from ftqc_gadgets import cones
+
+        inner_info = _verify_code_params(ft_spec["inner"], "ft_bound.inner")
+        prog = cones.Program.from_json(ft_spec["program"])
+        flow = cones.Flow(prog)
+        chk = cones.contained(prog, flow, samples=int(ft_spec.get("algebra_samples", 4)), seed=1)
+        if chk["outside"]:
+            raise ValueError(f"cone-tail: linear propagation escaped Flow cone: {chk['outside'][0]}")
+        cone_model = "independent" if noise_model == "IID-Dep" else "local-stochastic"
+        tail_in = {
+            "kind": "cone-bound",
+            "noise": cone_model,
+            "p": str(p),
+            "inner": {"n": inner_info["n"], "t": inner_info["t"]},
+            "program": ft_spec["program"],
+            "contracts": ft_spec.get("contracts", {}),
+        }
+        if "outer" in ft_spec:
+            outer_info = _verify_code_params(ft_spec["outer"], "ft_bound.outer")
+            tail_in["outer"] = {"n": outer_info["n"], "t": outer_info["t"]}
+        # Check closed-box resource coverage in contracts
+        led = cones.ledger(flow)
+        if closed_box:
+            supplied_kinds = {f["resource"] for f in sched_info.get("factories", [])}
+            for rkind in led["resources"]:
+                if rkind == "std":
+                    continue
+                if rkind not in supplied_kinds and not ft_spec.get("inline_verified_ancillas", {}).get(rkind):
+                    raise ValueError(
+                        f"closed-box violation: cone program consumes {rkind!r} without a scheduled factory or inline receipt"
+                    )
+        tres = cone_bound_result(tail_in)
+        cone_upper = _nonneg_rat(tres["upper"], "cone-bound.upper")
+        extra_magic_junk = _nonneg_rat(ft_spec.get("extra_factory_junk_upper", "0"), "extra_factory_junk_upper")
+        total_ft = min(Fraction(1), cone_upper + retry_tail + extra_magic_junk)
+        return total_ft, {
+            "engine": "cone-tail",
+            "cone_model": cone_model,
+            "program_sha256": prog.sha256(),
+            "ledger": led,
+            "cone_total_upper": str(cone_upper),
+            "retry_exhaustion_upper": str(retry_tail),
+            "extra_factory_junk_upper": str(extra_magic_junk),
+            "effective_fault_order": (inner_info["t"] + 1) * (
+                (_verify_code_params(ft_spec["outer"], "ft_bound.outer")["t"] + 1) if "outer" in ft_spec else 1
+            ),
+        }
+
+    if eng == "direct-clifford-audit":
+        # Direct fault-enumeration audit on explicit-ticks Clifford schedule via ftqc_faults.audit
+        if sched_info["mode"] != "explicit-ticks":
+            raise ValueError("direct-clifford-audit requires explicit-ticks schedule")
+        code_info = _verify_code_params(ft_spec["code"], "ft_bound.code")
+        # Re-verify cones.Direct on the block program if supplied, and count physical regions
+        from ftqc_codes import codes as fcodes
+        from ftqc_gadgets import cones
+
+        bprog = cones.Program.from_json(ft_spec["program"])
+        c_obj = getattr(fcodes, ft_spec["code"]["builtin"])()
+        direct = cones.Direct(bprog, c_obj)
+        d_res = direct.test(exhaustive=1, samples=int(ft_spec.get("samples", 1000)), seed=7)
+        if d_res["violations"] != 0:
+            raise ValueError(f"direct-clifford-audit found {d_res['violations']} cone violations")
+        cone_model = "independent" if noise_model == "IID-Dep" else "local-stochastic"
+        tres = cone_bound_result({
+            "kind": "cone-bound",
+            "noise": cone_model,
+            "p": str(p),
+            "inner": {"n": code_info["n"], "t": code_info["t"]},
+            "program": ft_spec["program"],
+            "contracts": ft_spec["contracts"],
+        })
+        cone_upper = _nonneg_rat(tres["upper"], "cone_upper")
+        # Also include idle-inflation location surcharge if explicit schedule has waiting idles during prep
+        extra_tail = _nonneg_rat(ft_spec.get("prep_filter_junk_upper", "0"), "prep_filter_junk_upper")
+        total_ft = min(Fraction(1), cone_upper + retry_tail + extra_tail)
+        return total_ft, {
+            "engine": "direct-clifford-audit",
+            "direct_locations": d_res["locations"],
+            "direct_violations": 0,
+            "cone_total_upper": str(cone_upper),
+            "retry_exhaustion_upper": str(retry_tail),
+            "prep_filter_junk_upper": str(extra_tail),
+            "effective_fault_order": code_info["t"] + 1,
+        }
+
+    if eng == "exrec-renorm":
+        from .renorm import renormalize_result
+
+        r_in = dict(ft_spec["renorm_spec"])
+        r_in["p"] = str(p)
+        rres = renormalize_result(r_in)
+        if rres.get("status") not in ("computed", "proved", "certified"):
+            raise ValueError(f"exrec-renorm failed: {rres}")
+        renorm_upper = _nonneg_rat(rres["circuit_failure_upper"], "renorm.circuit_failure_upper")
+        magic_upper = _nonneg_rat(ft_spec.get("magic_distill_upper", "0"), "magic_distill_upper")
+        if ft_spec.get("magic_distill_upper") and not ft_spec.get("magic_derivation"):
+            raise ValueError("exrec-renorm with magic_distill_upper requires explicit magic_derivation")
+        total_ft = min(Fraction(1), renorm_upper + magic_upper + retry_tail)
+        return total_ft, {
+            "engine": "exrec-renorm",
+            "levels": r_in.get("levels"),
+            "renorm_upper": str(renorm_upper),
+            "magic_distill_upper": str(magic_upper),
+            "retry_exhaustion_upper": str(retry_tail),
+            "effective_fault_order": 1 << int(r_in.get("levels", 1)),
+        }
+
+    if eng == "verified-envelope":
+        # Certified combinatorial / linked-cluster / surgery / bicycle-orbit envelope with verified proof terms
+        terms = ft_spec.get("terms")
+        if not isinstance(terms, list) or not terms:
+            raise ValueError("verified-envelope requires non-empty terms list")
+        acc = Fraction(0)
+        term_summaries = []
+        min_order = None
+        for idx, tm in enumerate(terms):
+            if not isinstance(tm, dict) or "kind" not in tm:
+                raise ValueError(f"terms[{idx}] must be a dict with kind")
+            tk = tm["kind"]
+            mult = _pos_int(tm.get("count", 1), f"terms[{idx}].count")
+            if tk == "binomial-tail":
+                # Verify t comes from a proved distance d >= 2*t + 1
+                d = _pos_int(tm["distance"], f"terms[{idx}].distance")
+                t = _nonneg_int(tm["radius"], f"terms[{idx}].radius")
+                if 2 * t + 1 > d or not tm.get("distance_source"):
+                    raise ValueError(f"terms[{idx}]: unverified radius {t} for distance {d}")
+                trials = _pos_int(tm["trials"], f"terms[{idx}].trials")
+                loc_mult = _pos_int(tm.get("locations_per_trial", 1), f"terms[{idx}].locations_per_trial")
+                q_rate = min(Fraction(1), loc_mult * p) if noise_model == "LS" else (Fraction(1) - (Fraction(1) - p) ** loc_mult)
+                val = (local_stochastic_tail(trials, t, loc_mult, p)
+                       if noise_model == "LS" else binomial_tail(trials, t, q_rate))
+                val_up = up(mult * val, SIG)
+                acc += val_up
+                min_order = (t + 1) if min_order is None else min(min_order, t + 1)
+                term_summaries.append({"name": tm.get("name", f"term_{idx}"), "kind": tk, "upper": str(val_up)})
+            elif tk == "pair-mark-binomial":
+                # Exact I + 2J >= marks bound from BICYCLE_ADDER_512 (I ~ Bin(S, p), J ~ Bin(D, p))
+                if noise_model != "IID-Dep":
+                    raise ValueError("pair-mark-binomial requires IID-Dep noise model")
+                marks = _pos_int(tm["marks_required"], f"terms[{idx}].marks_required")
+                d_orb = _pos_int(tm["orbit_distance"], f"terms[{idx}].orbit_distance")
+                if 2 * marks > d_orb:
+                    raise ValueError(f"terms[{idx}]: marks {marks} exceeds orbit_distance/2 for {d_orb}")
+                S = _nonneg_int(tm["single_locations"], f"terms[{idx}].single_locations")
+                D = _nonneg_int(tm["pair_locations"], f"terms[{idx}].pair_locations")
+                # Exact integer DP over marks 0 .. marks - 1 for I + 2J < marks
+                a, d_den = p.numerator, p.denominator
+                b_clean = d_den - a
+                dp = [1] + [0] * (marks - 1)
+                for _ in range(S):
+                    for m in range(marks - 1, 0, -1):
+                        dp[m] = dp[m] * b_clean + dp[m - 1] * a
+                    dp[0] *= b_clean
+                for _ in range(D):
+                    for m in range(marks - 1, 1, -1):
+                        dp[m] = dp[m] * b_clean + dp[m - 2] * a
+                    if marks > 1:
+                        dp[1] *= b_clean
+                    dp[0] *= b_clean
+                denom = d_den ** (S + D)
+                tail_prob = Fraction(max(0, denom - sum(dp)), denom)
+                val_up = up(mult * tail_prob, SIG)
+                acc += val_up
+                order_here = (marks + 1) // 2
+                min_order = order_here if min_order is None else min(min_order, order_here)
+                term_summaries.append({"name": tm.get("name", f"pair_{idx}"), "kind": tk, "upper": str(val_up)})
+            elif tk == "rm15-distill":
+                # Exact Reed-Muller [[15,1,3]] 15-to-1 Z-error distillation formula from and_delivery
+                r_in = _nonneg_rat(tm["input_error_upper"], f"terms[{idx}].input_error_upper")
+                if not tm.get("input_source"):
+                    raise ValueError(f"terms[{idx}]: rm15-distill requires input_source")
+                u = Fraction(1) - 2 * r_in
+                p_acc_rm = (Fraction(1) + 15 * (u ** 8)) / 16
+                v_bias = (u ** 15 + 15 * (u ** 7)) / (Fraction(1) + 15 * (u ** 8))
+                cond_err = (Fraction(1) - v_bias) / 2
+                cliff_add = _nonneg_rat(tm.get("output_clifford_add", "0"), f"terms[{idx}].output_clifford_add")
+                val_up = up(mult * (cond_err + cliff_add), SIG)
+                acc += val_up
+                min_order = 3 if min_order is None else min(min_order, 3)
+                term_summaries.append({
+                    "name": tm.get("name", f"rm15_{idx}"),
+                    "kind": tk,
+                    "accept_prob": str(up(p_acc_rm, 20)),
+                    "upper": str(val_up),
+                })
+            elif tk == "receipt-bound":
+                if not tm.get("source_sha256") or not tm.get("source_path"):
+                    raise ValueError(f"terms[{idx}]: receipt-bound requires source_path and source_sha256")
+                val = _nonneg_rat(tm["upper"], f"terms[{idx}].upper")
+                val_up = up(mult * val, SIG)
+                acc += val_up
+                ord_k = _pos_int(tm.get("fault_order", 2), f"terms[{idx}].fault_order")
+                min_order = ord_k if min_order is None else min(min_order, ord_k)
+                term_summaries.append({
+                    "name": tm.get("name", f"rec_{idx}"),
+                    "kind": tk,
+                    "source_path": str(tm["source_path"]),
+                    "source_sha256": str(tm["source_sha256"]),
+                    "upper": str(val_up),
+                })
+            else:
+                raise ValueError(f"terms[{idx}]: unknown envelope term kind {tk!r}")
+        total_ft = min(Fraction(1), acc + retry_tail)
+        return total_ft, {
+            "engine": "verified-envelope",
+            "terms": term_summaries,
+            "retry_exhaustion_upper": str(retry_tail),
+            "effective_fault_order": min_order or 2,
+        }
+
+    raise ValueError(f"unknown ft_bound engine {eng!r}")
+
+
+def algorithm_cert_result(spec: dict) -> dict:
+    """Evaluate `kind == \"algorithm-cert\"` specification and return `ftqc_algo_cert-1` result."""
+    _reject_floats(spec)
+    if not isinstance(spec, dict) or spec.get("kind") != "algorithm-cert":
+        raise ValueError("expected kind == 'algorithm-cert'")
+
+    algorithm = str(spec["algorithm"])
+    interface = str(spec["interface"])
+    if interface not in INTERFACES:
+        raise ValueError(f"interface must be one of {sorted(INTERFACES)}")
+    calls = _pos_int(spec.get("calls", 1), "calls")
+    if interface == "Type-I" and calls != 1:
+        raise ValueError("Type-I standalone algorithms must have calls == 1")
+    noise_model = str(spec["noise_model"])
+    if noise_model not in NOISE_MODELS:
+        raise ValueError(f"noise_model must be one of {sorted(NOISE_MODELS)}")
+    hardware = str(spec["hardware"])
+    if hardware not in HARDWARE_MENUS:
+        raise ValueError(f"hardware must be one of {sorted(HARDWARE_MENUS)}")
+    connectivity = str(spec["connectivity"])
+    if connectivity not in CONNECTIVITIES:
+        raise ValueError(f"connectivity must be one of {sorted(CONNECTIVITIES)}")
+
+    p = probability(spec["p"])
+    closed_box = bool(spec.get("closed_box", True))
+    uncosted = spec.get("uncosted", [])
+    assumed_contracts = spec.get("assumed_contracts", [])
+    if not isinstance(uncosted, list) or not isinstance(assumed_contracts, list):
+        raise ValueError("uncosted and assumed_contracts must be lists")
+    if closed_box and (uncosted or assumed_contracts):
+        raise ValueError(
+            f"closed-box certification forbids uncosted={uncosted} or assumed_contracts={assumed_contracts}"
+        )
+
+    premises = spec.get("premises", [])
+    if not isinstance(premises, list) or not all(type(x) is str and x.strip() for x in premises):
+        raise ValueError("premises must be a list of non-empty theorem strings")
+
+    # Native-study shortcut (`runway-adder`, `polynomial-adder`, `crt-adder`) or explicit/macro schedule
+    sched = spec["schedule"]
+    if not isinstance(sched, dict) or "mode" not in sched:
+        raise ValueError("schedule must be a dict with mode")
+    smode = sched["mode"]
+
+    if smode == "native-study":
+        nstudy = sched["study"]
+        skind = nstudy.get("kind")
+        if skind == "runway-adder":
+            from .runway_adder import certify as certify_runway
+
+            if noise_model != "IID-Dep":
+                raise ValueError("runway-adder native study requires IID-Dep noise model")
+            rres = certify_runway(nstudy)
+            q_peak = int(rres["physical_qubits"])
+            d_ticks = int(rres["deadline"])
+            sched_info = {
+                "mode": "native-study",
+                "study_kind": "runway-adder",
+                "Q_peak": q_peak,
+                "peak_live_qubits": q_peak,
+                "D_ticks": d_ticks,
+                "V_QxD": int(rres["qubit_ticks"]),
+                "V_active": int(rres["qubit_ticks"]),
+                "location_counts": {
+                    "cx": int(rres["compiled_cx"]),
+                    "idle": int(rres["compiled_idles"]),
+                    "total": int(rres["compiled_locations"]),
+                },
+                "factories": [],
+                "retry_exhaustion_upper": Fraction(0),
+            }
+            eps_alg = _nonneg_rat(rres["intrinsic_upper"], "runway.intrinsic_upper")
+            intrinsic_info = {"mode": "runway-tent-native", "exact": True}
+            eps_ft = _nonneg_rat(rres["physical_upper"], "runway.physical_upper")
+            ft_info = {
+                "engine": "native-runway-adder",
+                "study_sha256": _digest(nstudy),
+                "effective_fault_order": 5,
+            }
+            logical_out = _run_logical_checks(spec.get("logical_checks", []))
+        else:
+            raise ValueError(f"unsupported native-study kind {skind!r}")
+    else:
+        eps_alg, intrinsic_info = _eval_intrinsic(spec["intrinsic"])
+        logical_out = _run_logical_checks(spec.get("logical_checks", []))
+        if smode == "explicit-ticks":
+            sched_info = _validate_explicit_ticks(sched, interface, hardware, connectivity)
+        elif smode == "macro-boxes":
+            sched_info = _validate_macro_boxes(sched, interface, hardware, connectivity, closed_box)
+        else:
+            raise ValueError(f"unknown schedule mode {smode!r}")
+        eps_ft, ft_info = _eval_ft_bound(spec["ft_bound"], p, noise_model, sched_info, closed_box)
+
+    if ft_info.get("effective_fault_order", 0) < 2:
+        raise ValueError(f"fault-tolerance order {ft_info.get('effective_fault_order')} < 2 is unencoded/non-FT")
+
+    eps_total = min(Fraction(1), eps_alg + eps_ft)
+    tspec = spec["target_eps"]
+    if isinstance(tspec, dict) and "alg_plus" in tspec:
+        target_eps = eps_alg + _nonneg_rat(tspec["alg_plus"], "target_eps.alg_plus")
+    else:
+        target_eps = _nonneg_rat(tspec, "target_eps")
+
+    strict_less = bool(spec.get("strict_less", False))
+    passed = (eps_total < target_eps) if strict_less else (eps_total <= target_eps)
+    if not passed:
+        cmp_sym = "<" if strict_less else "<="
+        raise ValueError(
+            f"error budget exceeded: eps_total={sci(eps_total, 8)} not {cmp_sym} target={sci(target_eps, 8)}"
+        )
+
+    provenance = spec.get("provenance", {"origin": "native-cert-first"})
+    d_per_call = sched_info["D_ticks"] // calls if sched_info["D_ticks"] % calls == 0 else None
+
+    return {
+        "status": "certified" if closed_box else "conditional-certified",
+        "cert_schema": CERT_SCHEMA,
+        "algorithm": algorithm,
+        "interface": interface,
+        "calls": calls,
+        "closed_box": closed_box,
+        "competition_eligible": bool(closed_box and not uncosted and not assumed_contracts),
+        "uncosted": uncosted,
+        "assumed_contracts": assumed_contracts,
+        "noise_model": noise_model,
+        "p": str(p),
+        "hardware": hardware,
+        "connectivity": connectivity,
+        "Q_peak": sched_info["Q_peak"],
+        "D_ticks": sched_info["D_ticks"],
+        "D_per_call": d_per_call,
+        "V_QxD": sched_info["V_QxD"],
+        "V_QxD_per_call": (sched_info["V_QxD"] // calls) if sched_info["V_QxD"] % calls == 0 else str(Fraction(sched_info["V_QxD"], calls)),
+        "V_active": sched_info["V_active"],
+        "eps_alg": str(eps_alg),
+        "eps_alg_sci": sci(eps_alg, 10),
+        "eps_ft_upper": str(eps_ft),
+        "eps_ft_sci": sci(eps_ft, 10),
+        "eps_total_upper": str(eps_total),
+        "eps_total_sci": sci(eps_total, 10),
+        "eps_total_decimal": decimal(up(eps_total, 20)),
+        "target_eps": str(target_eps),
+        "strict_less": strict_less,
+        "target_met": True,
+        "intrinsic": intrinsic_info,
+        "logical_checks": logical_out,
+        "schedule_summary": {k: v for k, v in sched_info.items() if k != "retry_exhaustion_upper"},
+        "ft_bound_summary": ft_info,
+        "premises": premises,
+        "provenance": provenance,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    from .__main__ import canonical, receipt
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p_chk = sub.add_parser("check")
+    p_chk.add_argument("spec", type=Path)
+    p_chk.add_argument("-o", type=Path)
+    p_ver = sub.add_parser("verify")
+    p_ver.add_argument("spec", type=Path)
+    p_ver.add_argument("receipt", type=Path)
+    args = parser.parse_args(argv)
+
+    def _no_float(tok: str):
+        raise ValueError(f"IEEE-754 float literal {tok!r} forbidden in JSON")
+
+    try:
+        spec_obj = json.loads(args.spec.read_text(), parse_float=_no_float)
+        rec = receipt(spec_obj)
+        if args.command == "verify":
+            stored = json.loads(args.receipt.read_text(), parse_float=_no_float)
+            if canonical(rec) != canonical(stored):
+                raise ValueError("receipt differs from recomputed evidence")
+            print("verified algorithm-cert receipt:", rec["result"]["status"])
+            return 0
+        out_txt = json.dumps(rec, indent=2, sort_keys=True) + "\n"
+        if args.o:
+            args.o.write_text(out_txt)
+        else:
+            sys.stdout.write(out_txt)
+        return 0
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        print(f"algorithm_cert: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
