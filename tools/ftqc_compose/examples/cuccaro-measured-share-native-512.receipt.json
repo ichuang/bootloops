@@ -1,0 +1,108 @@
+[
+  {
+    "width": 512,
+    "p": "1/10000",
+    "public_commands": 13407807929942597099574024998205846127479365820592393377723561443721764030073546976801874298166903427690031858186486050853753882811946569946433649006084096,
+    "menu": "native connected CCZ",
+    "distance": 25,
+    "logical_code": "two modular additive shares; nine binary repetitions on the measured row and independent rotated surface patches on its partner",
+    "public_commands_input_to_terminal_recovery": false,
+    "ideally_encoded_input": true,
+    "ideal_recoveries_inside_physical_tape": 0,
+    "physical_evaluator_sha256": "52320127536dd21afc50872fc78f7c17e98d3d874860219bc17a8e2186c79e9a",
+    "memory_io_sha256": "dc943ec7bee65a6b2bc8082b0c2472c6d7bc49abf14215c8526df5d2433a8040",
+    "replicated_CCX_blocks_per_call": 1020,
+    "lane_Toffolis_per_call": 15300,
+    "worst_physical_CX_blocks_per_call": 513,
+    "evaluator_ticks": 75630,
+    "evaluator_sites": 45,
+    "bank_rounds_per_call": 12611,
+    "bank_sites": 639488,
+    "io_sites": 4608,
+    "padding_before_final_fanout": 2,
+    "evaluator_error": "5641981468480071/20000000000000000000000000000000",
+    "input_error": "63/97656250000000000",
+    "output_error": "201549605039748006299937/9765625000000000000000000000000000000",
+    "write_read_error_at_internal_join": "153013472857948746628160922121650661490550063/976562500000000000000000000000000000000000000000000000000",
+    "calls": [
+      {
+        "calls": 1,
+        "ticks": 75666,
+        "peak_qubits": 644096,
+        "qubit_ticks": 48736167936,
+        "bank_error": "4688701904116733721903057084294406054640908853703233763867/48828125000000000000000000000000000000000000000000000000000000000000",
+        "upper": "4689754926510751993357896613044406054640908853703233763867/48828125000000000000000000000000000000000000000000000000000000000000",
+        "meets_target": true
+      },
+      {
+        "calls": 2,
+        "ticks": 151332,
+        "peak_qubits": 644096,
+        "qubit_ticks": 97472335872,
+        "bank_error": "37508128172387051908519127445974565149447397404680198295597/195312500000000000000000000000000000000000000000000000000000000000000",
+        "upper": "37542998054009992869357477120398895281745507417280198295597/195312500000000000000000000000000000000000000000000000000000000000000",
+        "meets_target": false
+      }
+    ],
+    "finite_phase_control": {
+      "modulus": 4,
+      "rows": 2,
+      "verified_branch_columns": 256,
+      "probability_per_outcome_and_syndrome": "1/16"
+    },
+    "conventional_independent_patch_baseline": false
+  },
+  {
+    "width": 512,
+    "p": "1/10000",
+    "public_commands": 13407807929942597099574024998205846127479365820592393377723561443721764030073546976801874298166903427690031858186486050853753882811946569946433649006084096,
+    "menu": "native connected CCZ",
+    "distance": 27,
+    "logical_code": "two modular additive shares; nine binary repetitions on the measured row and independent rotated surface patches on its partner",
+    "public_commands_input_to_terminal_recovery": false,
+    "ideally_encoded_input": true,
+    "ideal_recoveries_inside_physical_tape": 0,
+    "physical_evaluator_sha256": "52320127536dd21afc50872fc78f7c17e98d3d874860219bc17a8e2186c79e9a",
+    "memory_io_sha256": "375b58ae14c98bacd206e0006847cddb9e0ef72ab64680ce9fa0dc9ea5c42519",
+    "replicated_CCX_blocks_per_call": 1020,
+    "lane_Toffolis_per_call": 15300,
+    "worst_physical_CX_blocks_per_call": 513,
+    "evaluator_ticks": 75630,
+    "evaluator_sites": 45,
+    "bank_rounds_per_call": 12611,
+    "bank_sites": 745984,
+    "io_sites": 4608,
+    "padding_before_final_fanout": 2,
+    "evaluator_error": "5641981468480071/20000000000000000000000000000000",
+    "input_error": "63/97656250000000000",
+    "output_error": "201549605039748006299937/9765625000000000000000000000000000000",
+    "write_read_error_at_internal_join": "153013472857948746628160922121650661490550063/976562500000000000000000000000000000000000000000000000000",
+    "calls": [
+      {
+        "calls": 1,
+        "ticks": 75666,
+        "peak_qubits": 750592,
+        "qubit_ticks": 56794294272,
+        "bank_error": "42199680572809169037342009248380095278759969043346429749/9765625000000000000000000000000000000000000000000000000000000000000",
+        "upper": "42410285051612823328309914998380095278759969043346429749/9765625000000000000000000000000000000000000000000000000000000000000",
+        "meets_target": true
+      },
+      {
+        "calls": 2,
+        "ticks": 151332,
+        "peak_qubits": 750592,
+        "qubit_ticks": 113588588544,
+        "bank_error": "337584060605127076000278306143955326107251093936037741059/39062500000000000000000000000000000000000000000000000000000000000000",
+        "upper": "344558036929715268167948241028821352566873096456037741059/39062500000000000000000000000000000000000000000000000000000000000000",
+        "meets_target": true
+      }
+    ],
+    "finite_phase_control": {
+      "modulus": 4,
+      "rows": 2,
+      "verified_branch_columns": 256,
+      "probability_per_outcome_and_syndrome": "1/16"
+    },
+    "conventional_independent_patch_baseline": false
+  }
+]
