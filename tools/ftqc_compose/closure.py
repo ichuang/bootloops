@@ -60,6 +60,33 @@ CONCLUSION = (
     "decoder then returns the pattern it faces.  Single inner decoding events may fail: their failures are the "
     "dirty columns that the outer code corrects.")
 
+FORMAL = dict(
+    proof_assistant="Lean 4 with Mathlib",
+    theorem="Main.two_level_closure",
+    proves="from the deterministic premises and the noise premise, the event of the conclusion is covered by "
+           "sets of physical locations of total weight U, so its probability is at most U",
+    differences=[
+        "U charges the junk weight of every inner ancilla in the cone of an inner decoding event at that event; "
+        "this study charges each ancilla once, at the correction that consumes it, so U is the larger number",
+        "a check has a finite number K of attempts and the failure of all of them counts as junk, which adds "
+        "rho^K to a junk weight",
+        "the deterministic premises are hypotheses of the formal theorem, not proved in it",
+    ],
+)
+# studies on which the formal bound has been evaluated, by the digest of the study
+FORMAL_INSTANCES = {
+    "bb5ac67b1ee017dd5b300db34b45b46a26317649bcd62cab9f87e6cd04e28ad9": dict(
+        theorem="Main.steane_bound",
+        upper="5299/10000000000000000",
+        upper_sci="5.299e-13",
+        attempts=dict(inner=4, outer=3),
+        statement="every program with the counts of this study (locations and ancillas in the cone of every "
+                  "inner event, inner events of every column, events of the raw preparations and of the steps "
+                  "of checks, consumed and delivered outer ancillas) that satisfies the deterministic hypotheses "
+                  "of the formal theorem has the event of the conclusion with probability at most `upper`",
+    ),
+}
+
 
 def _sha(obj):
     return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -119,4 +146,5 @@ def closure_result(spec):
         noise_premise=NOISE,
         deterministic_premises=DETERMINISTIC,
         no_longer_premises=DISCHARGED,
+        formalization=dict(FORMAL, instance=FORMAL_INSTANCES.get(_sha(spec))),
     )
