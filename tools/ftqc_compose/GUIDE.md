@@ -141,9 +141,12 @@ evidence, stale digests and failed joins.
   `verified-gadget` and `renormalize` verify zero-postselection
   off-diagonal channel coherence, exact 16-role extended-rectangle
   malignant-pair tables, HMR uncomputation receipts and nine-role rational cone
-  contraction on the instance, while quoting truncated extended-rectangle
-  disjointness on an arbitrary DAG, the cut-owner partition and the monotone
-  degree-at-least-two induction across concatenation levels.
+  contraction on the instance, while quoting the level-reduction step that
+  turns a failing extended rectangle into a fault of the next level.
+  Truncated extended-rectangle disjointness on an arbitrary DAG, the cut-owner
+  partition, the product bound under local-stochastic noise and the abstract
+  degree-at-least-two induction are proved in Lean (`FTQC/ExRec` of
+  [Lean-FTQC](https://github.com/QMITcode/Lean-FTQC)); no gadget, pair count or threshold value is.
 - The bundle filter for arbitrary damaged quantum inputs is open for the HGP
   leaves, so friendliness cannot be required of them.
 - A general noncommuting adaptive surgery contract and automatic use of
@@ -448,8 +451,11 @@ The receipt checks the embedded `ftqc_uncompute` HMR certificate, certifies
 strict cone contraction below `575922301/100000000000000` (5.759 × 10⁻⁶) under
 local-stochastic noise, and compiles the workload at p = 10⁻⁶ to level 4 with
 `tv_sci = "2.8593e-15"`. Python checks the finite pair matrices, uncomputation
-receipt and rational contraction inequalities; truncated-region disjointness on
-an arbitrary DAG and the all-level monotone induction remain external
+receipt and rational contraction inequalities. Truncated-region disjointness on
+an arbitrary DAG and the abstract all-level induction are proved in Lean
+(`FTQC.ExRec.bad_set_bound`, `FTQC.ExRec.doubly_exponential_contraction` in
+[Lean-FTQC](https://github.com/QMITcode/Lean-FTQC)); the level-reduction step between them, and the hypotheses of
+the induction for this map beyond the checked inequalities, remain external
 mathematical premises.
 
 CREDIT: Zhiyang He, Quynh T. Nguyen and Christopher A. Pattison, *Composable
