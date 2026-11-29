@@ -120,7 +120,7 @@ def covers():
 LEVELS=((9,2,2,2),(7,1,1,2),(8,2,2,2),(9,2,2,2),(7,2,2,1))
 
 
-def held_bank(ticks,coords,levels=LEVELS):
+def held_bank(ticks,coords,levels=LEVELS, *, count=1025-6):
     # Distinct idle opportunities for every qubit at every tick. Mark a site
     # if any idle fails; a logical-sector adversary may choose any submask.
     code=rotated_surface(3)
@@ -136,7 +136,6 @@ def held_bank(ticks,coords,levels=LEVELS):
             q=_ceil_probability(carry_sector_bound(m,m-a-1 if axis else a,q,independent=True))
             path.append(str(q))
         histories.append(path)
-    count=1025-6  # reserve even the literal operand's high bit and carry-in
     risk=count*sum(Fraction(h[-1]) for h in histories)
     return dict(spectators=count,sites=9*count*coords,idle_locations=9*count*coords*ticks,
                 per_patch_sector_histories=histories,spectator_half_diamond_upper=str(risk))

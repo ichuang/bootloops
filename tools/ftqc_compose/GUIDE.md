@@ -15,7 +15,7 @@ In-situ factory: `insitu.py`, `bicycle_*.py`, `pivot.py`. Staged gates:
 `compare_bicycle_compiler.py`. Tests `test_*.py`, `examples/`. Battery class:
 selftest.
 
-The [512-bit comparison](CUCCARO_COMPARISON.md) includes the [54-tick polynomial adder](RUNWAY_ADDER.md), [surface-based Toffoli](surface_universal.md), [protected phase-gate handoff](CUCCARO_CONTROL_TAIL.md), [active memory](CUCCARO_MEMORY.md), and [carry conversion limits](CUCCARO_ROLE_BOUNDS.md). The [actively corrected native carry pair](PROTECTED_PAIR.md), [midpoint turnaround](PROTECTED_PAIR_TURN.md), and [eight full-register commands](CUCCARO_TOP_SLICE.md) include the subsequent physical consumer or the final sum.
+The [512-bit comparison](CUCCARO_COMPARISON.md) includes the [54-tick polynomial adder](RUNWAY_ADDER.md), [surface-based Toffoli](surface_universal.md), [protected phase-gate handoff](CUCCARO_CONTROL_TAIL.md), [active memory](CUCCARO_MEMORY.md), and [carry conversion limits](CUCCARO_ROLE_BOUNDS.md). The [reverse Toffoli and following sum](PROTECTED_REVERSE.md) and [three forward stages](PROTECTED_FORWARD_THREE.md) certify contiguous intervals of the conventional ripple. The [complete modular-share circuit](MEASURED_SHARE_ADDER.md) runs a measured Cuccaro evaluator for every 512-bit public addend.
 
 ## PURPOSE
 

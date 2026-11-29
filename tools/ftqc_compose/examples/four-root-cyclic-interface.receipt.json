@@ -1,0 +1,343 @@
+{
+  "alphabet": "Z/16Z",
+  "incoming_carries": [
+    {
+      "low_word_command": 1,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          13,
+          1
+        ],
+        [
+          8,
+          1
+        ],
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "low_word_command": 2,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          12,
+          1
+        ],
+        [
+          7,
+          1
+        ],
+        [
+          1,
+          10
+        ]
+      ]
+    },
+    {
+      "low_word_command": 3,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          11,
+          1
+        ],
+        [
+          6,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "low_word_command": 4,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          10,
+          1
+        ],
+        [
+          5,
+          1
+        ],
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "low_word_command": 5,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          9,
+          1
+        ],
+        [
+          4,
+          1
+        ],
+        [
+          0,
+          4
+        ]
+      ]
+    },
+    {
+      "low_word_command": 6,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          8,
+          1
+        ],
+        [
+          3,
+          1
+        ],
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "low_word_command": 7,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          7,
+          1
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          0,
+          2
+        ]
+      ]
+    },
+    {
+      "low_word_command": 8,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          6,
+          1
+        ],
+        [
+          1,
+          1
+        ],
+        [
+          3,
+          12
+        ]
+      ]
+    },
+    {
+      "low_word_command": 9,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          5,
+          1
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "low_word_command": 10,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          4,
+          1
+        ],
+        [
+          0,
+          10
+        ],
+        [
+          1,
+          6
+        ]
+      ]
+    },
+    {
+      "low_word_command": 11,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          3,
+          1
+        ],
+        [
+          0,
+          15
+        ],
+        [
+          0,
+          14
+        ]
+      ]
+    },
+    {
+      "low_word_command": 12,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          2,
+          1
+        ],
+        [
+          0,
+          12
+        ],
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "low_word_command": 13,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          1,
+          1
+        ],
+        [
+          0,
+          15
+        ],
+        [
+          0,
+          12
+        ]
+      ]
+    },
+    {
+      "low_word_command": 14,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          10
+        ],
+        [
+          0,
+          8
+        ]
+      ]
+    },
+    {
+      "low_word_command": 15,
+      "orders": [
+        2,
+        7,
+        21
+      ],
+      "base_and_residue": [
+        [
+          0,
+          15
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          0,
+          14
+        ]
+      ]
+    }
+  ],
+  "full_increment": {
+    "independent_lower_words": 127,
+    "tested_shares_per_word": 15,
+    "total_distinct_input_shares": 1905,
+    "mixed_difference_mod_16": 1
+  },
+  "scope": "exact code-preserving computational permutations from independent word shares",
+  "fault_threshold_result": false
+}
