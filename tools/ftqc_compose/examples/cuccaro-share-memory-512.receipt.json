@@ -1,0 +1,41 @@
+{
+  "width": 512,
+  "shares": 2,
+  "p": "1/10000",
+  "evaluator_ticks": 160000,
+  "total_ticks": 160038,
+  "padding_before_final_fanout": 4,
+  "surface_rounds": 26673,
+  "coherent_patches": 512,
+  "surface_distance": 29,
+  "sites_per_patch": 1681,
+  "grid_box_per_patch": [
+    57,
+    57
+  ],
+  "patch_schedule_sha256": "99f4cf5437bfa2c6f4712c1bbf6f5e7540e1ee5f59aa312052131a0aaeaaa676",
+  "memory_locations_per_patch_round": 6838,
+  "elementary_memory_locations": 93383666688,
+  "occupied_memory_qubits": 860672,
+  "framing": {
+    "physical_copies_per_bit": 9,
+    "io_sites": 4608,
+    "destructive_z_readout_locations": 4608,
+    "vote_classical_gates": 55296,
+    "read_and_vote_ticks": 28,
+    "classical_fanout_ticks": 4,
+    "fanout_xors": 4096,
+    "final_reset_locations": 4608,
+    "final_x_or_idle_locations": 4608,
+    "fanout_and_write_ticks": 6,
+    "input_vote_error_upper": "63/97656250000000000",
+    "output_majority_error_upper": "201549605039748006299937/9765625000000000000000000000000000000",
+    "consecutive_write_then_read_error_upper": "153013472857948746628160922121650661490550063/976562500000000000000000000000000000000000000000000000000"
+  },
+  "memory_plus_io_peak_qubits": 865280,
+  "memory_per_start_slice_all_patches": "93506096790449796430899538346728342663832472129751/6103515625000000000000000000000000000000000000000000000000000000000",
+  "memory_half_diamond_upper": "1247090812894228934998907142930315906107533680794489087/3051757812500000000000000000000000000000000000000000000000000000000",
+  "memory_plus_io_error_upper": "1312043814469150186967637455430315906107533680794489087/3051757812500000000000000000000000000000000000000000000000000000000",
+  "window_is_below_target": true,
+  "scope": "coherent share storage and measured-share endpoints; evaluator faults and sites are separate"
+}
