@@ -138,7 +138,7 @@ def recurse(covers, levels):
     return q
 
 
-def held_errors(ticks, levels):
+def held_errors(ticks, levels, count=1019):
     # Count distinctly marked subsets on all nine leaf data sites.
     probabilities = []
     idle_numerator = 10000**ticks - 9999**ticks
@@ -153,7 +153,7 @@ def held_errors(ticks, levels):
         for m,grade,*_ in levels:
             q = sector(m,m-grade-1 if index else grade,q)
         probabilities.append(q)
-    return 1019*sum(probabilities)
+    return count*sum(probabilities)
 
 
 def audit_case(include_sum):
