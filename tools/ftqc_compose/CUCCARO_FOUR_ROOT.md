@@ -1,0 +1,15 @@
+# Four high sum bits in a surface-coordinate cell
+
+This native-CCZ cell implements all sixteen four-bit constant additions. It compiles the Cuccaro carry majority at the surface roots, uses one cold physical scratch qubit and restores it to zero. It acts on four distance-three patches. The output retains their locations. This circuit can serve as a coordinate operation for a larger code. The bare-cell error counts and signed circuit tests here supply its interface.
+
+Each patch contributes a logical Z row and an intersecting logical X column. Three layers of local CNOTs send both strings with positive sign to their shared corner. All stabilizers then act trivially on that corner. The other eight sites can carry a gauge state independent of the data. The four root operations are followed by the inverse three CNOT layers. The output computational order is A,B,D,F, from low bit to high.
+
+Let the four public bits be a,b,d,f and let c2 denote the incoming carry into D. When a is one, c2 equals b XOR ((A XOR b) AND (B XOR b)). When a is zero, c2 equals b AND B. The circuit resets T, computes c2 XOR d there, and adds the product of T and D XOR d into F. The outgoing carry into F is d XOR that product. A physical CNOT from T into the shifted D, the final public flips, and exact reversal of the scratch computation produce the four output bits. Every ideal column has coefficient +1. All two-site operations act on adjacent grid sites and each native CCZ uses a connected path. Separate idle locations cover every allocated site at every tick. The times for this choice of circuit range from 11 to 23 ticks.
+
+For each extracted output X or Z, propagate an enclosing Pauli span backwards. Count each physical location once if an operand intersects any current term. On a fault support disjoint from that cone, arbitrary Pauli faults cancel when the observable is propagated backwards. The resulting Heisenberg image on the encoded input equals the ideal image. Equivalently each residual Kraus operator intertwines that observable with its ideal logical preimage. For a unitary Pauli observable this follows by expanding the squared norm of the difference of these two actions in a Stinespring isometry. The discarded cold work qubit is included in the isometry. Every output Pauli term of the residual channel then commutes with that observable. This argument holds at the same time for all cones that miss the actual support. For a bound on an arbitrary error in a complete cell, take the union of locations for all eight cones before testing for a fault. Cells used in separate coordinates must have disjoint elementary indicators.
+
+The independent test expands the physical root circuit on every input and reconstructs the signed compression of the surface strings. It measures all 128 command/sector cone counts, and detects a conditional phase, failed scratch cleanup and a reversed CNOT. [Independent check](four_root_audit.py)
+
+~~~sh
+PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_four_root_audit
+~~~
