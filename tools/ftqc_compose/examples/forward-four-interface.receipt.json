@@ -1,0 +1,52 @@
+{
+  "physical_ticks": 35,
+  "prefix_ticks": 28,
+  "cell_sha256": "1bbaa0164665b7a476857300d9ecf046019b8edb39b7f79c6c0a4b6c9798b0ce",
+  "cell_locations": 2803,
+  "locations_in_last_gate_and_check": 559,
+  "natural_input_grades": "three-forward grades; H copies F, I copies G",
+  "alias": {
+    "inner_variables": 4,
+    "A": 21845,
+    "B": 32767,
+    "C_input": 0,
+    "D": 26214,
+    "E_input": 0,
+    "F": 30840,
+    "G_input": 0,
+    "H": 32640,
+    "I_input": 0,
+    "intermediate_words": [
+      21845,
+      17476,
+      16448,
+      16384
+    ],
+    "punctured_output_parities": [
+      0,
+      0,
+      0,
+      1
+    ],
+    "ideal_fourth_carry_constant": 0
+  },
+  "degree_zero_H": {
+    "grid_width": 15,
+    "physical_tick": 32,
+    "physical_gate": [
+      "CCZ",
+      176,
+      177,
+      192
+    ],
+    "site": 177,
+    "fault": "Z",
+    "output_surface_row": [
+      177,
+      178,
+      179
+    ],
+    "half_diamond_minimax_lower": "1/10000"
+  },
+  "full_adder_certified": false
+}

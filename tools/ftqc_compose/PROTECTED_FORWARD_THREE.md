@@ -29,3 +29,16 @@ export PYTHONPATH=tools
 python3 -B -m unittest ftqc_compose.test_protected_forward_three
 python3 -B -m ftqc_compose.protected_forward_three --verify tools/ftqc_compose/examples/protected-forward-three.receipt.json
 ~~~
+
+### Appending a fourth stage on these inputs
+
+A 35-tick test extends this exact circuit by CCX(G,H;I) and a concurrent Z check on G. H and I occupy two new surface patches and are charged for every preceding tick. Copying F's input grade to H and G's to I breaks the local parity decoder even at zero noise. At one innermost node take A, D, F and H equal to the four coordinate variables, B the constant one, and all four target words zero. These are allowed monomials of the assigned input grades. The successive carry products have punctured parities 0, 0, 0 and 1; all four true constants are zero. The last product is supported only at the all-ones point. Set all ancestor gauges to zero, B to logical one throughout, and every other node's input gauges to zero. The one wrong parity then contributes one at every ancestor. This is a positive-amplitude component in an ideal computational column, so the prescribed locally extracted fourth output cannot equal zero with certainty. A decoder using additional quantum side information would require a new proof.
+
+A different proposed repair gives H degree zero at every layer, making its evaluation word a repetition of the logical bit. Then a physical Z fault on the H corner of the fourth native CCZ at tick 32 becomes a full logical surface Z row after the parity circuit. The signed-generator test traces it to sites 177, 178 and 179. This acts as logical Z on H at any one outer coordinate. The fault and the measured G stabilizer commute. With only this location noisy at rate p, the final channel mixes the two ideal outputs for H's plus and minus logical inputs with probabilities p and 1−p. Their trace distance becomes 1−2p. Contractivity and the triangle inequality give half-diamond error at least p for any terminal recovery. The two witnesses concern these specified continuations. A redesigned fourth stage and a physical bridge from the three-forward output to the differently graded reverse-midpoint input remain open. [Physical tape and witnesses](examples/forward-four-interface.receipt.json)
+
+The [independent signed fault audit](forward_three_audit.py) reproduces the 28-tick full-bank bound. To replay the 35-tick interface checks run
+
+~~~sh
+PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_forward_four_interface
+PYTHONPATH=tools python3 -B -m ftqc_compose.forward_four_interface --verify tools/ftqc_compose/examples/forward-four-interface.receipt.json
+~~~
