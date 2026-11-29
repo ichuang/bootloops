@@ -321,10 +321,22 @@ three-qubit reversible AND workload at p = 10⁻⁶ to level k = 4 with output
 variation at most 2.86 × 10⁻¹⁵ (see the
 [renormalization example](#certify-zero-postselection-extended-rectangles-and-renormalization-contraction)).
 As with `closure`, the Python receipt checks every finite gadget, pair matrix
-and rational contraction inequality on the instance, while the geometric
-disjointness of truncated extended rectangles on an arbitrary DAG and the
-all-level monotone induction (Aliferis, Gottesman and Preskill; He, Nguyen and
-Pattison) remain external mathematical theorems.
+and rational contraction inequality on the instance. Three general steps of
+the argument are proved in Lean, in the directory `FTQC/ExRec` of
+[Lean-FTQC](https://github.com/QMITcode/Lean-FTQC): truncated extended rectangles of the vertices of a set are
+pairwise disjoint on an arbitrary DAG and are the parts of the cut-owner
+partition; local-stochastic noise therefore bounds the joint occurrence of
+events covered inside them by the product of the cover weights
+(`FTQC.ExRec.bad_set_bound`); and a monotone map that scales quadratically
+along a vector it does not increase contracts doubly exponentially
+(`FTQC.ExRec.doubly_exponential_contraction`). The step between them remains
+an external mathematical theorem: that a failing extended rectangle contains a
+malignant fault set in its truncated rectangle, so that one level of
+concatenation acts as a fault of the level above (Aliferis, Gottesman and
+Preskill; He, Nguyen and Pattison). So does the statement that the nine-role
+map of an instance satisfies the hypotheses of the contraction lemma beyond
+the inequalities the receipt checks. No gadget, pair count or threshold value
+is proved in Lean.
 
 **The exact companion.** For independent Pauli faults and a decoder that
 decodes each group of nearby fired checks on its own, the logical flip
@@ -444,11 +456,14 @@ gaps to keep in mind before quoting a result.
   channel coherence (Definition 4.8 of He, Nguyen and Pattison) and enumerates
   all 16 extended-rectangle malignant-pair matrices, and `ftqc_compose` checks
   typed wire joins, HMR uncomputation receipts and rational cone contraction,
-  while truncated extended-rectangle disjointness on an arbitrary DAG, the
-  cut-owner partition and the monotone degree-at-least-two induction across
-  concatenation levels (Aliferis, Gottesman and Preskill; He, Nguyen and
-  Pattison, Theorem 4.11) are external mathematical theorems rather than Python
-  derivations. Neither chain turns an arbitrary code, gadget set and noise rate
+  while the general theorems are not Python derivations. Truncated
+  extended-rectangle disjointness on an arbitrary DAG, the cut-owner partition,
+  the resulting product bound under local-stochastic noise and the abstract
+  degree-at-least-two induction across concatenation levels are proved in Lean
+  (`FTQC/ExRec` of [Lean-FTQC](https://github.com/QMITcode/Lean-FTQC)), by hand and not from a receipt. The
+  level-reduction step that turns a failing extended rectangle into a fault of
+  the next level (Aliferis, Gottesman and Preskill; He, Nguyen and Pattison,
+  Theorem 4.11) is an external mathematical theorem. Neither chain turns an arbitrary code, gadget set and noise rate
   into a proven logical error rate automatically. Within this repository, the
   only machine-checked Lean 4 theorems generated directly by a tool are the
   static CSS code-distance proofs of `ftqc_codes` (leg C), which build against

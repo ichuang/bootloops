@@ -62,7 +62,7 @@ CONCLUSION = (
 
 FORMAL = dict(
     proof_assistant="Lean 4 with Mathlib",
-    source=dict(repository="https://github.com/QMITcode/Lean-FTQC", commit="b223ffd37d80bc3a8e3abf91621fa821defcd0a7",
+    source=dict(repository="https://github.com/QMITcode/Lean-FTQC", commit="4ddde173ffab2120d8e64338207246ab1781b311",
                 files=["FTQC/Main.lean", "FTQC/MainCircuit.lean"]),
     theorem="FTQC.Main.two_level_closure",
     proves="from the deterministic premises and the noise premise, the event of the conclusion is covered by "
