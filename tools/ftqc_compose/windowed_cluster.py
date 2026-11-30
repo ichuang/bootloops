@@ -14,7 +14,7 @@ adjacent operations:
 
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, localcontext
 from fractions import Fraction
 from typing import Any
 
@@ -72,14 +72,18 @@ def _round_fraction_up(val: Fraction, digits: int = 30) -> str:
     num, den = val.numerator, val.denominator
     n_digits = len(str(num)) - len(str(den))
     shift = digits - n_digits
-    if shift >= 0:
-        scaled = (num * (10 ** shift) + den - 1) // den
-        d = Decimal(scaled).scaleb(-shift)
-    else:
-        p10 = 10 ** (-shift)
-        scaled = (num + den * p10 - 1) // (den * p10)
-        d = Decimal(scaled).scaleb(-shift)
-    return format(d.normalize(), "f") if d.adjusted() > -8 and d.adjusted() < 12 else str(d.normalize())
+    with localcontext() as ctx:
+        ctx.prec = max(digits + 16, 60)
+        ctx.rounding = ROUND_CEILING
+        if shift >= 0:
+            scaled = (num * (10 ** shift) + den - 1) // den
+            d = Decimal(scaled).scaleb(-shift)
+        else:
+            p10 = 10 ** (-shift)
+            scaled = (num + den * p10 - 1) // (den * p10)
+            d = Decimal(scaled).scaleb(-shift)
+        norm = d.normalize(ctx)
+        return format(norm, "f") if norm.adjusted() > -8 and norm.adjusted() < 12 else str(norm)
 
 
 def _manhattan(a: tuple[int, int], b: tuple[int, int]) -> int:

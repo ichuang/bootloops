@@ -1196,6 +1196,13 @@ windows, mandatory live-wire idles, causal feed-forward latency, and 2D
 nearest-neighbor coupling (`patch_pair` reaches `< 1e-10` at `d* = 17`, continuous
 3-patch `ZZ -> XX` at `d* = 19` at `p = 1e-4` depolarizing).
 
+For closed-box non-Clifford surface-code certification without heuristic
+`0.1(100p)^((d+1)/2)` formulas, `surface_magic_factory.py` combines explicit
+2D-grid corner $|T\rangle$ injection with Peierls-priced `RM15` and `8-to-CCZ`
+stages (`d = (11, 17, 21)` gives `1.44e-12` per `CCZ` at `p = 1e-4`
+depolarizing), while `algorithm-cert` enforces `C1`–`C12` (`windowed-matching-peierls`
+and `windowed-cluster-cert`, refusing unproved `msc3_z_flagged` escape).
+
 ## Run all FTQC batteries
 
 ```sh

@@ -1010,6 +1010,307 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             "effective_fault_order": min_order or 2,
         }
 
+    if eng == "windowed-matching-peierls":
+        from .surface_magic_factory import (
+            audit_msc3_cultivation_gap,
+            certify_surface_ccz_factory,
+            certify_surface_rm15_factory,
+            get_cached_window_ler,
+            seed_peierls_cache_from_receipts,
+        )
+        from .windowed_cluster import certify_windowed_matching_peierls, validate_windowed_schedule
+        from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_circuit
+        from ftqc_faults.audit.library import surface as build_surface_memory
+
+        def _has_forbidden_key(obj, key_name):
+            if isinstance(obj, dict):
+                if key_name in obj:
+                    return True
+                return any(_has_forbidden_key(v, key_name) for v in obj.values())
+            if isinstance(obj, list):
+                return any(_has_forbidden_key(v, key_name) for v in obj)
+            return False
+
+        if _has_forbidden_key(ft_spec, "verified_component_radius"):
+            raise ValueError("UNVERIFIED-RADIUS-FORBIDDEN: bare verified_component_radius is prohibited")
+        if ft_spec.get("heuristic_formula") or "0.1" in str(ft_spec.get("magic_formula", "")):
+            raise ValueError("HEURISTIC-SURFACE-FORBIDDEN: unverified 0.1(100p)^((d+1)/2) formulas are prohibited")
+
+        dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
+        d = _pos_int(ft_spec["distance"], "ft_bound.distance")
+        buffer_rounds = _nonneg_int(ft_spec.get("buffer_rounds", d), "ft_bound.buffer_rounds")
+        if buffer_rounds < d:
+            raise ValueError(f"INSUFFICIENT-BUFFER: buffer_rounds={buffer_rounds} < distance={d}")
+
+        cache_paths = ft_spec.get("receipt_cache_paths")
+        if isinstance(cache_paths, dict):
+            seed_peierls_cache_from_receipts(
+                phase1_path=cache_paths.get("phase1_path"),
+                phase3_path=cache_paths.get("phase3_path"),
+            )
+
+        if "windowed_schedule" in ft_spec:
+            validate_windowed_schedule({**ft_spec["windowed_schedule"], "distance": d})
+
+        # Validate surface factories cleanly without heuristic shortcuts
+        consumed_res = ft_spec.get("consumed_resources", {})
+        if not isinstance(consumed_res, dict):
+            raise ValueError("ft_bound.consumed_resources must be a dict mapping resource_kind -> count")
+        surf_facs = ft_spec.get("surface_factories", {})
+        derived_factories = {}
+        distill_err = Fraction(0)
+        for rkind, fspec in surf_facs.items():
+            scheme = fspec.get("scheme")
+            if scheme == "msc3_z_flagged":
+                msc = audit_msc3_cultivation_gap()
+                raise ValueError(f"{msc['refusal_code']}: {msc['gap_reason']}")
+            if scheme == "surface-rm15":
+                der = certify_surface_rm15_factory(
+                    {
+                        "physical_p": str(p),
+                        "noise": dec_noise,
+                        "d0": _pos_int(fspec.get("d0", 9), f"{rkind}.d0"),
+                        "d1": _pos_int(fspec.get("d1", 13), f"{rkind}.d1"),
+                        "d2": _pos_int(fspec.get("d2", d), f"{rkind}.d2"),
+                        "stages": _pos_int(fspec.get("stages", 2), f"{rkind}.stages"),
+                    }
+                )
+            elif scheme == "surface-ccz":
+                der = certify_surface_ccz_factory(
+                    {
+                        "physical_p": str(p),
+                        "noise": dec_noise,
+                        "d0": _pos_int(fspec.get("d0", 9), f"{rkind}.d0"),
+                        "d1": _pos_int(fspec.get("d1", 15), f"{rkind}.d1"),
+                        "d2": _pos_int(fspec.get("d2", d), f"{rkind}.d2"),
+                        "output_kind": rkind,
+                    }
+                )
+            else:
+                raise ValueError(f"unknown surface_factories scheme {scheme!r} for {rkind!r}")
+            derived_factories[rkind] = {
+                "scheme": scheme,
+                "output_error_upper": der["output_error_upper"],
+                "accept_prob_lower": der["accept_prob_lower"],
+                "unit_qubits": der["unit_qubits"],
+                "unit_ticks": der["unit_ticks"],
+            }
+            matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+            if closed_box and not matching_boxes:
+                raise ValueError(f"closed-box violation: no scheduled factory box produces {rkind!r}")
+            for fb in matching_boxes:
+                if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
+                    raise ValueError(
+                        f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}"
+                    )
+            need_cnt = _nonneg_int(consumed_res.get(rkind, 0), f"consumed_resources.{rkind}")
+            if closed_box:
+                produced_cnt = sum(int(fb["total_outputs"]) for fb in matching_boxes)
+                if produced_cnt < need_cnt:
+                    raise ValueError(
+                        f"closed-box violation: {rkind!r} needs {need_cnt}, factories supply {produced_cnt}"
+                    )
+            distill_err += need_cnt * Fraction(der["output_error_exact"])
+
+        if closed_box:
+            for rkind, need_cnt in consumed_res.items():
+                if _nonneg_int(need_cnt, f"consumed_resources.{rkind}") > 0 and rkind not in surf_facs:
+                    raise ValueError(
+                        f"closed-box violation: consumed resource {rkind!r} lacks certified surface_factories entry"
+                    )
+
+        # Evaluate Clifford surgery & memory windows strictly via matching_peierls
+        cliff_err = Fraction(0)
+        win_summaries = []
+        for idx, wspec in enumerate(ft_spec.get("clifford_windows", [])):
+            wkind = str(wspec["kind"])
+            wd = _pos_int(wspec.get("distance", d), f"clifford_windows[{idx}].distance")
+            wr = _pos_int(wspec.get("rounds", wd), f"clifford_windows[{idx}].rounds")
+            wcnt = _pos_int(wspec.get("count", 1), f"clifford_windows[{idx}].count")
+            if wr < wd:
+                raise ValueError(f"INSUFFICIENT-BUFFER: clifford_windows[{idx}] rounds={wr} < distance={wd}")
+            cached = get_cached_window_ler(wkind, wd, wr, str(p), dec_noise)
+            if cached is not None:
+                w_ler = cached
+                prov = "verified_peierls_receipt_cache"
+            elif wkind == "surface_memory":
+                w_ler = Fraction(0)
+                for sec in ("Z", "X"):
+                    circ = build_surface_memory(wd, wr, sec.lower(), bad=False)
+                    mg = extract_matching_graph_from_circuit(circ, str(p), sector=sec, noise=dec_noise)
+                    res_m = certify_matching_peierls(mg)
+                    w_ler += Fraction(res_m["ler_hi_exact"])
+                w_ler = min(Fraction(1), w_ler)
+                prov = "live_matching_peierls"
+            elif wkind in ("patch_pair", "zz_xx"):
+                sub = certify_windowed_matching_peierls(
+                    {
+                        "circuit_kind": wkind,
+                        "distance": wd,
+                        "rounds": wr,
+                        "merge_rounds": wr,
+                        "buffer_rounds": wr,
+                        "axis": wspec.get("axis", "Z"),
+                        "physical_p": str(p),
+                        "noise": dec_noise,
+                        "require_buffer_ge_d": True,
+                    }
+                )
+                w_ler = Fraction(sub["ler_hi_exact"])
+                prov = "live_windowed_matching_peierls"
+            else:
+                raise ValueError(f"unknown clifford_windows[{idx}].kind {wkind!r}")
+            cliff_err += wcnt * w_ler
+            win_summaries.append({
+                "name": wspec.get("name", f"{wkind}_{idx}"),
+                "kind": wkind,
+                "distance": wd,
+                "rounds": wr,
+                "count": wcnt,
+                "unit_upper": str(up(w_ler, SIG)),
+                "provenance": prov,
+            })
+
+        total_ft = min(Fraction(1), cliff_err + distill_err + retry_tail)
+        return total_ft, {
+            "engine": "windowed-matching-peierls",
+            "distance": d,
+            "buffer_rounds": buffer_rounds,
+            "clifford_error_upper": str(up(cliff_err, SIG)),
+            "distill_error_upper": str(up(distill_err, SIG)),
+            "retry_exhaustion_upper": str(retry_tail),
+            "surface_factories": derived_factories,
+            "clifford_windows": win_summaries,
+            "effective_fault_order": (d + 1) // 2,
+        }
+
+    if eng == "windowed-cluster-cert":
+        from ftqc_decoders.cluster_cert import RefusalError as ClusterRefusal, require_local_decoder
+        from .windowed_cluster import certify_windowed_qldpc_cluster, validate_windowed_schedule
+
+        def _has_forbidden_key_c(obj, key_name):
+            if isinstance(obj, dict):
+                if key_name in obj:
+                    return True
+                return any(_has_forbidden_key_c(v, key_name) for v in obj.values())
+            if isinstance(obj, list):
+                return any(_has_forbidden_key_c(v, key_name) for v in obj)
+            return False
+
+        if _has_forbidden_key_c(ft_spec, "verified_component_radius"):
+            raise ValueError("UNVERIFIED-RADIUS-FORBIDDEN: cluster radius must be exhaustively certified by local cluster_cert")
+
+        dec_cfg = ft_spec.get("decoder")
+        if dec_cfg is None:
+            raise ValueError("windowed-cluster-cert requires explicit local decoder specification")
+        try:
+            require_local_decoder(dec_cfg)
+        except ClusterRefusal as exc:
+            raise ValueError(f"{exc.code}: {exc}") from exc
+
+        if "windowed_schedule" in ft_spec:
+            validate_windowed_schedule(ft_spec["windowed_schedule"])
+
+        dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
+        min_order = None
+        cluster_err = Fraction(0)
+        magic_err = Fraction(0)
+        block_summaries = []
+
+        if "qldpc_study" in ft_spec:
+            qs = dict(ft_spec["qldpc_study"])
+            qs["physical_p"] = str(p)
+            qs["noise"] = dec_noise
+            qs["decoder"] = dec_cfg
+            wres = certify_windowed_qldpc_cluster(qs)
+            cluster_err += Fraction(wres["convexity_total_ler_hi_exact"])
+            rcert = int(wres["window_1_Z"]["certified_component_radius"])
+            min_order = rcert + 1
+            block_summaries.append({
+                "source": "live_windowed_qldpc_cluster",
+                "code": wres["code"],
+                "r_cert": rcert,
+                "ler_hi": wres["convexity_total_ler_hi"],
+            })
+
+        for idx, cr in enumerate(ft_spec.get("certified_cluster_terms", [])):
+            # Audited exhaustive cluster receipt term (refusing unverified radius!)
+            if "certified_component_radius" not in cr or "num_mechanisms" not in cr:
+                raise ValueError(f"certified_cluster_terms[{idx}]: missing exhaustive cluster certification fields")
+            if cr.get("source_schema") != "phase2_qldpc_cluster_certification-1":
+                raise ValueError(f"certified_cluster_terms[{idx}]: invalid cluster receipt schema")
+            t_cl = _nonneg_int(cr["certified_component_radius"], f"certified_cluster_terms[{idx}].r_cert")
+            mult = _pos_int(cr.get("count", 1), f"certified_cluster_terms[{idx}].count")
+            c_ler = _nonneg_rat(cr["ler_hi"], f"certified_cluster_terms[{idx}].ler_hi")
+            cluster_err += mult * c_ler
+            ord_here = t_cl + 1
+            min_order = ord_here if min_order is None else min(min_order, ord_here)
+            block_summaries.append({
+                "source": "audited_cluster_receipt",
+                "label": cr.get("label", f"cluster_{idx}"),
+                "r_cert": t_cl,
+                "count": mult,
+                "unit_ler_hi": str(up(c_ler, SIG)),
+            })
+
+        if not block_summaries:
+            raise ValueError("windowed-cluster-cert requires qldpc_study or certified_cluster_terms")
+
+        # Magic resource accounting for qLDPC blocks
+        consumed_res = ft_spec.get("consumed_resources", {})
+        qldpc_facs = ft_spec.get("qldpc_factories", {})
+        for rkind, need_cnt in consumed_res.items():
+            ncnt = _nonneg_int(need_cnt, f"consumed_resources.{rkind}")
+            if ncnt == 0:
+                continue
+            if closed_box and rkind not in qldpc_facs:
+                raise ValueError(
+                    f"closed-box violation: qLDPC consumes {rkind!r} without a verified qldpc_factories entry"
+                )
+            if rkind in qldpc_facs:
+                qf = qldpc_facs[rkind]
+                qscheme = qf.get("scheme")
+                if qscheme == "surface-ccz":
+                    from .surface_magic_factory import certify_surface_ccz_factory, seed_peierls_cache_from_receipts
+                    if isinstance(qf.get("receipt_cache_paths"), dict):
+                        seed_peierls_cache_from_receipts(**qf["receipt_cache_paths"])
+                    der = certify_surface_ccz_factory(
+                        {
+                            "physical_p": str(p),
+                            "noise": dec_noise,
+                            "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
+                            "d1": _pos_int(qf.get("d1", 15), f"{rkind}.d1"),
+                            "d2": _pos_int(qf.get("d2", 19), f"{rkind}.d2"),
+                            "output_kind": rkind,
+                        }
+                    )
+                    m_unit = Fraction(der["output_error_exact"])
+                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    magic_err += ncnt * m_unit
+                elif qscheme == "audited-magic-transfer":
+                    if not qf.get("source_sha256") or not qf.get("source_path"):
+                        raise ValueError(f"{rkind}: audited-magic-transfer requires source_path and source_sha256")
+                    m_unit = _nonneg_rat(qf["unit_error_upper"], f"{rkind}.unit_error_upper")
+                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    magic_err += ncnt * m_unit
+                else:
+                    raise ValueError(f"unknown qldpc_factories scheme {qscheme!r}")
+
+        total_ft = min(Fraction(1), cluster_err + magic_err + retry_tail)
+        return total_ft, {
+            "engine": "windowed-cluster-cert",
+            "decoder": dec_cfg,
+            "blocks": block_summaries,
+            "cluster_error_upper": str(up(cluster_err, SIG)),
+            "magic_error_upper": str(up(magic_err, SIG)),
+            "retry_exhaustion_upper": str(retry_tail),
+            "effective_fault_order": min_order if min_order is not None else 2,
+        }
+
     raise ValueError(f"unknown ft_bound engine {eng!r}")
 
 
