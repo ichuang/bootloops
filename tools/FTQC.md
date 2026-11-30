@@ -1189,6 +1189,13 @@ python3 -m unittest ftqc_compose.test_algorithm_cert ftqc_compose.test_multi_cal
 
 [Algorithm certification guide](ftqc_compose/GUIDE.md#algorithm-space-time-and-error-certification)
 
+For non-ideal-boundary lattice surgery sequences (`ZZ -> XX` without terminal
+syndrome resets) and adaptive multi-slot qLDPC blocks, `ftqc_compose`
+`windowed-cluster` (`windowed_cluster.py`) enforces overlapping commit+buffer
+windows, mandatory live-wire idles, causal feed-forward latency, and 2D
+nearest-neighbor coupling (`patch_pair` reaches `< 1e-10` at `d* = 17`, continuous
+3-patch `ZZ -> XX` at `d* = 19` at `p = 1e-4` depolarizing).
+
 ## Run all FTQC batteries
 
 ```sh

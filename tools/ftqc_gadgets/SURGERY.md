@@ -43,3 +43,10 @@ Compose's `surgery` leaf takes `instance`, ordered data `wires` and a Gadgets `r
 
 The optional Stim backend accelerates large Choi tests. The finite radial example uses the paper's protographs with a dense rank-one equivariant map. The cellulated cone and coherent fanout have finite witnesses for their generated geometries. Published optimal-distance, asymptotic-overhead and native scheduling claims require additional hypotheses.
 
+
+For continuous multi-window sequences (`ZZ -> XX` on a 3-patch 2D L-shape without
+intermediate `terminal_syndrome=True` resets), `ftqc_compose.windowed_cluster`
+drops trailing physical `Z_IF` fixups in favor of classical software Pauli-frame
+tracking, keeping both `X` and `Z` matching graphs 100% strictly graphlike
+(`d_circ = d` when `merge_rounds, buffer_rounds >= d`) and catching `r_buf = 0`
+seam hooks (`d_circ = 1 < d`).
