@@ -32,6 +32,424 @@ from .dem import DecodingProblem
 from .linked_cluster import _mechanism_power_graph, decode_localized
 
 _EULER_E_UPPER = Fraction(27183, 10_000)
+_KP_SCALE = 10 ** 15
+
+
+def _ceil_div(num: int, den: int) -> int:
+    return (num + den - 1) // den
+
+
+def verify_kp_tree_witness(
+    adj: list[frozenset[int]],
+    weights: list[Fraction],
+    witness: dict[str, Any],
+    *,
+    t_scale: Fraction | None = None,
+) -> tuple[bool, list[Fraction]]:
+    """Verify an exact-rational heterogeneous BFS-tree / Kotecky-Preiss polymer witness.
+
+    Supports both undirected vertex witnesses (`kind == 'vertex'`) and directed
+    non-backtracking edge witnesses (`kind == 'directed_edge'`).
+    Returns `(True, root_bounds)` where `root_bounds[u]` upper-bounds
+    `sum_{C connected, min(C)=u} t^|C| prod_{m in C} weights[m]`.
+    Raises `RefusalError('FORGED-KP-WITNESS', ...)` on any violation.
+    """
+    n = len(adj)
+    if len(weights) != n:
+        raise RefusalError("FORGED-KP-WITNESS", "weights length mismatch")
+    if not isinstance(witness, dict):
+        raise RefusalError("FORGED-KP-WITNESS", "witness must be a dict")
+
+    t_val = Fraction(str(witness.get("t_scale", "1"))) if t_scale is None else Fraction(t_scale)
+    if t_val < Fraction(1, 1):
+        raise RefusalError("FORGED-KP-WITNESS", f"t_scale must be >= 1, got {t_val}")
+    kind = witness.get("kind", "vertex")
+    scale = int(witness.get("scale", _KP_SCALE))
+    if scale < 10 ** 6:
+        raise RefusalError("FORGED-KP-WITNESS", f"witness scale {scale} too small")
+
+    if kind == "vertex":
+        raw_y = witness.get("y")
+        if not isinstance(raw_y, list) or len(raw_y) != n:
+            raise RefusalError("FORGED-KP-WITNESS", f"vertex witness y must have length {n}")
+        y_int = [int(x) for x in raw_y]
+        if any(x <= 0 for x in y_int):
+            raise RefusalError("FORGED-KP-WITNESS", "KP vertex witness entries must be strictly positive")
+
+        root_bounds: list[Fraction] = [Fraction(0, 1)] * n
+        for u in range(n):
+            prod_all = scale
+            prod_gt = scale
+            for v in adj[u]:
+                fac = scale + y_int[v]
+                prod_all = _ceil_div(prod_all * fac, scale)
+                if v > u:
+                    prod_gt = _ceil_div(prod_gt * fac, scale)
+            lhs = t_val * weights[u] * Fraction(prod_all, scale)
+            rhs = Fraction(y_int[u], scale)
+            if lhs > rhs:
+                raise RefusalError(
+                    "FORGED-KP-WITNESS",
+                    f"Vertex {u} violates KP tree inequality: {lhs} > {rhs}",
+                )
+            root_bounds[u] = t_val * weights[u] * Fraction(prod_gt, scale)
+        return True, root_bounds
+
+    if kind == "directed_edge":
+        edges = witness.get("edges")
+        raw_y = witness.get("y_edge")
+        if not isinstance(edges, list) or not isinstance(raw_y, list) or len(edges) != len(raw_y):
+            raise RefusalError("FORGED-KP-WITNESS", "directed_edge witness requires matching edges and y_edge")
+        edge_idx: dict[tuple[int, int], int] = {}
+        for idx, pair in enumerate(edges):
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                raise RefusalError("FORGED-KP-WITNESS", f"invalid edge pair at {idx}")
+            edge_idx[(int(pair[0]), int(pair[1]))] = idx
+        y_int = [int(x) for x in raw_y]
+        if any(x <= 0 for x in y_int):
+            raise RefusalError("FORGED-KP-WITNESS", "KP edge witness entries must be strictly positive")
+
+        # Verify every directed edge (p, u) in G has an entry and satisfies the inequality
+        for u in range(n):
+            # Total product over all v in N(u) via prefix/suffix integer ceilings
+            nbrs = sorted(adj[u])
+            deg = len(nbrs)
+            y_out = []
+            for v in nbrs:
+                e_id = edge_idx.get((u, v))
+                if e_id is None:
+                    raise RefusalError("FORGED-KP-WITNESS", f"Missing directed edge ({u}, {v})")
+                y_out.append(y_int[e_id])
+            pref = [scale] * (deg + 1)
+            suff = [scale] * (deg + 1)
+            for k in range(deg):
+                pref[k + 1] = _ceil_div(pref[k] * (scale + y_out[k]), scale)
+            for k in range(deg - 1, -1, -1):
+                suff[k] = _ceil_div(suff[k + 1] * (scale + y_out[k]), scale)
+            for k, p_nbr in enumerate(nbrs):
+                e_pu = edge_idx.get((p_nbr, u))
+                if e_pu is None:
+                    raise RefusalError("FORGED-KP-WITNESS", f"Missing directed edge ({p_nbr}, {u})")
+                prod_ex = _ceil_div(pref[k] * suff[k + 1], scale)
+                lhs = t_val * weights[u] * Fraction(prod_ex, scale)
+                rhs = Fraction(y_int[e_pu], scale)
+                if lhs > rhs:
+                    raise RefusalError(
+                        "FORGED-KP-WITNESS",
+                        f"Directed edge ({p_nbr}->{u}) violates KP tree inequality: {lhs} > {rhs}",
+                    )
+
+        root_bounds = [Fraction(0, 1)] * n
+        for u in range(n):
+            prod_gt = scale
+            for v in adj[u]:
+                if v > u:
+                    prod_gt = _ceil_div(prod_gt * (scale + y_int[edge_idx[(u, v)]]), scale)
+            root_bounds[u] = t_val * weights[u] * Fraction(prod_gt, scale)
+        return True, root_bounds
+
+    raise RefusalError("FORGED-KP-WITNESS", f"Unknown KP witness kind {kind!r}")
+
+
+def solve_kp_tree_witness(
+    adj: list[frozenset[int]],
+    weights: list[Fraction],
+    *,
+    t_scale: Fraction = Fraction(1, 1),
+    directed: bool | None = None,
+    max_iters: int = 80,
+) -> tuple[bool, dict[str, Any] | None, list[Fraction] | None]:
+    """Solve for an exact-rational heterogeneous BFS-tree / KP witness at scale `t_scale`.
+
+    Uses integer-scaled fixed-point iteration `(Phi_t)` with upward rounding and verifies
+    the final witness strictly with `verify_kp_tree_witness`.
+    """
+    n = len(adj)
+    if n == 0:
+        w0: dict[str, Any] = {"kind": "vertex", "scale": _KP_SCALE, "t_scale": f"{t_scale.numerator}/{t_scale.denominator}", "y": []}
+        return True, w0, []
+    if len(weights) != n:
+        raise RefusalError("INVALID-KP-INPUT", "weights length mismatch")
+    if t_scale < Fraction(1, 1):
+        raise RefusalError("INVALID-KP-INPUT", "t_scale must be >= 1")
+
+    total_dir_edges = sum(len(a) for a in adj)
+    use_directed = (total_dir_edges <= 20_000) if directed is None else directed
+    scale = _KP_SCALE
+    w_num = [t_scale * w for w in weights]
+    w_fix = [max(1, _ceil_div(wn.numerator * scale, wn.denominator)) for wn in w_num]
+
+    if not use_directed:
+        y = [max(1, wf) for wf in w_fix]
+        nbr_lists = [sorted(a) for a in adj]
+        converged = False
+        for _ in range(max_iters):
+            nxt = [0] * n
+            max_rel_diff = 0
+            cap_hit = False
+            for u in range(n):
+                prod = scale
+                for v in nbr_lists[u]:
+                    prod = _ceil_div(prod * (scale + y[v]), scale)
+                    if prod > 10 * scale:
+                        cap_hit = True
+                        break
+                if cap_hit:
+                    break
+                val = _ceil_div(w_fix[u] * prod, scale)
+                if val > 10 * scale:
+                    cap_hit = True
+                    break
+                nxt[u] = max(1, val)
+                diff = abs(nxt[u] - y[u])
+                if diff > max_rel_diff:
+                    max_rel_diff = diff
+            if cap_hit:
+                return False, None, None
+            y = nxt
+            if max_rel_diff == 0:
+                converged = True
+                break
+        if not converged:
+            # Give a tiny 1% slack margin and check if exact inequality already holds
+            y = [max(1, _ceil_div(val * 1001, 1000)) for val in y]
+        wit = {
+            "kind": "vertex",
+            "scale": scale,
+            "t_scale": f"{t_scale.numerator}/{t_scale.denominator}",
+            "y": y,
+        }
+        try:
+            _, root_bounds = verify_kp_tree_witness(adj, weights, wit, t_scale=t_scale)
+            return True, wit, root_bounds
+        except RefusalError:
+            return False, None, None
+
+    # Directed non-backtracking edge iteration
+    edges: list[tuple[int, int]] = []
+    edge_idx: dict[tuple[int, int], int] = {}
+    nbr_lists = [sorted(a) for a in adj]
+    for u in range(n):
+        for v in nbr_lists[u]:
+            edge_idx[(u, v)] = len(edges)
+            edges.append((u, v))
+    m_dir = len(edges)
+    if m_dir == 0:
+        wit_empty: dict[str, Any] = {
+            "kind": "vertex",
+            "scale": scale,
+            "t_scale": f"{t_scale.numerator}/{t_scale.denominator}",
+            "y": [max(1, wf) for wf in w_fix],
+        }
+        _, root_bounds = verify_kp_tree_witness(adj, weights, wit_empty, t_scale=t_scale)
+        return True, wit_empty, root_bounds
+
+    out_e = [[edge_idx[(u, v)] for v in nbr_lists[u]] for u in range(n)]
+    in_e = [[edge_idx[(v, u)] for v in nbr_lists[u]] for u in range(n)]
+    y_e = [w_fix[v] for (_u, v) in edges]
+    converged = False
+    for _ in range(max_iters):
+        nxt_e = [0] * m_dir
+        max_diff = 0
+        cap_hit = False
+        for u in range(n):
+            oes = out_e[u]
+            ies = in_e[u]
+            deg = len(oes)
+            pref = [scale] * (deg + 1)
+            suff = [scale] * (deg + 1)
+            for k in range(deg):
+                pref[k + 1] = _ceil_div(pref[k] * (scale + y_e[oes[k]]), scale)
+                if pref[k + 1] > 10 * scale:
+                    cap_hit = True
+                    break
+            if cap_hit:
+                break
+            for k in range(deg - 1, -1, -1):
+                suff[k] = _ceil_div(suff[k + 1] * (scale + y_e[oes[k]]), scale)
+                if suff[k] > 10 * scale:
+                    cap_hit = True
+                    break
+            if cap_hit:
+                break
+            wfu = w_fix[u]
+            for k in range(deg):
+                prod_ex = _ceil_div(pref[k] * suff[k + 1], scale)
+                val = max(1, _ceil_div(wfu * prod_ex, scale))
+                if val > 10 * scale:
+                    cap_hit = True
+                    break
+                eid = ies[k]
+                nxt_e[eid] = val
+                d = abs(val - y_e[eid])
+                if d > max_diff:
+                    max_diff = d
+            if cap_hit:
+                break
+        if cap_hit:
+            return False, None, None
+        y_e = nxt_e
+        if max_diff == 0:
+            converged = True
+            break
+    if not converged:
+        y_e = [max(1, _ceil_div(val * 1001, 1000)) for val in y_e]
+    wit_d = {
+        "kind": "directed_edge",
+        "scale": scale,
+        "t_scale": f"{t_scale.numerator}/{t_scale.denominator}",
+        "edges": [list(e) for e in edges],
+        "y_edge": y_e,
+    }
+    try:
+        _, root_bounds = verify_kp_tree_witness(adj, weights, wit_d, t_scale=t_scale)
+        return True, wit_d, root_bounds
+    except RefusalError:
+        return False, None, None
+
+
+def compute_kp_threshold_and_tail(
+    problem: DecodingProblem,
+    adj: list[frozenset[int]],
+    physical_p: Fraction,
+    noise: str,
+    *,
+    s_rem: int,
+    exact_checked_weights: dict[int, Fraction] | None = None,
+    bisect_steps: int = 18,
+) -> dict[str, Any]:
+    """Compute certified heterogeneous KP threshold `p_th_KP` and optimal-t tail bound at `s_rem`."""
+    if physical_p <= 0:
+        return {
+            "kp_threshold_p": Fraction(1, 1),
+            "kp_asymptotic_subthreshold_at_p": True,
+            "kp_tail_ub": Fraction(0, 1),
+            "kp_t_scale": Fraction(1, 1),
+            "kp_witness_verified": True,
+            "kp_witness_kind": "trivial_zero_p",
+        }
+
+    weights_at_p, _mm, _nn = _mechanism_weights(problem, physical_p, noise)
+    # Unit-p multipliers `mult_u = weights_at_p[u] / physical_p`
+    mults = [w / physical_p for w in weights_at_p]
+
+    def feasible_at(p_cand: Fraction) -> tuple[bool, dict[str, Any] | None, list[Fraction] | None]:
+        w_cand = [min(Fraction(1, 1), m * p_cand) for m in mults]
+        return solve_kp_tree_witness(adj, w_cand, t_scale=Fraction(1, 1))
+
+    # Find bracket [lo, hi] for p_th_KP
+    ok_cur, wit_cur, rb_cur = feasible_at(physical_p)
+    if ok_cur:
+        lo = physical_p
+        hi = min(Fraction(1, 2), physical_p * 2)
+        while hi < Fraction(1, 2):
+            ok_hi, _, _ = feasible_at(hi)
+            if not ok_hi:
+                break
+            lo = hi
+            hi = min(Fraction(1, 2), hi * 2)
+        if hi == Fraction(1, 2) and feasible_at(hi)[0]:
+            lo = hi
+    else:
+        hi = physical_p
+        lo = physical_p / 2
+        for _ in range(20):
+            if feasible_at(lo)[0]:
+                break
+            hi = lo
+            lo = lo / 2
+
+    best_p = lo
+    if hi > lo:
+        a, b = lo, hi
+        for _ in range(bisect_steps):
+            mid = (a + b) / 2
+            if feasible_at(mid)[0]:
+                a = mid
+            else:
+                b = mid
+        best_p = a
+
+    if not ok_cur:
+        return {
+            "kp_threshold_p": best_p,
+            "kp_asymptotic_subthreshold_at_p": False,
+            "kp_tail_ub": None,
+            "kp_t_scale": None,
+            "kp_witness_verified": False,
+            "kp_witness_kind": None,
+        }
+
+    # Optimize rational scaling t >= 1 at `physical_p` to minimize t^(-s_rem) * (sum_u y_u^root(t) - sum_{k<s_rem} t^k W_k)
+    best_tail: Fraction | None = None
+    best_t = Fraction(1, 1)
+    best_wit = wit_cur
+
+    def eval_t(t_val: Fraction) -> tuple[bool, Fraction | None, dict[str, Any] | None]:
+        ok_t, wit_t, rb_t = solve_kp_tree_witness(adj, weights_at_p, t_scale=t_val)
+        if not ok_t or rb_t is None:
+            return False, None, None
+        root_sum = sum(rb_t, Fraction(0, 1))
+        if exact_checked_weights:
+            sub_sum = sum(
+                (t_val ** k) * exact_checked_weights.get(k, Fraction(0, 1))
+                for k in range(1, s_rem)
+            )
+            net = max(Fraction(0, 1), root_sum - sub_sum)
+        else:
+            net = root_sum
+        tail = net / (t_val ** s_rem)
+        return True, tail, wit_t
+
+    _, t1_tail, _ = eval_t(Fraction(1, 1))
+    best_tail = t1_tail
+
+    # Exponentially probe t = 2, 4, 8, ... and refine around the maximum feasible t_max
+    t_lo = Fraction(1, 1)
+    t_step = Fraction(2, 1)
+    while t_step <= Fraction(1 << 20, 1):
+        ok_t, tail_t, wit_t = eval_t(t_step)
+        if ok_t and tail_t is not None:
+            t_lo = t_step
+            if best_tail is None or tail_t < best_tail:
+                best_tail = tail_t
+                best_t = t_step
+                best_wit = wit_t
+            t_step *= 2
+        else:
+            break
+
+    # Refine between t_lo and t_step using 8 binary steps, testing 0.8*t_max, 0.9*t_max, 0.95*t_max
+    t_hi = t_step
+    for _ in range(10):
+        mid = (t_lo + t_hi) / 2
+        ok_m, tail_m, wit_m = eval_t(mid)
+        if ok_m and tail_m is not None:
+            t_lo = mid
+            if best_tail is None or tail_m < best_tail:
+                best_tail = tail_m
+                best_t = mid
+                best_wit = wit_m
+        else:
+            t_hi = mid
+
+    for frac in (Fraction(80, 100), Fraction(90, 100), Fraction(95, 100), Fraction(98, 100)):
+        cand_t = max(Fraction(1, 1), t_lo * frac)
+        ok_c, tail_c, wit_c = eval_t(cand_t)
+        if ok_c and tail_c is not None and (best_tail is None or tail_c < best_tail):
+            best_tail = tail_c
+            best_t = cand_t
+            best_wit = wit_c
+
+    return {
+        "kp_threshold_p": best_p,
+        "kp_asymptotic_subthreshold_at_p": True,
+        "kp_tail_ub": best_tail,
+        "kp_t_scale": best_t,
+        "kp_witness_verified": True,
+        "kp_witness_kind": best_wit["kind"] if best_wit else None,
+        "kp_witness": best_wit,
+    }
 
 
 def require_local_decoder(decoder_spec: str | dict[str, Any]) -> tuple[str | dict[str, Any], int]:
