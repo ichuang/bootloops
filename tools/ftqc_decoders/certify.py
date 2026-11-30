@@ -108,6 +108,19 @@ def load_problem_from_spec(prob_spec: dict[str, Any], *, base_dir: Path | None =
             stabilizer_generators=[int(g) for g in prob_spec.get("stabilizer_generators", [])],
             metacheck_rows=[int(m) for m in prob_spec.get("metacheck_rows", [])],
         )
+    if kind == "qldpc_memory":
+        _ensure_tools_on_path()
+        from .cluster_cert import build_qldpc_memory_circuit, problem_from_circuit_for_cluster
+
+        circ = build_qldpc_memory_circuit(
+            prob_spec["code"],
+            rounds=int(prob_spec.get("rounds", 2)),
+            basis=str(prob_spec.get("basis", "Z")),
+            flagged=bool(prob_spec.get("flagged", True)),
+            bad_hook=bool(prob_spec.get("bad_hook", False)),
+        )
+        return problem_from_circuit_for_cluster(circ, prior=prior)
+
     if kind == "surface_memory":
         _ensure_tools_on_path()
         from ftqc_faults.audit.library import surface
@@ -248,6 +261,22 @@ def evaluate_study(study: dict[str, Any], *, base_dir: Path | None = None) -> tu
             digits=int(study.get("digits", 30)),
         )
         return problem, res_e
+
+    if kind == "cluster_cert":
+        from .cluster_cert import certify_cluster_peierls
+
+        res_cc = certify_cluster_peierls(
+            problem,
+            decoder_spec,
+            study["physical_p"],
+            max_cluster_size=int(study.get("max_cluster_size", 2)),
+            noise=str(study.get("noise", "depolarizing")),
+            budget_cap=int(study.get("budget_cap", 500_000)),
+            decode_failures_only=bool(study.get("decode_failures_only", False)),
+            permutations=study.get("permutations"),
+            digits=int(study.get("digits", 30)),
+        )
+        return problem, res_cc
 
     if kind == "matching_peierls":
         from .matching_peierls import (

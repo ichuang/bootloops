@@ -98,7 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     p_enc = sub.add_parser("enclose", help="Compute zero-float outward-rounded logical error rate enclosures")
     p_enc.add_argument("--code", required=True)
     p_enc.add_argument("--sector", default="X", choices=["X", "Z"])
-    p_enc.add_argument("--mode", default="peierls_cluster", choices=["exact_shells", "peierls_cluster", "stratified_shells", "matching_peierls"])
+    p_enc.add_argument("--mode", default="peierls_cluster", choices=["exact_shells", "peierls_cluster", "stratified_shells", "matching_peierls", "cluster_cert"])
     p_enc.add_argument("--noise", default="depolarizing", choices=["depolarizing", "local-stochastic", "adversarial-pauli"])
     p_enc.add_argument("--decoder", default="bp_osd")
     p_enc.add_argument("--p", default="1/1000", help="Exact rational or decimal physical error probability string")
@@ -222,6 +222,7 @@ def main(argv: list[str] | None = None) -> int:
                 "peierls_cluster": "enclose_peierls_cluster",
                 "stratified_shells": "enclose_stratified_shells",
                 "matching_peierls": "matching_peierls",
+                "cluster_cert": "cluster_cert",
             }
             study = {
                 "study": mode_map[args.mode],
@@ -231,6 +232,10 @@ def main(argv: list[str] | None = None) -> int:
             }
             if args.mode == "matching_peierls":
                 study["noise"] = args.noise
+            elif args.mode == "cluster_cert":
+                study["noise"] = args.noise
+                study["max_cluster_size"] = args.max_weight
+                study["decoder"] = {"algorithm": "localized", "base": {"algorithm": "bp_osd", "osd_order": 2}, "detector_range": args.radius}
             elif args.mode == "peierls_cluster":
                 study["verified_component_radius"] = args.radius
             elif args.mode == "exact_shells":
