@@ -788,6 +788,14 @@ assumptions it prints: disjoint fault clusters decode independently, and every
 connected cluster of at most five faults is corrected. The second is an input.
 [Known gaps](ftqc_decoders/GUIDE.md#known-gaps)
 
+To prove `certified_component_radius` exhaustively for a provably local
+decoder instead of assuming it as an input, `cluster_cert` (`L8_cluster_cert`)
+enumerates all connected mechanism clusters through `max_cluster_size` with
+unique `v_min` root ownership and shards smoothly across Slurm (`bb54` gives
+`t_cl = 2`, `1.66e-9`; `bb72` gives `t_cl = 2`, `8.47e-10`; `bb144` under
+`localized(bp_osd(2), detector_range=2)` certifies `t_cl = 2`, `1.86e-9` at
+`p = 1e-4`, discovering 144 failing weight-3 clusters rather than `5`).
+
 ### Measure a logical qubit of a qLDPC memory
 
 ```sh

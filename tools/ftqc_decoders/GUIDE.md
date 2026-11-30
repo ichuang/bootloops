@@ -208,6 +208,20 @@ Certifies an exact-rational analytical upper bound on equal-weight MWPM logical 
  "problem": {"kind": "surface_memory", "distance": 13, "rounds": 13, "basis": "Z"}}
 ```
 
+## Hypergraph cluster-Peierls enclosure (`cluster_cert`)
+
+Certifies an exact-rational analytical upper bound on hypergraph CSS and circuit-level qLDPC memory (`qldpc_memory`) by exhausting connected mechanism clusters under a provably local base decoder (`localized(...)`, `bp_lsd`, `union_find`, `cluster_mw`, or `trivial`) rather than taking `verified_component_radius` on faith (`L8_cluster_cert`).
+
+- **When to reach for it:** Bounding static CSS qLDPC blocks (`bb18`, `bb54`, `bb72`, `bb144`, `hgp58`, `hgp225`) and multi-round flagged/unflagged extractor circuits where non-graphlike check weights (`>= 3`) cause `matching_peierls` to refuse (`NON-GRAPHLIKE-MECHANISM`) and non-local global decoders (`bp_osd` without `localized`) are refused (`NON-LOCAL-DECODER-REFUSED`). Supports distributed Slurm sharding via `eval_cluster_shard` and `aggregate_cluster_shards` (every root `0..N-1` evaluated exhaustively; verified permutations via `verify_problem_orbits`).
+- **What its output means:** `certified_component_radius` (`t_cl`) is the largest cluster size with zero failing connected clusters across all `N` roots under unique `v_min(C)` commit-root ownership; `ler_hi` is an exact outward-rounded truncated cluster union plus Collatz/degree-tail (`subthreshold_condition_met` requires `e * D * q < 1` asymptotically, while finite-size `min(W_all, C(N, s_max+1), tail)` keeps finite-block bounds informative and reports `certified_threshold_p` honestly).
+- **Believe it when:** Small codes (`steane_static`, `steane_circ_r2`, `hgp8_static`, `bb18_static`) agree with `exact_eigenvalue <= ler_hi`, `P5` catches unflagged bad-hook `bb18` circuits (`0` fails flagged vs `68` unflagged on roots `0..5`), `P6` refuses global `bp_osd`, `P7` refuses forged orbit permutations, and cold replay of Slurm shards reproduces `exact_match: true`.
+
+```json
+{"study": "cluster_cert", "physical_p": "1/10000", "noise": "depolarizing",
+ "decoder": {"algorithm": "localized", "base": {"algorithm": "bp_osd", "osd_order": 2}, "detector_range": 2},
+ "max_cluster_size": 3, "problem": {"kind": "bb54", "sector": "Z"}}
+```
+
 ## KNOWN GAPS
 
 - Radius certificates are exhaustive and so limited to small radii (277

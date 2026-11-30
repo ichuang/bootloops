@@ -39,6 +39,15 @@ from .enclosures import (
     enclose_peierls_cluster,
     enclose_stratified_shells,
 )
+from .cluster_cert import (
+    aggregate_cluster_shards,
+    build_qldpc_memory_circuit,
+    certify_cluster_peierls,
+    eval_cluster_shard,
+    problem_from_circuit_for_cluster,
+    require_local_decoder,
+    verify_problem_orbits,
+)
 from .linked_cluster import decode_localized, enclose_linked_cluster
 from .matching_peierls import (
     MatchingGraph,
@@ -85,7 +94,14 @@ __all__ = [
     "build_check_matrix_for_external",
     "build_receipt",
     "build_weight0_lrat_proof",
+    "aggregate_cluster_shards",
+    "build_qldpc_memory_circuit",
+    "certify_cluster_peierls",
     "certify_matching_peierls",
+    "eval_cluster_shard",
+    "problem_from_circuit_for_cluster",
+    "require_local_decoder",
+    "verify_problem_orbits",
     "certify_operational_radius",
     "coset_reduced_weight",
     "decode_bp_osd",

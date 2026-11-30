@@ -502,6 +502,51 @@ def leg_l7_matching_peierls() -> str:
     return "toric3 calibrated vs exact_eigenvalue, surface hook caught, non-graphlike & forged-rho refused"
 
 
+
+def leg_l8_cluster_cert() -> str:
+    from ftqc_codes import codes as fc_codes
+    from ftqc_decoders.cluster_cert import (
+        aggregate_cluster_shards,
+        certify_cluster_peierls,
+        eval_cluster_shard,
+        verify_problem_orbits,
+    )
+    # 1. Calibrate Steane static & HGP8 against exact_eigenvalue
+    steane = fd.DecodingProblem.from_css_code("steane", sector="Z", prior="1/10000")
+    loc_dec = {"algorithm": "localized", "base": {"algorithm": "bp_osd", "osd_order": 2}, "detector_range": 2}
+    ex_st = fd.exact_eigenvalue(steane, loc_dec, physical_p="1/10000", max_detectors=16)
+    cc_st = certify_cluster_peierls(steane, loc_dec, "1/10000", max_cluster_size=2)
+    assert cc_st["certified_component_radius"] == 1
+    assert Fraction(ex_st["ler_lo"]) <= Fraction(cc_st["ler_hi"])
+    # 2. Receipt roundtrip + shard aggregation invariance on BB18
+    bb18 = fd.DecodingProblem.from_css_code("bb18", sector="Z", prior="1/10000")
+    rec18 = fd.build_receipt({
+        "study": "cluster_cert",
+        "problem": {"kind": "css_code", "code": "bb18", "sector": "Z", "prior": "1/10000"},
+        "decoder": loc_dec,
+        "physical_p": "1/10000",
+        "max_cluster_size": 2,
+    })
+    assert fd.verify_receipt(rec18)["verified"]
+    s0 = eval_cluster_shard(bb18, loc_dec, "1/10000", max_cluster_size=2, root_start=0, root_end=9)
+    s1 = eval_cluster_shard(bb18, loc_dec, "1/10000", max_cluster_size=2, root_start=9, root_end=18)
+    agg = aggregate_cluster_shards(bb18, [s0, s1], physical_p="1/10000")
+    assert agg["ler_hi"] == rec18["result"]["ler_hi"]
+    # 3. Planted controls: non-local bp_osd refused; forged orbit refused
+    try:
+        certify_cluster_peierls(bb18, "bp_osd", "1/10000")
+        raise AssertionError("Non-local bp_osd was not refused")
+    except fd.RefusalError as exc:
+        assert exc.code == "NON-LOCAL-DECODER-REFUSED"
+    bad_perm = [1, 0] + list(range(2, 18))
+    try:
+        verify_problem_orbits(bb18, [bad_perm])
+        raise AssertionError("Forged orbit was not refused")
+    except fd.RefusalError as exc:
+        assert exc.code == "FORGED-ORBIT-PERMUTATION"
+    return "Steane calibrated vs exact_eigenvalue, BB18 shard invariance, non-local & forged-orbit refused"
+
+
 def leg_surface_memory():
     from ftqc_decoders.surface_memory import benchmark
 
@@ -529,6 +574,7 @@ def run_all(argv: list[str] | None = None) -> int:
         ("L5_enclosures_bridges_examples_cli", leg_l5_enclosures_bridges_examples_cli),
         ("L6_tanner_single_shot_and_sparse_handoff", leg_l6_tanner_single_shot_and_sparse_handoff),
         ("L7_matching_peierls", leg_l7_matching_peierls),
+        ("L8_cluster_cert", leg_l8_cluster_cert),
         ("N1_N6_sabotage_controls", leg_n1_n6_sabotage_controls),
         ("M1_M4_mutant_kills", leg_m1_m4_mutant_kills),
     ]
