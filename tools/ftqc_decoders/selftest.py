@@ -453,6 +453,55 @@ def leg_m1_m4_mutant_kills() -> str:
     return f"{len(mutants)}/4 scratch-copy code mutants killed"
 
 
+
+def leg_l7_matching_peierls() -> str:
+    from ftqc_faults.audit.library import surface
+    from ftqc_decoders.matching_peierls import (
+        certify_matching_peierls,
+        extract_matching_graph_from_circuit,
+        extract_matching_graph_from_problem,
+        verify_collatz_wielandt_witness,
+    )
+    # 1. Exact calibration on toric:3 against web_series.exact_eigenvalue
+    tor3 = fd.toric_x_problem(3, prior="1/10000")
+    ex_tor3 = fd.exact_eigenvalue(tor3, "mwpm", physical_p="1/10000", max_detectors=16)
+    mp_tor3 = certify_matching_peierls(extract_matching_graph_from_problem(tor3, "1/10000"))
+    assert mp_tor3["d_circ"] == 3 and mp_tor3["subthreshold_condition_met"]
+    assert Fraction(ex_tor3["ler_lo"]) <= Fraction(mp_tor3["ler_hi"])
+    # 2. Surface code good vs bad hook order + LS vs depolarizing + receipt roundtrip
+    rec_s3 = fd.build_receipt({
+        "study": "matching_peierls",
+        "problem": {"kind": "surface_memory", "distance": 3, "rounds": 2, "basis": "Z", "bad": False, "prior": "1/10000"},
+        "physical_p": "1/10000",
+        "noise": "depolarizing",
+    })
+    assert rec_s3["result"]["d_circ"] == 3 and rec_s3["result"]["subthreshold_condition_met"]
+    assert fd.verify_receipt(rec_s3)["verified"]
+    rec_s3_bad = fd.build_receipt({
+        "study": "matching_peierls",
+        "problem": {"kind": "surface_memory", "distance": 3, "rounds": 2, "basis": "Z", "bad": True, "prior": "1/10000"},
+        "physical_p": "1/10000",
+        "noise": "depolarizing",
+    })
+    assert rec_s3_bad["result"]["d_circ"] == 2
+    # 3. Planted controls: non-graphlike BB72 refused, forged Collatz bound refused
+    bb72 = fd.bb72_problem()
+    try:
+        extract_matching_graph_from_problem(bb72)
+        raise AssertionError("Non-graphlike BB72 was not refused")
+    except fd.RefusalError as exc:
+        assert exc.code == "NON-GRAPHLIKE-MECHANISM"
+    mg_s3 = extract_matching_graph_from_circuit(surface(3, 3, "z"), "1/10000", sector="Z")
+    res_s3 = certify_matching_peierls(mg_s3)
+    rho_real = Fraction(res_s3["rho_ub_exact"])
+    try:
+        verify_collatz_wielandt_witness(mg_s3, rho_real / 2, [1] * res_s3["u_vector_len"])
+        raise AssertionError("Forged Collatz-Wielandt bound was not refused")
+    except fd.RefusalError as exc:
+        assert exc.code == "FORGED-COLLATZ-BOUND"
+    return "toric3 calibrated vs exact_eigenvalue, surface hook caught, non-graphlike & forged-rho refused"
+
+
 def leg_surface_memory():
     from ftqc_decoders.surface_memory import benchmark
 
@@ -479,6 +528,7 @@ def run_all(argv: list[str] | None = None) -> int:
         ("L4_trapping_sets_and_deff", leg_l4_trapping_sets_and_deff),
         ("L5_enclosures_bridges_examples_cli", leg_l5_enclosures_bridges_examples_cli),
         ("L6_tanner_single_shot_and_sparse_handoff", leg_l6_tanner_single_shot_and_sparse_handoff),
+        ("L7_matching_peierls", leg_l7_matching_peierls),
         ("N1_N6_sabotage_controls", leg_n1_n6_sabotage_controls),
         ("M1_M4_mutant_kills", leg_m1_m4_mutant_kills),
     ]

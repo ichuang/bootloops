@@ -28,6 +28,13 @@ def _parse_code_shorthand(code_arg: str, prior: str = "1/1000", sector: str = "X
         return {"kind": "toric", "length": int(code_arg.split(":", 1)[1]), "prior": prior}
     if code_arg.startswith("repetition:"):
         return {"kind": "repetition", "distance": int(code_arg.split(":", 1)[1]), "prior": prior}
+    if code_arg.startswith("surface:"):
+        parts = [p for p in code_arg.split(":", 1)[1].split(",") if p]
+        d = int(parts[0])
+        r = int(parts[1]) if len(parts) > 1 else d
+        basis = parts[2].upper() if len(parts) > 2 else sector
+        bad = "bad" in parts
+        return {"kind": "surface_memory", "distance": d, "rounds": r, "basis": basis, "bad": bad, "prior": prior}
     if code_arg.endswith(".dem") or Path(code_arg).is_file():
         return {"kind": "stim_dem", "path": code_arg, "prior": prior}
     return {"kind": "css_code", "code": code_arg, "sector": sector, "prior": prior}
@@ -91,7 +98,8 @@ def main(argv: list[str] | None = None) -> int:
     p_enc = sub.add_parser("enclose", help="Compute zero-float outward-rounded logical error rate enclosures")
     p_enc.add_argument("--code", required=True)
     p_enc.add_argument("--sector", default="X", choices=["X", "Z"])
-    p_enc.add_argument("--mode", default="peierls_cluster", choices=["exact_shells", "peierls_cluster", "stratified_shells"])
+    p_enc.add_argument("--mode", default="peierls_cluster", choices=["exact_shells", "peierls_cluster", "stratified_shells", "matching_peierls"])
+    p_enc.add_argument("--noise", default="depolarizing", choices=["depolarizing", "local-stochastic", "adversarial-pauli"])
     p_enc.add_argument("--decoder", default="bp_osd")
     p_enc.add_argument("--p", default="1/1000", help="Exact rational or decimal physical error probability string")
     p_enc.add_argument("--radius", type=int, default=1, help="Verified operational / component radius")
@@ -213,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
                 "exact_shells": "enclose_exact_shells",
                 "peierls_cluster": "enclose_peierls_cluster",
                 "stratified_shells": "enclose_stratified_shells",
+                "matching_peierls": "matching_peierls",
             }
             study = {
                 "study": mode_map[args.mode],
@@ -220,7 +229,9 @@ def main(argv: list[str] | None = None) -> int:
                 "decoder": args.decoder,
                 "physical_p": args.p,
             }
-            if args.mode == "peierls_cluster":
+            if args.mode == "matching_peierls":
+                study["noise"] = args.noise
+            elif args.mode == "peierls_cluster":
                 study["verified_component_radius"] = args.radius
             elif args.mode == "exact_shells":
                 study["verified_radius"] = args.radius

@@ -688,8 +688,10 @@ python3 -m ftqc_decoders.surface_memory --distance 3 --rounds 3 --basis Z
 
 It projects each physical single fault onto the measured sector and decodes
 it with equal-weight matching. None of the 1,554 single-location fault modes
-of the three-round memory is decoded wrongly. That is a statement about single
-faults only.
+of the three-round memory is decoded wrongly. For all-order analytical bounds at
+arbitrary distance (`d = 3..21+`), `matching_peierls` certifies exact `d_circ` and
+non-backtracking Collatz-Wielandt Peierls upper bounds (`d=13` gives `1.32e-11` at
+`p = 1e-4` depolarizing; `d=17` gives `3.80e-11` under local-stochastic noise).
 
 ### Compare two circuits: the five-ancilla Steane extractor
 

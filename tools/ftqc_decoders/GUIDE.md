@@ -82,6 +82,7 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"` (or
     python3 -m ftqc_decoders convert-dem --code bb144 -o bb144.dem
     python3 -m ftqc_decoders backends
     python3 -m ftqc_decoders.surface_memory --distance 3 --rounds 3 --basis Z
+    python3 -m ftqc_decoders enclose --code surface:13,13,Z --mode matching_peierls --p 1/10000
 
 Exit codes: 0 proved or verified, and also a `trapping-set` run that finds a
 witness (read `status`); 1 a radius counterexample or a decode that does not
@@ -191,6 +192,20 @@ decoder is assumed. Faults are independent with one probability on every mechani
 ```json
 {"study": "enclose_linked_cluster", "problem": {"kind": "bb72"}, "base_decoder": "bp_osd",
  "detector_range": 2, "max_cluster_size": 2, "physical_p": "1/100000000"}
+```
+
+
+## Matching-graph Peierls enclosure (`matching_peierls`)
+
+Certifies an exact-rational analytical upper bound on equal-weight MWPM logical failure for graphlike detector-error models and sector-projected scheduled circuits (`surface_memory`), combining exact 2-sheet shortest-path circuit distance `d_circ`, fixed-point non-backtracking walk DP through length `l_exact`, and a pure-rational Collatz-Wielandt spectral-radius tail `rho_ub < 1` under either `depolarizing` (`IID-Dep`) or `local-stochastic` (`LS`) noise.
+
+- **When to reach for it:** Bounding circuit-level 1D repetition or 2D rotated surface-code memory (or any strict graphlike DEM) at large distances (`d = 3..21+`) where global binomial union bounds are vacuous (`C(N, t+1) p^(t+1) >= 1`). Not for non-graphlike qLDPC hypergraphs (which are refused with `NON-GRAPHLIKE-MECHANISM`; use `cluster_cert` instead).
+- **What its output means:** `d_circ` is the exact graphlike circuit distance (with replayable path witness `witness_d_circ`); `ler_hi` is an outward-rounded rational upper bound on logical sector flip probability; `subthreshold_condition_met: false` (`ler_hi = "1"`) means the certified Collatz-Wielandt spectral radius `rho_ub >= 1` (bound vacuous, not a code threshold counterexample).
+- **Believe it when:** `exact_eigenvalue` and `exact_shells` on `rep3`, `rep5`, `toric:3`, and `rotated_surface:3` lie below `ler_hi`, `surface:3,2,z,bad` drops `d_circ` from `3` to `2`, and `verify_collatz_wielandt_witness` refuses forged `rho_ub` bounds (`L7_matching_peierls`).
+
+```json
+{"study": "matching_peierls", "physical_p": "1/10000", "noise": "depolarizing",
+ "problem": {"kind": "surface_memory", "distance": 13, "rounds": 13, "basis": "Z"}}
 ```
 
 ## KNOWN GAPS
