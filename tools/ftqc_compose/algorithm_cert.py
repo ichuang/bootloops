@@ -1016,7 +1016,7 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             certify_surface_ccz_factory,
             certify_surface_rm15_factory,
             get_cached_window_ler,
-            seed_peierls_cache_from_receipts,
+            load_bound_cache_receipts,
         )
         from .windowed_cluster import certify_windowed_matching_peierls, validate_windowed_schedule
         from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_circuit
@@ -1043,11 +1043,8 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             raise ValueError(f"INSUFFICIENT-BUFFER: buffer_rounds={buffer_rounds} < distance={d}")
 
         cache_paths = ft_spec.get("receipt_cache_paths")
-        if isinstance(cache_paths, dict):
-            seed_peierls_cache_from_receipts(
-                phase1_path=cache_paths.get("phase1_path"),
-                phase3_path=cache_paths.get("phase3_path"),
-            )
+        if cache_paths is not None:
+            _CACHE_RECORDS.extend(load_bound_cache_receipts(cache_paths))
 
         if "windowed_schedule" in ft_spec:
             validate_windowed_schedule({**ft_spec["windowed_schedule"], "distance": d})
@@ -1271,9 +1268,9 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
                 qf = qldpc_facs[rkind]
                 qscheme = qf.get("scheme")
                 if qscheme == "surface-ccz":
-                    from .surface_magic_factory import certify_surface_ccz_factory, seed_peierls_cache_from_receipts
-                    if isinstance(qf.get("receipt_cache_paths"), dict):
-                        seed_peierls_cache_from_receipts(**qf["receipt_cache_paths"])
+                    from .surface_magic_factory import certify_surface_ccz_factory, load_bound_cache_receipts
+                    if qf.get("receipt_cache_paths") is not None:
+                        _CACHE_RECORDS.extend(load_bound_cache_receipts(qf["receipt_cache_paths"]))
                     der = certify_surface_ccz_factory(
                         {
                             "physical_p": str(p),
@@ -1314,7 +1311,39 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
     raise ValueError(f"unknown ft_bound engine {eng!r}")
 
 
+_CACHE_RECORDS: list[dict] = []
+
+
 def algorithm_cert_result(spec: dict) -> dict:
+    """Certify one algorithm spec.
+
+    Peierls bounds read from cached sweep receipts (`receipt_cache_paths`) are
+    bound to their SHA-256 digests but are not recomputed here. When any cached
+    bound is used, the receipt lists the digests under `external_bound_receipts`,
+    the status becomes `conditional-certified`, and the result is not
+    competition-eligible. The cache lives only for this call.
+    """
+    from .surface_magic_factory import receipt_cache_scope
+
+    _CACHE_RECORDS.clear()
+    try:
+        with receipt_cache_scope() as hits:
+            result = _algorithm_cert_result_inner(spec)
+        records = list(_CACHE_RECORDS)
+    finally:
+        _CACHE_RECORDS.clear()
+    if hits:
+        result["status"] = "conditional-certified"
+        result["competition_eligible"] = False
+        result["external_bound_receipts"] = {
+            "receipts": records,
+            "cached_bounds_used": sorted("|".join(str(x) for x in k) for k in hits),
+            "note": "cached Peierls bounds bound by digest, not recomputed by verify",
+        }
+    return result
+
+
+def _algorithm_cert_result_inner(spec: dict) -> dict:
     """Evaluate `kind == \"algorithm-cert\"` specification and return `ftqc_algo_cert-1` result."""
     _reject_floats(spec)
     if not isinstance(spec, dict) or spec.get("kind") != "algorithm-cert":
@@ -1352,7 +1381,7 @@ def algorithm_cert_result(spec: dict) -> dict:
     if not isinstance(premises, list) or not all(type(x) is str and x.strip() for x in premises):
         raise ValueError("premises must be a list of non-empty theorem strings")
 
-    # Native-study shortcut (`runway-adder`, `polynomial-adder`, `crt-adder`) or explicit/macro schedule
+    # Native-study shortcut (`runway-adder` or `multi-call-runway-adder`) or explicit/macro schedule
     sched = spec["schedule"]
     if not isinstance(sched, dict) or "mode" not in sched:
         raise ValueError("schedule must be a dict with mode")

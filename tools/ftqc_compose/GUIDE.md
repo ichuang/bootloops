@@ -196,10 +196,17 @@ a short buffer, early feed-forward, a missing idle and a non-adjacent gate.
   from a laid-out circuit. Only the injection patch is built tick by tick.
   Magic-state cultivation has no all-order bound and is refused.
 - Some numbers enter `algorithm-cert` as data rather than being recomputed:
-  window bounds loaded through `receipt_cache_paths` (only the file's schema
-  name is checked), `certified_cluster_terms`, and the unit error of an
-  `audited-magic-transfer` factory. `verify` reproduces the receipt from the
-  same inputs but does not re-derive these values.
+  `certified_cluster_terms`, the unit error of an `audited-magic-transfer`
+  factory, and window bounds loaded from Peierls sweep receipts through
+  `receipt_cache_paths`. `verify` reproduces the receipt from the same inputs
+  but does not re-derive these values. Each cache file must be named with its
+  SHA-256 (`phase1_path` with `phase1_sha256`, `phase3_path` with
+  `phase3_sha256`); a missing digest is refused with `UNBOUND-CACHE-RECEIPT`
+  and a changed file with `CACHE-RECEIPT-DIGEST-MISMATCH`. When a cached bound
+  is used, the receipt lists the file digests and the cached keys under
+  `external_bound_receipts` (never the file paths), the status becomes
+  `conditional-certified`, and the result is not competition-eligible. The
+  cache lives only for the one certification that loads it.
 - The qLDPC window bound of `windowed-cluster` uses a code-capacity model by
   default (`model_scope: "static"`). With the circuit-level model
   (`"circuit"`) the certified threshold of the cluster tail can fall below

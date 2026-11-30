@@ -8,10 +8,10 @@ import sys
 def main(argv: list[str] | None = None) -> int:
     try:
         from .cli import main as cli_main
-    except ImportError:
-        args = sys.argv[1:] if argv is None else argv
-        print(f"ftqc_uncompute CLI bootstrap (args={args!r})", file=sys.stderr)
-        return 0
+    except ImportError as exc:
+        # A broken install must not look like success.
+        print(f"ftqc_uncompute: cannot import the command line ({exc})", file=sys.stderr)
+        return 2
     return cli_main(argv)
 
 

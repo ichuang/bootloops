@@ -8,6 +8,7 @@ never by heuristic formulas such as `0.1 * (100 * p)^((d + 1)/2)`.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, localcontext
 from fractions import Fraction
 from functools import lru_cache
@@ -88,6 +89,7 @@ def _cached_surface_memory_ler(d: int, rounds: int, p_str: str, noise: str) -> F
     """Exact Phase 1 Peierls bound on rotated surface memory (Z + X union)."""
     key = ("surface_memory", d, rounds, p_str, noise)
     if key in _VERIFIED_RECEIPT_CACHE:
+        _CACHE_HITS.add(key)
         return _VERIFIED_RECEIPT_CACHE[key]
     total = Fraction(0, 1)
     for sec in ("Z", "X"):
@@ -103,6 +105,7 @@ def _cached_surface_surgery_ler(d: int, rounds: int, p_str: str, noise: str) -> 
     """Exact Phase 3 Peierls bound on a single lattice-surgery `patch_pair` window."""
     key = ("patch_pair", d, rounds, p_str, noise)
     if key in _VERIFIED_RECEIPT_CACHE:
+        _CACHE_HITS.add(key)
         return _VERIFIED_RECEIPT_CACHE[key]
     res = certify_windowed_matching_peierls(
         {
@@ -119,6 +122,67 @@ def _cached_surface_surgery_ler(d: int, rounds: int, p_str: str, noise: str) -> 
 
 
 _VERIFIED_RECEIPT_CACHE: dict[tuple[str, int, int, str, str], Fraction] = {}
+_CACHE_HITS: set[tuple[str, int, int, str, str]] = set()
+
+
+@contextmanager
+def receipt_cache_scope():
+    """Run one certification with a private, initially empty receipt cache.
+
+    Cached bounds loaded inside the scope, and every value memoized from them,
+    are discarded on exit, so one certification cannot leak cached bounds into
+    the next. Yields the set of cache keys actually read inside the scope.
+    """
+    saved = dict(_VERIFIED_RECEIPT_CACHE)
+    saved_hits = set(_CACHE_HITS)
+    _VERIFIED_RECEIPT_CACHE.clear()
+    _CACHE_HITS.clear()
+    _cached_surface_memory_ler.cache_clear()
+    _cached_surface_surgery_ler.cache_clear()
+    hits: set[tuple[str, int, int, str, str]] = set()
+    try:
+        yield hits
+    finally:
+        hits.update(_CACHE_HITS)
+        _VERIFIED_RECEIPT_CACHE.clear()
+        _VERIFIED_RECEIPT_CACHE.update(saved)
+        _CACHE_HITS.clear()
+        _CACHE_HITS.update(saved_hits)
+        _cached_surface_memory_ler.cache_clear()
+        _cached_surface_surgery_ler.cache_clear()
+
+
+def load_bound_cache_receipts(cache_spec: dict[str, Any]) -> list[dict[str, Any]]:
+    """Load Peierls sweep receipts into the cache, each bound to its SHA-256.
+
+    `cache_spec` maps `phase1_path` / `phase3_path` to files and requires the
+    matching `phase1_sha256` / `phase3_sha256`. A missing digest refuses with
+    UNBOUND-CACHE-RECEIPT and a changed file with CACHE-RECEIPT-DIGEST-MISMATCH.
+    The cached rows are not recomputed; callers must report them as external
+    evidence. The returned records hold digests and row counts, never paths.
+    """
+    import hashlib
+    from pathlib import Path
+
+    if not isinstance(cache_spec, dict):
+        raise ValueError("receipt_cache_paths must be an object")
+    unknown = set(cache_spec) - {"phase1_path", "phase1_sha256", "phase3_path", "phase3_sha256"}
+    if unknown:
+        raise ValueError(f"receipt_cache_paths has unknown keys {sorted(unknown)}")
+    records: list[dict[str, Any]] = []
+    for tag in ("phase1", "phase3"):
+        path = cache_spec.get(f"{tag}_path")
+        if not path:
+            continue
+        want = cache_spec.get(f"{tag}_sha256")
+        if not isinstance(want, str) or len(want) != 64:
+            raise ValueError(f"UNBOUND-CACHE-RECEIPT: {tag}_path needs a 64-hex {tag}_sha256")
+        got = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        if got != want.lower():
+            raise ValueError(f"CACHE-RECEIPT-DIGEST-MISMATCH: {tag} receipt has sha256 {got}, spec says {want}")
+        rows = seed_peierls_cache_from_receipts(**{f"{tag}_path": path})
+        records.append({"receipt": tag, "sha256": got, "rows_loaded": rows})
+    return records
 
 
 def seed_peierls_cache_from_receipts(
@@ -172,7 +236,11 @@ def seed_peierls_cache_from_receipts(
 
 def get_cached_window_ler(kind: str, d: int, rounds: int, p_str: str, noise: str) -> Fraction | None:
     """Return exact receipt-cached LER if loaded, else None."""
-    return _VERIFIED_RECEIPT_CACHE.get((kind, d, rounds, str(p_str), str(noise).lower()))
+    key = (kind, d, rounds, str(p_str), str(noise).lower())
+    val = _VERIFIED_RECEIPT_CACHE.get(key)
+    if val is not None:
+        _CACHE_HITS.add(key)
+    return val
 
 
 def certify_surface_t_injection(

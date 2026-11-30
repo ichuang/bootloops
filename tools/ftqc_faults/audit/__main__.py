@@ -4,6 +4,9 @@
                [--cap N] [--workdir DIR] [--sat-timeout T]
   verify  RECEIPT.json [--full]
   export  SPEC [-o circuit.json] [--stim]
+  records SPEC [--stim] [--fault LOCATION:LABEL ...] [-o report.json]
+          check fault signatures of a CSS record-only circuit
+  injection CASE ...   forward a published injection study to ftqc_extractors
 SPEC is a circuit JSON file or a library gadget: cat:4, cat:4,verify, css_prep:golay,
 surface:3,2, surface:3,2,z,bad.
 

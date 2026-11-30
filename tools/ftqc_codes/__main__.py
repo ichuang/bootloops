@@ -3,6 +3,8 @@
   certify   SPEC [-o receipt.json] [--legs A,B,C,D,E,G|none] [--target q=v ...] [--max-combos N]
   construct SPEC [-o construction.receipt.json] [--static-receipt receipt.json]
   basis     SPEC [-o basis.receipt.json] [--method binary|candidate|spectral]
+  action    SPEC STEPS.json [--basis basis.receipt.json] [-o action.receipt.json]
+            verify Clifford steps on a signed stabilizer logical basis
   verify    RECEIPT.json [--full] [--static-receipt receipt.json] [--code SPEC]
   spec      SPEC [-o code.json]          write the code's matrices as JSON
   families                               list family constructors
