@@ -37,6 +37,9 @@ def evaluate(spec):
     if spec["kind"] == "algorithm-cert":
         from .algorithm_cert import algorithm_cert_result
         return algorithm_cert_result(spec)
+    if spec["kind"] == "windowed-cluster":
+        from .windowed_cluster import windowed_cluster_result
+        return windowed_cluster_result(spec)
     if spec["kind"] == "multi-call-runway-adder":
         from .multi_call_runway import certify_multi_call_runway
         return certify_multi_call_runway(spec)

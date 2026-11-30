@@ -508,6 +508,28 @@ every logical check (`kmx-hmr`, `block-program` with `bind_ft_program`,
 `pebbling`), box sweep and fault-tail sum cleanly, and when the negative controls
 in `test_algorithm_cert.py` and `test_multi_call_runway.py` fail as expected.
 
+## Windowed spacetime composition (`windowed-cluster`)
+
+A `windowed-cluster` study (`windowed_cluster.py`) composes overlapping
+spacetime surgery windows $W_w = C_w \cup B_w$ without ideal terminal syndrome
+resets between adjacent operations. Each window is validated for same-tick
+disjointness (`QUBIT-COLLISION`), `2D-Grid` Manhattan adjacency (`NON-ADJACENT-2D-GRID`),
+explicit `Idle` coverage on all data and spectator qubits (`MISSING-LIVE-IDLE`),
+strict causal feed-forward ($t_{\mathrm{use}} \ge t_{\mathrm{end}}(B_{w_1}) + \Delta_{\mathrm{lat}}$,
+`NON-CAUSAL-FEEDFORWARD`), and buffer depth (`INSUFFICIENT-BUFFER`, $r_{\mathrm{buf}} \ge d$
+for surface codes).
+
+- **Surface lattice surgery (`engine: "matching-peierls"`):** Tracks split
+  gauge signs purely in software (classical Pauli frame) so both `X` and `Z`
+  sectors remain 100% strictly graphlike (`wt <= 2`), checks single-window
+  `patch_pair`, continuous 3-patch L-shape `ZZ -> XX` seams (`zz_xx`), and
+  multi-window `window_sequence` schedules via `ftqc_decoders.matching_peierls`
+  and the adaptive convexity bound $\varepsilon_{\mathrm{FT}} \le \sum_w \max_{h_{<w}} \varepsilon_w(h_{<w})$.
+- **Adaptive qLDPC surgery (`engine: "cluster-cert"`):** Verifies symplectic
+  spectator preservation across $Z_{L,0} Z_{L,\mathrm{res}}$ and adaptive
+  $X_{L,0} / Y_{L,0}$ branches on `HGP8` and `BB18`, pricing each branch with
+  exhaustive `ftqc_decoders.cluster_cert` and convexity over history.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
