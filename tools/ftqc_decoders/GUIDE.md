@@ -6,7 +6,8 @@ KIND: package (Python standard library for the default tier; no
 floating-point literals). Decoders: `bp_osd.py` (BP+OSD and BP+LSD),
 `relay_bp.py`, `union_find.py`, `mwpm.py`, `ssf_metacheck.py`,
 `tanner_local.py`, `sat_mwd.py`. Certificates and bounds:
-`effective_distance.py`, `enclosures.py`, `decimal_bounds.py`. Interchange:
+`effective_distance.py`, `enclosures.py`, `web_series.py`, `linked_cluster.py`,
+`matching_peierls.py`, `cluster_cert.py`, `decimal_bounds.py`. Interchange:
 `dem.py`, `adapters/` (Stim/sinter and external decoders). Bridges to the
 other tools: `bridges.py`, `surface_memory.py`, `surgery_signatures.py`,
 `automorphisms.py`, `staged.py`. `certify.py`, `cli.py`, `selftest.py`,
@@ -35,9 +36,14 @@ half the distance. This package checks concrete decoders and writes
 - **Trapping-set witnesses** (`trapping-set`): targeted probes (split
   stabilizer supports, logical midpoints) that find patterns a decoder fails
   on, and comparisons showing which other decoders correct them.
-- **Logical-error enclosures** (`enclose`): exact weight shells, a
-  connected-cluster (Peierls) bound, and sampled weight shells, rounded
-  outward and labelled analytical or empirical.
+- **Logical-error enclosures** (`enclose` and study kinds): exact weight
+  shells, sampled weight shells, the exact eigenvalue of small problems, a
+  two-sided linked-cluster enclosure, and two bounds to all orders:
+  `matching_peierls` for graphlike circuits such as surface-code memory and
+  `cluster_cert` for qLDPC codes under a provably local decoder. All are
+  rounded outward and labelled analytical or empirical. The older
+  connected-cluster bound (`peierls_cluster`) takes its cluster radius as an
+  unverified input; `cluster_cert` replaces it.
 - **Interchange**: a Stim `.dem` parser and writer, a `sinter` decoder class,
   and wrappers that run Tesseract, PyMatching, ldpc and Chromobius and audit
   every returned correction against the syndrome.
@@ -49,9 +55,13 @@ half the distance. This package checks concrete decoders and writes
 
 ## SCOPE
 
-Static codes (one Pauli sector at a time) and detector error models, with
-independent mechanisms of given priors. Radius certificates are exhaustive at
-the stated radius. Enclosures hold under the assumptions they print.
+Static codes (one Pauli sector at a time), detector error models, scheduled
+surface-code memory circuits projected onto one Pauli sector, and qLDPC
+memory circuits in one basis, with independent mechanisms of given priors
+or, for the two Peierls bounds, local-stochastic noise. Surgery across
+windows is priced in `ftqc_compose` (`windowed-cluster`), which calls these
+bounds. Radius certificates are exhaustive at the
+stated radius. Enclosures hold under the assumptions they print.
 
 ## USE-WHEN
 
@@ -60,7 +70,10 @@ the stated radius. Enclosures hold under the assumptions they print.
 - `ftqc_gadgets` must analyse a code whose syndrome table is too large
   (`qr:47`, BCH, BB72).
 - An external decoder's output should be audited before it is trusted.
-- A rough analytical logical-error bound is wanted under explicit assumptions.
+- A logical error rate must be bounded to all orders: a surface-code or other
+  graphlike memory (`matching_peierls`), a qLDPC block or circuit under a
+  local decoder (`cluster_cert`), or a problem with at most about twenty
+  detectors (`exact_eigenvalue`).
 
 ## NOT-FOR
 
@@ -75,6 +88,8 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"` (or
 
     python3 -m ftqc_decoders certify-radius --code golay --decoder bp_osd --osd-order 2 --radius 2 -o r.json
     python3 -m ftqc_decoders trapping-set --code bb144 --decoder bp_only --compare relay_bp,bp_lsd,bp_osd -o ts.json
+    python3 -m ftqc_decoders enclose --code surface:13,13,Z --mode matching_peierls --p 1/10000
+    python3 -m ftqc_decoders enclose --code bb72 --sector Z --mode cluster_cert --p 1/10000 --radius 2 --max-weight 2
     python3 -m ftqc_decoders enclose --code bb144 --mode peierls_cluster --p 1/10000 --radius 5
     python3 -m ftqc_decoders check STUDY.json -o receipt.json
     python3 -m ftqc_decoders verify receipt.json
@@ -82,12 +97,45 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"` (or
     python3 -m ftqc_decoders convert-dem --code bb144 -o bb144.dem
     python3 -m ftqc_decoders backends
     python3 -m ftqc_decoders.surface_memory --distance 3 --rounds 3 --basis Z
-    python3 -m ftqc_decoders enclose --code surface:13,13,Z --mode matching_peierls --p 1/10000
+
+`--code` accepts a named code from `ftqc_codes` (`steane`, `golay`, `qr:47`,
+`bb72`, ...), `toric:L`, `repetition:d`, a `.dem` file, or
+`surface:d[,rounds[,basis[,bad]]]` for a scheduled surface-code memory. The
+meaning of `enclose --radius` depends on the mode: for `cluster_cert` it is the
+detector range of a localized BP+OSD-2 decoder and `--max-weight` is the largest
+cluster enumerated; for `peierls_cluster` it is the assumed cluster radius; for
+the shell modes it is the verified radius; `matching_peierls` ignores it. The
+first two `enclose` lines take about 4 s and 2 s; the third is the older,
+unverified bound (see FOOTGUNS).
 
 Exit codes: 0 proved or verified, and also a `trapping-set` run that finds a
 witness (read `status`); 1 a radius counterexample or a decode that does not
 converge; 2 refusal: malformed or floating-point input, a receipt that does
-not replay, a missing optional backend (`CADICAL-NOT-FOUND`).
+not replay, a missing optional backend (`CADICAL-NOT-FOUND`), a non-local
+decoder given to `cluster_cert` (`NON-LOCAL-DECODER-REFUSED`), a non-graphlike
+problem given to `matching_peierls` (`NON-GRAPHLIKE-MECHANISM`).
+
+## INPUTS
+
+A study is a JSON object with `study`, `problem`, usually `decoder` and
+`physical_p`, and study-specific fields. Probabilities are exact strings such
+as `"1/10000"`; floating-point numbers are refused.
+
+- Study kinds: `decode`, `certify_radius`, `trapping_set`,
+  `enclose_exact_shells`, `enclose_stratified_shells`,
+  `enclose_peierls_cluster`, `exact_eigenvalue`, `enclose_linked_cluster`,
+  `matching_peierls`, `cluster_cert`, `metacheck_decode`, `reaction_latency`.
+- Problem kinds: `css_code` (any named `ftqc_codes` code, with `sector`),
+  `bb72` and `bb144` (shortcuts), `repetition`, `toric`, `stim_dem`,
+  `matrices`, `surface_memory` (`distance`, `rounds`, `basis`, `bad`),
+  `qldpc_memory` (`code`, `rounds`, `basis`, `flagged`, `bad_hook`),
+  `extractor_gross_probe`, `surgery_cone`.
+- Decoders are named by string (`bp_osd`, `bp_lsd`, `relay_bp`, `union_find`,
+  `belief_find`, `mwpm`, `ssf`, `sat_mwd`, `external:NAME`) or by an object
+  such as `{"algorithm": "localized", "base": ..., "detector_range": r}` or
+  `{"algorithm": "automorphism_ensemble", ...}`.
+- `noise` (the two Peierls bounds): `depolarizing` (independent faults) or
+  `local-stochastic`; `adversarial-pauli` is also accepted.
 
 ## OUTPUTS
 
@@ -95,13 +143,18 @@ Receipts with the study, the decoder configuration, `status` (`proved`,
 `counterexample`, `trapping_set_found`, ...), `holds_through`, witnesses as
 fault-mechanism lists with the decoder's output and the flipped observables,
 and for enclosures `ler_lo`, `ler_hi`, the assumption text and the plain union
-bound for comparison.
+bound for comparison. `matching_peierls` adds `d_circ`, `witness_d_circ`,
+`l_exact`, `rho_ub` and `subthreshold_condition_met`; `cluster_cert` adds
+`certified_component_radius`, `failing_counts_by_size`, `first_failure`,
+`interaction_degree`, `certified_threshold_p` and
+`asymptotic_subthreshold_at_p`. Both give `ler_hi_exact` as a fraction.
 
 ## GATES
 
 `python3 tools/ftqc_decoders/selftest.py` followed by
-`python3 -m unittest ftqc_decoders.test_automorphisms`: 10 legs in 2 s on a
-four-core Linux virtual machine.
+`python3 -m unittest ftqc_decoders.test_automorphisms`: 12 legs. The battery
+took 2 s on a four-core Linux virtual machine before the `surface_memory`,
+`L7` and `L8` legs were added; those three take under 1 s together.
 
 - `L0` no floats or complex numbers in the package; disjoint lineage of
   `mwpm.py`.
@@ -117,6 +170,14 @@ four-core Linux virtual machine.
   gadget bridge, all examples, optional live external decoders.
 - `L6` quantum Tanner radius-1 certificates and single-shot rounds; sparse
   handoff on PP256 and APM1152.
+- `surface_memory` both hook orders of a distance-3 surface-code memory
+  replayed against sector matching in X and Z.
+- `L7` `matching_peierls`: the bound on `toric:3` lies above the exact
+  eigenvalue; the bad hook order drops d_circ from 3 to 2; BB72 is refused as
+  non-graphlike and a forged spectral-radius witness is refused.
+- `L8` `cluster_cert`: the bound on Steane lies above the exact eigenvalue;
+  sharded and single-process BB18 runs agree; a global `bp_osd` and a forged
+  symmetry permutation are refused.
 - `N1–N6` floats, invalid metachecks, non-graphlike matching, forged LRAT
   proofs and tampered receipts are refused.
 - `M1–M4` mutations in `bp_osd.py`, `union_find.py`, `mwpm.py` and
@@ -124,18 +185,28 @@ four-core Linux virtual machine.
 
 ## FOOTGUNS
 
-- **The Peierls bound takes its radius as an input.** `--radius` (the study
-  field `verified_component_radius`) is the size of connected clusters the
-  decoder is *assumed* to correct; the name notwithstanding, nothing verifies
-  it. Establish it separately, for example with `certify-radius` on the same
-  decoder, which is feasible only for small codes and radii.
-- **The Peierls bound is not always better.** On the BB144 example at
-  p = 10⁻⁴ and radius 5 it gives 1.6 × 10⁻¹⁴ against 1.1 × 10⁻¹⁴ for the
-  plain union bound C(n, 6)p⁶ printed beside it. Both share the radius
-  assumption.
-- The cluster bound also assumes that disjoint clusters decode independently.
-  Global OSD couples clusters; use it with local decoders (`union_find`,
-  `mwpm`, `bp_lsd`).
+- **The older connected-cluster bound takes its radius on faith.** In
+  `enclose --mode peierls_cluster` (study `enclose_peierls_cluster`),
+  `--radius` (the study field `verified_component_radius`) is the size of
+  connected clusters the decoder is *assumed* to correct; the name
+  notwithstanding, nothing verifies it. The bound also assumes that disjoint
+  clusters decode independently, which a global decoder such as OSD does not
+  guarantee. Use `cluster_cert`, which enumerates the clusters and requires a
+  provably local decoder. The radius 5 assumed by
+  `examples/bb144_peierls_cluster.json` is false: `cluster_cert` finds 144
+  failing clusters of weight three on BB144 (localized BP+OSD-2, detector
+  range 2), so the certified radius is 2. Closed-box `algorithm-cert` in
+  `ftqc_compose` refuses a fault-tolerance bound that contains
+  `verified_component_radius`.
+- **The old bound is not always better than a union bound.** On the BB144
+  example at p = 10⁻⁴ and radius 5 it gives 1.6 × 10⁻¹⁴ against 1.1 × 10⁻¹⁴
+  for the plain union bound C(n, 6)p⁶ printed beside it. Both share the false
+  radius assumption.
+- **`cluster_cert` accepts only `localized` decoders.** Any other decoder,
+  including a bare `bp_lsd` or `union_find`, is refused with
+  `NON-LOCAL-DECODER-REFUSED`; wrap it as the `base` of a `localized`
+  decoder. The bare string `"localized"` means Union-Find at detector range 1.
+  On the BB codes, range 1 fails on weight-two patterns that range 2 corrects.
 - A trapping-set receipt is a witness, not a radius: it shows one failure and
   which decoders fix it.
 - Sampled-shell enclosures are empirical and labelled so.
@@ -153,6 +224,27 @@ four-core Linux virtual machine.
 - **The linked-cluster radius is small.** The enclosure holds for activities below
   1 / (e (D + 1) + e² D) with D the degree of the mechanism graph at range r + 1, and a
   nonzero lower bound needs rates far below that (`toric3`: p = 10⁻⁷).
+
+## KNOWN GAPS
+
+- Radius certificates are exhaustive and so limited to small radii (277
+  patterns for Golay at radius 2; Golay BP+OSD-2 fails at radius 3).
+- `sat_mwd` proves optimality for syndromes of weight at least two only with
+  `cadical` installed; otherwise it refuses with `CADICAL-NOT-FOUND`.
+- External Chromobius returns observable flips without a mechanism vector, so
+  its receipts say `syndrome_verified: false`; Tesseract, PyMatching and ldpc
+  return full corrections that are audited.
+- The decoder-latency estimate for `ftqc_uncompute` covers single-fault
+  syndromes and supplied tick costs.
+- `matching_peierls` needs graphlike fault modes and equal-weight matching;
+  weighted matching is not covered.
+- `cluster_cert` certifies only small cluster sizes exhaustively (three on
+  BB144 took about 500,000 decodes), so t_cl is small and the bound for a
+  qLDPC block scales as a low power of p. On circuit-level qLDPC memories the
+  interaction degree reaches several hundred and the certified threshold
+  falls below 10⁻⁴, so the scalar tail certifies no circuit-level qLDPC
+  memory at p = 10⁻⁴. This is the main open barrier for qLDPC codes.
+- Neither Peierls bound has a Lean counterpart.
 
 ## Exact eigenvalue by the web expansion
 
@@ -194,45 +286,139 @@ decoder is assumed. Faults are independent with one probability on every mechani
  "detector_range": 2, "max_cluster_size": 2, "physical_p": "1/100000000"}
 ```
 
-
 ## Matching-graph Peierls enclosure (`matching_peierls`)
 
-Certifies an exact-rational analytical upper bound on equal-weight MWPM logical failure for graphlike detector-error models and sector-projected scheduled circuits (`surface_memory`), combining exact 2-sheet shortest-path circuit distance `d_circ`, fixed-point non-backtracking walk DP through length `l_exact`, and a pure-rational Collatz-Wielandt spectral-radius tail `rho_ub < 1` under either `depolarizing` (`IID-Dep`) or `local-stochastic` (`LS`) noise.
+The study kind `matching_peierls` (module `matching_peierls.py`) gives an upper
+bound, to all orders, on the probability that equal-weight minimum-weight
+matching flips a logical observable. The idea is the Peierls argument: a
+logical failure needs a connected path of faults across the matching graph, at
+least half of whose edges carry a fault, and the number of such paths grows
+only exponentially with their length. The input is either a graphlike problem
+(a static code, `toric`, `repetition` or a Stim `.dem`) or a scheduled
+`surface_memory` circuit, which is projected onto one Pauli sector. Every
+fault mode must flip at most two detectors; anything else is refused with
+`NON-GRAPHLIKE-MECHANISM` (use `cluster_cert` for qLDPC codes). The study then
 
-- **When to reach for it:** Bounding circuit-level 1D repetition or 2D rotated surface-code memory (or any strict graphlike DEM) at large distances (`d = 3..21+`) where global binomial union bounds are vacuous (`C(N, t+1) p^(t+1) >= 1`). Not for non-graphlike qLDPC hypergraphs (which are refused with `NON-GRAPHLIKE-MECHANISM`; use `cluster_cert` instead).
-- **What its output means:** `d_circ` is the exact graphlike circuit distance (with replayable path witness `witness_d_circ`); `ler_hi` is an outward-rounded rational upper bound on logical sector flip probability; `subthreshold_condition_met: false` (`ler_hi = "1"`) means the certified Collatz-Wielandt spectral radius `rho_ub >= 1` (bound vacuous, not a code threshold counterexample).
-- **Believe it when:** `exact_eigenvalue` and `exact_shells` on `rep3`, `rep5`, `toric:3`, and `rotated_surface:3` lie below `ler_hi`, `surface:3,2,z,bad` drops `d_circ` from `3` to `2`, and `verify_collatz_wielandt_witness` refuses forged `rho_ub` bounds (`L7_matching_peierls`).
+1. computes the exact circuit distance `d_circ` by a shortest-path search on a
+   two-sheet cover of the matching graph, and records the path as a replayable
+   fault witness (`witness_d_circ`);
+2. sums, in exact fixed-point arithmetic rounded upward, the weights of all
+   non-backtracking odd-parity walks of length up to `l_exact` (default the
+   larger of 40 and d_circ + 15), each charged by a Chernoff bound for half of
+   its edges being faulty;
+3. bounds all longer walks by a geometric tail. An explicit positive vector u
+   certifies, by the Collatz–Wielandt inequality, that the spectral radius of
+   the non-backtracking transfer matrix is at most `rho_ub`. When
+   `rho_ub` < 1 the tail converges.
+
+`ler_hi` is the outward-rounded sum. If `rho_ub` ≥ 1, `subthreshold_condition_met`
+is false and `ler_hi` is 1: the bound is vacuous at this p, which says nothing
+about the code's actual threshold. Noise is `depolarizing` (independent faults)
+or `local-stochastic`. Under local-stochastic noise the default walk length
+leaves a plateau at large d; raise `l_exact` (to 75–85) to restore exponential
+decay.
+
+Use it for repetition and rotated surface-code memories, and other strictly
+graphlike detector error models, at distances where the global union bound
+C(N, t + 1) p^(t+1) exceeds one. At p = 10⁻⁴ the surface-code memory bound per
+sector falls below 10⁻¹⁰ at d = 13 (1.315 × 10⁻¹¹, depolarizing) and d = 17
+(3.799 × 10⁻¹¹, local-stochastic). The example below (d = 13, 13 rounds,
+18,512 locations) gives d_circ = 13, `rho_ub` ≈ 0.267 and that 1.315 × 10⁻¹¹ in
+about 4 s.
 
 ```json
 {"study": "matching_peierls", "physical_p": "1/10000", "noise": "depolarizing",
  "problem": {"kind": "surface_memory", "distance": 13, "rounds": 13, "basis": "Z"}}
 ```
 
+`verify` recomputes the whole study and compares receipts; the standalone
+function `verify_collatz_wielandt_witness` refuses a spectral-radius claim
+that the vector u does not support. The selftest leg `L7` checks the bound
+against the exact eigenvalue on `toric:3`, checks that the bad hook order
+(`"bad": true`) drops d_circ from 3 to 2, and checks both refusals. The
+surface/qLDPC certification study (outside this repository) also compared
+the bound with `exact_eigenvalue` and `enclose_exact_shells` on `rep3`,
+`rep5`, `toric:3` and static `rotated_surface:3`, and swept surface-code
+memory from d = 3 to 27. The same engine prices the surgery windows of
+`windowed-cluster` and the surface factories of `ftqc_compose`.
+
 ## Hypergraph cluster-Peierls enclosure (`cluster_cert`)
 
-Certifies an exact-rational analytical upper bound on hypergraph CSS and circuit-level qLDPC memory (`qldpc_memory`) by exhausting connected mechanism clusters under a provably local base decoder (`localized(...)`, `bp_lsd`, `union_find`, `cluster_mw`, or `trivial`) rather than taking `verified_component_radius` on faith (`L8_cluster_cert`).
+The study kind `cluster_cert` (module `cluster_cert.py`) bounds the logical
+error of codes whose fault mechanisms flip three or more detectors, such as
+qLDPC codes, where `matching_peierls` does not apply. It replaces the older
+`enclose_peierls_cluster`, which takes its cluster radius on faith. The decoder
+must be provably local: a `localized` decoder with a detector range r ≥ 1 acts
+independently on clusters of mechanisms that are separate at range r + 1, so
+only connected clusters can fail. Every other decoder is refused with
+`NON-LOCAL-DECODER-REFUSED`; any base decoder, including BP+OSD, may be wrapped
+in `localized`.
 
-- **When to reach for it:** Bounding static CSS qLDPC blocks (`bb18`, `bb54`, `bb72`, `bb144`, `hgp58`, `hgp225`) and multi-round flagged/unflagged extractor circuits where non-graphlike check weights (`>= 3`) cause `matching_peierls` to refuse (`NON-GRAPHLIKE-MECHANISM`) and non-local global decoders (`bp_osd` without `localized`) are refused (`NON-LOCAL-DECODER-REFUSED`). Supports distributed Slurm sharding via `eval_cluster_shard` and `aggregate_cluster_shards` (every root `0..N-1` evaluated exhaustively; verified permutations via `verify_problem_orbits`).
-- **What its output means:** `certified_component_radius` (`t_cl`) is the largest cluster size with zero failing connected clusters across all `N` roots under unique `v_min(C)` commit-root ownership; `ler_hi` is an exact outward-rounded truncated cluster union plus Collatz/degree-tail (`subthreshold_condition_met` requires `e * D * q < 1` asymptotically, while finite-size `min(W_all, C(N, s_max+1), tail)` keeps finite-block bounds informative and reports `certified_threshold_p` honestly).
-- **Believe it when:** Small codes (`steane_static`, `steane_circ_r2`, `hgp8_static`, `bb18_static`) agree with `exact_eigenvalue <= ler_hi`, `P5` catches unflagged bad-hook `bb18` circuits (`0` fails flagged vs `68` unflagged on roots `0..5`), `P6` refuses global `bp_osd`, `P7` refuses forged orbit permutations, and cold replay of Slurm shards reproduces `exact_match: true`.
+The study enumerates every connected cluster of mechanisms up to
+`max_cluster_size`, counting each once at its smallest mechanism, decodes each,
+and records failures by size. `certified_component_radius` (t_cl) is the
+largest size through which no cluster fails. `ler_hi` is the sum of the
+weights of the failing clusters of size t_cl + 1 through `max_cluster_size`,
+plus a remainder for all larger clusters: the smaller of a binomial bound and
+a lattice-animal bound N (e D)^(s−1) q^s, where D is `interaction_degree`.
+Because the remainder is truncated at one size, the bound stays finite even
+above the convergence threshold of the animal series; that threshold is
+reported as `certified_threshold_p`, with `asymptotic_subthreshold_at_p`
+saying whether p lies below it. Noise is `depolarizing` or `local-stochastic`.
+
+Problems are static CSS codes (any named `ftqc_codes` code through
+`{"kind": "css_code", "code": ...}`, for example `bb18`, `bb54`, `bb72` or
+`bb144`; `bb72` and `bb144` also exist as problem kinds) and multi-round
+memory circuits (`qldpc_memory`, with one-flag checks by default). Unnamed
+codes, such as hypergraph products, are built in Python with
+`DecodingProblem.from_css_code(ftqc_codes.codes.hgp(...))`. In Python, large
+runs can be split by root: `eval_cluster_shard` evaluates the clusters whose
+smallest mechanism lies in a given range, and `aggregate_cluster_shards`
+refuses gaps or mismatched shards before combining them, so the shards can run
+on a batch cluster and be replayed one by one.
+`verify_problem_orbits` checks a supplied symmetry permutation against the
+checks, the logical quotient and the priors, and refuses a forged one.
 
 ```json
 {"study": "cluster_cert", "physical_p": "1/10000", "noise": "depolarizing",
  "decoder": {"algorithm": "localized", "base": {"algorithm": "bp_osd", "osd_order": 2}, "detector_range": 2},
- "max_cluster_size": 3, "problem": {"kind": "bb54", "sector": "Z"}}
+ "max_cluster_size": 3, "problem": {"kind": "css_code", "code": "bb54", "sector": "Z"}}
 ```
 
-## KNOWN GAPS
+This enumerates 26,289 clusters in about 20 s on one core and certifies
+t_cl = 2 with `ler_hi` = 1.6636251 × 10⁻⁹. With clusters up to size three the
+static bounds at p = 10⁻⁴ are 1.664 × 10⁻⁹ (BB54), 8.469 × 10⁻¹⁰ (BB72) and
+1.862 × 10⁻⁹ (BB144); on BB144, 144 clusters of weight three fail, so t_cl = 2.
+A circuit-level memory uses
+`{"kind": "qldpc_memory", "code": "bb18", "rounds": 2, "basis": "Z", "flagged": true}`.
+Such problems have far more mechanisms and a large interaction degree (581 for
+BB18 over four rounds, 630 for HGP58 over two), which pushes
+`certified_threshold_p` below 10⁻⁴; run them sharded and read
+`asymptotic_subthreshold_at_p`.
 
-- Radius certificates are exhaustive and so limited to small radii (277
-  patterns for Golay at radius 2; Golay BP+OSD-2 fails at radius 3).
-- `sat_mwd` proves optimality for syndromes of weight at least two only with
-  `cadical` installed; otherwise it refuses with `CADICAL-NOT-FOUND`.
-- External Chromobius returns observable flips without a mechanism vector, so
-  its receipts say `syndrome_verified: false`; Tesseract, PyMatching and ldpc
-  return full corrections that are audited.
-- The decoder-latency estimate for `ftqc_uncompute` covers single-fault
-  syndromes and supplied tick costs.
+The selftest leg `L8` checks the bound against the exact eigenvalue on
+Steane, checks that sharded and single-process BB18 runs agree, and checks the
+refusal of a global `bp_osd` and of a forged permutation. The surface/qLDPC
+certification study (outside this repository) added more evidence: the bound
+lies above the exact eigenvalue on static Steane, HGP8 and BB18 and on a
+two-round Steane circuit; on roots 0–5 the flagged two-round BB18 circuit has
+no failing weight-two cluster while the unflagged circuit with
+`"bad_hook": true` has 68; and cold replays of shards run on a batch cluster
+reproduced their counts exactly.
+
+## Code automorphisms
+
+Select `{"algorithm":"automorphism_ensemble","base":"bp_osd","permutations":[...]}` in a decoder study or pass it with `decode --decoder-spec FILE`. Permutations push original mechanism indices to new indices. A static CSS study can supply `actions` containing verified code-action receipts in place of `permutations`. Each action must preserve single-qubit errors in the selected sector. For DEMs, provide explicit mechanism maps. The verifier checks priors, weights, check row space and the joint check/observable row space. It inverse-transports each candidate, tests its original syndrome, and selects a valid minimum-soft-weight candidate including the identity member. See [reference results](../FTQC.md#code-automorphisms).
+
+The [staged logical gate guide](../ftqc_gadgets/STAGED.md) describes the Steane/RM15 switch, pieceable CCZ, single-fault model and cross-tool replay.
+
+## Decoding graded carries
+
+The [support bound](CARRY_BOUND.md) counts logical supports that can defeat minimum-weight decoding, including a conservative charge covering every higher weight. The [classical readout circuit](CARRY_READOUT.md) supplies the clock for a destructive logical measurement.
+
+[Rail-window decoding](RAIL_SHIFT_BOUND.md) propagates Pauli observables through the physical handoff and prices the corresponding terminal recovery.
+
+The [transported Golay decoder](TRANSPORTED_GOLAY.md) computes a whole-tape bound at a single terminal boundary. The [symbol error/erasure bound](POLYNOMIAL_SYMBOLS.md) accounts for a physical SWAP fault affecting two symbols.
 
 ## CREDIT
 
@@ -283,20 +469,6 @@ external decoders are called through optional adapters and are not bundled.
   S. Bravyi and A. Vargo, *Phys. Rev. A* **88**, 062308 (2013),
   [arXiv:1308.6270](https://arxiv.org/abs/1308.6270); B. M. Terhal, *Rev. Mod. Phys.*
   **87**, 307 (2015), [arXiv:1302.3428](https://arxiv.org/abs/1302.3428).
-
-## Code automorphisms
-
-Select `{"algorithm":"automorphism_ensemble","base":"bp_osd","permutations":[...]}` in a decoder study or pass it with `decode --decoder-spec FILE`. Permutations push original mechanism indices to new indices. A static CSS study can supply `actions` containing verified code-action receipts in place of `permutations`. Each action must preserve single-qubit errors in the selected sector. For DEMs, provide explicit mechanism maps. The verifier checks priors, weights, check row space and the joint check/observable row space. It inverse-transports each candidate, tests its original syndrome, and selects a valid minimum-soft-weight candidate including the identity member. See [reference results](../FTQC.md#code-automorphisms).
-
-The [staged logical gate guide](../ftqc_gadgets/STAGED.md) describes the Steane/RM15 switch, pieceable CCZ, single-fault model and cross-tool replay.
-
-## Decoding graded carries
-
-The [support bound](CARRY_BOUND.md) counts logical supports that can defeat minimum-weight decoding, including a conservative charge covering every higher weight. The [classical readout circuit](CARRY_READOUT.md) supplies the clock for a destructive logical measurement.
-
-[Rail-window decoding](RAIL_SHIFT_BOUND.md) propagates Pauli observables through the physical handoff and prices the corresponding terminal recovery.
-
-The [transported Golay decoder](TRANSPORTED_GOLAY.md) computes a whole-tape bound at a single terminal boundary. The [symbol error/erasure bound](POLYNOMIAL_SYMBOLS.md) accounts for a physical SWAP fault affecting two symbols.
 
 ## License
 

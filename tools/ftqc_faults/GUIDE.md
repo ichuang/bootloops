@@ -8,7 +8,8 @@ engine ([guide](zx/GUIDE.md)); `steane.py` checks the two engines
 against each other on the five-ancilla Steane extractor; `action.py` gives the
 single-fault spread of an installed Clifford route; `staged.py` gives the
 one-location responses of a verified-cat Pauli check for the staged gates of
-`ftqc_gadgets`. Python standard library; Stim and CaDiCaL are optional.
+`ftqc_gadgets`; `carry_sources.py` tracks which elementary faults can reach
+each wire through a stage of arithmetic gates. Python standard library; Stim and CaDiCaL are optional.
 Battery class: partial (one entry that runs the audit battery, the ZX battery
 and the bridge tests; the SAT leg needs cadical and the Stim leg needs the stim
 package, and both skip with a named line otherwise).
@@ -58,8 +59,10 @@ reaches large gadgets through rewrite proofs instead of enumeration.
 
 - Code distance (`ftqc_codes`), decoders (`ftqc_decoders`), or gadgets on
   unknown inputs with decoders (`ftqc_gadgets`).
-- Non-Clifford gates, general adaptive programs, leakage, coherent errors and
-  faults correlated across locations.
+- Non-Clifford gates in the audit and ZX engines, general adaptive programs,
+  leakage, coherent errors and faults correlated across locations.
+  (`carry_sources.py` follows fault support through T and CCZ, but computes
+  no distance or probability.)
 - Probabilities beyond the single-fault level, except the ZX contract, which
   charges every multi-fault event as a failure.
 
@@ -81,20 +84,30 @@ Library: `ftqc_faults.audit`, `ftqc_faults.zx`, `ftqc_faults.action`.
 Exit codes: 0 ok; 1 a finding (counterexample, disagreement, receipt
 mismatch); 2 usage or malformed input.
 
+## INPUTS
+
+A circuit JSON file or a library gadget name for the audit engine, and a
+Clifford circuit or ZX diagram as JSON, or a preset name, for the ZX engine; the formats are
+in the [audit guide](audit/GUIDE.md#inputs) and the
+[ZX guide](zx/GUIDE.md#inputs). `steane` takes no input: it builds both
+extractors itself.
+
 ## OUTPUTS
 
-`ftqc_faults-audit-receipt-1`,
-`ftqc_faults-zx-contract-1` and the Steane bridge receipt, which binds both probe
-circuits and the ordered response ledger by digest.
+`ftqc_faults-audit-receipt-1`, `ftqc_faults-zx-contract-1`, and the Steane
+bridge receipt `ftqc_faults-steane-1`, which binds both probe circuits and the
+ordered response ledger by digest. `steane --verify` rebuilds the receipt and
+refuses any difference.
 
 ## GATES
 
 Measured on a four-core Linux virtual machine with Python 3.10, without Stim
 or CaDiCaL: the audit battery runs 5,637 checks in 0.7 s (two named skips),
-the ZX battery 10 legs in 5 s, and the bridge tests in 0.5 s. The bridge tests
-run the Steane bridge on both sectors and check that a changed output Pauli or
-a changed measurement record is detected. The engine guides list their own
-gates.
+the ZX battery 10 legs in 5 s, and the Steane bridge tests in 0.5 s. The
+bridge tests run the Steane bridge on both sectors and check that a changed
+output Pauli or a changed measurement record is detected. The same entry also
+runs the carry-source tests (`test_carry_sources`). The engine guides list
+their own gates.
 
 ## FOOTGUNS
 
@@ -118,6 +131,10 @@ gates.
 - The single-fault spread of an installed route (`action.py`) is a count of
   data weights, not a circuit distance; that would need a detection or
   recovery protocol.
+
+CREDIT: the engines credit their sources in their own guides: Chen et al.
+(CAV 2025) and Aaronson–Gottesman for the audit engine, Rodatz, Poór and
+Kissinger for the ZX engine, Stim (Gidney) for the optional cross-checks.
 
 ## Five-ancilla Steane extractor
 
@@ -156,7 +173,7 @@ as `python3 -m ftqc_faults audit` and `python3 -m ftqc_faults zx`. Circuit
 receipts and stochastic contracts have their own schemas and verifiers.
 Published injection cases and decoder sampling belong to `ftqc_extractors`
 (`python3 -m ftqc_extractors injection bb-uniform`); the audit engine's
-injection and sampling commands forward there. [Injection guide](../ftqc_extractors/INJECTION.md)
+`injection` command, including its `--decode` option, forwards there. [Injection guide](../ftqc_extractors/INJECTION.md)
 
 ## Code automorphisms
 
@@ -167,10 +184,6 @@ on every idle site per tick, and counts the resulting data weights, including
 faults that spread from spectators. See the
 [installation workflow](../FTQC.md#code-automorphisms). The cat-check
 responses in `staged.py` serve the [staged logical gates](../ftqc_gadgets/STAGED.md).
-
-CREDIT: the engines credit their sources in their own guides: Chen et al.
-(CAV 2025) and Aaronson–Gottesman for the audit engine, Rodatz, Poór and
-Kissinger for the ZX engine, Stim (Gidney) for the optional cross-checks.
 
 ## Carry-stage fault sources
 

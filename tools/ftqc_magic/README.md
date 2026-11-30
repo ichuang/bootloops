@@ -30,7 +30,8 @@ python3 -m ftqc_magic check tools/ftqc_magic/examples/bgm_9_to_1_nontriorthogona
 python3 -m ftqc_magic cultivate --variant msc3_z_flagged --p 1/1000
 
 # 5. Chain Z-flagged cultivation, Caliper escape and a recycled 15-to-1 factory
-#    (the 15-to-1 stage adds a heuristic surface-code error per rotation; see the guide)
+#    (the 15-to-1 stage adds a heuristic surface-code error per rotation; closed-box
+#    surface factories in ftqc_compose replace it; see the guide)
 python3 -m ftqc_magic pipeline tools/ftqc_magic/examples/flagged_cultivation_caliper_15to1.json \
   -o "$work/cult_15to1.receipt.json"
 
@@ -52,4 +53,4 @@ python3 -m ftqc_magic suggest --target T --p 1/1000 --infidelity 1/10000000000
 | Single-shot 3D tricycle $\to$ 4D quadcycle qLDPC `CCZ` factories & AOD shuttle budgets | `qldpc_factory.py` | [Menon et al. 2026](https://arxiv.org/abs/2610.10731) |
 | Litinski asymmetric sizing, Gidney–Fowler `C2T` catalysis, & pipeline composer | `pipeline.py`, `bridges/` | [Gidney & Fowler 2019](https://arxiv.org/abs/1812.01238) · [Litinski 2019](https://arxiv.org/abs/1905.06903) |
 
-See [GUIDE.md](GUIDE.md) for subcommands, the receipt schema, the correlation and catalysis hazards, the known gaps and the bibliography, and [../FTQC.md](../FTQC.md) for how `ftqc_magic` connects to `ftqc_codes`, `ftqc_faults`, `ftqc_decoders`, `ftqc_extractors`, `ftqc_compose`, and `ftqc_uncompute`.
+See [GUIDE.md](GUIDE.md) for subcommands, the receipt schema, the correlation and catalysis hazards, the known gaps (including the heuristic surface-code error and the cultivation escape gap) and the bibliography, and [../FTQC.md](../FTQC.md) for how `ftqc_magic` connects to `ftqc_codes`, `ftqc_faults`, `ftqc_decoders`, `ftqc_extractors`, `ftqc_compose`, and `ftqc_uncompute`.

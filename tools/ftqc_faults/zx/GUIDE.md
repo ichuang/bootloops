@@ -87,6 +87,19 @@ build_gadget_contract, make_steane_7_1_3`.
 Exit codes: 0 certified or pass; 1 a finding (failed equivalence, invalid
 proof); 2 input or side-condition refusal (`RefusalError`).
 
+## INPUTS
+
+A target is a preset name or a JSON file. Presets: `cat4`, `cat4_unflagged`,
+`cat`, `cat_spec`, `shor_standard`, `shor_opt`, `shor_teleport`, `shor_spec`,
+`steane_goto`, `steane_zero_like`, `steane_8anc`, `steane_5anc`,
+`steane_spec`, `steane_bad_unflagged_cat4`; `--n`, `--basis`, `--pauli` and
+`--sector` select the cat size and basis, the Shor Pauli word and the Steane
+sector. A JSON file carries `"kind": "CliffordCircuit"` (see `examples/`) or
+`"kind": "ZXDiagram"`; `verify-proof` takes a `DerivationCertificate` file
+instead. OpenQASM 2 enters through the library function
+`circuit_from_qasm2`. On the command line `--code` names a built-in CSS
+codespace precondition: `steane_7_1_3`, `shor_9_1_3` or `golay_23_1_7`.
+
 ## OUTPUTS
 
 Verdict lines such as `[FAULT-EQUIV-PASS] w=3 ...` or `[PROOF-VALID] ...`, JSON

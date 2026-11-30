@@ -8,7 +8,9 @@ library, no floating-point literals. Circuit forms: `ir.py`, `ir_dag.py`,
 `ir_kickmix.py` (`.kmx`), `gf2.py`. Checks: `hmr.py` (symbolic HMR proofs),
 `cuts.py` and `blocks.py` (wide arithmetic), `kickmix_sim.py` (sampled
 trajectories), `kraus_oracle.py` (dense numerical check for small widths),
-`pebbling.py`, `masking.py`, `decimal_bounds.py`. `suggest.py` (rewrite
+`pebbling.py`, `masking.py`, `decimal_bounds.py`. Wide constant addition:
+`carry_workload.py`, `fourier_add.py`, `rail_shift.py`, `crt_coset.py`,
+`clifford_order.py`. `suggest.py` (rewrite
 advisor), `certify.py`, `cli.py`, `adapters/` (bridges to `ftqc_faults`,
 OpenQASM 3, and optional `qualtran`, `cirq`, `qiskit`, `kickmix`, which skip by
 name when absent), `selftest.py`, `selftest_blocks.py`, `examples/`. Battery
@@ -80,7 +82,7 @@ From the BootLoops root:
 ```sh
 python3 -m tools.ftqc_uncompute check tools/ftqc_uncompute/examples/dqi_rs_tiny_mbuc.kmx -o /tmp/dqi.receipt.json
 python3 -m tools.ftqc_uncompute verify /tmp/dqi.receipt.json --target tools/ftqc_uncompute/examples/dqi_rs_tiny_mbuc.kmx
-python3 -m tools.ftqc_uncompute suggest my_circuit.kmx --apply -o my_circuit_opt.kmx
+python3 -m tools.ftqc_uncompute suggest tools/ftqc_uncompute/examples/gidney_adder_4bit.kmx --apply -o /tmp/adder_opt.kmx
 python3 -m tools.ftqc_uncompute pebble --length 20 --mode kmrv
 python3 -m tools.ftqc_uncompute pebble --length 12 --mode astar --pebbles 5 --window 2
 python3 -m tools.ftqc_uncompute mask --kind uniform_mod_n --modulus 15 --multipliers 2,4 --runs 4
@@ -90,7 +92,14 @@ python3 tools/ftqc_uncompute/selftest.py
 ```
 
 `verify` resolves the source or takes `--target`, checks the digest and
-compares every regenerated field.
+compares every regenerated field. `check` also takes `--shots` (trajectory
+samples, default 512) and `--kraus` (add the dense Kraus check). `suggest`
+reports no rewrites for the shipped examples; give it your own circuit. The
+other subcommands are `selftest` and `price-staged` (see
+[below](#code-automorphisms)). The studies `carry-workload`, `fourier-add`
+and `clifford-order` are run through `python3 -m ftqc_compose check`; the
+rail-shift and CRT-coset checks are Python functions, described on their
+pages.
 
 ## OUTPUTS
 
@@ -102,8 +111,11 @@ outcome.
 
 ## GATES
 
-`python3 tools/ftqc_uncompute/selftest.py`: 22 legs in 2.8 s on a four-core
-Linux virtual machine; last line `SELF-TEST: ALL PASS (rc 0)`.
+The registered battery runs `python3 tools/ftqc_uncompute/selftest.py` (22
+legs in 2.8 s on a four-core Linux virtual machine; last line
+`SELF-TEST: ALL PASS (rc 0)`) and then the unit tests of the wide-addition
+studies, `test_carry_workload`, `test_fourier_add`, `test_rail_shift`,
+`test_clifford_order` and `test_crt_coset` (22 tests, under a second).
 
 - `L0` no floats or complex numbers; separate lineage of `kraus_oracle.py`.
 - `L1` GF(2^m) identities, `.kmx` digest invariance, OpenQASM 3 round trip.
@@ -183,7 +195,7 @@ Pass `installed_action_per_reaction=spec` to `estimate_reaction_decoder_latency`
 
 `python3 -m ftqc_uncompute price-staged STUDY --feedback-ticks F --terminal-wire-ticks T --seed-wire-ticks S` prices the reserved online wire-ticks of a staged gate program and charges the supplied feedback delay and service budgets; see the [staged logical gate guide](../ftqc_gadgets/STAGED.md).
 
-CREDIT: Implemented from the published specifications; no third-party source is bundled. KickMix gate model, `.kmx` grammar, Fiat-Shamir trajectory verification, coherent trace-distance theorem, and 0-Toffoli $\mathrm{GF}(2^m)$ / DQI MBUC constructions follow T. Khattar, C. Gidney, M. P. Harrigan, R. Babbush and co-authors [Khattar26] (whose upstream `kickmix` package is Apache-2.0 and is never bundled here). Temporary logical-AND (`init_and`/`del_and`), ripple-carry HMR addition, and phase-gradient catalysis follow C. Gidney [Gid18]; QROM `del_lookup` follows D. W. Berry, C. Gidney, M. Motta, J. R. McClean and R. Babbush [BCB19] and M. B. Mansky et al.; sequential spooky pebbling and carry runways follow C. Gidney [Gid19a] and N. Kornerup, J. Sadun and D. Soloveichik [KSS25]; parallel spooky pebbling (`Blast`/`Unblast`, $A$-sequence, and canonical backward-$A^*$) follows G. D. Kahanamoku-Meyer, S. Ragavan and K. Van Kirk [KMRV26]; superposition masking ($\lvert M_N\rangle$, $\lvert R_N\rangle$), streaming Fibonacci traveling-eigenstate ladders, and the worst-case Euclidean Dialog support bound follow K. Van Kirk and C. Gidney [VKG26]. Bracketed keys resolve in `REFERENCES.md` at the repository root.
+CREDIT: Implemented from the published specifications; no third-party source is bundled. KickMix gate model, `.kmx` grammar, Fiat-Shamir trajectory verification, coherent trace-distance theorem, and 0-Toffoli GF(2^m) / DQI MBUC constructions follow T. Khattar, C. Gidney, M. P. Harrigan, R. Babbush and co-authors [Khattar26] (whose upstream `kickmix` package is Apache-2.0 and is never bundled here). Temporary logical-AND (`init_and`/`del_and`), ripple-carry HMR addition, and phase-gradient catalysis follow C. Gidney [Gid18]; QROM `del_lookup` follows D. W. Berry, C. Gidney, M. Motta, J. R. McClean and R. Babbush [BCB19] and M. B. Mansky et al.; sequential spooky pebbling and carry runways follow C. Gidney [Gid19a] and N. Kornerup, J. Sadun and D. Soloveichik [KSS25]; parallel spooky pebbling (`Blast`/`Unblast`, A-sequence, and canonical backward A*) follows G. D. Kahanamoku-Meyer, S. Ragavan and K. Van Kirk [KMRV26]; superposition masking (|M_N⟩, |R_N⟩), streaming Fibonacci traveling-eigenstate ladders, and the worst-case Euclidean Dialog support bound follow K. Van Kirk and C. Gidney [VKG26]. Bracketed keys resolve in `REFERENCES.md` at the repository root.
 
 ## Wide constant addition
 

@@ -54,8 +54,12 @@ p on the input T rotations, and ideal Clifford checks with postselection on
 all +1 outcomes. Cultivation is analysed on its final check subcircuit with an
 ideal encoded [[7,1,3]] |T⟩ input and depolarizing circuit noise on every
 gate, preparation, idle and measurement. A pipeline feeds each stage's
-conditional output error into the next as its input rate. Each receipt lists
-its premises.
+conditional output error into the next as its input rate; a stage laid out
+on surface-code patches adds a heuristic error per rotation (see KNOWN
+GAPS). Surface-code factories priced to all orders, as closed-box
+`algorithm-cert` requires, are built in `ftqc_compose` (see
+[below](#closed-box-surface-factories-and-the-cultivation-gap)). Each receipt
+lists its premises.
 
 ## USE-WHEN
 
@@ -74,6 +78,9 @@ its premises.
   `ftqc_decoders` with Stim or sinter and supply the resulting rate.
 - Logical arithmetic cleanup: use `ftqc_uncompute`, fed by the pricing record
   this package exports.
+- Closed-box surface-code factories for `algorithm-cert`: use
+  `ftqc_compose.surface_magic_factory` (schemes `surface-rm15` and
+  `surface-ccz`), which prices every patch with `matching_peierls`.
 
 ## INVOKE
 
@@ -91,6 +98,16 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 2 refusal, which covers malformed input, a receipt that does not replay, and a
 named hazard such as `UNFLAGGED-CULTIVATION-HOOK-DEGRADATION` (the refusal is
 written to stderr as JSON).
+
+## INPUTS
+
+A spec is a JSON object with `kind` and the physical rate `p_phys` as an exact
+string (`"1/1000"`). Kinds: `factory` (a binary or PPR factory, by `catalog`
+name or by `output_rows` and `check_rows`, optionally with `recycle`), `signed_stabilizer`,
+`cultivation`, `qldpc`, and `pipeline` (the default), whose `stages` are of
+kind `raw`, `cultivation`, `distillation`, `qldpc` or `catalyzed_c2t`. The
+kinds `rm15-action` and `insitu-rm15` are replayed through `ftqc_compose`.
+The files in `examples/` show each form.
 
 ## OUTPUTS
 
@@ -141,7 +158,8 @@ four-core Linux virtual machine without CaDiCaL or Stim.
 5. **Open boundaries** (`OPEN-BOUNDARY-NAIVE-GAP-HAZARD`). A terminal gap
    evaluated mid-circuit ignores defects on open future boundaries.
 6. Receipts bind the package source hash: any code change invalidates old
-   receipts, which must be reissued with `check`.
+   receipts, which must be reissued with `check` (`verify
+   --ignore-source-sha` skips this check).
 
 ## KNOWN GAPS
 
@@ -150,7 +168,11 @@ four-core Linux virtual machine without CaDiCaL or Stim.
 - **Heuristic surface-code error in pipelines.** A stage with `litinski`
   patch sizes adds 0.1·(100p)^((d+1)/2) per rotation to its input rate
   (`pipeline.LitinskiBlockSpec.topological_error_per_ppr`), a scaling formula
-  that is not derived or certified here.
+  that is not derived or certified here. This affects the example
+  `flagged_cultivation_caliper_15to1.json`. Closed-box `algorithm-cert` in
+  `ftqc_compose` refuses heuristic surface-code formulas; the surface
+  factories of `ftqc_compose.surface_magic_factory` replace them (see
+  [below](#closed-box-surface-factories-and-the-cultivation-gap)).
 - **Pipeline distance is a product** of stage distances, a bookkeeping value
   rather than a proved circuit distance.
 - **Supplied probabilities.** Caliper continuation and terminal acceptance
@@ -160,7 +182,10 @@ four-core Linux virtual machine without CaDiCaL or Stim.
   which is not a proven lower bound (the true acceptance can be smaller); do
   not use cultivation receipts in that regime.
 - **Cultivation is a subcircuit.** The injection and growth stages before the
-  final checks are not simulated; the encoded input is ideal.
+  final checks are not simulated; the encoded input is ideal. The escape from
+  the cultivated state to a large surface-code patch has no all-order bound,
+  so closed-box `algorithm-cert` refuses `msc3_z_flagged` cultivation
+  (`CULTIVATION-ESCAPE-GAP`).
 - `suggest` searches the built-in catalog under these models; its "optimal"
   pipelines are optimal only within them.
 
@@ -187,7 +212,32 @@ Use `check` and `verify` with a `rm15-action` specification containing a code, a
 
 `switched-source STUDY` applies the staged switched T of `ftqc_compose` to a fresh ideal encoded |+⟩ and reports a unit-yield source with the conditional infidelity bound of that model; see the [staged logical gate guide](../ftqc_gadgets/STAGED.md).
 
-CREDIT: Implemented from the published equations and circuit specifications; no
+## Closed-box surface factories and the cultivation gap
+
+The pipeline composer of this package prices surface-code patches with the
+heuristic formula above. For algorithm certificates that must hold to all
+orders, `ftqc_compose.surface_magic_factory` builds factories without it.
+It certifies an explicit corner injection of |T⟩ on the 2D grid, with idles on
+every untouched qubit, then feeds the injected states through 15-to-1
+Reed–Muller distillation (`surface-rm15`) and, for CCZ, an 8-to-CCZ stage
+(`surface-ccz`). Every memory and surgery patch in each stage is priced with
+`matching_peierls` from `ftqc_decoders`. At p = 10⁻⁴ (depolarizing), a
+`surface-ccz` factory with distances (11, 17, 21) delivers a CCZ with error at
+most 3.081 × 10⁻¹³ and acceptance at least 0.9165, in 60,692 qubits and 310
+ticks. See the
+[compose guide](../ftqc_compose/GUIDE.md#closed-box-surface-magic-factory--algorithm-cert-engines).
+
+Magic-state cultivation cannot yet be used this way. `cultivate` proves
+d_T = 3 exactly, in Q(√2), for the postselected double-check subcircuit of
+`msc3_z_flagged`, but the following escape to a distance-d₂ surface patch has
+no all-order Peierls bound: the Caliper and Stim estimates rest on sampling
+or on unproved graph expansion. Closed-box `algorithm-cert` therefore refuses
+an `msc3_z_flagged` factory with `CULTIVATION-ESCAPE-GAP`
+(`ftqc_compose.surface_magic_factory.audit_msc3_cultivation_gap`).
+
+## CREDIT
+
+Implemented from the published equations and circuit specifications; no
 third-party source is bundled. Punctured Reed–Muller and
 triorthogonal matrix distillation follow S. Bravyi and A. Kitaev [BK05], S. Bravyi and
 J. Haah [BH12], E. T. Campbell and M. Howard [CH17], J. Haah, M. B. Hastings, D. Poulin
@@ -211,16 +261,6 @@ postselection follows A. Mehta, V. Menon, H. Zhou, M. D. Lukin and J. P. Bonilla
 [MMZLA26]; and single-shot 3D tricycle $\to$ 4D quadcycle qLDPC `CCZ` factories and AOD
 shuttle budgets follow V. Menon, A. Mehta, H. Zhou, M. D. Lukin and J. P. Bonilla Ataides
 [MMZLA26q]. Bracketed keys resolve in `REFERENCES.md` at the repository root.
-
-### Closed-box `msc3_z_flagged` gap & surface-code Peierls factories
-
-While `cultivate.py` certifies exact $d = 3$ through the post-selected double-check
-subcircuit in $\mathbb{Q}(\sqrt{2})$, closed-box `algorithm-cert` (`ftqc_compose.surface_magic_factory`)
-currently refuses `msc3_z_flagged` (`CULTIVATION-ESCAPE-GAP`) because the downstream
-escape-to-$d_2$ stage lacks an all-order Peierls bound without Monte Carlo proxies.
-For closed-box surface-code certification, `surface_magic_factory.py` pairs explicit
-physical $|T\rangle$ corner injection with two-stage `RM15` / `8-to-CCZ` priced by
-exact `matching_peierls` (`0.1(100p)^((d+1)/2)` heuristic forbidden).
 
 ## License
 

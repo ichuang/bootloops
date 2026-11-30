@@ -79,7 +79,8 @@ $\sin(\pi/2^b)$. The receipt reports a rational lower bound from
 $\sin t\ge 2t/\pi$ on $[0,\pi/2]$ and
 $\sin t\ge t(1-t^2/6)$ with $333/106<\pi<22/7$.
 
-The earlier `ANALYSIS-classical-quantum-adder/fourier/widths.py` screen
+An earlier width screen (`ANALYSIS-classical-quantum-adder/fourier/widths.py`
+in a separate quantum-arithmetic research project, not part of BootLoops)
 keeps the middle diagonal exact. Its two-transform upper bound is the
 $2(22/7)T_F$ term above. Its lower witness uses that exact diagonal. Here
 the different tie rule and phase approximation require the product-state

@@ -136,7 +136,7 @@ heterogeneous degree queries and the logical product criterion.
   in binary point order for small $m$. Formula queries avoid allocating the
   matrices. Invalid degrees raise `ValueError`.
 
-From the repository root run `PYTHONPATH=tools python3 -m unittest
+From the BootLoops root run `PYTHONPATH=tools python3 -m unittest
 ftqc_codes.test_carry_rm`. The finite oracle constructs full classical words
 with the recursive $(a,a+b)$ construction. It shares the binary point order
 with the kernel. It enumerates every physical pure-X and pure-Z mask for

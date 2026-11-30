@@ -35,6 +35,8 @@ The example measures a weight-two logical Z on an eight-qubit HGP block. Two rou
 | `circuit` | Correct logical Z readout, preservation of surviving logicals and a bound on undetected faulty locations in the listed schedule. |
 | `t_gate`, `t_bounds` | The conditional logical T protocol with an ideal encoded magic state. The tool treats the gate output and each signed follow-on readout arm separately. |
 | `t_source` | The specified in-situ preparation and all-plus acceptance rule, including an accepted raw-state fault that propagates to the logical output. |
+| `installed_surgery`, `staged_install` | Placed `ftqc_gadgets` instruments or staged gates on a coupler inventory, replayed on all data. `surgery_bench surface-zz` and `surface-xx` generate two-patch surface-code surgery with ideal boundaries. |
+| `injection`, `injection_search`, `injection_circuit`, `injection_export`, `bicycle_rm15_map`, `action_orbit` | Signed in-situ injection sources and probes, the BB144 RM15 parity map, and reachability of signed logical settings under code automorphisms. See the [guide](GUIDE.md). |
 
 Static distance counts physical qubits in a nontrivial logical Pauli. Circuit distance counts faulty **locations** that evade all checks and change a protected result. One faulty CNOT can affect both operands. The circuit proofs assume an ideal input codespace and terminal syndrome. Include any routing gates or idle locations whose faults the claim should cover. An exact distance needs both a lower bound and a matching witness. A search that exhausts its budget leaves the obligation open.
 

@@ -6,9 +6,11 @@ code from `ftqc_codes`, a circuit record model from `ftqc_faults` or
 `ftqc_extractors`, a surgery cone with metachecks, or a Stim `.dem` file, it
 runs decoders in exact arithmetic, certifies that every pattern up to a small
 radius is corrected or returns the pattern that is not, finds trapping-set
-witnesses, computes logical-error bounds under printed assumptions and a
-two-sided linked-cluster enclosure for localized decoders, and audits
-the output of external decoders such as Tesseract. Results are
+witnesses, computes logical-error bounds under printed assumptions, a
+two-sided linked-cluster enclosure for localized decoders and two bounds to
+all orders (`matching_peierls` for surface-code memory and other graphlike
+circuits, `cluster_cert` for qLDPC codes under a provably local decoder), and
+audits the output of external decoders such as Tesseract. Results are
 `ftqc_decoders-receipt-1` receipts.
 
 ## Quickstart
@@ -19,7 +21,7 @@ From the BootLoops repository root:
 export PYTHONPATH=tools
 work=$(mktemp -d)
 
-# 1. Run the battery (about 2 s)
+# 1. Run the battery (a few seconds)
 python3 tools/ftqc_decoders/selftest.py
 
 # 2. Expose a weight-3 symmetric split-stabilizer trapping set on BB144 [[144,12,12]]
@@ -47,6 +49,8 @@ python3 -m ftqc_decoders decode \
 | `ssf` & `metacheck_decode` (Single-shot HGP + 2-stage surgery repair) | `ssf_metacheck.py` | [Leverrier, Tillich & Zémor 2015](https://arxiv.org/abs/1504.00822) · [Cowtan et al. 2025](https://arxiv.org/abs/2510.14895) |
 | `sat_mwd` (Inhomogeneous Sinz-CNF + `ftqc_codes.lrat` optimality proof) | `sat_mwd.py` | [Berent et al. 2024](https://arxiv.org/abs/2303.14237) · Sinz (2005) |
 | `external:tesseract`, `pymatching`, `ldpc_*`, `chromobius` + `Sinter` | `adapters/` | [Beni et al. 2025](https://arxiv.org/abs/2503.10988) · [Higgott & Gidney 2025](https://arxiv.org/abs/2303.15933) |
+| `matching_peierls` (non-backtracking walk sum with a Collatz–Wielandt spectral tail, for graphlike circuits) | `matching_peierls.py` | [Dennis et al. 2002](https://arxiv.org/abs/quant-ph/0110143) |
+| `cluster_cert` (exhaustive connected-cluster enumeration under a `localized` decoder, lattice-animal tail) | `cluster_cert.py` | [Kovalev & Pryadko 2013](https://arxiv.org/abs/1208.2317) · [Gottesman 2014](https://arxiv.org/abs/1310.2984) |
 | `certify_radius`, `trapping_set`, `enclose_*`, & sibling bridges | `effective_distance.py`, `enclosures.py`, `bridges.py` | [Poulin & Chung 2008](https://arxiv.org/abs/0801.1241) · [Raveendran & Vasić 2021](https://arxiv.org/abs/2012.15297) · [Gottesman 2014](https://arxiv.org/abs/1310.2984) |
 
 The [joint carry decoder bound](CARRY_BOUND.md) certifies perfect minimum-weight CSS recovery for punctured Reed–Muller blocks sharing faulty coordinates. It includes coherent inter-block residuals and a composable local stochastic or independent-mark bound.

@@ -7,7 +7,8 @@ KIND: engine (Python, stdlib only; imports `ftqc_codes` for the SAT leg and
 for code constructions). The code lives in `tools/ftqc_faults/audit/`
 (`circuit.py`, `stab.py`, `model.py`, `analysis.py`, `certify.py`,
 `library.py`, `stimleg.py`, `record_model.py`, `projected.py`,
-`projected_supports.cpp`, `spacetime.py`, `selftest.py`). The command is
+`projected_supports.cpp`, `spacetime.py`, `injection_records.py`,
+`injection_statistics.py`, `selftest.py`). The command is
 `python3 -m ftqc_faults audit`.
 Its battery runs inside the `ftqc_faults` entry (everything exact runs from
 the clone; the SAT leg needs `cadical`, the Stim leg needs the `stim` Python
@@ -63,6 +64,12 @@ Legs:
   and any logical error it finds must not be lighter than a bound proven here.
   Stim is a cross-check from a separate lineage, not a source of bounds.
 
+## SCOPE
+
+Clifford circuits on qubits, with feed-forward limited to `Z_IF`. Pauli faults
+at the locations above. Every statement is for all fault sets up to a stated,
+small number of locations.
+
 ## USE-WHEN
 
 - An argument uses a count or a property of fault locations in a concrete
@@ -98,6 +105,15 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
     python3 -m ftqc_faults audit verify r.json --full
     python3 -m ftqc_faults audit export css_prep:golay --stim
 
+Library use: `from ftqc_faults.audit import load, build, verify, Model`;
+`Model(circuit).replay([(location, "XZ"), ...])` gives the (detectors,
+observables, syndrome) signature of any fault set.
+
+Exit codes: 0 ok; 1 refusal (receipt fails, legs disagree, Stim disagrees);
+2 usage or malformed circuit.
+
+## INPUTS
+
 Circuit JSON: `{"name", "n", "ticks": [[["RX",0],["R",1]], [["CX",0,1]], ...],
 "detectors": [[measurement indices], ...] | null, "observables": [[...]],
 "outputs": [qubits]}`. Operations: `R` (|0>), `RX` (|+>), `I`, `H`, `CX c t`,
@@ -110,12 +126,12 @@ circuit. A circuit that declares observables must declare its detectors.
 Library gadgets (`library.py`): `cat:N[,verify]`, `css_prep:CODE` (CODE a
 ftqc_codes spec), `surface:D,R[,z|x[,bad]]`.
 
-Library use: `from ftqc_faults.audit import load, build, verify, Model`;
-`Model(circuit).replay([(location, "XZ"), ...])` gives the (detectors,
-observables, syndrome) signature of any fault set.
+## OUTPUTS
 
-Exit codes: 0 ok; 1 refusal (receipt fails, legs disagree, Stim disagrees);
-2 usage or malformed circuit.
+`analyze` writes an `ftqc_faults-audit-receipt-1` receipt, which `verify`
+replays. `export` writes the circuit JSON, or Stim text with `--stim`.
+`records` writes a JSON report (see
+[Repeated gross-code syndrome extraction](#repeated-gross-code-syndrome-extraction)).
 
 ## GATES
 
@@ -191,19 +207,14 @@ component); the dense test failed on each (41 to 142 failing checks).
   `projected.py`) uses a compiled C++ helper for the largest cases and needs
   GCC or Clang with 128-bit integers there.
 
-## What runs publicly
-
-Everything except the two engine-dependent legs, which run wherever `cadical`
-and `stim` are installed.
-
 CREDIT: symbolic stabilizer states with sign forms over measurement outcomes,
 and the formulation of gadget fault tolerance as a property over fault counts,
 follow K. Chen, Y. Liu, W. Fang, J. Paykin, X.-C. Wu, A. Schmitz, S. Zdancewic,
 G. Li, "Verifying Fault-Tolerance of Quantum Error Correction Codes" (CAV 2025,
 arXiv:2501.14380). The view of a circuit under noise as the set of its
 undetectable faults is that of B. Rodatz, B. Poor, A. Kissinger, "Fault
-Tolerance by Construction" (arXiv:2506.17181); their fault equivalence is not
-implemented here. Tableau updates follow S. Aaronson and D. Gottesman (2004).
+Tolerance by Construction" (arXiv:2506.17181); their fault equivalence is
+implemented in the [ZX engine](../zx/GUIDE.md), not here. Tableau updates follow S. Aaronson and D. Gottesman (2004).
 Detector error models and the cross-check leg: Stim (C. Gidney, Quantum 5, 497,
 2021). Strict fault tolerance of preparations: P. Aliferis, D. Gottesman,
 J. Preskill (2006). SAT leg: ftqc_codes, CaDiCaL (A. Biere et al.), LRAT
@@ -215,11 +226,21 @@ The [ftqc_extractors comparison guide](../../ftqc_extractors/AUDIT.md) shows how
 
 ## Repeated gross-code syndrome extraction
 
-Run `python3 -m ftqc_faults audit records CIRCUIT.json` on an exported CSS probe with explicit detectors and record-only endpoints. The report checks through weight two. Supply repeatable `--fault LOCATION:LABEL` arguments for forward replay, or `--stim` for an independent comparison of all single-fault signatures. ftqc_extractors combines both probes with the bounded projected-support search and the readout check to certify the gross-code measurement. [Run and interpret the gross-code experiment](../../ftqc_extractors/GROSS_CIRCUIT.md)
+`python3 -m ftqc_faults audit records CIRCUIT.json` checks an exported CSS
+probe that has explicit detectors and no output qubits, so that its result
+is carried by measurement records alone. The report covers fault sets of weight at most two. Repeat
+`--fault LOCATION:LABEL` to replay chosen faults forward, or pass `--stim` to
+compare every single-fault signature with Stim. `ftqc_extractors` combines the
+X and Z probes with the bounded projected-support search and the readout check
+to certify the gross-code measurement.
+[Run and interpret the gross-code experiment](../../ftqc_extractors/GROSS_CIRCUIT.md)
 
-Receipts use `ftqc_faults-audit-receipt-1`.
+## Logical Y injection probes
 
-The `injection` command audits the closed Y probes built from simultaneous CSS preparations. The optional fault ledger retains the physical sites and Pauli mode of each accepted fault. [Circuit models and command](../../ftqc_extractors/GUIDE.md#closed-physical-y-probes)
+`python3 -m ftqc_faults audit injection CASE` forwards to
+`ftqc_extractors`, which audits the closed Y probes built from simultaneous
+CSS preparations. `--faults FILE` writes a ledger with the physical sites and
+Pauli mode of each accepted fault. [Circuit models and command](../../ftqc_extractors/GUIDE.md#closed-physical-y-probes)
 
 ## License
 

@@ -70,12 +70,13 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 
     python3 -m ftqc_extractors check SPEC.json -o receipt.json [--backend exact|sat] [--budget N] [--seconds S]
     python3 -m ftqc_extractors verify SPEC.json receipt.json
-    python3 -m ftqc_extractors schedule SPEC.json --probe X|Z -o probe.json     # export to the audit engine
+    python3 -m ftqc_extractors schedule SPEC.json --probe X|Z -o probe.json     # gross_circuit probe for ftqc_faults.audit
+    python3 -m ftqc_extractors schedule SPEC.json [--arm gate|X|Y] -o arm.json  # a T gadget's physical fault locations
     python3 -m ftqc_extractors measurement gross-z.json -o measurement.json
     python3 -m ftqc_extractors export-surgery SPEC.json -o instrument.json
     python3 -m ftqc_extractors injection bb-uniform [--faults modes.jsonl --decode]
     python3 -m ftqc_extractors.audit_bridge compare|replay|export-cat SPEC.json ...
-    python3 -m ftqc_extractors.surgery_bench --help
+    python3 -m ftqc_extractors.surgery_bench CASE [--distance D] [--rounds R] -o SPEC.json   # --help lists the cases
 
 Exit codes of `check`: 0 proved, 1 counterexample, 2 invalid input, 3
 inconclusive search. `verify` returns 0 for a faithfully replayed positive or
@@ -114,8 +115,8 @@ boundaries.
 ## GATES
 
 The registered battery (sixteen `unittest` modules, listed in
-`tools/BATTERIES.json`): 72 tests, 6 skipped, in 52 s on a four-core Linux
-virtual machine without Stim or CaDiCaL. It exceeds the toolkit's 20 s
+`tools/BATTERIES.json`): 72 tests, 6 skipped, in 47 s on an Apple M2 without
+Stim or CaDiCaL (30 November 2026). It exceeds the toolkit's 20 s
 standard. The tests cover the algebra, receipts and their tampering, the
 edge-extractor proof and its hook control, logical T branches, the audit
 bridge, the gross-code static and circuit receipts, architecture and PBC
@@ -148,6 +149,9 @@ LRAT proof is re-checked even without CaDiCaL.
   compiled onto a fixed coupler network.
 - Decoding is postselection or a lookup over single faults unless
   `ftqc_decoders` is used.
+- The surface-code surgery receipts are low order with ideal boundaries.
+  Surgery in a running schedule without ideal resets is bounded to all orders
+  by the `windowed-cluster` study of `ftqc_compose`, not here.
 
 The sections below document each input kind in detail.
 
@@ -248,6 +252,30 @@ Each block reserves its last logical slot. Workspace gates use [block, slot] ope
 
 The compiler waits for the resource X readout before a dependent block uses its updated frame. Rotations using disjoint data and cache blocks can share a cycle. A partial layout can use any nontrivial logical supported on its installed ports. Each compiled setting also checks its particular signed representative.
 
+### Installing an accepted Magic output in a PBC program
+
+An optional `magic_delivery` on a PBC input embeds a factory spec and strict
+receipt, realized attempts, physical transfer couplers, decoder/feed-forward
+latency in ticks and one ordered request per T. Each attempt names its wire
+inventory, output wire and half-open execution interval. A successful member
+occupies its raw wire until transfer. Rejected attempts release their wires.
+The same member may be used on mutually exclusive branches, once per branch.
+
+`ftqc_gadgets` checks a three-parity-CNOT SWAP into the reserved scratch slot and
+the identity on every other logical Pauli pair, including entangled
+spectators. The ledger serializes the chosen measurements and charges
+transfer, waiting, buffering and latency. Physical settings use their checked
+durations, placements and memory idles. With abstract settings a measurement
+uses one model tick. Peak reserved qubits and elapsed time describe the
+realized transcript. Factory time windows and independent retry noise are
+study assumptions. Whole-program noisy fault distance is open. See
+`test_magic_delivery.py` for the installed [[4,2,2]] lifted product, and
+`ftqc_gadgets/test_occupied_transfer.py` for the 32-logical HGP450 port check.
+
+The [in-situ BB144 factory guide](BICYCLE_FACTORY.md)
+covers injection batch replay, RM15 input assignment, signed native pivot
+measurements, physical scheduling and full-attempt pricing.
+
 ## In-situ simultaneous injection
 
 The `injection` input supplies a CSS memory and ordered signed logical pairs [X mask, Z mask, X sign bit, Z sign bit]. General mode cleans a complete basis onto carriers and synthesizes the physical carrier Clifford. Selected mode specifies raw carriers, plus and zero sites, and positive Bell pairs. Replay checks both signed logical generators on arbitrary inputs, including inputs entangled with a reference. Each listed frame column corrects a minus syndrome on the corresponding independent check while commuting with the cleaned logicals. Nonselected logical qubits are unspecified. The [passing](examples/bell-injection.json) and [failing](examples/split-bell-injection.json) ten-qubit controls differ only in their Bell pairing. The failed pairing satisfies the overlap-class rule of Liu et al. Eq. (15), but logical X on the first carrier splits two pairs. [General signed example](examples/general-injection.json)
@@ -262,37 +290,19 @@ Use an `injection_circuit` input with case `bb-uniform` (two rounds, correlation
 
 ## Signed surgery instruments
 
-See [the surgery interface and replay examples](../ftqc_gadgets/SURGERY.md) for physical measurement receipts, installed feed-forward schedules and conditional residual laws.
+See [the surgery interface and replay examples](../ftqc_gadgets/SURGERY.md) for physical measurement receipts, installed feed-forward schedules and conditional residual laws. An `installed_surgery` input places `ftqc_gadgets` instruments on a coupler inventory and replays the whole schedule on all data.
 
-### Installing an accepted Magic output in a PBC program
+### Surface-code lattice surgery
 
-An optional `magic_delivery` on a PBC input embeds a factory spec and strict
-receipt, realized attempts, physical transfer couplers, decoder/feed-forward
-latency in ticks and one ordered request per T. Each attempt names its wire
-inventory, output wire and half-open execution interval. A successful member
-occupies its raw wire until transfer. Rejected attempts release their wires.
-The same member may be used on mutually exclusive branches, once per branch.
+`python3 -m ftqc_extractors.surgery_bench surface-zz -o spec.json` (or `surface-xx`) writes an `installed_surgery` input that merges two rotated surface-code patches on nearest-neighbour square-grid couplers and splits them again; `--distance` sets the patch distance (default 3) and `--rounds` the merge and split repetitions (default: the distance). `check` and `verify` then establish that every ideal measurement branch measures the signed ZZ or XX parity, exclude every set of one or two faulty locations, and replay a three-fault witness: at distance 3 the circuit distance is exactly 3. These receipts assume an ideal encoded input and an ideal terminal syndrome. Surgery in a running schedule, without resets between operations, is bounded to all orders by the `windowed-cluster` study of `ftqc_compose` ([FTQC.md, section 6.3](../FTQC.md#63-lattice-surgery-without-ideal-resets-windowed-cluster)).
 
-Gadgets checks a three-parity-CNOT SWAP into the reserved scratch slot and
-the identity on every other logical Pauli pair, including entangled
-spectators. The ledger serializes the chosen measurements and charges
-transfer, waiting, buffering and latency. Physical settings use their checked
-durations, placements and memory idles. With abstract settings a measurement
-uses one model tick. Peak reserved qubits and elapsed time describe the
-realized transcript. Factory time windows and independent retry noise are
-study assumptions. Whole-program noisy fault distance is open. See
-`test_magic_delivery.py` for the installed [[4,2,2]] lifted product, and
-`ftqc_gadgets/test_occupied_transfer.py` for the 32-logical HGP450 port check.
+## Staged logical gates
 
-The [in-situ BB144 factory guide](../ftqc_extractors/BICYCLE_FACTORY.md)
-covers injection batch replay, RM15 input assignment, signed native pivot
-measurements, physical scheduling and full-attempt pricing.
+The `staged_install` input takes an `ftqc_gadgets` staged receipt, an injective list of hardware sites, cat-data couplers and native CCZ triples, and checks that the hardware supplies every coupling the schedule uses. The [staged logical gate guide](../ftqc_gadgets/STAGED.md) describes the Steane/RM15 switch, pieceable CCZ, single-fault model and cross-tool replay.
 
 ## Code automorphisms
 
 The `action_orbit` study takes `code`, a paired `basis`, a list of verified `actions`, and signed logical `seed` and `targets`. It returns a shortest generator word for each reachable target and physically replays its sign and stabilizer coset. A completed orbit certifies unreachability under the supplied generators. Exceeding the state budget leaves the result inconclusive. The [LP and Gross examples](../FTQC.md#code-automorphisms) compare measurement settings with installed implementations.
-
-The [staged logical gate guide](../ftqc_gadgets/STAGED.md) describes the Steane/RM15 switch, pieceable CCZ, single-fault model and cross-tool replay.
 
 CREDIT: extractor systems: Z. He, A. Cowtan, D. J. Williamson and T. J. Yoder
 (arXiv:2503.10390); the canonical HGP extractor: Blue, He, Zhou and Chuang

@@ -21,7 +21,9 @@ qubits; this package adds what a fault-tolerance argument is actually made of:
 gates and error correction applied to an arbitrary encoded state, decoders, the
 conditions under which a gadget may be replaced by a simpler description of it.
 
-How unknown inputs become a finite check. Each input block enters as one half of a
+## SCOPE
+
+**Unknown inputs.** Each input block enters as one half of a
 noiseless encoded Bell pair; the other half is a set of reference qubits that
 nothing touches. The joint state of references and outputs then determines the
 gadget's action on every input state, and it is a stabilizer state, so "the gadget
@@ -29,7 +31,7 @@ did the right thing" is "no stabilizer of that state is violated". The errors an
 input arrives with are faults on one extra idle per input qubit, counted as input
 weight and never as gadget faults.
 
-Decoders. A decoder maps check parities to a correction mask (lightest
+**Decoders.** A decoder maps check parities to a correction mask (lightest
 minimum-weight coset error by default, or an explicit syndrome-to-mask table
 under `rule={"type": "table", "entries": ...}` verified to map syndrome zero to
 zero), applied either to the measurement record, as a terminal Pauli frame on
@@ -37,131 +39,7 @@ output qubits, or causally mid-circuit at `at_tick` before subsequent Clifford
 gates propagate it. Everything before the lookup is linear over GF(2), so fault
 sets are still sums of columns; the lookup is applied to each sum.
 
-Outputs (as receipts, every failure with a replayable input error and fault set):
-
-- **check prep | gate | ec, t**: for all input weight r and s faults with
-  r + s <= t, every accepted run leaves each output block within weight `bound` of
-  the ideal state, logical action included. `prep`: bound s. `gate`: bound r + s.
-  `ec`: bound s (what came in is gone).
-- **close s**: for *any* input, j <= s faults leave each output block within weight
-  j of its code space. `ec` and `close` together are the two error-correction
-  properties of Aliferis, Gottesman and Preskill.
-- **coherent** (`--coherent KIND:T[:CLOSE_S]`): verifies that a zero-postselection
-  gadget (`detectors == 0`) defines an unconditional trace-preserving channel
-  satisfying `check(KIND, T)`, optional `close(CLOSE_S)`, and off-diagonal
-  single-location Pauli coherence (see
-  [below](#unconditional-coherent-channels-and-extended-rectangle-malignant-pairs)).
-- **malignant_pairs** (`--malignant-pairs [BOUND] [--pair-slice K/M]`): exact
-  two-location malignant support counts and rational depolarizing pair
-  coefficients by operation role for zero-postselection extended rectangles
-  (`exrec:CODE,ROLE`).
-- **refine IMPL SPEC, order w**: every accepted fault set of j faults in IMPL (with
-  any input error of weight r' <= r, r' + j <= w) has exactly the effect of an
-  accepted set of at most j faults in SPEC with the same input error. Two gadgets
-  that refine each other are fault-equivalent through order w. A specification is
-  an ordinary gadget, usually the noiseless gadget followed by one noisy wire per
-  output qubit (`,ideal`, `prep:...,spec`, `library.idealize`).
-- **compose**: a gadget analysed with preparations given as specifications, plus a
-  refinement receipt for each real preparation, gives a composition receipt: the
-  gadget with the real preparations has the property through
-  min(order of the property, orders of the refinements). The statement and its
-  conditions are printed in the receipt (`certify.THEOREM`). An implementation may
-  itself be a composed gadget (pass `dict(composition=, target=, parts=)` as the
-  part), which is how a 64-copy tree is reached from 16-copy trees.
-
-- **local** (`--local`): the coordinate-locality certificate. Every fault and every
-  input error is shown to act within one coordinate (position) of each block, by a
-  check that is linear in the size of the gadget. A lemma printed in the receipt
-  (`props.LEMMA`) then gives `gate`, `ec` and `close` whenever faults and input
-  errors together touch at most T coordinates, T the decoders' radius, however many
-  faults lie inside those coordinates. This is the route for codes whose t is too
-  large to enumerate (QR-47, BCH-127): a candidate radius can come from the code's
-  `ftqc_codes` receipt (`--code-receipt`, `library.radii`) and decoder tables are
-  skipped (`--no-tables`). For a lightest-pattern decoder the verifier then
-  proves from the actual check matrix that its kernel contains no nonzero word
-  of weight at most twice the requested radius. A code receipt or an explicit
-  number supplies the target. An insufficient search bound yields a refusal.
-  A hierarchical decoder instead uses its verified inner unique-decoding radius.
-  Wire order fixes the physical coordinate for every fault mode. All gates and
-  classical controls in the body must respect those coordinates. The exception
-  for a fresh specified ancilla is checked against its complete preparation
-  circuit and its noisy boundary, before the ancilla couples to live data.
-- **levels** (`levels.py`): the outer level of a concatenated scheme. A qubit of the
-  outer gadget stands for an inner block and a fault for a failed inner gadget;
-  because the locality certificate counts coordinates, it already says "at most T2
-  bad columns, hence correct". `levels.reduction` joins that certificate to one
-  inner receipt per kind of operation the outer circuit uses and records what is
-  quoted (the level-reduction step) and what is assumed (outer ancillas given as
-  specifications). `levels.two_level` builds the same gadget on the concatenated
-  code with hierarchical decoders (`ftqc_codes.hier`), and `levels.Direct` tests the
-  statement on it: fault sets with at most t2 columns holding more than t1 faults
-  must act ideally, exhaustively at low weight and by sampling above, with a search
-  for the first failure one bad column further.
-- **tree** (`--tree`, `factories.py`): the factory certificate of a purification tree,
-  for the statement a level of concatenation needs and enumeration cannot reach: any
-  number of faults that stay on their own coordinate are harmless, and only faults
-  that can spread are counted. The circuit is recognised operation by operation as
-  raw preparations (leaves) joined by checks (transversal CX, the partner measured,
-  acceptance on the fixed parities of the state); every leaf location is classed per
-  sector as harmless, local at one coordinate or junk-capable; the detectors of each
-  check must span exactly the state's parities; the minimum weight of the patterns
-  that act trivially is proved. The filter rule printed in the receipt then gives the
-  contract: the output is its specification with wire faults only on coordinates of
-  faulty local and check locations, unless K leaves hold a junk-capable fault, with
-  K reported per sector. `--strict` keeps only the last idle round of a leaf local
-  (`prep:CODE,STATE,tree=SEQ,rounds=K`): one level up an idle is an inner error
-  correction, and a raw outer preparation is not transversal. `--light` skips the
-  propagation of every fault through the whole circuit, which the certificate does
-  not need. `factories.test` compares the rule with propagation set by set.
-  `levels.reduction(..., factories={role: receipt})` replaces an assumed outer ancilla
-  by its factory and records K: the runs with K or more junk leaves are the junk
-  event, which the receipt leaves to a probability bound. `Tree.bounds` is such a
-  bound, under one hypothesis (faults of different leaves and of different checks
-  are independent): from per-leaf and per-check failure probabilities it gives, by
-  the recursion printed as `factories.RECURSION`, the junk probability given
-  acceptance, a lower bound on each check's acceptance and the expected number of
-  leaves consumed. It is tested against sampling and against the formulas written
-  out; it credits a check with accepting only when both inputs are clean, so it is
-  loose, and for wide blocks with frequent leaf failures it gives nothing.
-  `Tree.profile()` (and `factories.profile(receipt)`, which verifies the receipt first) gives
-  the tree as plain data for a probability calculus: junk-capable and local locations of
-  every kind of leaf, and the gate, measurement and idle locations of every check; the
-  `filter-contract` study of `ftqc_compose` reads it. `factories.accepted_law(g, p)` sums
-  exactly over all fault sets and returns the law of the accepted output's error class under
-  independent faults; it is feasible when the state has few classes (Steane) and is what
-  that calculus is tested against.
-- **cones** (`cones` command, `cones.py`): fault cones of a whole program. A program
-  is a list of layers of transversal operations on code blocks (`CX`, `CZ`,
-  single-block `H`, `S`, `X`, `Z`, and classically controlled `CXg`, `CZg`,
-  `Sg`, `Xg`, `Zg`, refusing `H`/`S`/`Sg` on codes without self-dual CSS checks
-  `hx == hz`), with error correction placed wherever the schedule puts it
-  (`ECa`, `ECb`), decoded measurements and delivered resources (including `t1`). For every decoding
-  event the receipt gives its cone: the location classes and ancilla atoms whose
-  faults can be part of the pattern its decoder sees, with the weight per coordinate
-  that a probability bound needs. With an outer level it gives the outer cones too,
-  whose sources are the inner events. Three routes are compared. `Flow` applies the
-  propagation rules (unions along gates, a correction as a sink). `exact` re-derives
-  the cones by linear algebra over GF(2), modelling a correction as the measurement
-  and feedback it is, for several settings of the classical controls, and must stay
-  inside the rule's cones. `Direct` builds the program qubit by qubit on a code and
-  runs real lookup decoders with corrections carried through later gates: the first
-  decoding that goes wrong must have more than t dirty coordinates in its cone.
-  `cones.ledger(flow)` reports what a schedule spends: block-ticks, the largest number of live
-  blocks, inner and outer corrections and resources delivered by kind; `cones.count(program)`
-  gives the same counts from the layers alone, for sweeps over many schedules.
-  `cones.correction_pattern(program)` measures how gates and idle ticks are followed by
-  corrections (runs of steps without one). The `volume` study of `ftqc_compose` prices the
-  ledger.
-  `cones.strict_schedule(program, outer_after=None)` builds the conventional arrangement of
-  a program given without error correction: every live block is corrected at the inner level
-  after every layer, so every gate and every idle tick is followed by a correction; with a
-  threshold, a block whose outer cone exceeds it is corrected at the outer level as well.
-- **independent_of_input**: which decoders' check values no input error can change.
-  For repeated error correction (`steane_ec:CODE,rounds=2`) the later rounds have
-  this property and the first does not: after one round, what a block does next is
-  driven by that round's faults and ancillas, not by what the block arrived with.
-
-Weight is Pauli weight per block by default; `--sector` uses the larger of X weight
+**Weight.** Weight is Pauli weight per block by default; `--sector` uses the larger of X weight
 and Z weight (the convention of arguments that treat the two sectors of a CSS code
 separately). The two give different verdicts and the receipt says which was used.
 
@@ -219,6 +97,18 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
     python3 -m ftqc_gadgets analyze phase_s:steane,anc=goto,idles --sector --coherent ec:1:1 -o phase_s.json
     python3 -m ftqc_gadgets analyze exrec:steane,cnot --sector --malignant-pairs 1 -o exrec_cnot.json
 
+    python3 -m ftqc_gadgets staged SPEC.json -o receipt.json          # see STAGED.md
+    python3 -m ftqc_gadgets build-surgery design.json -o instrument.json [--geometry geometry.json]
+    python3 -m ftqc_gadgets surgery instrument.json --order 1 -o receipt.json   # see SURGERY.md
+    python3 -m ftqc_gadgets magic-transfer spec.json -o receipt.json
+    python3 -m ftqc_gadgets installed-action spec.json
+    python3 -m ftqc_gadgets export SPEC -o gadget.json                # a library gadget as JSON
+
+Exit codes: 0 ok; 1 a property fails or a receipt is refused; 2 usage or malformed
+gadget; 3 (`surgery` only) a search that stopped on its cap without a decision.
+
+## INPUTS
+
 Library gadgets (`library.py`): `prep:CODE,STATE[,raw|spec|goto|tree=SEQ][,rounds=K]`,
 `cnot:CODE[,leaky]`, `idle:CODE`, `h:CODE`, `phase_s:CODE[,anc=goto]`,
 `knill:CODE[,anc=METHOD]`, `steane_ec:CODE[,anc=METHOD][,rounds=K]`,
@@ -239,27 +129,69 @@ Your own gadget, in Python:
     b.output(A, code)
     print(check(Analysis(b.build()), "ec", 1))
 
-Exit codes: 0 ok; 1 a property fails or a receipt is refused; 2 usage or malformed
-gadget.
+A `cones` program is JSON with `layers`, `inputs` and `outputs`; its operations are
+listed under [Fault cone receipts](#fault-cone-receipts). Surgery, staged, transfer
+and installed-action inputs are described in their own sections and guides.
 
-## Fault cone receipts
+## OUTPUTS
 
-Run the [two-level correction schedule](examples/two-level-cones.json) from the BootLoops root.
+Each property is written to a receipt; every failure comes with a replayable input
+error and fault set.
 
-```sh
-export PYTHONPATH="$PWD/tools"
-out=$(mktemp -d)
-python3 -m ftqc_gadgets cones tools/ftqc_gadgets/examples/two-level-cones.json -o "$out/cones.json"
-python3 -m ftqc_gadgets verify "$out/cones.json"
-```
+- **check prep | gate | ec, t**: for all input weight r and s faults with
+  r + s <= t, every accepted run leaves each output block within weight `bound` of
+  the ideal state, logical action included. `prep`: bound s. `gate`: bound r + s.
+  `ec`: bound s (what came in is gone).
+- **close s**: for *any* input, j <= s faults leave each output block within weight
+  j of its code space. `ec` and `close` together are the two error-correction
+  properties of Aliferis, Gottesman and Preskill.
+- **coherent** (`--coherent KIND:T[:CLOSE_S]`): verifies that a zero-postselection
+  gadget (`detectors == 0`) defines an unconditional trace-preserving channel
+  satisfying `check(KIND, T)`, optional `close(CLOSE_S)`, and off-diagonal
+  single-location Pauli coherence (see
+  [below](#unconditional-coherent-channels-and-extended-rectangle-malignant-pairs)).
+- **malignant_pairs** (`--malignant-pairs [BOUND] [--pair-slice K/M]`): exact
+  two-location malignant support counts and rational depolarizing pair
+  coefficients by operation role for zero-postselection extended rectangles
+  (`exrec:CODE,ROLE`).
+- **refine IMPL SPEC, order w**: every accepted fault set of j faults in IMPL (with
+  any input error of weight r' <= r, r' + j <= w) has exactly the effect of an
+  accepted set of at most j faults in SPEC with the same input error. Two gadgets
+  that refine each other are fault-equivalent through order w. A specification is
+  an ordinary gadget, usually the noiseless gadget followed by one noisy wire per
+  output qubit (`,ideal`, `prep:...,spec`, `library.idealize`).
+- **compose**: a gadget analysed with preparations given as specifications, plus a
+  refinement receipt for each real preparation, gives a composition receipt: the
+  gadget with the real preparations has the property through
+  min(order of the property, orders of the refinements). The statement and its
+  conditions are printed in the receipt (`certify.THEOREM`). An implementation may
+  itself be a composed gadget (pass `dict(composition=, target=, parts=)` as the
+  part), which is how a 64-copy tree is reached from 16-copy trees.
+- **local** (`--local`): the coordinate-locality certificate for codes too large to
+  enumerate; see [below](#coordinate-locality-certificate).
+- **levels** (`levels.py`): the outer level of a concatenated scheme; see
+  [below](#two-levels).
+- **tree** (`--tree`, `factories.py`): the factory certificate of a purification
+  tree; see [below](#factory-certificates-of-purification-trees).
+- **cones** (`cones` command, `cones.py`): fault cones of a whole correction
+  schedule; see [below](#fault-cone-receipts).
+- **independent_of_input**: which decoders' check values no input error can change.
+  For repeated error correction (`steane_ec:CODE,rounds=2`) the later rounds have
+  this property and the first does not: after one round, what a block does next is
+  driven by that round's faults and ancillas, not by what the block arrived with.
 
-Read `inner_events` for per-coordinate location weights and ancilla contributions, and `outer_events` for the inner events and ancilla errors that can reach each outer decoder. The receipt embeds the schedule and its digest. For a program with classical controls, `--samples N` selects N seeded random settings in addition to all on and all off for the inner algebra check. The one-level physical decoder checks run in the gadget self-test. [Interpret the example](../FTQC.md#trace-a-fault-through-a-correction-schedule)
+Receipts use the schemas `ftqc_gadgets-receipt-1` and `ftqc_gadgets-composition-1`;
+`cones`, `surgery`, `staged` and `magic-transfer` write their own schemas, and
+`verify` dispatches on the schema.
 
 ## GATES
 
-`python3 tools/ftqc_gadgets/selftest.py` (6,971 checks in 33 s on a four-core Linux
-virtual machine, above the toolkit's 20 s standard; `--heavy` adds the
-Golay gadgets at t = 3 and larger two-level tests, about 5 minutes):
+`python3 tools/ftqc_gadgets/selftest.py` (6,977 checks in 28 s on an Apple M2, 30 November 2026,
+above the toolkit's 20 s standard; `--heavy` adds the
+Golay gadgets at t = 3 and larger two-level tests, about 5 minutes). The
+registered battery in `tools/BATTERIES.json` runs the self-test and then the
+`unittest` modules of the [arithmetic handoffs](#arithmetic-handoffs)
+(`test_carry_tape` through `test_packed_four_window`). The self-test covers:
 
 - **Against a state-vector simulation**: seven small gadgets (teleportation and
   syndrome-extraction error correction on the 3-qubit code, a transversal CX,
@@ -329,7 +261,12 @@ Golay gadgets at t = 3 and larger two-level tests, about 5 minutes):
   random: no decoding goes wrong while every cone has at most t dirty coordinates,
   with sets of up to a dozen faults, and a failure is found with t + 1. A cone with
   one gate removed is caught. Two levels: outer correction is a sink for earlier
-  inner events. Malformed programs and edited receipts are refused.
+  inner events. One-block gates: on a program with transversal H, S and
+  classically controlled S and X, exact propagation stays inside the rule's cones
+  for every control setting tried, the physical Steane test passes within t and
+  fails at t + 1, a cone that omits the exchange of X and Z across H is caught,
+  and H on a code that is not self-dual (the distance-3 rotated surface code) is
+  refused. Malformed programs and edited receipts are refused.
 
 Seventeen defects were planted in the cone code (a gate not carrying a sector, a
 correction that is not a sink or forgets an ancilla's errors or its measurement,
@@ -409,8 +346,8 @@ fails on each. The last was a real bug found this way.
 - **The cone theorem's induction is an argument.** The tool checks its hypotheses on
   the program (rule against algebra) and tests its conclusion on physical circuits
   of small programs. Non-Clifford locations and outer operations are not built
-  physically; they enter by rule only. For programs of transversal CX, Steane
-  error correction and decoded measurement, at one and two levels, the theorem
+  physically; they enter by rule only. For the two-level Steane program of
+  transversal CX, Steane error correction and decoded measurement, the theorem
   is proved in Lean in a binary pattern model (reported by the `closure` study
   of `ftqc_compose`; see [FTQC.md](../FTQC.md#what-is-machine-checked)). That
   proof gives the conclusion in the X sector and, in the Z sector, only up to a
@@ -443,30 +380,55 @@ fails on each. The last was a real bug found this way.
   the locality certificate, the factory rule and the cone theorem.
 - The composition theorem, the locality lemma, the cone theorem and the
   filter rule are printed arguments, tested against direct analysis on small
-  cases; none is machine-checked. A levels receipt quotes the level-reduction
-  step from the literature.
-- Probabilities are not computed here except `Tree.bounds` and
-  `factories.accepted_law`; the calculus of contracts is in `ftqc_compose`.
+  cases. Only the cone theorem has a Lean proof, and only for the two-level
+  Steane program of the `closure` study
+  ([FTQC.md, section 8.2](../FTQC.md#what-is-machine-checked)). A levels
+  receipt quotes the level-reduction step from the literature.
+- Probabilities are not computed here except `Tree.bounds`,
+  `factories.accepted_law`, the exact pair coefficients of `--malignant-pairs`
+  and the surgery `law` and sampler; the calculus of contracts is in
+  `ftqc_compose`.
 - Decoders are lookup tables or hierarchical decoders. Procedural decoders
   come from `ftqc_decoders` through `Decoder.rule`.
 - The staged gates and surgery instruments rely on ideal services (cat seeds,
-  classical control, terminal recovery) listed in their receipts.
+  classical control, terminal recovery) listed in their receipts. Surgery
+  receipts here are low order with an ideal terminal syndrome; surface-code
+  surgery without ideal resets is bounded to all orders by the
+  `windowed-cluster` study of `ftqc_compose` ([SURGERY.md](SURGERY.md)).
 
-## What runs publicly
+## Coordinate-locality certificate
 
-Everything.
+`analyze --local` writes the coordinate-locality certificate. Every fault and every
+input error is shown to act within one coordinate (position) of each block, by a
+check that is linear in the size of the gadget. A lemma printed in the receipt
+(`props.LEMMA`) then gives `gate`, `ec` and `close` whenever faults and input
+errors together touch at most T coordinates, T the decoders' radius, however many
+faults lie inside those coordinates. This is the route for codes whose t is too
+large to enumerate (QR-47, BCH-127): a candidate radius can come from the code's
+`ftqc_codes` receipt (`--code-receipt`, `library.radii`) and decoder tables are
+skipped (`--no-tables`). For a lightest-pattern decoder the verifier then
+proves from the actual check matrix that its kernel contains no nonzero word
+of weight at most twice the requested radius. A code receipt or an explicit
+number supplies the target. An insufficient search bound yields a refusal.
+A hierarchical decoder instead uses its verified inner unique-decoding radius.
+Wire order fixes the physical coordinate for every fault mode. All gates and
+classical controls in the body must respect those coordinates. The exception
+for a fresh specified ancilla is checked against its complete preparation
+circuit and its noisy boundary, before the ancilla couples to live data.
 
-CREDIT: the properties are those of P. Aliferis, D. Gottesman, J. Preskill,
-"Quantum accuracy threshold for concatenated distance-3 codes" (2006). Fault
-equivalence and the idea of proving a circuit fault tolerant by relating it to an
-idealised specification: B. Rodatz, B. Poor, A. Kissinger, "Fault Tolerance by
-Construction" (arXiv:2506.17181). Symbolic stabilizer states and fault tolerance as
-a property over fault counts: K. Chen et al., "Verifying Fault-Tolerance of Quantum
-Error Correction Codes" (CAV 2025, arXiv:2501.14380). Teleportation-based error
-correction: E. Knill (2005). Syndrome extraction with encoded ancillas: A. Steane
-(1997). Fault model and simulator: ftqc_faults.audit. Codes: ftqc_codes.
+## Two levels
 
-Receipts use `ftqc_gadgets-receipt-1` and `ftqc_gadgets-composition-1`.
+`levels.py` treats the outer level of a concatenated scheme. A qubit of the
+outer gadget stands for an inner block and a fault for a failed inner gadget;
+because the locality certificate counts coordinates, it already says "at most T2
+bad columns, hence correct". `levels.reduction` joins that certificate to one
+inner receipt per kind of operation the outer circuit uses and records what is
+quoted (the level-reduction step) and what is assumed (outer ancillas given as
+specifications). `levels.two_level` builds the same gadget on the concatenated
+code with hierarchical decoders (`ftqc_codes.hier`), and `levels.Direct` tests the
+statement on it: fault sets with at most t2 columns holding more than t1 faults
+must act ideally, exhaustively at low weight and by sampling above, with a search
+for the first failure one bad column further.
 
 Two-level reduction binds each inner operation to its signed logical action on
 canonical encoded Bell inputs. Input and output order identifies the CNOT
@@ -476,41 +438,87 @@ destructive X/Z measurements have distinct roles. Unimplemented operations are
 refused even if marked ideal in the outer body. Input-error placeholders and
 matched fresh ancilla specifications have their own boundary contracts.
 
-## More commands
+## Factory certificates of purification trees
 
-The commands below have their own guides or sections.
+`analyze --tree` (`factories.py`) writes the factory certificate of a purification
+tree, for the statement a level of concatenation needs and enumeration cannot reach: any
+number of faults that stay on their own coordinate are harmless, and only faults
+that can spread are counted. The circuit is recognised operation by operation as
+raw preparations (leaves) joined by checks (transversal CX, the partner measured,
+acceptance on the fixed parities of the state); every leaf location is classed per
+sector as harmless, local at one coordinate or junk-capable; the detectors of each
+check must span exactly the state's parities; the minimum weight of the patterns
+that act trivially is proved. The filter rule printed in the receipt then gives the
+contract: the output is its specification with wire faults only on coordinates of
+faulty local and check locations, unless K leaves hold a junk-capable fault, with
+K reported per sector. `--strict` keeps only the last idle round of a leaf local
+(`prep:CODE,STATE,tree=SEQ,rounds=K`): one level up an idle is an inner error
+correction, and a raw outer preparation is not transversal. `--light` skips the
+propagation of every fault through the whole circuit, which the certificate does
+not need. `factories.test` compares the rule with propagation set by set.
+`levels.reduction(..., factories={role: receipt})` replaces an assumed outer ancilla
+by its factory and records K: the runs with K or more junk leaves are the junk
+event, which the receipt leaves to a probability bound. `Tree.bounds` is such a
+bound, under one hypothesis (faults of different leaves and of different checks
+are independent): from per-leaf and per-check failure probabilities it gives, by
+the recursion printed as `factories.RECURSION`, the junk probability given
+acceptance, a lower bound on each check's acceptance and the expected number of
+leaves consumed. It is tested against sampling and against the formulas written
+out; it credits a check with accepting only when both inputs are clean, so it is
+loose, and for wide blocks with frequent leaf failures it gives nothing.
+`Tree.profile()` (and `factories.profile(receipt)`, which verifies the receipt first) gives
+the tree as plain data for a probability calculus: junk-capable and local locations of
+every kind of leaf, and the gate, measurement and idle locations of every check; the
+`filter-contract` study of `ftqc_compose` reads it. `factories.accepted_law(g, p)` sums
+exactly over all fault sets and returns the law of the accepted output's error class under
+independent faults; it is feasible when the state has few classes (Steane) and is what
+that calculus is tested against.
 
-## Signed surgery instruments
+## Fault cone receipts
 
-See [the surgery interface and replay examples](SURGERY.md) for physical measurement receipts, installed feed-forward schedules and conditional residual laws.
+The `cones` command (`cones.py`) computes the fault cones of a whole program. A
+program is a list of layers of operations on code blocks; a block not named in a
+layer idles for that tick. The operations, documented in the docstring of
+`cones.py`, are fresh resources (`NEW` with kind `zero`, `plus`, `cat`, `t1`,
+`std`, `and1`, or an outer resource), transversal two-block gates `CX` and `CZ`,
+transversal one-block gates `H`, `S`, `X` and `Z`, the classically controlled
+`CXg`, `CZg`, `Sg`, `Xg` and `Zg`, decoded destructive measurements `MZ` and `MX`,
+the two halves of Steane error correction `ECa` and `ECb` (and `EC2a`, `EC2b` at
+the outer level), coordinate-local non-Clifford locations `TOF`, and `DROP`.
+The physical `Direct` test refuses `H`, `S` and `Sg` on a code that is not
+self-dual (X and Z stabilizers spanning the same space), and `S` and `Sg` on a
+code whose X stabilizers are not doubly even. For every decoding
+event the receipt gives its cone: the location classes and ancilla atoms whose
+faults can be part of the pattern its decoder sees, with the weight per coordinate
+that a probability bound needs. With an outer level it gives the outer cones too,
+whose sources are the inner events. Three routes are compared. `Flow` applies the
+propagation rules (unions along gates, a correction as a sink). `exact` re-derives
+the cones by linear algebra over GF(2), modelling a correction as the measurement
+and feedback it is, for several settings of the classical controls, and must stay
+inside the rule's cones. `Direct` builds the program qubit by qubit on a code and
+runs real lookup decoders with corrections carried through later gates: the first
+decoding that goes wrong must have more than t dirty coordinates in its cone.
+`cones.ledger(flow)` reports what a schedule spends: block-ticks, the largest number of live
+blocks, inner and outer corrections and resources delivered by kind; `cones.count(program)`
+gives the same counts from the layers alone, for sweeps over many schedules.
+`cones.correction_pattern(program)` measures how gates and idle ticks are followed by
+corrections (runs of steps without one). The `volume` study of `ftqc_compose` prices the
+ledger.
+`cones.strict_schedule(program, outer_after=None)` builds the conventional arrangement of
+a program given without error correction: every live block is corrected at the inner level
+after every layer, so every gate and every idle tick is followed by a correction; with a
+threshold, a block whose outer cone exceeds it is corrected at the outer level as well.
 
-### Magic transfer certificates
+Run the [two-level correction schedule](examples/two-level-cones.json) from the BootLoops root.
 
-Run `python3 -m ftqc_gadgets magic-transfer spec.json -o receipt.json` and
-`python3 -m ftqc_gadgets verify receipt.json`. A `fresh` input specifies
-`n`, CSS check masks `hx` and `hz`, and a port with the block name, ordered
-logical X/Z masks and frame/correction. Its equal-amplitude cosets and erased
-input wire certify the open isometry. A `swap` input specifies a block with
-signed checks, a complete ordered logical basis, and the destination slot.
-Checking the Pauli images certifies transfer into that slot and identity on
-every spectator, including its reference. The physical circuit and its wire
-order are part of the receipt.
+```sh
+export PYTHONPATH="$PWD/tools"
+out=$(mktemp -d)
+python3 -m ftqc_gadgets cones tools/ftqc_gadgets/examples/two-level-cones.json -o "$out/cones.json"
+python3 -m ftqc_gadgets verify "$out/cones.json"
+```
 
-The [in-situ BB144 factory guide](../ftqc_extractors/BICYCLE_FACTORY.md)
-covers injection batch replay, RM15 input assignment, signed native pivot
-measurements, physical scheduling and full-attempt pricing.
-
-## Code automorphisms
-
-Run `python3 -m ftqc_gadgets installed-action spec.json` to verify a physical unitary on an unknown data input. Supply `kind: installed-action`, a code, its signed action receipt, the physical width, tick-ordered disjoint gates, and an undirected coupler list. Data occupies sites zero through n−1. Spectators can undergo a separate unitary. A missing edge, data-generator sign error or leaked data support fails replay. See the [worked example](../FTQC.md#code-automorphisms).
-
-## Staged logical gates
-
-`python3 -m ftqc_gadgets staged SPEC.json -o receipt.json` checks a gauge
-switch between Steane and the 15-qubit Reed–Muller code with transversal T†,
-or a pieceable CCZ on three Steane blocks, on every basis column with a common
-phase and through one fault. See [STAGED.md](STAGED.md) for the protocols,
-the fault model and the ideal services they assume.
+Read `inner_events` for per-coordinate location weights and ancilla contributions, and `outer_events` for the inner events and ancilla errors that can reach each outer decoder. The receipt embeds the schedule and its digest. For a program with classical controls, `--samples N` selects N seeded random settings in addition to all on and all off for the inner algebra check. The one-level physical decoder checks run in the gadget self-test. [Interpret the example](../FTQC.md#trace-a-fault-through-a-correction-schedule)
 
 ## Unconditional coherent channels and extended-rectangle malignant pairs
 
@@ -541,6 +549,44 @@ witness and the CLI exits 1. Believe it when slice sums match the unsliced run
 and agree with direct `an.replay` propagation over all location pairs on a
 reference gadget.
 
+## Staged logical gates
+
+`python3 -m ftqc_gadgets staged SPEC.json -o receipt.json` checks a gauge
+switch between Steane and the 15-qubit Reed–Muller code with transversal T†,
+or a pieceable CCZ on three Steane blocks, on every basis column with a common
+phase and through one fault. See [STAGED.md](STAGED.md) for the protocols,
+the fault model and the ideal services they assume.
+
+## Signed surgery instruments
+
+See [the surgery interface and replay examples](SURGERY.md) for physical measurement receipts, installed feed-forward schedules and conditional residual laws.
+
+These receipts hold through a small number of faults with an ideal terminal
+syndrome. Surface-code lattice surgery in a running schedule, without ideal
+resets between operations, is bounded to all orders by the `windowed-cluster`
+study of `ftqc_compose`
+([FTQC.md, section 6.3](../FTQC.md#63-lattice-surgery-without-ideal-resets-windowed-cluster)).
+
+## Magic transfer certificates
+
+Run `python3 -m ftqc_gadgets magic-transfer spec.json -o receipt.json` and
+`python3 -m ftqc_gadgets verify receipt.json`. A `fresh` input specifies
+`n`, CSS check masks `hx` and `hz`, and a port with the block name, ordered
+logical X/Z masks and frame/correction. Its equal-amplitude cosets and erased
+input wire certify the open isometry. A `swap` input specifies a block with
+signed checks, a complete ordered logical basis, and the destination slot.
+Checking the Pauli images certifies transfer into that slot and identity on
+every spectator, including its reference. The physical circuit and its wire
+order are part of the receipt.
+
+The [in-situ BB144 factory guide](../ftqc_extractors/BICYCLE_FACTORY.md)
+covers injection batch replay, RM15 input assignment, signed native pivot
+measurements, physical scheduling and full-attempt pricing.
+
+## Code automorphisms
+
+Run `python3 -m ftqc_gadgets installed-action spec.json` to verify a physical unitary on an unknown data input. Supply `kind: installed-action`, a code, its signed action receipt, the physical width, tick-ordered disjoint gates, and an undirected coupler list. Data occupies sites zero through n−1. Spectators can undergo a separate unitary. A missing edge, data-generator sign error or leaked data support fails replay. See the [worked example](../FTQC.md#code-automorphisms).
+
 ## Arithmetic handoffs
 
 The [carry tape](CARRY_TAPE.md) checks the two ideal arithmetic maps and the occupied grid locations. The [rail implementation](CARRY_RAILS.md) checks the same maps on a one-excitation register. The [Bell transfer](GRADED_TELEPORT.md) lowers the polynomial degree using encoded quantum resources.
@@ -550,6 +596,25 @@ The [folded exchange](FOLDED_RAIL_SHIFT.md) and [Fourier-borrow transfer](RAIL_S
 The [BCH fetch](BCH_FETCH_TAPE.md) and [selective writeback](BCH_WRITEBACK.md) check the physical maps on the receiving window and packed memory. The [CRT router](CRT_ROTATION.md) emits and verifies occupied elementary schedules for cyclic digit shifts.
 
 The [45-tick BCH writeback](BCH_FUSED.md) fuses the fetch and update. A [fourth-carry test](packed_fourth.md) identifies the non-Clifford operation and a single-fault limit of exposing its target. [Two-pass cyclic meshes](CYCLIC_MESH.md) route protected polynomial digits on the square lattice.
+
+The [four-carry receiving window](PACKED_FOUR_WINDOW.md) gives the square-grid
+circuit and raw signed verification of four forward carries with a packed x₃
+sum; its decoder and error bound are in
+[`ftqc_compose`](../ftqc_compose/PACKED_FOUR_WINDOW.md).
+
+## What runs publicly
+
+Everything.
+
+CREDIT: the properties are those of P. Aliferis, D. Gottesman, J. Preskill,
+"Quantum accuracy threshold for concatenated distance-3 codes" (2006). Fault
+equivalence and the idea of proving a circuit fault tolerant by relating it to an
+idealised specification: B. Rodatz, B. Poor, A. Kissinger, "Fault Tolerance by
+Construction" (arXiv:2506.17181). Symbolic stabilizer states and fault tolerance as
+a property over fault counts: K. Chen et al., "Verifying Fault-Tolerance of Quantum
+Error Correction Codes" (CAV 2025, arXiv:2501.14380). Teleportation-based error
+correction: E. Knill (2005). Syndrome extraction with encoded ancillas: A. Steane
+(1997). Fault model and simulator: ftqc_faults.audit. Codes: ftqc_codes.
 
 ## License
 

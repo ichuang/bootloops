@@ -8,15 +8,18 @@ renormalization: `supports.py`, `contracts.py`, `hgp.py`, `level.py`,
 `stochastic.py`, `renorm.py`.
 Schedules and algorithm envelopes: `tails.py` (cone bounds), `filters.py` and
 `filter_models.py` (purification trees), `volumes.py`, `algorithm_cert.py`,
-`magic_factories_physical.py`, `multi_call_runway.py`. Distillation and logical T: `distill.py`,
+`magic_factories_physical.py`, `multi_call_runway.py`. Surface and qLDPC
+surgery to all orders: `windowed_cluster.py`, `surface_magic_factory.py`.
+Distillation and logical T: `distill.py`,
 `logical_t.py`, `magic_*.py`, `addressable_magic.py`. Measurement residuals
 and channels: `gross_residual.py`, `surgery.py`, `injection_batch.py`.
 In-situ factory: `insitu.py`, `bicycle_*.py`, `pivot.py`. Staged gates:
-`staged.py`. Optional comparisons: `compare_autdec.py`,
-`compare_bicycle_compiler.py`. Tests `test_*.py`, `examples/`. Battery class:
-selftest.
-
-The [512-bit comparison](CUCCARO_COMPARISON.md) includes the [54-tick polynomial adder](RUNWAY_ADDER.md), [surface-based Toffoli](surface_universal.md), [protected phase-gate handoff](CUCCARO_CONTROL_TAIL.md), [active memory](CUCCARO_MEMORY.md), and [carry conversion limits](CUCCARO_ROLE_BOUNDS.md). The [reverse Toffoli and following sum](PROTECTED_REVERSE.md) and [three forward stages](PROTECTED_FORWARD_THREE.md) certify contiguous intervals of the conventional ripple. The [complete modular-share circuit](MEASURED_SHARE_ADDER.md) runs a measured Cuccaro evaluator for every 512-bit public addend.
+`staged.py`. Arithmetic case studies: `runway_adder.py`,
+`polynomial_adder.py`, `crt_adder.py`, `carry_*.py`, `packed_*.py`,
+`protected_*.py`, `cuccaro_*.py`, `active_*.py` and their audits, each with a
+page indexed in the [README](README.md#arithmetic-case-studies). Optional
+comparisons: `compare_autdec.py`, `compare_bicycle_compiler.py`. Tests
+`test_*.py`, `examples/`. Battery class: selftest.
 
 ## PURPOSE
 
@@ -29,6 +32,11 @@ Pattison (bad-support families, typed contracts, level reduction,
 local-stochastic noise), extended by studies for fault-cone tail bounds,
 purification-tree contracts, schedule volumes, distillation into a logical T,
 residuals of logical measurements, magic-state consumers and staged gates.
+For surface and qLDPC codes, where counting faults over a whole block fails,
+`windowed-cluster` prices lattice surgery window by window with the Peierls
+engines of `ftqc_decoders`, and `algorithm-cert` joins a physical schedule,
+its factories and a fault-tail bound into one certificate of space-time
+volume and total error for an algorithm.
 
 ## SCOPE
 
@@ -39,7 +47,11 @@ an explicit finite law on at most 16 sites), quoted theorems (Theorem 4.11 and
 Proposition 4.9 of He, Nguyen and Pattison, the cone theorem and the filter
 rule of `ftqc_gadgets`), supplied contracts, clean encoded inputs and ideal
 classical processing. A result that rests on a premise is labelled
-`conditional`.
+`conditional`. The surface-code studies also inherit the scope of the
+`ftqc_decoders` engines they call: `matching_peierls` holds for equal-weight
+minimum-weight matching on graphlike fault modes, and `cluster_cert` for a
+decoder it accepts as local; decoding itself is instantaneous and ideal, with
+only a stated reaction latency.
 
 ## USE-WHEN
 
@@ -49,6 +61,11 @@ classical processing. A result that rests on a premise is labelled
   tail bounds over the fault cones of a schedule, a factory bound carried into
   a logical T.
 - A schedule needs a cost in expected physical locations.
+- A sequence of lattice-surgery operations on surface or qLDPC codes needs a
+  bound that does not assume an ideal reset between operations
+  (`windowed-cluster`).
+- An algorithm needs one checkable claim of physical qubits, ticks and total
+  error against a target (`algorithm-cert`).
 
 ## NOT-FOR
 
@@ -65,12 +82,14 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
     python3 -m ftqc_compose verify STUDY.json RECEIPT.json
 
 `check` exits 0 for a proof, 1 for a checked counterexample (the receipt is
-still written) and 2 for invalid input, a failed join or a refused resource.
+still written) and 2 for invalid input, a failed join, a refused resource or
+a refusal by `algorithm-cert` or `windowed-cluster` (no receipt is written).
 `verify` exits 0 when the receipt replays faithfully and 2 otherwise.
 
 ## INPUTS
 
-The `kind` field selects the study. Each has a section below.
+The `kind` field selects the study. Most have a section below; the case-study
+kinds are described on the pages indexed in the [README](README.md).
 
 | Kind | What it computes |
 |---|---|
@@ -81,6 +100,8 @@ The `kind` field selects the study. Each has a section below.
 | `local-stochastic` | the probability bound of a checked support cover at an exact rate |
 | `syndrome-envelope` | all-order probability bound for a set of XOR syndromes under local-stochastic support noise |
 | `cone-bound`, `filter-contract`, `volume` | tail bounds over fault cones, purification-tree contracts, expected physical locations of a schedule |
+| `closure` | a two-level bound from the noise condition alone, with no declared contract |
+| `regions` | leading power of ε and dominant fault counts when kinds of locations fail at rates c·ε^w |
 | `distilled-logical-t`, `magic-logical-t`, `addressable-magic-t` | a factory bound carried through an encoder or transfer into a logical T |
 | `magic-batch`, `magic-interleaved` | joint error laws of correlated factory outputs at their consumers |
 | `gross-residual`, `block-reading-residual` | residual data and frame errors after a gross-code measurement or a two-block reading |
@@ -89,25 +110,38 @@ The `kind` field selects the study. Each has a section below.
 | `insitu-rm15`, `insitu-retries`, `bb144-rm15`, `bb144-rm15-price` | the in-situ BB144 factory: source assignment, retries, installation and pricing |
 | `installed-action`, `rm15-action` | a signed code action on couplers; RM15 axes in a verified frame |
 | `staged-program` | joined stages of the switched T or pieceable CCZ under a pair-noise premise |
+| `windowed-cluster` | lattice surgery cut into commit-plus-buffer windows, priced by `matching_peierls` (surface) or `cluster_cert` (qLDPC) |
+| `algorithm-cert` | physical qubits, ticks and total error of an algorithm against a target, in closed-box mode by default |
+| `runway-adder`, `multi-call-runway-adder`, `polynomial-adder`, `crt-adder` | whole 512-bit adders of a public addend (case studies) |
+| `carry-handoff`, `carry-relay`, `carry-comparison`, `rail-window-shift`, `packed-fetch`, `packed-writeback` | protected carries and packed BCH memory (case studies) |
+| `graded-teleport`, `carry-rails`, `clifford-order`, `fourier-add`, `carry-workload` | studies of `ftqc_gadgets` and `ftqc_uncompute` that this command also dispatches |
 
 Inputs are trusted JSON; do not run files from sources you do not trust.
 
 ## OUTPUTS
 
-A receipt with the input digest, `status` (`proved`, `conditional`,
-`computed`, `counterexample`, `no bound`), the computed values as exact
+A receipt (schema `ftqc_compose-1`) with the input digest, `status`
+(`proved`, `conditional`, `computed`, `counterexample`, `no bound`; also
+`certified` or `conditional-certified` for `algorithm-cert`, and
+`unreached_within_max_levels` for `renormalize`), the computed values as exact
 rationals (with outward-rounded decimals where useful), and the list of
 premises and ideal boundaries the result depends on.
 
 ## GATES
 
 `python3 -m unittest discover -s tools/ftqc_compose -t tools` (the
-registered battery): 90 tests, 3 skipped, in 22 s on a four-core Linux virtual
-machine without Stim, just above the toolkit's 20 s standard. The cone and
-filter tests compare the bounds with exact enumeration, exact accepted-output
-laws and sampled physical failures; 17 planted defects in the cone bounds and
-42 in the filter calculus each fail them. Receipt tests refuse tampered
-evidence, stale digests and failed joins.
+registered battery): 264 tests in about 80 s, four times the toolkit's 20 s
+standard; tests that need Stim are skipped without it. The cone and filter
+tests compare the bounds with exact enumeration, exact accepted-output laws
+and sampled physical failures; 17 planted defects in the cone bounds and 42
+in the filter calculus each fail them. Receipt tests refuse tampered
+evidence, stale digests and failed joins. The `algorithm-cert` tests submit
+twelve planted defects (a missing idle, a qubit collision, an assumed
+contract, an unaccounted rejection, a missing phase fix-up, correlated
+outputs used as independent, a non-adjacent coupling, a bare decoder radius,
+a short buffer, a heuristic magic formula, cultivation, a non-local decoder)
+and check that each is refused; the `windowed-cluster` tests do the same for
+a short buffer, early feed-forward, a missing idle and a non-adjacent gate.
 
 ## FOOTGUNS
 
@@ -154,6 +188,22 @@ evidence, stale digests and failed joins.
   surgery channels in the filter calculus are open.
 - Physical circuits for the ideal services of the staged gates (cat seeds,
   extended seeds, terminal recovery) are not certified.
+- The Peierls, cluster and `algorithm-cert` receipts have no Lean
+  counterpart.
+- In the surface magic factories the qubit and tick counts come from patch
+  counts (2d² qubits per patch plus a quarter for routing) and the number of
+  surgery and memory windows per stage is fixed in the code; neither is read
+  from a laid-out circuit. Only the injection patch is built tick by tick.
+  Magic-state cultivation has no all-order bound and is refused.
+- Some numbers enter `algorithm-cert` as data rather than being recomputed:
+  window bounds loaded through `receipt_cache_paths` (only the file's schema
+  name is checked), `certified_cluster_terms`, and the unit error of an
+  `audited-magic-transfer` factory. `verify` reproduces the receipt from the
+  same inputs but does not re-derive these values.
+- The qLDPC window bound of `windowed-cluster` uses a code-capacity model by
+  default (`model_scope: "static"`). With the circuit-level model
+  (`"circuit"`) the certified threshold of the cluster tail can fall below
+  10⁻⁴; see section 6.2 of [`../FTQC.md`](../FTQC.md).
 
 ## Bad-support families
 
@@ -360,7 +410,7 @@ The `injection-batch` verifier rebuilds the actual location responses. Within on
 
 See [the surgery interface and replay examples](../ftqc_gadgets/SURGERY.md) for physical measurement receipts, installed feed-forward schedules and conditional residual laws.
 
-### Magic-backed logical T
+## Magic-backed logical T
 
 Run `python3 -m ftqc_compose check study.json -o proof.json` and replay with
 `verify study.json proof.json`. A `magic-logical-t` study embeds the Magic
@@ -377,7 +427,7 @@ transfer and online locations and a resource independent of the logical data,
 reference and later faults are required. A final conditional logical error
 requires a lower bound on the final acceptance probability.
 
-### Correlated logical consumers
+## Correlated logical consumers
 
 A `magic-batch` binds one verified factory attempt to ordered resource-wire
 groups and distinct logical data ports. For a binary producer with an exact
@@ -467,81 +517,268 @@ and Kitaev's 15-to-1 protocol.
 
 ## Protected carries and Fourier addition
 
-Replay [two successive carries](CARRY_HANDOFF.md) across a physical handoff, compare both encodings with the full workload held live, or attach a [cross-grade Bell relay](CARRY_RELAY.md). The [Fourier study](../ftqc_uncompute/FOURIER_ADD.md) gives a separate logical approximation budget for the whole addition.
-
-The [rail-window shift study](RAIL_WINDOW_SHIFT.md) replays three consecutive carries, every noisy wait, and the physical return of a borrowed data bit.
-
-The [packed BCH fetch](PACKED_FETCH.md) includes the memory read and three forward carries. The [complete CRT coset adder](CRT_ADDER.md) checks the uniform 512-bit channel and physical costs on its fixed encoded interface.
-
-The [joined packed writeback](PACKED_WRITEBACK.md) includes faults on both sides of a transported syndrome. The [polynomial 512-bit adder](POLYNOMIAL_ADDER.md) prices an entire encoded channel. A [Cuccaro comparison](CUCCARO_SCREEN.md) proves space–time lower bounds for specified surface-patch implementations, and the [Clifford joins](CUCCARO_CLIFFORD_JOIN.md) replay two physical operations in the baseline.
+The arithmetic case studies (protected carries, packed BCH memory, the CRT,
+polynomial and runway adders, and the surface-patch Cuccaro ripple) each have
+a page; the [README](README.md#arithmetic-case-studies) indexes them. Start
+with [two successive carries](CARRY_HANDOFF.md) across a physical handoff and
+the [512-bit comparison](CUCCARO_COMPARISON.md). The
+[Fourier study](../ftqc_uncompute/FOURIER_ADD.md) gives a separate logical
+approximation budget for the whole addition.
 
 ## Algorithm space-time and error certification
 
-An `algorithm-cert` study (`algorithm_cert.py`, receipt schema `ftqc_algo_cert-1`)
-prices a physical tick schedule (`explicit-ticks`, `macro-boxes` or `native-study`)
-and bounds total algorithmic error `eps_total_upper = eps_alg + eps_ft_upper`
-against `target_eps` in exact rationals and outward-rounded decimals. Supporting
-modules `magic_factories_physical.py` and `multi_call_runway.py` (`kind:
-"multi-call-runway-adder"`) compute physical bottom-up `and2` factory contracts
-from elementary error rate `p` and compose `K` consecutive public additions on a
-radix-CRT polynomial digit mesh without intermediate decoding.
+An `algorithm-cert` study (`algorithm_cert.py`) answers one question for a
+whole algorithm: what physical space-time volume suffices to run it with
+total error at most `target_eps`, in a form that `verify` can replay? Its
+receipt joins four parts, and its `result` carries
+`cert_schema: "ftqc_algo_cert-1"`.
 
-Reach for `algorithm-cert` when certifying both physical space-time
-(`Q_peak * D_ticks`, `V_active`) and total algorithmic error (`Type-I` classical
-output, `Track-II-S` standard CSS blocks, or `Track-II-C` `K`-call channels)
-with closed-box ancilla and magic-state retry accounting; reach for `closure` or
-`renormalize` instead when bounding logical error alone without physical grid and
-factory box layout.
+1. **Algorithmic error** eps_alg of the ideal logical circuit, from
+   `intrinsic`: `exact-zero`; `grover-exact`, the exact Chebyshev failure
+   probability of Grover search (fields `n`, `r`, `marked`); `runway-tent` or
+   `fourier-add`, the approximation errors of the runway and Fourier adders;
+   or `rational-bound`, a quoted rational with the digest of its derivation
+   and a stated premise.
+2. **Logical checks** under `logical_checks`, replayed through
+   `ftqc_uncompute`: `kmx-hmr` (measurement-based uncomputation with its phase
+   fix-ups), `block-program` (with `bind_ft_program` it is checked on the
+   layers of the fault-tolerance program) and `pebbling`.
+3. **A physical schedule** under `schedule`. Mode `explicit-ticks` lists
+   every operation of every tick on numbered qubits. Mode `macro-boxes` tiles
+   the rectangle of `Q_peak` qubits by `D_ticks` ticks with active, idle and
+   factory boxes and lists the live intervals of logical wires. Mode
+   `native-study` takes the schedule from an embedded `runway-adder` or
+   `multi-call-runway-adder` study.
+4. **A fault-tail bound** eps_ft under `ft_bound`, from one engine:
+   `cone-tail` and `composed-cone-stages` (fault cones of concatenated-code
+   programs, with bottom-up `and2` factory contracts derived from p by
+   `magic_factories_physical.py`), `direct-clifford-audit`, `exrec-renorm`
+   (the `renormalize` chain), `verified-envelope` (a sum of verified terms),
+   and the surface-code engines `windowed-matching-peierls` and
+   `windowed-cluster-cert`, described
+   [below](#closed-box-surface-magic-factory--algorithm-cert-engines).
 
-Output fields in `result` report integer `Q_peak`, `D_ticks`, `V_QxD`,
-`V_QxD_per_call` and `V_active`, exact rational strings `eps_alg`, `eps_ft_upper`
-and `eps_total_upper`, outward-rounded scientific strings, `uncosted`,
-`assumed_contracts` and boolean `competition_eligible`. **Any schedule collision,
-missing mandatory live-wire idle, non-adjacent `2D-Grid` gate, float literal in
-JSON, unverified decoder radius, batch-correlated factory treated as independent,
-uncosted resource in `closed_box` mode, or `eps_total_upper` exceeding
-`target_eps` raises `ValueError` and exits nonzero rather than emitting a partial
-receipt.**
+The study passes when eps_total = min(1, eps_alg + eps_ft) is at most
+`target_eps` (strictly less with `strict_less: true`). `target_eps` is a
+rational, or `{"alg_plus": x}` for eps_alg + x. The other top-level fields
+are `algorithm` (a name); `interface`, which is `Type-I` for an algorithm
+with classical output and no quantum input or output wires, `Track-II-S` for
+a channel on standard CSS blocks, or `Track-II-C` for `calls` consecutive
+calls of a channel; `noise_model` (`IID-Dep` or `LS`); `p`; `hardware`
+(`Clifford+T`, `native-CCZ` or `2Q-Clifford+T`); `connectivity` (`2D-Grid`
+or `All-to-All`); `closed_box`; and `premises`, a list of quoted statements.
+All arithmetic is exact. A JSON number with a fractional part is refused
+anywhere in the input, so rates are written as strings such as `"1/10000"`.
 
-Believe it when `python3 -m ftqc_compose verify SPEC.json RECEIPT.json` replays
-every logical check (`kmx-hmr`, `block-program` with `bind_ft_program`,
-`pebbling`), box sweep and fault-tail sum cleanly, and when the negative controls
-in `test_algorithm_cert.py` and `test_multi_call_runway.py` fail as expected.
+**Closed box.** By default (`closed_box: true`) every qubit used for
+computation, routing, ancillas and distillation lies inside the box. The
+lists `uncosted` and `assumed_contracts` must then be empty, every consumed
+magic resource must come from scheduled factory boxes with enough outputs,
+and every postselected factory must account for its rejections with a finite
+retry cap; the probability that a factory exhausts its cap is added to
+eps_ft. Such a receipt has status `certified` and
+`competition_eligible: true`. With `closed_box: false` the status is
+`conditional-certified` and the receipt is not competition-eligible.
+
+**What it refuses.** The study writes no receipt and `check` exits 2 when it
+finds two operations on one qubit in the same tick; a live wire without an
+operation or idle in some tick; a two-qubit gate between non-neighbouring
+sites on `2D-Grid`; a gate outside the hardware menu; a floating-point number
+in the input; a code radius given as a bare number
+(`verified_component_radius`) without a code or decoder receipt; outputs of
+one factory batch consumed as if independent; a postselected factory that
+ignores its rejection probability; a heuristic surface-code formula; a
+buffer shorter than the code distance; a non-local decoder in a cluster
+bound; an effective fault order below two; or eps_total above the target.
+
+**Output.** `result` reports the integers `Q_peak`, `D_ticks`, `V_QxD`
+(= Q_peak × D_ticks), `V_QxD_per_call`, `D_per_call` and `V_active` (the
+qubit-ticks occupied by live wires or operations); the exact rational
+strings `eps_alg`, `eps_ft_upper` and `eps_total_upper`, each with an
+upward-rounded scientific form (`eps_alg_sci`, `eps_ft_sci`,
+`eps_total_sci`); `target_eps`; `closed_box`, `competition_eligible`,
+`uncosted` and `assumed_contracts`; and summaries of the schedule and of the
+fault-tail engine.
+
+A `multi-call-runway-adder` study (`multi_call_runway.py`), also usable on
+its own, composes K consecutive additions of public addends on the
+radix-CRT polynomial digit mesh of the [runway adder](RUNWAY_ADDER.md)
+without decoding between calls. It checks the exact overlap of the tent
+weights after K carries, the CRT capacity that prevents wrap-around over K
+calls, and the shared-tick routing bound at total depth K·D.
+
+There are no example inputs for `algorithm-cert` in `examples/`. The tests
+are the runnable examples: `test_algorithm_cert.py` (a closed-box Grover
+search on two qubits in a two-level Golay code, and the planted defects),
+`test_multi_call_runway.py`, and `test_surface_magic_factory.py` (a
+closed-box surface-code Grover pilot). From the BootLoops root with
+`PYTHONPATH=tools`:
+
+    python3 -m unittest ftqc_compose.test_algorithm_cert ftqc_compose.test_multi_call_runway ftqc_compose.test_surface_magic_factory
+
+A receipt is worth trusting when `verify` reproduces it from the same input
+and the planted defects in these tests are refused.
 
 ## Windowed spacetime composition (`windowed-cluster`)
 
-A `windowed-cluster` study (`windowed_cluster.py`) composes overlapping
-spacetime surgery windows $W_w = C_w \cup B_w$ without ideal terminal syndrome
-resets between adjacent operations. Each window is validated for same-tick
-disjointness (`QUBIT-COLLISION`), `2D-Grid` Manhattan adjacency (`NON-ADJACENT-2D-GRID`),
-explicit `Idle` coverage on all data and spectator qubits (`MISSING-LIVE-IDLE`),
-strict causal feed-forward ($t_{\mathrm{use}} \ge t_{\mathrm{end}}(B_{w_1}) + \Delta_{\mathrm{lat}}$,
-`NON-CAUSAL-FEEDFORWARD`), and buffer depth (`INSUFFICIENT-BUFFER`, $r_{\mathrm{buf}} \ge d$
-for surface codes).
+A computation chains lattice-surgery operations, and in a real schedule no
+operation starts from a freshly reset code. A `windowed-cluster` study
+(`windowed_cluster.py`) therefore does not assume an ideal syndrome reset
+between adjacent operations. It cuts the space-time schedule into windows.
+Each window is a commit region (ticks `c_start` to `c_end`) followed by a
+buffer (ticks `b_start` to `b_end`) of `buffer_rounds` syndrome rounds, and
+each window is priced as a decoding problem of its own.
 
-- **Surface lattice surgery (`engine: "matching-peierls"`):** Tracks split
-  gauge signs purely in software (classical Pauli frame) so both `X` and `Z`
-  sectors remain 100% strictly graphlike (`wt <= 2`), checks single-window
-  `patch_pair`, continuous 3-patch L-shape `ZZ -> XX` seams (`zz_xx`), and
-  multi-window `window_sequence` schedules via `ftqc_decoders.matching_peierls`
-  and the adaptive convexity bound $\varepsilon_{\mathrm{FT}} \le \sum_w \max_{h_{<w}} \varepsilon_w(h_{<w})$.
-- **Adaptive qLDPC surgery (`engine: "cluster-cert"`):** Verifies symplectic
-  spectator preservation across $Z_{L,0} Z_{L,\mathrm{res}}$ and adaptive
-  $X_{L,0} / Y_{L,0}$ branches on `HGP8` and `BB18`, pricing each branch with
-  exhaustive `ftqc_decoders.cluster_cert` and convexity over history.
+The schedule check refuses, by code:
 
-### Closed-box surface magic factory & `algorithm-cert` engines
+- `INVALID-WINDOWS`: a window without a unique name, an empty commit region,
+  or a buffer that starts before its commit region ends;
+- `OVERLAPPING-COMMIT-SLICES`: a commit region that starts before the
+  previous one ends;
+- `INSUFFICIENT-BUFFER`: a buffer of fewer rounds than the distance d, or a
+  built circuit whose measured circuit distance is below d;
+- `NON-CAUSAL-FEEDFORWARD`: a window that uses a measurement record of a
+  later or unknown window, or uses it before the source window's buffer has
+  ended plus `reaction_latency` ticks;
+- `MISSING-LIVE-IDLE`: a live data or spectator qubit with neither an
+  operation nor an idle in some tick (checked for windows that list their
+  `ticks`);
+- `QUBIT-COLLISION`: two operations on one qubit in one tick, or an
+  operation on a qubit that is not live;
+- `NON-ADJACENT-2D-GRID`: a CNOT between sites at Manhattan distance other
+  than one when `connectivity` is `2D-Grid`.
 
-`surface_magic_factory.py` prices physical $|T\rangle$ injection (`certify_surface_t_injection`),
-15-to-1 `RM15` distillation (`certify_surface_rm15_factory`), and `8-to-CCZ` / `AND`
-synthesis (`certify_surface_ccz_factory`) strictly via exact Phase 1 `matching_peierls`
-and Phase 3 `windowed_cluster` lattice-surgery bounds—never using heuristic
-`0.1 * (100 * p)^((d + 1)/2)` formulas. `algorithm_cert.py` integrates both
-`engine: "windowed-matching-peierls"` and `engine: "windowed-cluster-cert"`,
-enforcing `UNVERIFIED-RADIUS-FORBIDDEN`, `INSUFFICIENT-BUFFER`,
-`HEURISTIC-SURFACE-FORBIDDEN`, `CULTIVATION-ESCAPE-GAP` (`msc3_z_flagged` escape
-stage audited honestly via `audit_msc3_cultivation_gap`), and `NON-LOCAL-DECODER-REFUSED`
-(`C9`–`C12` alongside `C1`–`C8`).
+The `engine` field selects how windows are priced.
+
+**Surface codes** (`engine: "matching-peierls"`, the default) price each
+window with `ftqc_decoders.matching_peierls`, in both the X and the Z sector.
+After a split the measured gauge operators have random signs; the study
+tracks the resulting fix-ups in the classical Pauli frame instead of applying
+them as gates. That keeps every fault mode in both sectors graphlike (it
+flips at most two detectors), which `matching_peierls` requires. Set
+`circuit_kind` to
+
+- `patch_pair`: one two-patch surgery window of `rounds` (at least d) merge
+  rounds along `axis`;
+- `zz_xx`: an L-shaped three-patch sequence, a ZZ merge followed directly by
+  an XX merge with no intermediate reset (`merge_rounds` and
+  `buffer_rounds`, each at least d);
+- `window_sequence`: a list of `windows`, checked as above and each priced as
+  a two-patch window. An adaptive window lists `branches`, one per possible
+  earlier outcome, each with its own axis and rounds. Since each window's
+  bound holds whatever happened before it, the total is at most the sum over
+  windows of the largest branch bound in that window.
+
+Inputs also take `distance`, `physical_p` (an exact rational string) and
+`noise` (`depolarizing` or `local-stochastic`). This input checks the
+three-patch sequence at d = 3 in about a second:
+
+```json
+{"kind": "windowed-cluster", "engine": "matching-peierls", "circuit_kind": "zz_xx",
+ "distance": 3, "physical_p": "1/10000", "noise": "depolarizing"}
+```
+
+The result reports the circuit distance `min_d_circ`, the largest certified
+spectral radius `rho_ub_max` (below one is the subthreshold condition), the
+bound `ler_hi` with its exact form `ler_hi_exact`, and per-observable
+details. In sweeps at p = 10⁻⁴ under depolarizing noise, two-patch surgery
+first falls below 10⁻¹⁰ at d = 17 (1.973 × 10⁻¹¹), and the continuous
+three-patch ZZ → XX sequence at d = 19 (5.083 × 10⁻¹²). These are sweep
+results; no receipt for them is banked in `examples/`.
+
+**qLDPC codes** (`engine: "cluster-cert"`) price an adaptive two-window
+surgery on one block of `code` (`hgp8` or `bb18` in the tests). The first
+window measures Z on a data slot times Z on a resource slot. The second
+window, which uses the first window's record after the reaction latency,
+reads the data slot in X or in Y depending on that record. The study checks
+that each of these logical Paulis, and the X reset of the resource,
+commutes with the logical operators of every spectator slot, so the
+operation leaves the spectators untouched. Each window is priced with
+`ftqc_decoders.cluster_cert`, which requires a `decoder` it accepts as local,
+and the adaptive window is charged at its worse branch. `model_scope` is
+`static` (code capacity, the default) or `circuit`; `max_cluster_size` sets
+the enumeration depth.
+
+```json
+{"kind": "windowed-cluster", "engine": "cluster-cert", "code": "bb18",
+ "physical_p": "1/10000", "rounds": 2, "buffer_rounds": 2, "reaction_latency": 1,
+ "max_cluster_size": 2,
+ "decoder": {"algorithm": "localized", "base": {"algorithm": "bp_osd", "osd_order": 2}, "detector_range": 2}}
+```
+
+Run `check` and `verify` on either input as in [INVOKE](#invoke).
+`test_windowed_cluster.py` holds further inputs, including an adaptive
+`window_sequence` and the refused controls.
+
+## Closed-box surface magic factory & `algorithm-cert` engines
+
+`surface_magic_factory.py` builds the non-Clifford resources a surface-code
+algorithm consumes and bounds every error term with an all-order engine,
+never with the heuristic 0.1(100p)^((d+1)/2). It is not a study kind: the
+`windowed-matching-peierls` engine of `algorithm-cert` calls it, and its
+functions can be called from Python.
+
+- **Injection** (`certify_surface_t_injection`). A rotated patch of distance
+  d₀ is prepared with |T⟩ on its corner qubit and the other data qubits in
+  the X or Z basis by quadrant, followed by one round of nearest-neighbour
+  stabilizer extraction with an explicit idle on every untouched qubit. The
+  tick list is checked for grid adjacency and idles; the T gate appears in
+  that check as a single-qubit placeholder. Faults that reach the corner
+  before it is protected (its preparation, the T gate, its CNOTs and idles in
+  that round, and the checks that contain it) are charged linearly in p. The
+  memory of the patch over d₀ rounds is charged by `matching_peierls` in both
+  sectors.
+- **15-to-1 distillation** (`certify_surface_rm15_factory`, one or two
+  stages). The output error and acceptance of each stage are the exact
+  Reed–Muller formulas applied to the input error. The Clifford part of a
+  stage is charged as 15 memory windows at the input distance plus five
+  two-patch surgery windows and one memory window at the output distance,
+  each bounded by `matching_peierls`; that Clifford error is added to the
+  output error and subtracted from the acceptance.
+- **8-to-CCZ** (`certify_surface_ccz_factory`). Eight single-stage 15-to-1
+  outputs at distance d₁ feed the parity-checked 8-to-CCZ stage at d₂. Its
+  Clifford part is charged in the same way, as eight memory windows at d₁
+  and six surgery and three memory windows at d₂.
+
+At p = 10⁻⁴ under depolarizing noise a `surface-ccz` factory with distances
+(d₀, d₁, d₂) = (11, 17, 21) delivers a CCZ with error at most
+3.081 × 10⁻¹³ and acceptance at least 0.9165, in 60,692 qubits and 310
+ticks. Qubit and tick counts come from patch counts (see KNOWN GAPS).
+
+Magic-state cultivation is refused. `audit_msc3_cultivation_gap` checks the
+Z-flagged MSC-3 double check exactly (fault distance 3, with amplitudes in
+ℚ(√2)), but the step that grows the cultivated state into a large surface
+patch has no all-order bound. A factory with scheme `msc3_z_flagged` raises
+`CULTIVATION-ESCAPE-GAP`.
+
+**`windowed-matching-peierls`** is the `algorithm-cert` engine for surface
+codes. Its `ft_bound` takes `distance` d; `buffer_rounds` (default d);
+`clifford_windows`, each a `surface_memory`, `patch_pair` or `zz_xx` window
+with `distance`, `rounds` (at least the distance) and `count`;
+`surface_factories`, mapping each resource kind to scheme `surface-rm15`
+(with `d0`, `d1`, `d2`, `stages`) or `surface-ccz` (with `d0`, `d1`, `d2`);
+`consumed_resources`, a count per kind; and optionally a `windowed_schedule`,
+checked as in `windowed-cluster`. eps_ft is the sum of count × window bound
+over the Clifford windows, count × factory output error over the consumed
+resources, and the retry-exhaustion probability. In closed-box mode every
+consumed kind needs a `surface_factories` entry and scheduled factory boxes
+that produce enough outputs, and no factory box may declare a higher
+acceptance than the derived lower bound. The engine refuses a buffer or
+window shorter than d (`INSUFFICIENT-BUFFER`), a `verified_component_radius`
+anywhere in `ft_bound` (`UNVERIFIED-RADIUS-FORBIDDEN`), a heuristic magic
+formula (`HEURISTIC-SURFACE-FORBIDDEN`) and cultivation
+(`CULTIVATION-ESCAPE-GAP`).
+
+**`windowed-cluster-cert`** is the engine for qLDPC blocks. It needs an
+explicit `decoder` that `cluster_cert` accepts as local; a global decoder
+such as plain BP+OSD raises `NON-LOCAL-DECODER-REFUSED`. Its cluster terms
+come from a live `qldpc_study` (the adaptive surgery of `windowed-cluster`
+with `engine: "cluster-cert"`) or from `certified_cluster_terms` copied from
+a cluster-certification receipt; a radius given any other way raises
+`UNVERIFIED-RADIUS-FORBIDDEN`. Magic resources consumed by the blocks come
+from `qldpc_factories`, with scheme `surface-ccz` or
+`audited-magic-transfer`. The effective fault order is the certified cluster
+radius plus one.
 
 ## License
 

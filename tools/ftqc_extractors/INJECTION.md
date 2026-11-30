@@ -4,7 +4,7 @@ The source implements Sections III–IV of Liu et al., arXiv:2604.05126v1. A sig
 
 ## Reproduce the source and physical audit
 
-From BootLoops, set `PYTHONPATH=tools`. Run `python -m ftqc_extractors check tools/ftqc_extractors/examples/bb144-injection-4.json`. For the noisy study run `python -m ftqc_extractors injection bb-uniform`. Add `--faults modes.jsonl --decode` to inspect accepted elementary faults after BP+OSD. The standard finite checker uses Stim for the physical probes. Decoder and sampling support additionally require NumPy, stimbposd and ldpc.
+From BootLoops, set `PYTHONPATH=tools`. Run `python3 -m ftqc_extractors check tools/ftqc_extractors/examples/bb144-injection-4.json`. For the noisy study run `python3 -m ftqc_extractors injection bb-uniform`. Add `--faults modes.jsonl --decode` to inspect accepted elementary faults after BP+OSD. The standard finite checker uses Stim for the physical probes. Decoder and sampling support additionally require NumPy, stimbposd and ldpc.
 
 The reference implementation is kunliu7/qldpc-msi at 09b005ef4f2038baaa5fea565468ec18044567e7. To regenerate the examples, install that version in an isolated Python 3.12 environment with its declared dependencies. Run the following from BootLoops using that interpreter.
 
@@ -23,7 +23,7 @@ The BB uniform correlation driver uses two syndrome rounds. The scalability and 
 
 Coefficients count single faults silent on all detectors. Reported discard proxies use the product of independent detector-error-mechanism no-event probabilities. Resource estimates count the physical footprint and the two-qubit layers for a full attempt, with no early-abort credit. The HGP export retains the upstream single-qubit channels and omits explicit raw preparation flips and depolarizing two-qubit channels. Transfer to a different hardware schedule requires a separate physical audit. [Source inputs and counterexample](GUIDE.md#in-situ-simultaneous-injection)
 
-For larger fixed carrier and Bell layouts, `python -m ftqc_extractors.injection_optimize SOURCE --objective protected -o proposed.json` uses SciPy's MILP solver for the off-support preparation bases. Use `--objective fixed` for the competing objective. The resulting source undergoes the same direct isometry and fixed-check tests; its postselection includes every fixed check. The solver optimum refers only to that layout. The separately replayable finite `injection_search` also varies carrier sites and pairings.
+For larger fixed carrier and Bell layouts, `python3 -m ftqc_extractors.injection_optimize SOURCE --objective protected -o proposed.json` uses SciPy's MILP solver for the off-support preparation bases. Use `--objective fixed` for the competing objective. The resulting source undergoes the same direct isometry and fixed-check tests; its postselection includes every fixed check. The solver optimum refers only to that layout. The separately replayable finite `injection_search` also varies carrier sites and pairings.
 
 The [general BB144 source](examples/bb144-injection-general.json) injects all twelve carriers and the [general HGP225 source](examples/hgp225-injection-general.json) injects all nine. Both replay the carrier Clifford and projection frame. The published four- and six-output noisy benchmarks use the selected preparations instead.
 

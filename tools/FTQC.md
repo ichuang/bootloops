@@ -739,7 +739,8 @@ two detectors), and builds the matching graph. It then:
    vector u > 0 that certifies a Collatz–Wielandt spectral radius
    ρ_ub = max (Tᵀu)_e / u_e < 1 for the non-backtracking transfer matrix T.
 
-`verify` re-checks the witness vector and refuses a forged ρ_ub. The bound
+`verify` replays the whole computation, and the self-test checks that a
+forged spectral bound is refused. The bound
 holds for equal-weight minimum-weight matching, under independent
 depolarizing noise or under local-stochastic noise.
 
@@ -773,8 +774,8 @@ every d.
 qLDPC checks have weight six or more, so fault modes are hyperedges and
 `matching_peierls` refuses them (`NON-GRAPHLIKE-MECHANISM`).
 `ftqc_decoders.cluster_cert` instead requires a decoder that is provably
-local (`localized(...)` with a detector range, BP+LSD, Union-Find or cluster
-matching; a global BP+OSD is refused) and enumerates every connected cluster
+local: a base decoder such as BP+OSD or BP+LSD wrapped in `localized(...)`
+with a stated detector range (a bare global decoder is refused). It enumerates every connected cluster
 of fault mechanisms up to a stated size, each counted once at its smallest
 root. The largest size with no failing cluster is the certified cluster
 radius t_cl. Larger clusters are charged by a lattice-animal tail. The
@@ -834,8 +835,9 @@ python3 -m unittest ftqc_compose.test_windowed_cluster
 surface codes without the heuristic formula. It certifies an explicit
 corner injection of |T⟩ on the 2D grid, with idles on every untouched qubit,
 then feeds it through 15-to-1 Reed–Muller distillation and an 8-to-CCZ stage,
-pricing every memory and surgery window in each stage with `matching_peierls`
-and counting retries with an explicit cap. At p = 10⁻⁴ (depolarizing), a
+pricing every memory and surgery window in each stage with `matching_peierls`.
+It reports a lower bound p_acc on acceptance, and `algorithm-cert` charges
+the retry-exhaustion tail (1 − p_acc)^K for the declared retry cap K. At p = 10⁻⁴ (depolarizing), a
 `surface-ccz` factory with distances (11, 17, 21) delivers a CCZ with error at
 most **3.1 × 10⁻¹³** and acceptance at least 0.9165, in 60,692 qubits and 310
 ticks. Magic-state cultivation (`msc3_z_flagged`) is refused in closed-box

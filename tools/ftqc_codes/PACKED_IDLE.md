@@ -117,11 +117,11 @@ result = packed_idle(1017, 6, "1e-4", budget="1e-12")
 The result reports the group polynomials, code parameters, physical locations,
 budget and upper bound. Number the occupied physical sites consecutively in
 each reported group. Grid site $j$ lies at $(j\bmod C,\lfloor j/C\rfloor)$
-with $C=\lceil\sqrt{Q}\rceil$. No couplers or routing gates are required
+with $C=\lceil\sqrt{Q}\rceil$ and $Q$ the number of occupied sites (`physical_qubits`). No couplers or routing gates are required
 during this idle interval.
 
-From the project root run
-`PYTHONPATH=bootloops/tools python3 -m unittest ftqc_codes.test_packed_idle`.
+From the BootLoops root run
+`PYTHONPATH=tools python3 -m unittest ftqc_codes.test_packed_idle`.
 The tests check check-matrix ranks and commutators at lengths 511, 1023 and
 2047, recover the distance-three Steane seed exhaustively, and detect a
 colliding root set and a corrupted check matrix. The six-tick primary

@@ -16,18 +16,25 @@ For zero-postselection Steane concatenation, Goto preparations and
 cross-sector-compensated phase gates carry unconditional coherent-channel
 certificates (`--coherent`) and exact extended-rectangle malignant-pair
 enumerators (`--malignant-pairs`). For codes too large to enumerate, the
-coordinate-locality certificate (`--local`) and `levels.py` carry the AGP
+coordinate-locality certificate (`--local`) and `levels.py` carry these
 properties to the outer level of a concatenated scheme, and the factory
 certificate (`--tree`) does so for the purification trees that make ancillas.
 `cones` gives the fault cone of every decoding event of a whole correction
-schedule. Signed surgery instruments ([SURGERY.md](SURGERY.md)) and staged
-switched-T and pieceable-CCZ gates ([STAGED.md](STAGED.md)) have their own
-guides.
+schedule, including transversal one-block Cliffords. Signed surgery instruments
+([SURGERY.md](SURGERY.md)) and staged switched-T and pieceable-CCZ gates
+([STAGED.md](STAGED.md)) have their own guides; `magic-transfer` and
+`installed-action` certify state transfers and physical routes of code
+automorphisms.
 
-The statements hold for fault sets up to a small order; the lemmas that extend
-them are printed in the receipts and tested, not machine-checked. See the
-[guide](GUIDE.md) and [`../FTQC.md`](../FTQC.md).
+The statements hold for fault sets up to a small order. The lemmas that extend
+them are printed in the receipts and tested; of these only the cone theorem has
+a Lean proof, for one two-level Steane program. Surface-code surgery to all
+orders, without ideal resets, is the `windowed-cluster` study of `ftqc_compose`.
+See the [guide](GUIDE.md) and [`../FTQC.md`](../FTQC.md).
 
-The [fused BCH fetch, carry and writeback](BCH_FUSED.md) gives a physical square-grid tape and terminal decoder certificate for the 512-bit forward prefix.
-
-The [two-pass cyclic mesh](CYCLIC_MESH.md) rotates arbitrary entangled indexed registers on a rectangular patch of the square lattice with a uniform deadline for all public shifts.
+The [arithmetic handoffs](GUIDE.md#arithmetic-handoffs) check
+circuits, mostly on the physical square grid, for carries and packed BCH
+memory: carry tapes and rails, an encoded Bell transfer,
+BCH fetch and writeback (fused in [BCH_FUSED.md](BCH_FUSED.md)), CRT and
+[two-pass cyclic mesh](CYCLIC_MESH.md) routing, and the four-carry receiving
+window.

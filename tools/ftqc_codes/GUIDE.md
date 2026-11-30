@@ -10,7 +10,9 @@ and GF(2) algebra: `gf2.py`, `codes.py`, `interchange.py`, `constructions.py`,
 `bch.py` (D), `cuts.py` (E), `concat.py` (F), `orbit_minweight.py` (G).
 `hier.py` (hierarchical decoding), `certify.py` (receipts), `producers/`
 (optional exporters run in separate environments), `selftest.py`,
-`examples/`.
+`examples/`. Graded blocks and memories, each with its own page:
+`carry_rm.py`, `packed_idle.py`, `concatenated_idle.py` (imports
+`ftqc_compose` and `ftqc_gadgets`), `bch_address.py`, `polynomial_digit.py`.
 Battery class: partial (the SAT leg needs `cadical`, the Lean leg needs `lake`
 and a built Lean-QEC; both skip with a named line otherwise).
 
@@ -34,7 +36,7 @@ other FTQC tools take as inputs.
 - **Logical bases** (`ftqc_codes-basis-1`): named, paired symplectic logical
   slots bound to both the code digest and the basis digest, with signs
   (Y = +iXZ), stabilizer dressings and basis changes.
-- **Signed actions**: an ordered word of push permutations, local Clifford
+- **Signed actions** (`ftqc_codes-action-1`): an ordered word of push permutations, local Clifford
   layers and phase folds, with the signed image of every logical X and Z on a
   named basis. Signed (non-CSS) stabilizer codes are accepted here.
 
@@ -156,7 +158,7 @@ are trusted JSON; do not run files from sources you do not trust.
 
 JSON receipts: `ftqc_codes-receipt-1` (code facts with per-quantity `lower`
 and `upper`, witnesses and evidence per leg), `ftqc_codes-construction-1`,
-`ftqc_codes-basis-1`, and action receipts (`basis`, `steps`, `code_sha256`,
+`ftqc_codes-basis-1`, and `ftqc_codes-action-1` (`basis`, `steps`, `code_sha256`,
 `basis_sha256`, signed `logical_x` and `logical_z` images). `certify` prints
 one summary line, for example `QR47: n=47 k=1 d=11 (d_x=11, d_z=11) t=5
 wmin_x=12 wmin_z=12 self_dual=True legs=A`.
@@ -164,9 +166,12 @@ wmin_x=12 wmin_z=12 self_dual=True legs=A`.
 ## GATES
 
 The registered battery runs `python3 tools/ftqc_codes/selftest.py` and then
-`python3 -m unittest ftqc_codes.test_discovered_actions`: 3,188 checks and
-two named skips (SAT, Lean) in 8.5 s on a four-core Linux virtual machine
-without CaDiCaL or Lean.
+the unit tests `test_discovered_actions`, `test_carry_rm`, `test_packed_idle`,
+`test_concatenated_idle`, `test_bch_address` and `test_polynomial_digit`.
+Without CaDiCaL or Lean it skips two legs (SAT, Lean) with named lines. The
+self-test alone runs 3,187 checks in 6.5 s on an Apple M2 (30 November
+2026), and the whole battery takes 11 s
+([FTQC overview](../FTQC.md#run-all-ftqc-batteries)).
 
 - GF(2) identities; leg A against full enumeration; hierarchical decoding;
   the CNF direction test; the LRAT checker on banked proofs; BCH; cuts;
@@ -183,6 +188,9 @@ without CaDiCaL or Lean.
   with `paper_claims` kept apart from `proved_lower`; leg G against leg A.
 - Actions: signed replay of externally discovered generators and of the GB
   phase fold.
+- Graded blocks: the finite checks described on the pages for the
+  Reed–Muller carry, packed and concatenated idle memory, BCH slot addresses
+  and polynomial digits.
 - Planted controls, each refused: a lower bound above the witness or without
   evidence, a forged lighter witness, a stabilizer offered as a logical, a
   matrix edited under a stale digest, a wrong k or t, edited cut
@@ -247,18 +255,28 @@ permutation, Clifford layers or a phase fold on a named logical basis, and
 `verify action.json --code SPEC` regenerates the signed images. The
 [worked examples](../FTQC.md#code-automorphisms) include a non-CSS code, a
 signed GB fold and optional external discovery. `certify rm15` gives the
-punctured Reed–Muller code of the [staged logical gates](../ftqc_gadgets/STAGED.md),
-with sites 0 to 6 in the Steane order.
+punctured Reed–Muller code of the [staged logical gates](../ftqc_gadgets/STAGED.md);
+its first seven sites (0 to 6) follow the Steane code's site order.
 
 ## Transversal arithmetic on graded blocks
 
-The [punctured Reed–Muller construction](CARRY_RM.md) proves both CSS distances and the degree condition for a transversal CCX. The [packed idle memory](PACKED_IDLE.md) holds spectators in dual-containing BCH blocks.
+Five modules give exact parameters and finite checks for blocks used by the
+arithmetic gadgets. Each has its own page with the proof and a replay command.
 
-[Concatenated idle memory](CONCATENATED_IDLE.md) prices an entire carry-shift interval with optional five-qubit inner blocks.
-
-The [BCH address certificate](BCH_ADDRESS.md) constructs a paired 63-site logical X and Z for packed slot 3 and checks its relation to all other slots.
-
-[Polynomial field digits](POLYNOMIAL_DIGIT.md) encode logical residues in evaluation symbols and implement logical addition by physically rotating those symbols.
+- [Punctured Reed–Muller carry](CARRY_RM.md) (`carry_rm.py`): both CSS
+  distances of the degree-graded blocks and the degree condition under which
+  a coordinatewise CCX is a logical CCX.
+- [Packed idle memory](PACKED_IDLE.md) (`packed_idle.py`): idle spectator
+  qubits stored in dual-containing BCH blocks, with an exact memory bound.
+- [Concatenated idle memory](CONCATENATED_IDLE.md) (`concatenated_idle.py`):
+  the same memory charged over a whole idle interval, optionally with
+  five-qubit inner blocks.
+- [BCH address certificate](BCH_ADDRESS.md) (`bch_address.py`): a paired
+  63-site logical X and Z for slot 3 of the packed memory, and its relation to
+  all other slots.
+- [Polynomial field digits](POLYNOMIAL_DIGIT.md) (`polynomial_digit.py`): a
+  prime-field digit stored in evaluation symbols, where logical addition is a
+  cyclic permutation of the symbols.
 
 ## License
 

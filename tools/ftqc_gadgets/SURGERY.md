@@ -4,7 +4,7 @@ Gadgets certifies a physical projective measurement on an arbitrary encoded inpu
 
 ## Run a measurement
 
-From the BootLoops root, set `PYTHONPATH=tools`. The commands below generate a finite linear-PCPP example with an explicit proof coordinate and extract its gate-level single-fault witness. `surgery` exits 0 for an exclusion through the requested order, 1 for a counterexample, 2 for malformed input and 3 for an unfinished search. `verify` replays the supplied receipt, including a witnessed failure.
+From the BootLoops root, set `PYTHONPATH=tools`. The commands below generate a finite linear-PCPP example with an explicit proof coordinate and extract its gate-level single-fault witness. `surgery` exits 0 for an exclusion through the requested order, 1 for a counterexample, 2 for malformed input and 3 for an unfinished search. `verify` replays the supplied receipt, including a witnessed failure. This example has a single-fault failure, so `surgery` exits 1 here by design. The `sample` command needs Stim.
 
 ```sh
 python3 -m ftqc_extractors.surgery_bench pcpp -o design.json
@@ -39,14 +39,25 @@ Compose's `surgery` leaf takes `instance`, ordered data `wires` and a Gadgets `r
 
 ## Reproduce the larger cases
 
-`ftqc_extractors.surgery_bench --help` lists finite HGP, cyclic, radial, PCPP, product-connection and architecture cases. Padded HGP emits a sequence-checker input. Radial, PCPP and product-connection cases emit Gadgets designs. Installed cases emit Extractors check inputs. Set `noise_locations` to `phenomenological` on a linear or graph merge design to charge one data/merged-qubit error per qubit at each round boundary and noisy syndrome/split measurements, with ideal coupling gates. Match the noise locations and target subgroup before comparing costs.
+`ftqc_extractors.surgery_bench --help` lists finite HGP, cyclic, radial, PCPP, product-connection and architecture cases, and the two-patch surface-code merges `surface-zz` and `surface-xx` (`--distance`, `--rounds`). Padded HGP emits a sequence-checker input. Radial, PCPP and product-connection cases emit Gadgets designs. Installed and surface cases emit Extractors check inputs. Set `noise_locations` to `phenomenological` on a linear or graph merge design to charge one data/merged-qubit error per qubit at each round boundary and noisy syndrome/split measurements, with ideal coupling gates. Match the noise locations and target subgroup before comparing costs.
 
 The optional Stim backend accelerates large Choi tests. The finite radial example uses the paper's protographs with a dense rank-one equivariant map. The cellulated cone and coherent fanout have finite witnesses for their generated geometries. Published optimal-distance, asymptotic-overhead and native scheduling claims require additional hypotheses.
 
+## Surgery in a running schedule
 
-For continuous multi-window sequences (`ZZ -> XX` on a 3-patch 2D L-shape without
-intermediate `terminal_syndrome=True` resets), `ftqc_compose.windowed_cluster`
-drops trailing physical `Z_IF` fixups in favor of classical software Pauli-frame
-tracking, keeping both `X` and `Z` matching graphs 100% strictly graphlike
-(`d_circ = d` when `merge_rounds, buffer_rounds >= d`) and catching `r_buf = 0`
-seam hooks (`d_circ = 1 < d`).
+The receipts above hold through a small number of faults, with an ideal
+terminal syndrome after each operation. For surface-code lattice surgery the
+`windowed-cluster` study of `ftqc_compose` removes that boundary and bounds the
+failure probability to all orders. It cuts the schedule into overlapping
+windows, each a commit region plus a buffer of at least d syndrome rounds, and
+prices each window with `matching_peierls` (qLDPC windows use `cluster_cert`). The gauge fix-ups after a split are
+tracked in the classical Pauli frame instead of being applied as conditional
+gates, which keeps the X and Z decoding problems graphlike. A continuous
+three-patch ZZ → XX sequence on an L-shaped layout needs no reset between its
+two measurements. With merge and buffer each at least d rounds, the circuit
+distance equals d; with no buffer, a single fault at the seam between windows
+flips a readout undetected, and the study refuses a buffer shorter than d. At
+p = 10⁻⁴ under depolarizing noise, two-patch surgery crosses 10⁻¹⁰ at d = 17
+and the three-patch sequence at d = 19.
+[Results](../FTQC.md#63-lattice-surgery-without-ideal-resets-windowed-cluster) ·
+[Guide](../ftqc_compose/GUIDE.md#windowed-spacetime-composition-windowed-cluster)

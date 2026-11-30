@@ -8,7 +8,7 @@ coordinate indices, and a digest of the ordered basis of all 1,365 slots.
 This defines which slot stores the input qubit x₃ at encoding time. An
 existing allocation with a different logical basis would need a basis map.
 
-### The short parity
+## The short parity
 
 Take the polynomial-basis field of size 2^11 with primitive element α used
 by the memory verifier. Physical coordinate j labels α^j. The support A is
@@ -26,7 +26,7 @@ self dot product one. A dual word is orthogonal to every member of C, so
 the indicator defines a nontrivial logical in each CSS sector. The
 weight-63 logical attains the designed distance lower bound for this code.
 
-### What happens to the other logical qubits
+## What happens to the other logical qubits
 
 Write S for the dual of C. Both CSS check spaces are S. Binary dot product
 on C/S is nondegenerate since its radical in C is exactly S. To specify
@@ -60,7 +60,7 @@ cannot simply be used as a family of mutually dual X and Z addresses.
 The digest serializes each slot's X then Z mask as fixed-width little-endian
 bytes, in slot order.
 
-### Replay
+## Replay
 
 From the BootLoops root run
 `PYTHONPATH=tools python3 -m unittest ftqc_codes.test_bch_address`.

@@ -1,25 +1,32 @@
 # ftqc_compose
 
 Joins operations certified by the other FTQC tools and computes what follows
-for the whole: typed joins of wires, codes, logical bases and decoders;
-bad-support families and level reduction after He, Nguyen and Pattison
-(including `verified-gadget` discharge from zero-postselection coherent gadget
-receipts); all-level extended-rectangle renormalization and threshold lower
-bounds (`renormalize`); probability bounds under declared local-stochastic or
-independent noise; tail bounds over the fault cones of a correction schedule;
-contracts for purification trees, under independent faults or under
-local-stochastic noise alone; the closure of a two-level program, a bound whose
-only probabilistic premise is the noise condition (its receipt reports the Lean
-theorems that prove the probabilistic step and, for the banked Steane example,
-the deterministic premises as well, at a weaker bound); regions of several noise
-rates; schedule volumes; and factory bounds carried into a logical T. Every
-result is a receipt that lists the premises it rests on, and is marked
-conditional when it rests on a quoted theorem, a supplied contract or a
-declared noise law.
+for the whole: whether each output meets the next input's requirements, and
+what failure probability follows under a stated noise law. Every study is one
+JSON input to `check`, which writes a receipt that `verify` replays; the
+receipt lists the premises it rests on and is marked conditional when it rests
+on a quoted theorem, a supplied contract or a declared noise law.
 
-The [512-bit comparison](CUCCARO_COMPARISON.md) includes the [54-tick polynomial adder](RUNWAY_ADDER.md), [surface-based Toffoli](surface_universal.md), [protected phase-gate handoff](CUCCARO_CONTROL_TAIL.md), [active memory](CUCCARO_MEMORY.md), and [carry conversion limits](CUCCARO_ROLE_BOUNDS.md). The [reverse Toffoli and following sum](PROTECTED_REVERSE.md) and [three forward stages](PROTECTED_FORWARD_THREE.md) certify contiguous intervals of the conventional ripple. The [complete modular-share circuit](MEASURED_SHARE_ADDER.md) runs a measured Cuccaro evaluator for every 512-bit public addend.
+The studies fall into four groups:
 
-The [carry examples](CARRY_HANDOFF.md) compare two physical implementations of a carry pair with all 512 data and 510 scratch slots reserved.
+- **Composition after He, Nguyen and Pattison**: bad-support families, typed
+  contracts, level reduction (with `verified-gadget` discharge) and all-level
+  extended-rectangle renormalization with threshold lower bounds.
+- **Probability and cost**: local-stochastic and fault-cone tail bounds,
+  purification-tree contracts, the closure of a two-level program (whose
+  receipt names the Lean theorems behind its probabilistic step), regions of
+  several noise rates, schedule volumes, and factory bounds carried into a
+  logical T.
+- **Surface codes and whole algorithms**: windowed lattice surgery without
+  ideal resets between operations (`windowed-cluster`), closed-box surface
+  magic factories, and `algorithm-cert`, which puts a physical space-time
+  volume and a total error bound in one receipt.
+- **Arithmetic case studies**: 512-bit adders and their parts, indexed below.
+
+The [guide](GUIDE.md) describes every study kind, its premises and its limits;
+[`../FTQC.md`](../FTQC.md) explains how the tools fit together.
+
+## Quick start
 
 From the BootLoops root:
 
@@ -34,9 +41,56 @@ python3 -m ftqc_compose verify tools/ftqc_compose/examples/renormalize-steane-kn
 python3 run_selftests.py ftqc_compose
 ```
 
-The example checks two nondestructive measurements of logical Z on the same
-eight-qubit HGP memory and their composition; `edge-hook` replays the negative
-control. See the [guide](GUIDE.md) for every study kind, its premises and its
-limits, and [`../FTQC.md`](../FTQC.md) for how the tools fit together.
+The first study checks two nondestructive measurements of logical Z on the
+same eight-qubit HGP memory and their composition; the variant `edge-hook`
+replays the negative control. The second certifies all-level renormalization
+for a Steane Knill-Goto scheme with 15-to-1 distillation.
 
-The [four-carry BCH prefix](PACKED_FOUR_WINDOW.md) covers the revised eight-bit receiving bank, 36 physical bus preparations per coordinate, and the packed x₃ sum.
+## Arithmetic case studies
+
+Each page states one result, its scope and its receipt. Most concern the
+addition of a public 512-bit addend into a quantum register; error figures
+are at independent elementary fault rate 10⁻⁴ unless the page says otherwise.
+
+**Comparisons and whole adders**
+
+- [The 512-bit comparison at a whole-channel tolerance of 10⁻¹⁰](CUCCARO_COMPARISON.md): the summary table of the adders below against the Cuccaro baseline.
+- [Known 512-bit addition in 54 ticks](RUNWAY_ADDER.md): the runway polynomial adder.
+- [A 264,034-qubit addition of a known 512-bit integer](POLYNOMIAL_ADDER.md): the earlier polynomial-field adder.
+- [Protected addition of a known 512-bit integer](CRT_ADDER.md): the CRT coset adder.
+- [Space–time lower bounds for a surface-code Cuccaro ripple](CUCCARO_SCREEN.md): the lower bounds the comparison uses.
+- [A complete surface-memory Cuccaro adder on two modular shares](MEASURED_SHARE_ADDER.md), with [a measured Cuccaro circuit for a classical share](CUCCARO_MEASURED_EVAL.md), [a stored quantum share through a measured 512-bit ripple](CUCCARO_SHARE_MEMORY.md) and [a fixed phase recovery for a measured additive share](SHARE_CHANNEL_AUDIT.md).
+- [Eight complete 512-bit constant additions on surface patches](CUCCARO_TOP_SLICE.md) and [sixteen complete 512-bit additions with cyclic four-bit words](four_root_cyclic.md), with the [four-bit surface-coordinate cell](CUCCARO_FOUR_ROOT.md) they build on.
+
+**Protected carries**
+
+- [Two consecutive protected carry stages](CARRY_HANDOFF.md) and [a carry pair with a physical cross-grade Bell relay](CARRY_RELAY.md).
+- [Three consecutive protected carries at 512-bit occupancy](RAIL_WINDOW_SHIFT.md) (rail-window shift).
+- [Returning the protected pair's outgoing carry to its input encoding](GRADED_CARRY_REENTRY.md).
+
+**Packed BCH memory**
+
+- [Three carries with a protected fetch from packed BCH memory](PACKED_FETCH.md).
+- [Packed x₃ fetch, carries and writeback under one physical noise model](PACKED_WRITEBACK.md).
+- [Four forward carries with a packed x₃ sum](PACKED_FOUR_WINDOW.md).
+
+**Surface-patch Toffolis and the Cuccaro ripple**
+
+- [A protected Toffoli on three surface-patch registers](surface_universal.md).
+- [Two surface-patch Toffolis with active carry checks](PROTECTED_PAIR.md), with an [independent check of the native two-carry channel](active_cut_pair_audit.md).
+- [Crossing the top of the surface-patch Cuccaro ripple](PROTECTED_PAIR_TURN.md), [a reverse Cuccaro sum with two correlated gauge registers](PROTECTED_PAIR_SUBSYSTEM.md), [the reverse Toffoli on the shared Cuccaro carry](PROTECTED_REVERSE.md) and [the logical state after reversing the first carry](REVERSE_SHARED_AUDIT.md).
+- [Three forward Cuccaro carries with concurrent active protection](PROTECTED_FORWARD_THREE.md).
+- [Two protected non-Clifford gates between physical CNOTs](CUCCARO_CONTROL_TAIL.md), [Hadamard consumers on two installed surface-code tapes](CUCCARO_CLIFFORD_JOIN.md) and [the physical first step of Reed–Muller code re-entry after T and H](CUCCARO_GAUGE.md).
+- [Physical limits on returning a dual carry to an ordinary control](CUCCARO_ROLE_BOUNDS.md).
+- [Two surface-code carry gates with a complete physical role conversion](CUCCARO_SIX_PIVOTS.md).
+- [Active surface checks during two carry gates and their physical handoff](ACTIVE_SIX.md), [three successive surface-patch Toffolis with two active handoffs](ACTIVE_SIX_THREE.md) and [a fixed-column product ladder needs exponentially many surface patches](ACTIVE_SIX_WIDTH.md).
+- [The carry has a four-location logical at a monitored arithmetic cut](active_cut.md) and [cold distributed gauge measurements between consecutive Toffolis](active_cut_cat.md).
+
+**Memory and the midpoint**
+
+- [An actively protected surface-patch register bank](CUCCARO_MEMORY.md).
+- [A phase test on the live Cuccaro carries](CUCCARO_MIDPOINT.md) and [one carry circuit for every public addend](CUCCARO_PUBLIC_FRAME.md).
+- [A passive input cannot survive the serial native 512-bit forward ripple](cuccaro_uniform_passive.md) and [active storage followed by a physical top-sum CNOT](cuccaro_uniform_storage.md).
+
+The logical approximation budget of the Fourier adder is in
+[`../ftqc_uncompute/FOURIER_ADD.md`](../ftqc_uncompute/FOURIER_ADD.md).
