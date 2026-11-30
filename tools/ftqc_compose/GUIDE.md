@@ -530,6 +530,19 @@ for surface codes).
   $X_{L,0} / Y_{L,0}$ branches on `HGP8` and `BB18`, pricing each branch with
   exhaustive `ftqc_decoders.cluster_cert` and convexity over history.
 
+### Closed-box surface magic factory & `algorithm-cert` engines
+
+`surface_magic_factory.py` prices physical $|T\rangle$ injection (`certify_surface_t_injection`),
+15-to-1 `RM15` distillation (`certify_surface_rm15_factory`), and `8-to-CCZ` / `AND`
+synthesis (`certify_surface_ccz_factory`) strictly via exact Phase 1 `matching_peierls`
+and Phase 3 `windowed_cluster` lattice-surgery bounds—never using heuristic
+`0.1 * (100 * p)^((d + 1)/2)` formulas. `algorithm_cert.py` integrates both
+`engine: "windowed-matching-peierls"` and `engine: "windowed-cluster-cert"`,
+enforcing `UNVERIFIED-RADIUS-FORBIDDEN`, `INSUFFICIENT-BUFFER`,
+`HEURISTIC-SURFACE-FORBIDDEN`, `CULTIVATION-ESCAPE-GAP` (`msc3_z_flagged` escape
+stage audited honestly via `audit_msc3_cultivation_gap`), and `NON-LOCAL-DECODER-REFUSED`
+(`C9`–`C12` alongside `C1`–`C8`).
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

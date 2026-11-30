@@ -212,6 +212,16 @@ postselection follows A. Mehta, V. Menon, H. Zhou, M. D. Lukin and J. P. Bonilla
 shuttle budgets follow V. Menon, A. Mehta, H. Zhou, M. D. Lukin and J. P. Bonilla Ataides
 [MMZLA26q]. Bracketed keys resolve in `REFERENCES.md` at the repository root.
 
+### Closed-box `msc3_z_flagged` gap & surface-code Peierls factories
+
+While `cultivate.py` certifies exact $d = 3$ through the post-selected double-check
+subcircuit in $\mathbb{Q}(\sqrt{2})$, closed-box `algorithm-cert` (`ftqc_compose.surface_magic_factory`)
+currently refuses `msc3_z_flagged` (`CULTIVATION-ESCAPE-GAP`) because the downstream
+escape-to-$d_2$ stage lacks an all-order Peierls bound without Monte Carlo proxies.
+For closed-box surface-code certification, `surface_magic_factory.py` pairs explicit
+physical $|T\rangle$ corner injection with two-stage `RM15` / `8-to-CCZ` priced by
+exact `matching_peierls` (`0.1(100p)^((d+1)/2)` heuristic forbidden).
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
