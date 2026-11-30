@@ -26,6 +26,9 @@ import json
 from pathlib import Path
 import re
 import sys
+
+if hasattr(sys, "set_int_max_str_digits"):
+    sys.set_int_max_str_digits(0)
 from typing import Any
 
 from .decimal_bounds import (

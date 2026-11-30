@@ -40,6 +40,13 @@ from .enclosures import (
     enclose_stratified_shells,
 )
 from .linked_cluster import decode_localized, enclose_linked_cluster
+from .matching_peierls import (
+    MatchingGraph,
+    certify_matching_peierls,
+    extract_matching_graph_from_circuit,
+    extract_matching_graph_from_problem,
+    verify_collatz_wielandt_witness,
+)
 from .mwpm import MWPMResult, decode_mwpm
 from .web_series import exact_eigenvalue, per_round_series
 from .relay_bp import decode_relay_bp
@@ -69,6 +76,7 @@ __all__ = [
     "DecodingProblem",
     "GadgetDecoderRuleTable",
     "MWPMResult",
+    "MatchingGraph",
     "RefusalError",
     "SyndromeFormula",
     "bb72_problem",
@@ -77,6 +85,7 @@ __all__ = [
     "build_check_matrix_for_external",
     "build_receipt",
     "build_weight0_lrat_proof",
+    "certify_matching_peierls",
     "certify_operational_radius",
     "coset_reduced_weight",
     "decode_bp_osd",
@@ -98,6 +107,8 @@ __all__ = [
     "enclose_stratified_shells",
     "estimate_reaction_decoder_latency",
     "evaluate_study",
+    "extract_matching_graph_from_circuit",
+    "extract_matching_graph_from_problem",
     "extract_tanner_neighborhoods",
     "fraction_to_outward_strs",
     "load_problem_from_spec",
@@ -109,6 +120,7 @@ __all__ = [
     "simulate_tanner_single_shot_rounds",
     "toric_x_problem",
     "verify_failure_witness",
+    "verify_collatz_wielandt_witness",
     "verify_lrat_optimality",
     "verify_receipt",
     "with_procedural_decoders",

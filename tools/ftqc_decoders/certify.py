@@ -108,6 +108,39 @@ def load_problem_from_spec(prob_spec: dict[str, Any], *, base_dir: Path | None =
             stabilizer_generators=[int(g) for g in prob_spec.get("stabilizer_generators", [])],
             metacheck_rows=[int(m) for m in prob_spec.get("metacheck_rows", [])],
         )
+    if kind == "surface_memory":
+        _ensure_tools_on_path()
+        from ftqc_faults.audit.library import surface
+        from ftqc_faults.audit.record_model import RecordModel
+        from .matching_peierls import extract_matching_graph_from_circuit
+
+        d = int(prob_spec["distance"])
+        rounds = int(prob_spec.get("rounds", d))
+        basis = str(prob_spec.get("basis", "Z")).upper()
+        bad = bool(prob_spec.get("bad", False))
+        circ = surface(d, rounds, basis.lower(), bad)
+        mg = extract_matching_graph_from_circuit(circ, prior, sector=basis, noise="depolarizing")
+        nd = mg.num_detectors
+        c_rows = [0] * nd
+        o_rows = [0]
+        priors_list = []
+        for m_idx, (key, q_e) in enumerate(sorted(mg.edge_probs.items())):
+            u, v, obs = key
+            if u >= 0:
+                c_rows[u] |= 1 << m_idx
+            c_rows[v] |= 1 << m_idx
+            if obs:
+                o_rows[0] |= 1 << m_idx
+            priors_list.append(min(q_e, max(q_e, q_e)) if q_e > 0 else prior)
+        return DecodingProblem.from_matrices(
+            c_rows,
+            o_rows,
+            len(mg.edge_probs),
+            name=mg.name,
+            priors=[p_val if p_val > 0 else prior for p_val in priors_list],
+            source_meta={"kind": "surface_memory", "distance": d, "rounds": rounds, "basis": basis, "bad": bad, "circuit_sha256": circ.sha256()},
+        )
+
     if kind == "extractor_gross_probe":
         _ensure_tools_on_path()
         from ftqc_faults.audit.record_model import RecordModel
@@ -215,6 +248,41 @@ def evaluate_study(study: dict[str, Any], *, base_dir: Path | None = None) -> tu
             digits=int(study.get("digits", 30)),
         )
         return problem, res_e
+
+    if kind == "matching_peierls":
+        from .matching_peierls import (
+            certify_matching_peierls,
+            extract_matching_graph_from_circuit,
+            extract_matching_graph_from_problem,
+        )
+
+        prob_spec = study["problem"]
+        noise = str(study.get("noise", "depolarizing"))
+        l_exact = study.get("l_exact")
+        digits = int(study.get("digits", 30))
+        obs_index = int(study.get("obs_index", 0))
+        if str(prob_spec.get("kind", "")).strip() == "surface_memory":
+            _ensure_tools_on_path()
+            from ftqc_faults.audit.library import surface
+
+            d = int(prob_spec["distance"])
+            rounds = int(prob_spec.get("rounds", d))
+            basis = str(prob_spec.get("basis", "Z")).upper()
+            bad = bool(prob_spec.get("bad", False))
+            circ = surface(d, rounds, basis.lower(), bad)
+            mg = extract_matching_graph_from_circuit(
+                circ, study["physical_p"], sector=basis, noise=noise, obs_index=obs_index
+            )
+        else:
+            mg = extract_matching_graph_from_problem(
+                problem, study["physical_p"], noise=noise, obs_index=obs_index
+            )
+        res_mp = certify_matching_peierls(
+            mg,
+            l_exact=(int(l_exact) if l_exact is not None else None),
+            digits=digits,
+        )
+        return problem, res_mp
 
     if kind == "enclose_peierls_cluster":
         res_p = enclose_peierls_cluster(
