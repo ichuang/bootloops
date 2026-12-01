@@ -279,8 +279,14 @@ then (1 − λ)/2 with log λ a convergent sum over connected clusters of fault 
 first term is −2 times the sum of x^|C| over failing connected sets C. The receipt
 enumerates and decodes every connected set through `max_cluster_size`, reports the
 failing ones by size and the size through which all are corrected, and gives `ler_lo`
-and `ler_hi` from that sum and the remainder 2 M θ^min(m+1, t+2). Nothing about the
-decoder is assumed. Faults are independent with one probability on every mechanism.
+and `ler_hi` from that sum and the remainder. Setting `heterogeneous=True` uses
+mechanism-dependent activities `x_m = q_m / (1 - q_m)` with a rational
+heterogeneous Kotecký–Preiss tree witness (`_solve_het_linked_kp`, giving 6.5–7.8×
+tighter enclosures on `steane` and `bb18`), and `use_orbits=True` with verified
+`permutations` compresses the failing cluster sum via Burnside multiplicities
+when the automorphism group preserves the selected parity `kappa` (refusing
+otherwise with `ORBIT-NOT-KAPPA-INVARIANT`). Nothing about the decoder is
+assumed. Faults are independent.
 
 ```json
 {"study": "enclose_linked_cluster", "problem": {"kind": "bb72"}, "base_decoder": "bp_osd",
@@ -360,11 +366,17 @@ The study enumerates every connected cluster of mechanisms up to
 and records failures by size. `certified_component_radius` (t_cl) is the
 largest size through which no cluster fails. `ler_hi` is the sum of the
 weights of the failing clusters of size t_cl + 1 through `max_cluster_size`,
-plus a remainder for all larger clusters: the minimum of a binomial bound,
-an unweighted lattice-animal bound N (e D)^(s−1) q^s (where D is `interaction_degree`),
-and an exact-rational heterogeneous weighted BFS-tree / Kotecký–Preiss witness
-(`solve_kp_tree_witness`, `verify_kp_tree_witness`) that charges each mechanism by
-its actual probability q_m rather than q_max.
+plus a remainder for all larger clusters: the minimum of a uniform binomial bound,
+an exact heterogeneous elementary symmetric polynomial bound `het_binom`
+(`e_{s_rem}(q_1, ..., q_n)` computed in exact rational DP, valid under both
+`depolarizing` and `local-stochastic` noise), an unweighted lattice-animal
+bound N (e D)^(s−1) q^s (where D is `interaction_degree`), and an exact-rational
+heterogeneous weighted BFS-tree / Kotecký–Preiss witness (`solve_kp_tree_witness`,
+`verify_kp_tree_witness`, using an O(N) prefix/suffix pass on large complete
+graphs) that charges each mechanism by its actual probability q_m rather than q_max.
+`evaluate_cluster_polynomial` evaluates exact bounds from a single certified
+cluster receipt across a grid of physical error rates whenever mechanism priors
+scale linearly with `p` (`NONLINEAR-PRIOR-SCALING` otherwise).
 Because the remainder is truncated at one size, the bound stays finite even
 above the convergence threshold of the animal series; `certified_threshold_p`
 reports `max(scalar_threshold_p, kp_threshold_p)`, with

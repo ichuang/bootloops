@@ -211,6 +211,103 @@ def additivity_counterexample(problem: DecodingProblem, sign, radius: int, max_w
     return None
 
 
+def _solve_het_linked_kp(
+    adj: list[frozenset[int]],
+    activities: list[Fraction],
+    s_rem: int,
+    *,
+    bisect_steps: int = 8,
+) -> dict[str, Any]:
+    """Solve & verify an exact-rational heterogeneous Kotecky-Preiss tree bound for linked clusters.
+
+    Finds rational y_v >= 0, S_v = sum_{w in N[v]} y_w < 1, and contraction tau >= 1 such that:
+        tau * x_v * prod_{w in N(v)} (1 + y_w) <= y_v * (1 - S_v)  for all v.
+    Since e^(S_v) <= 1 / (1 - S_v) and -ln(1 - S_v) <= S_v / (1 - S_v) for S_v in [0, 1),
+    setting e^(a({v})) = 1 / (1 - S_v) verifies the Kotecky-Preiss criterion with tau^|C| weights
+    and yields remainder <= 2 * tau^(-s_rem) * sum_v S_v / (1 - S_v).
+    """
+    n = len(adj)
+    if n == 0 or all(x <= 0 for x in activities):
+        return {
+            "converged": True,
+            "tau": Fraction(1, 1),
+            "tail_ub": Fraction(0, 1),
+            "scale_factor": Fraction(0, 1),
+        }
+
+    def check_tau(tau: Fraction) -> tuple[bool, Fraction | None]:
+        # Fixed-point damped rational iteration on y_v
+        y = [min(Fraction(1, 4), 2 * tau * x) for x in activities]
+        for _ in range(18):
+            nxt: list[Fraction] = []
+            max_sv = Fraction(0, 1)
+            for v in range(n):
+                sv = y[v]
+                prod_nbr = Fraction(1, 1)
+                for w in adj[v]:
+                    sv += y[w]
+                    prod_nbr *= (Fraction(1, 1) + y[w])
+                if sv >= 1:
+                    return False, None
+                if sv > max_sv:
+                    max_sv = sv
+                yv_new = (tau * activities[v] * prod_nbr) / (Fraction(1, 1) - sv)
+                nxt.append(Fraction((yv_new * 1_000_000_000).__ceil__(), 1_000_000_000))
+            y = nxt
+            # Verify exact rational inequality directly on quantized y
+            ok = True
+            sum_d = Fraction(0, 1)
+            for v in range(n):
+                sv = y[v]
+                prod_nbr = Fraction(1, 1)
+                for w in adj[v]:
+                    sv += y[w]
+                    prod_nbr *= (Fraction(1, 1) + y[w])
+                if sv >= 1:
+                    ok = False
+                    break
+                if tau * activities[v] * prod_nbr > y[v] * (Fraction(1, 1) - sv):
+                    ok = False
+                    break
+                sum_d += sv / (Fraction(1, 1) - sv)
+            if ok:
+                tail = 2 * sum_d / (tau ** s_rem)
+                return True, tail
+        return False, None
+
+    ok1, tail1 = check_tau(Fraction(1, 1))
+    if not ok1 or tail1 is None:
+        return {"converged": False, "tau": Fraction(0, 1), "tail_ub": None, "scale_factor": None}
+
+    # Find largest feasible tau >= 1 (exponential + bisection)
+    lo = Fraction(1, 1)
+    best_tail = tail1
+    hi = Fraction(2, 1)
+    for _ in range(20):
+        ok_h, t_h = check_tau(hi)
+        if not ok_h or t_h is None:
+            break
+        lo = hi
+        if t_h < best_tail:
+            best_tail = t_h
+        hi *= 2
+    for _ in range(bisect_steps):
+        mid = (lo + hi) / 2
+        ok_m, t_m = check_tau(mid)
+        if ok_m and t_m is not None:
+            lo = mid
+            if t_m < best_tail:
+                best_tail = t_m
+        else:
+            hi = mid
+    return {
+        "converged": True,
+        "tau": lo,
+        "tail_ub": best_tail,
+        "scale_factor": Fraction(1, 1) / lo,
+    }
+
+
 def enclose_linked_cluster(
     problem: DecodingProblem,
     base_decoder: str | dict[str, Any],
@@ -220,11 +317,21 @@ def enclose_linked_cluster(
     max_cluster_size: int = 2,
     kappa: int = 1,
     budget_cap: int = 200_000,
+    heterogeneous: bool = False,
+    permutations: list[list[int]] | None = None,
+    use_orbits: bool = False,
     digits: int = 30,
 ) -> dict[str, Any]:
     """Two-sided enclosure of the probability that the observable parity `kappa` is flipped
-    after decoding with `base_decoder` localized at `detector_range`, under independent faults
-    of probability `physical_p` on every mechanism."""
+    after decoding with `base_decoder` localized at `detector_range`, under independent faults.
+
+    Supports heterogeneous mechanism probabilities (`heterogeneous=True`) with exact-rational
+    weighted Kotecky-Preiss convergence witnesses, and optional G-equivariant Burnside orbit
+    compression (`use_orbits=True`, `permutations=[...]`).
+    """
+    from .cluster_cert import _mechanism_weights
+    from .local_cluster_decoders import decode_equivariant_localized, generate_check_automorphism_group
+
     p = parse_exact_probability(physical_p, allow_zero=True, allow_one=False, max_half=True)
     if max_cluster_size < 1:
         raise RefusalError("INVALID-CLUSTER-SIZE", "max_cluster_size must be >= 1")
@@ -235,44 +342,189 @@ def enclose_linked_cluster(
     M = problem.num_mechanisms
     degree = max(1, max((len(a) for a in adj), default=1))
     x_radius = 1 / (EULER_E_UPPER * (degree + 1) + EULER_E_UPPER ** 2 * degree)
-    x = p / (1 - p)
-    theta = x / x_radius
 
-    signs = _Signs(problem, base_decoder, detector_range, kappa)
-    failing = [0] * (max_cluster_size + 1)
+    if heterogeneous:
+        probs, _mm, _nn = _mechanism_weights(problem, p, "depolarizing")
+        activities = [q / (Fraction(1, 1) - q) if q > 0 else Fraction(0, 1) for q in probs]
+    else:
+        x_hom = p / (1 - p)
+        activities = [x_hom] * M
+    x_max = max(activities, default=Fraction(0, 1))
+    theta = x_max / x_radius
+
+    failing = [Fraction(0, 1)] * (max_cluster_size + 1)
+    failing_act = [Fraction(0, 1)] * (max_cluster_size + 1)
     total = 0
-    for C in connected_sets(adj, max_cluster_size):
-        total += 1
-        if total > budget_cap:
-            raise RefusalError("CLUSTER-BUDGET-EXCEEDED",
-                               f"more than {budget_cap} connected fault sets through size {max_cluster_size}")
-        if signs.sign(C) < 0:
-            failing[len(C)] += 1
-    first = next((s for s in range(1, max_cluster_size + 1) if failing[s]), None)
+
+    if use_orbits:
+        if permutations is None:
+            raise RefusalError("FORGED-ORBIT-PERMUTATION", "use_orbits=True requires permutations")
+        from ftqc_codes.interchange import transport_word
+        group = generate_check_automorphism_group(problem, permutations)
+        obs_kappa = 0
+        for o_idx in range(problem.num_observables):
+            if (kappa >> o_idx) & 1:
+                obs_kappa ^= problem.observable_rows[o_idx]
+        chk_pivots: dict[int, int] = {}
+        for row in problem.check_rows:
+            r = row
+            while r:
+                pb = r.bit_length() - 1
+                if pb not in chk_pivots:
+                    chk_pivots[pb] = r
+                    break
+                r ^= chk_pivots[pb]
+        for g_inv in group["mech_invs"]:
+            diff = obs_kappa ^ transport_word(obs_kappa, g_inv)
+            while diff:
+                pb = diff.bit_length() - 1
+                if pb not in chk_pivots:
+                    raise RefusalError(
+                        "ORBIT-NOT-KAPPA-INVARIANT",
+                        "Automorphism permutes logical observable parity kappa",
+                    )
+                diff ^= chk_pivots[pb]
+        mech_to_orbit = group["mech_to_orbit"]
+        orbits = group["orbits"]
+        mech_perms = group["mech_perms"]
+        orb_coset_reps: list[list[int]] = []
+        for orb in orbits:
+            r_a = int(orb["root"])
+            seen_v: dict[int, int] = {}
+            for g_idx, mp in enumerate(mech_perms):
+                vv = mp[r_a]
+                if vv not in seen_v:
+                    seen_v[vv] = g_idx
+            orb_coset_reps.append([seen_v[vv] for vv in orb["members"]])
+        eq_cache: dict[int, tuple[int, bool]] = {0: (0, False)}
+
+        def eq_obs(syn: int) -> tuple[int, bool]:
+            if syn not in eq_cache:
+                r = decode_equivariant_localized(
+                    problem, syn, base_decoder, detector_range, group=group
+                )
+                eq_cache[syn] = (r.observable_mask, bool(r.stats.get("stabilizer_ambiguous", False)))
+            return eq_cache[syn]
+
+        def sign_eq_mask(mask: int) -> tuple[int, bool]:
+            s = problem.syndrome_of(mask)
+            o = problem.observable_of(mask)
+            d_obs, ambig = eq_obs(s)
+            sgn = -1 if ((o ^ d_obs) & kappa).bit_count() & 1 else 1
+            return sgn, ambig
+
+        def orb_extend(sub: tuple[int, ...], ext: set[int], closed: set[int], root_orb: int, root_v: int):
+            nonlocal total
+            total += 1
+            if total > budget_cap:
+                raise RefusalError(
+                    "CLUSTER-BUDGET-EXCEEDED",
+                    f"more than {budget_cap} orbit-compressed fault sets through size {max_cluster_size}",
+                )
+            mask = 0
+            prod_x = Fraction(1, 1)
+            n_min_o = 0
+            for u in sub:
+                mask |= 1 << u
+                prod_x *= activities[u]
+                if mech_to_orbit[u] == root_orb:
+                    n_min_o += 1
+            sgn, ambig = sign_eq_mask(mask)
+            s_len = len(sub)
+            if not ambig:
+                if sgn < 0:
+                    mult = Fraction(orbits[root_orb]["size"], n_min_o)
+                    failing[s_len] += mult
+                    failing_act[s_len] += mult * prod_x
+            else:
+                unit_mult = Fraction(1, n_min_o)
+                for g_idx in orb_coset_reps[root_orb]:
+                    mp = mech_perms[g_idx]
+                    g_mask = 0
+                    for u in sub:
+                        g_mask |= 1 << mp[u]
+                    g_sgn, _ = sign_eq_mask(g_mask)
+                    if g_sgn < 0:
+                        failing[s_len] += unit_mult
+                        failing_act[s_len] += unit_mult * prod_x
+            if s_len == max_cluster_size:
+                return
+            ext = set(ext)
+            while ext:
+                w = ext.pop()
+                new = {u for u in adj[w] if u > root_v and mech_to_orbit[u] >= root_orb and u not in closed}
+                orb_extend(sub + (w,), ext | new, closed | new, root_orb, root_v)
+
+        for orb in orbits:
+            v = int(orb["root"])
+            root_orb = int(orb["orbit_id"])
+            first = {u for u in adj[v] if u > v and mech_to_orbit[u] >= root_orb}
+            orb_extend((v,), first, first | {v}, root_orb, v)
+    else:
+        signs = _Signs(problem, base_decoder, detector_range, kappa)
+        for C in connected_sets(adj, max_cluster_size):
+            total += 1
+            if total > budget_cap:
+                raise RefusalError("CLUSTER-BUDGET-EXCEEDED",
+                                   f"more than {budget_cap} connected fault sets through size {max_cluster_size}")
+            if signs.sign(C) < 0:
+                failing[len(C)] += 1
+                prod_x = Fraction(1, 1)
+                for u in C:
+                    prod_x *= activities[u]
+                failing_act[len(C)] += prod_x
+
+    failing_ints: dict[int, int] = {}
+    for s in range(1, max_cluster_size + 1):
+        if failing[s].denominator != 1:
+            raise RefusalError("BURNSIDE-INTEGRALITY-ERROR", f"Non-integer Burnside count at size {s}")
+        failing_ints[s] = failing[s].numerator
+    first = next((s for s in range(1, max_cluster_size + 1) if failing_ints[s]), None)
     t = (first - 1) if first is not None else max_cluster_size
+    s_rem = min(max_cluster_size + 1, t + 2)
+
+    het_kp = _solve_het_linked_kp(adj, activities, s_rem) if heterogeneous else None
+    scalar_converged = theta <= 1
+    subthreshold = bool(het_kp["converged"]) if het_kp is not None else scalar_converged
+    if not heterogeneous and het_kp is None and theta <= 1:
+        # Scalar theorem holds
+        subthreshold = True
 
     out: dict[str, Any] = {
         "mode": "linked_cluster",
         "evidence_kind": "analytical_linked_cluster_enclosure",
-        "decoder": {"algorithm": "localized", "base": base_decoder, "detector_range": detector_range},
+        "decoder": {
+            "algorithm": "equivariant_localized" if use_orbits else "localized",
+            "base": base_decoder,
+            "detector_range": detector_range,
+        },
         "observable_mask": kappa,
         "physical_p": f"{p.numerator}/{p.denominator}",
+        "heterogeneous": heterogeneous,
+        "orbit_compressed": use_orbits,
         "additivity": f"proved for a localized decoder at mechanism range {radius} (module docstring)",
         "mechanism_range": radius,
         "interaction_degree": degree,
         "connected_sets_decoded": total,
         "max_cluster_size": max_cluster_size,
-        "failing_connected_sets_by_size": {str(s): failing[s] for s in range(1, max_cluster_size + 1)},
+        "failing_connected_sets_by_size": {str(s): failing_ints[s] for s in range(1, max_cluster_size + 1)},
         "corrected_through_size": t,
         "activity_radius": f"{x_radius.numerator}/{x_radius.denominator}",
-        "theta": fraction_to_outward_strs(theta, digits=digits)[1],
-        "noise": "independent faults, the same probability on every mechanism",
+        "theta": fraction_to_outward_strs(het_kp["scale_factor"], digits=digits)[1] if (het_kp and het_kp["converged"]) else fraction_to_outward_strs(theta, digits=digits)[1],
+        "noise": "heterogeneous independent faults" if heterogeneous else "independent faults, the same probability on every mechanism",
     }
-    if theta > 1:
+    if not subthreshold:
         out.update(subthreshold_condition_met=False, ler_lo="0", ler_hi="1")
         return out
-    leading = sum((failing[s] * x ** s for s in range(1, max_cluster_size + 1)), Fraction(0))
-    remainder = 2 * M * theta ** min(max_cluster_size + 1, t + 2)
+
+    leading = sum((failing_act[s] for s in range(1, max_cluster_size + 1)), Fraction(0))
+    rem_cands: list[Fraction] = []
+    if theta <= 1:
+        rem_cands.append(2 * M * (theta ** s_rem))
+    if het_kp is not None and het_kp["tail_ub"] is not None:
+        rem_cands.append(het_kp["tail_ub"])
+    remainder = min(rem_cands)
+
     y_hi = 2 * leading + remainder
     y_lo = 2 * leading - remainder
     hi = min(Fraction(1, 2), y_hi / 2)

@@ -808,10 +808,16 @@ reaches several hundred, whereas the heterogeneous Kotecký–Preiss tree verifi
 10⁻⁴ (`4.0 × 10⁻⁴` on `bb54_parallel_r2`, `3.0 × 10⁻⁴` on `bb72_parallel_r2`,
 `1.5 × 10⁻⁴` on `bb144_parallel_r2` under depolarizing noise) and certifies
 `t_cl = 2` (`0` fails through weight two) through weight three on `bb54_parallel_r2`
-(`34.9M` clusters, `1.926e-4`) and `bb72_parallel_r2` (`82.8M` clusters,
-`6.099e-4`) as well as `gb54_parallel_r2` (`w = 2`). By contrast, the irregular
+(`34.9M` clusters) and `bb72_parallel_r2` (`82.8M` clusters) as well as
+`gb54_parallel_r2` (`w = 2`). Combining exact failing cluster weights with the
+exact heterogeneous elementary symmetric remainder `het_binom` (`e_{s_rem}(q)`)
+and `evaluate_cluster_polynomial` tightens `p = 10⁻⁴` circuit bounds by `62–65×`
+on `bb54_parallel_r2` (**3.088 × 10⁻⁶**, within `1.54×` of independent Stim+`ldpc`
+BP+OSD Monte Carlo `2.0 × 10⁻⁶`) and `bb72_parallel_r2` (**9.447 × 10⁻⁶**), and
+`7.3×` on `bb144_parallel_r2` (**2.466 × 10⁻³**). By contrast, the irregular
 non-Abelian two-round colored `HGP58` circuit exposes weight-one failures
-(`t_cl = 0`) at detector range two. `hypergraph_peierls` provides the companion
+(`t_cl = 0`) at detector range two (`1.247e-2` bound vs `1.10e-2` same-decoder
+MC, `1.13×` tightness). `hypergraph_peierls` provides the companion
 optimal-MWD Peierls bound on G_mech^1 (`optimal_mwd_theoretical_ceiling`), and
 `matching_peierls` auto-extends `l_exact` to suppress local-stochastic
 truncation plateaus.

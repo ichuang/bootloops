@@ -706,6 +706,49 @@ def leg_l11_equivariant_local_decoders_and_orbits() -> str:
     return "local_mwd/cluster_grow/local_bp_lsd, BB18 orbit bitwise exactness, and H4/H5 pass"
 
 
+def leg_l12_het_cluster_poly_and_linked_cluster() -> str:
+    from itertools import combinations
+    from ftqc_decoders import build_bb_parallel_memory_circuit, evaluate_cluster_polynomial, problem_from_circuit_for_cluster
+    from ftqc_decoders.cluster_cert import _exact_elem_sym_poly, certify_cluster_peierls
+
+    # 1. Exact elementary symmetric polynomial vs brute force
+    ws = [Fraction(1, 100), Fraction(3, 200), Fraction(1, 50), Fraction(7, 500), Fraction(1, 250)]
+    for k in range(0, len(ws) + 2):
+        brute = Fraction(0, 1)
+        if k == 0:
+            brute = Fraction(1, 1)
+        elif k <= len(ws):
+            for sub in combinations(ws, k):
+                p_sub = Fraction(1, 1)
+                for val in sub:
+                    p_sub *= val
+                brute += p_sub
+        assert _exact_elem_sym_poly(ws, k) == brute, f"e_{k} mismatch"
+
+    # 2. evaluate_cluster_polynomial exactness vs fresh certify_cluster_peierls on bb18_parallel_r2
+    c18 = build_bb_parallel_memory_circuit("bb18", rounds=2, basis="Z")
+    p18 = problem_from_circuit_for_cluster(c18, prior="1/10000", sector="Z")
+    dec18 = {"algorithm": "localized", "base": {"algorithm": "local_mwd"}, "detector_range": 2}
+    cert_ref = certify_cluster_peierls(p18, dec18, "1/10000", max_cluster_size=1, noise="depolarizing")
+    poly_evals = evaluate_cluster_polynomial(p18, cert_ref, ["1/100000", "1/10000", "1/3000"])
+    assert len(poly_evals) == 3
+    for p_str, row in zip(("1/100000", "1/10000", "1/3000"), poly_evals):
+        fresh = certify_cluster_peierls(p18, dec18, p_str, max_cluster_size=1, noise="depolarizing")
+        assert Fraction(row["ler_hi_exact"]) == Fraction(fresh["ler_hi_exact"]), f"poly mismatch at {p_str}"
+        assert Fraction(row["het_binom_rem_ub"]) < Fraction(fresh["naive_global_union_hi"]) or fresh["certified_component_radius"] < 1
+
+    # 3. Heterogeneous linked_cluster brackets exact_eigenvalue on Steane and BB18
+    steane = fd.DecodingProblem.from_css_code("steane", sector="Z", prior="1/1000")
+    dec_st = {"algorithm": "localized", "base": {"algorithm": "local_mwd"}, "detector_range": 1}
+    ex_st = fd.exact_eigenvalue(steane, dec_st, physical_p="1/1000", max_detectors=16)
+    lc_hom = fd.enclose_linked_cluster(steane, {"algorithm": "local_mwd"}, "1/1000", detector_range=1, max_cluster_size=2, heterogeneous=False)
+    lc_het = fd.enclose_linked_cluster(steane, {"algorithm": "local_mwd"}, "1/1000", detector_range=1, max_cluster_size=2, heterogeneous=True)
+    assert Fraction(lc_hom["ler_lo"]) <= Fraction(ex_st["ler_lo"]) and Fraction(ex_st["ler_hi"]) <= Fraction(lc_hom["ler_hi"])
+    assert Fraction(lc_het["ler_lo"]) <= Fraction(ex_st["ler_lo"]) and Fraction(ex_st["ler_hi"]) <= Fraction(lc_het["ler_hi"])
+    assert Fraction(lc_het["ler_hi"]) <= Fraction(lc_hom["ler_hi"])
+    return "e_k exactness, evaluate_cluster_polynomial multi-p match, and het linked_cluster vs exact_eigenvalue pass"
+
+
 def leg_surface_memory():
     from ftqc_decoders.surface_memory import benchmark
 
@@ -737,6 +780,7 @@ def run_all(argv: list[str] | None = None) -> int:
         ("L9_weighted_kp_and_parallel_circuits", leg_l9_weighted_kp_and_parallel_circuits),
         ("L10_hypergraph_mwd_peierls", leg_l10_hypergraph_mwd_peierls),
         ("L11_equivariant_local_decoders_and_orbits", leg_l11_equivariant_local_decoders_and_orbits),
+        ("L12_het_cluster_poly_and_linked_cluster", leg_l12_het_cluster_poly_and_linked_cluster),
         ("N1_N6_sabotage_controls", leg_n1_n6_sabotage_controls),
         ("M1_M4_mutant_kills", leg_m1_m4_mutant_kills),
     ]
