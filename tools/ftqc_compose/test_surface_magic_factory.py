@@ -147,6 +147,32 @@ class TestSurfaceMagicFactory(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "NON-LOCAL-DECODER-REFUSED"):
             evaluate(c12)
 
+        # Phase 4: phase3_qldpc_cluster_certification-1 + surface-rm15 + Data/Factory breakdown
+        p4_spec = copy.deepcopy(spec)
+        p4_spec["algorithm"] = "Grover-2-qLDPC-Phase4"
+        p4_spec["ft_bound"] = {
+            "engine": "windowed-cluster-cert",
+            "decoder": {"algorithm": "equivariant_localized", "base": {"algorithm": "local_mwd"}, "detector_range": 2},
+            "surgery_bridge_qubits": 18,
+            "consumed_resources": {"t_d2": 1},
+            "qldpc_factories": {"t_d2": {"scheme": "surface-rm15", "d0": 3, "d1": 5, "d2": 5, "stages": 1}},
+            "certified_cluster_terms": [
+                {
+                    "source_schema": "phase3_qldpc_cluster_certification-1",
+                    "label": "bb144_static_w5",
+                    "certified_component_radius": 4,
+                    "num_mechanisms": 144,
+                    "count": 1,
+                    "ler_hi": "12208964232/1000000000000000000000000",
+                }
+            ],
+        }
+        p4_res = receipt(p4_spec)
+        self.assertEqual(p4_res["result"]["status"], "certified")
+        rb = p4_res["result"]["ft_bound_summary"]["resource_breakdown"]
+        self.assertEqual(rb["surgery_bridge_qubits"], 18)
+        self.assertGreater(rb["factory_qubits"], 0)
+
 
     def test_receipt_cache_is_digest_bound_scoped_and_reported(self):
         import hashlib

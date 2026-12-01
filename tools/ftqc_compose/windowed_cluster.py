@@ -900,6 +900,11 @@ def certify_windowed_qldpc_cluster(spec: dict[str, Any]) -> dict[str, Any]:
     buffer_rounds = _nonneg_int(spec.get("buffer_rounds", rounds), "buffer_rounds")
     latency = _nonneg_int(spec.get("reaction_latency", 1), "reaction_latency")
     use_tick = _nonneg_int(spec.get("branch_use_tick", 2 * rounds + latency), "branch_use_tick")
+    require_buf = bool(spec.get("require_buffer_ge_d", False))
+    schedule_name = str(spec.get("schedule", "flagged"))
+    bridge_qubits = _nonneg_int(spec.get("linear_ancilla_bridge_qubits", 0), "linear_ancilla_bridge_qubits")
+    use_orbits = bool(spec.get("use_orbits", False))
+    raw_perms = spec.get("permutations")
     w1_b_end = rounds + buffer_rounds
 
     # Validate windowed timing, live idles, and causal feed-forward
@@ -907,35 +912,36 @@ def certify_windowed_qldpc_cluster(spec: dict[str, Any]) -> dict[str, Any]:
     if not bool(spec.get("spectators_covered_by_idles", True)):
         # Remove idle ops for P10 test!
         w1_ticks = [[] for _ in range(w1_b_end)]
-    sched_val = validate_windowed_schedule(
-        {
-            "reaction_latency": latency,
-            "require_buffer_ge_d": False,
-            "windows": [
-                {
-                    "name": "W1_ZZ_measure",
-                    "c_start": 0,
-                    "c_end": rounds,
-                    "b_start": rounds,
-                    "b_end": w1_b_end,
-                    "buffer_rounds": buffer_rounds,
-                    "qubits": list(range(code.n)),
-                    "spectators": [],
-                    "ticks": w1_ticks,
-                },
-                {
-                    "name": "W2_adaptive_data_readout",
-                    "c_start": use_tick,
-                    "c_end": use_tick + rounds,
-                    "b_start": use_tick + rounds,
-                    "b_end": use_tick + rounds + buffer_rounds,
-                    "buffer_rounds": buffer_rounds,
-                    "qubits": list(range(code.n)),
-                    "requires_records": [{"source_window": "W1_ZZ_measure", "use_tick": use_tick}],
-                },
-            ],
-        }
-    )
+    sched_payload: dict[str, Any] = {
+        "reaction_latency": latency,
+        "require_buffer_ge_d": require_buf,
+        "windows": [
+            {
+                "name": "W1_ZZ_measure",
+                "c_start": 0,
+                "c_end": rounds,
+                "b_start": rounds,
+                "b_end": w1_b_end,
+                "buffer_rounds": buffer_rounds,
+                "qubits": list(range(code.n)),
+                "spectators": [],
+                "ticks": w1_ticks,
+            },
+            {
+                "name": "W2_adaptive_data_readout",
+                "c_start": use_tick,
+                "c_end": use_tick + rounds,
+                "b_start": use_tick + rounds,
+                "b_end": use_tick + rounds + buffer_rounds,
+                "buffer_rounds": buffer_rounds,
+                "qubits": list(range(code.n)),
+                "requires_records": [{"source_window": "W1_ZZ_measure", "use_tick": use_tick}],
+            },
+        ],
+    }
+    if require_buf:
+        sched_payload["distance"] = _pos_int(spec.get("distance", rounds), "distance")
+    sched_val = validate_windowed_schedule(sched_payload)
 
     # Check symplectic spectator preservation across Window 1 & both Window 2 adaptive branches!
     w1_word, w1_spec = _check_pauli_commutes_with_slots(basis_rec, [(data_slot, "Z"), (res_slot, "Z")], spectators)
@@ -943,6 +949,8 @@ def certify_windowed_qldpc_cluster(spec: dict[str, Any]) -> dict[str, Any]:
     w2_b1_word, w2_b1_spec = _check_pauli_commutes_with_slots(basis_rec, [(data_slot, "Y")], spectators)
     # Also check resource Z erasure / X reset commutes with data & spectators during readout branch
     xr_word, _ = _check_pauli_commutes_with_slots(basis_rec, [(res_slot, "X")], [data_slot] + spectators)
+    for op_spec in spec.get("operation_paulis", []):
+        _check_pauli_commutes_with_slots(basis_rec, [tuple(pair) for pair in op_spec], spectators)
 
     model_kind = str(spec.get("model_scope", "static"))
     max_s = _pos_int(spec.get("max_cluster_size", 2), "max_cluster_size")
@@ -952,18 +960,33 @@ def certify_windowed_qldpc_cluster(spec: dict[str, Any]) -> dict[str, Any]:
         prob_z = DecodingProblem.from_css_code(code, sector="Z", prior=str(p))
         prob_x = DecodingProblem.from_css_code(code, sector="X", prior=str(p))
     elif model_kind == "circuit":
-        cz = build_qldpc_memory_circuit(code, rounds=rounds, basis="Z", flagged=bool(spec.get("flagged", True)))
-        cx = build_qldpc_memory_circuit(code, rounds=rounds, basis="X", flagged=bool(spec.get("flagged", True)))
-        prob_z = problem_from_circuit_for_cluster(cz, prior=str(p))
-        prob_x = problem_from_circuit_for_cluster(cx, prior=str(p))
+        cz = build_qldpc_memory_circuit(
+            code, rounds=rounds, basis="Z", flagged=bool(spec.get("flagged", True)), schedule=schedule_name
+        )
+        cx = build_qldpc_memory_circuit(
+            code, rounds=rounds, basis="X", flagged=bool(spec.get("flagged", True)), schedule=schedule_name
+        )
+        prob_z = problem_from_circuit_for_cluster(cz, prior=str(p), sector="Z")
+        prob_x = problem_from_circuit_for_cluster(cx, prior=str(p), sector="X")
     else:
         raise ValueError(f"Unknown model_scope {model_kind!r}; expected static or circuit")
 
+    perm_z = raw_perms.get("Z") if isinstance(raw_perms, dict) else raw_perms
+    perm_x = raw_perms.get("X") if isinstance(raw_perms, dict) else raw_perms
+    dec_z = dict(dec_cfg) if isinstance(dec_cfg, dict) else dec_cfg
+    dec_x = dict(dec_cfg) if isinstance(dec_cfg, dict) else dec_cfg
+    if isinstance(dec_z, dict) and dec_z.get("algorithm") == "equivariant_localized" and perm_z is not None:
+        dec_z["permutations"] = perm_z
+    if isinstance(dec_x, dict) and dec_x.get("algorithm") == "equivariant_localized" and perm_x is not None:
+        dec_x["permutations"] = perm_x
+
     res_z = certify_cluster_peierls(
-        prob_z, dec_cfg, p, max_cluster_size=max_s, noise=noise, budget_cap=budget_cap
+        prob_z, dec_z, p, max_cluster_size=max_s, noise=noise, budget_cap=budget_cap,
+        permutations=perm_z, use_orbits=use_orbits
     )
     res_x = certify_cluster_peierls(
-        prob_x, dec_cfg, p, max_cluster_size=max_s, noise=noise, budget_cap=budget_cap
+        prob_x, dec_x, p, max_cluster_size=max_s, noise=noise, budget_cap=budget_cap,
+        permutations=perm_x, use_orbits=use_orbits
     )
 
     eps_w1 = Fraction(res_z["ler_hi_exact"])
@@ -984,6 +1007,9 @@ def certify_windowed_qldpc_cluster(spec: dict[str, Any]) -> dict[str, Any]:
         "code_n": code.n,
         "code_k": k,
         "model_scope": model_kind,
+        "schedule": schedule_name,
+        "linear_ancilla_bridge_qubits": bridge_qubits,
+        "orbit_compressed": bool(res_z.get("orbit_compressed", False) and res_x.get("orbit_compressed", False)),
         "physical_p": str(p),
         "noise_model": noise,
         "data_slot": data_slot,
@@ -999,8 +1025,14 @@ def certify_windowed_qldpc_cluster(spec: dict[str, Any]) -> dict[str, Any]:
         "window_1_Z": {
             "certified_component_radius": res_z["certified_component_radius"],
             "certified_threshold_p": res_z["certified_threshold_p"],
+            "kp_threshold_p": res_z.get("kp_threshold_p"),
+            "kp_witness_verified": res_z.get("kp_witness_verified"),
+            "remainder_source": res_z.get("remainder_source"),
+            "het_binom_rem_ub": res_z.get("het_binom_rem_ub"),
+            "orbit_compressed": res_z.get("orbit_compressed", False),
             "asymptotic_subthreshold_at_p": res_z["asymptotic_subthreshold_at_p"],
             "ler_hi": res_z["ler_hi"],
+            "ler_hi_exact": res_z["ler_hi_exact"],
         },
         "window_2_adaptive": {
             "branch_p0_X_ler_hi": _round_fraction_up(eps_w2_b0),
@@ -1008,6 +1040,10 @@ def certify_windowed_qldpc_cluster(spec: dict[str, Any]) -> dict[str, Any]:
             "convexity_worst_branch_ler_hi": _round_fraction_up(eps_w2_worst),
             "certified_component_radius_X": res_x["certified_component_radius"],
             "certified_threshold_p_X": res_x["certified_threshold_p"],
+            "kp_threshold_p_X": res_x.get("kp_threshold_p"),
+            "kp_witness_verified_X": res_x.get("kp_witness_verified"),
+            "remainder_source_X": res_x.get("remainder_source"),
+            "orbit_compressed_X": res_x.get("orbit_compressed", False),
             "asymptotic_subthreshold_at_p_X": res_x["asymptotic_subthreshold_at_p"],
         },
         "certified_threshold_p": _round_fraction_up(th_min),
