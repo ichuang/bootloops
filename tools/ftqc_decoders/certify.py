@@ -278,6 +278,19 @@ def evaluate_study(study: dict[str, Any], *, base_dir: Path | None = None) -> tu
         )
         return problem, res_cc
 
+    if kind == "hypergraph_peierls":
+        from .hypergraph_peierls import certify_hypergraph_mwd_peierls
+
+        res_hp = certify_hypergraph_mwd_peierls(
+            problem,
+            study["physical_p"],
+            d_circ=int(study["d_circ"]),
+            noise=str(study.get("noise", "depolarizing")),
+            check_distance=bool(study.get("check_distance", False)),
+            digits=int(study.get("digits", 30)),
+        )
+        return problem, res_hp
+
     if kind == "matching_peierls":
         from .matching_peierls import (
             certify_matching_peierls,

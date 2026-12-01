@@ -41,13 +41,19 @@ from .enclosures import (
 )
 from .cluster_cert import (
     aggregate_cluster_shards,
+    build_bb_parallel_memory_circuit,
+    build_css_colored_memory_circuit,
     build_qldpc_memory_circuit,
     certify_cluster_peierls,
+    compute_kp_threshold_and_tail,
     eval_cluster_shard,
     problem_from_circuit_for_cluster,
     require_local_decoder,
+    solve_kp_tree_witness,
+    verify_kp_tree_witness,
     verify_problem_orbits,
 )
+from .hypergraph_peierls import certify_hypergraph_mwd_peierls, verify_hypergraph_mwd_witness
 from .linked_cluster import decode_localized, enclose_linked_cluster
 from .matching_peierls import (
     MatchingGraph,
@@ -95,12 +101,19 @@ __all__ = [
     "build_receipt",
     "build_weight0_lrat_proof",
     "aggregate_cluster_shards",
+    "build_bb_parallel_memory_circuit",
+    "build_css_colored_memory_circuit",
     "build_qldpc_memory_circuit",
     "certify_cluster_peierls",
+    "certify_hypergraph_mwd_peierls",
     "certify_matching_peierls",
+    "compute_kp_threshold_and_tail",
     "eval_cluster_shard",
     "problem_from_circuit_for_cluster",
     "require_local_decoder",
+    "solve_kp_tree_witness",
+    "verify_hypergraph_mwd_witness",
+    "verify_kp_tree_witness",
     "verify_problem_orbits",
     "certify_operational_radius",
     "coset_reduced_weight",

@@ -547,6 +547,96 @@ def leg_l8_cluster_cert() -> str:
     return "Steane calibrated vs exact_eigenvalue, BB18 shard invariance, non-local & forged-orbit refused"
 
 
+def leg_l9_weighted_kp_and_parallel_circuits() -> str:
+    from ftqc_codes import codes as fc_codes
+    from ftqc_decoders.cluster_cert import (
+        build_css_colored_memory_circuit,
+        build_qldpc_memory_circuit,
+        certify_cluster_peierls,
+        problem_from_circuit_for_cluster,
+        solve_kp_tree_witness,
+        verify_kp_tree_witness,
+    )
+    from ftqc_decoders.linked_cluster import _mechanism_power_graph
+    from ftqc_decoders.matching_peierls import (
+        certify_matching_peierls,
+        extract_matching_graph_from_circuit,
+    )
+    from ftqc_faults.audit.library import surface
+
+    # 1. Weighted KP witness + forged witness refusal (H1)
+    bb18 = fd.DecodingProblem.from_css_code("bb18", sector="Z", prior="1/10000")
+    adj18 = _mechanism_power_graph(bb18, 3)
+    w18 = [Fraction(1, 10000)] * bb18.num_mechanisms
+    ok, wit, _ = solve_kp_tree_witness(adj18, w18)
+    assert ok and wit is not None and verify_kp_tree_witness(adj18, w18, wit)[0]
+    bad_wit = dict(wit)
+    if bad_wit["kind"] == "vertex":
+        bad_wit["y"] = [1] * len(bad_wit["y"])
+    else:
+        bad_wit["y_edge"] = [1] * len(bad_wit["y_edge"])
+    try:
+        verify_kp_tree_witness(adj18, w18, bad_wit)
+        raise AssertionError("Forged KP witness was not refused")
+    except fd.RefusalError as exc:
+        assert exc.code == "FORGED-KP-WITNESS"
+
+    # 2. Parallel 7-tick BB circuit & colored CSS circuit break scalar degree wall
+    from ftqc_decoders.cluster_cert import _mechanism_weights, compute_kp_threshold_and_tail
+    c_bb18_par = build_qldpc_memory_circuit("bb18", rounds=2, basis="Z", schedule="bb_parallel")
+    p_bb18_par = problem_from_circuit_for_cluster(c_bb18_par, prior="1/10000", sector="Z")
+    adj_par = _mechanism_power_graph(p_bb18_par, 3)
+    p_ref = Fraction(1, 10_000)
+    kp_par = compute_kp_threshold_and_tail(p_bb18_par, adj_par, p_ref, "depolarizing", s_rem=2)
+    w_par, _, _ = _mechanism_weights(p_bb18_par, p_ref, "depolarizing")
+    mult_eff_par = max(w / p_ref for w in w_par)
+    deg_par = max((len(a) for a in adj_par), default=0)
+    scalar_pth_par = Fraction(1, 1) / (Fraction(27183, 10_000) * max(1, deg_par) * mult_eff_par)
+    assert kp_par["kp_witness_verified"] and kp_par["kp_asymptotic_subthreshold_at_p"]
+    assert kp_par["kp_threshold_p"] > scalar_pth_par
+
+    h8 = fc_codes.hgp([0b11, 0b11], 2, [0b11, 0b11], 2, "HGP8")
+    c_h8_col = build_css_colored_memory_circuit(h8, rounds=2, basis="Z")
+    p_h8_col = problem_from_circuit_for_cluster(c_h8_col, prior="1/10000", sector="Z")
+    assert p_h8_col.num_mechanisms > 0
+
+    # 3. Adaptive l_exact in matching_peierls (Rec 3 / H7)
+    mg_s3 = extract_matching_graph_from_circuit(surface(3, 3, "z"), "1/10000", sector="Z", noise="local-stochastic")
+    r_short = certify_matching_peierls(mg_s3, l_exact=6, auto_l_exact=False)
+    r_auto = certify_matching_peierls(mg_s3, auto_l_exact=True)
+    assert r_auto["l_exact"] >= 40 and Fraction(r_auto["ler_hi_exact"]) <= Fraction(r_short["ler_hi_exact"])
+    return "weighted KP witness & H1 refusal, parallel BB/HGP schedules, adaptive l_exact pass"
+
+
+def leg_l10_hypergraph_mwd_peierls() -> str:
+    from ftqc_decoders.hypergraph_peierls import certify_hypergraph_mwd_peierls
+
+    steane = fd.DecodingProblem.from_css_code("steane", sector="Z", prior="1/10000")
+    ex_st = fd.exact_eigenvalue(
+        steane,
+        {"algorithm": "localized", "base": {"algorithm": "bp_osd", "osd_order": 2}, "detector_range": 2},
+        physical_p="1/10000",
+        max_detectors=16,
+    )
+    rec = fd.build_receipt({
+        "study": "hypergraph_peierls",
+        "problem": {"kind": "css_code", "code": "steane", "sector": "Z", "prior": "1/10000"},
+        "d_circ": 3,
+        "physical_p": "1/10000",
+        "noise": "depolarizing",
+        "check_distance": True,
+    })
+    assert fd.verify_receipt(rec)["verified"]
+    assert Fraction(ex_st["ler_lo"]) <= Fraction(rec["result"]["ler_hi"])
+    # H6: invalid d_circ refused
+    try:
+        certify_hypergraph_mwd_peierls(steane, "1/10000", d_circ=5, check_distance=True)
+        raise AssertionError("Invalid d_circ=5 on Steane was not refused")
+    except fd.RefusalError as exc:
+        assert exc.code == "INVALID-CIRCUIT-DISTANCE"
+    return "Steane MWD Peierls calibrated vs exact_eigenvalue, receipt verified, H6 refused"
+
+
 def leg_surface_memory():
     from ftqc_decoders.surface_memory import benchmark
 
@@ -575,6 +665,8 @@ def run_all(argv: list[str] | None = None) -> int:
         ("L6_tanner_single_shot_and_sparse_handoff", leg_l6_tanner_single_shot_and_sparse_handoff),
         ("L7_matching_peierls", leg_l7_matching_peierls),
         ("L8_cluster_cert", leg_l8_cluster_cert),
+        ("L9_weighted_kp_and_parallel_circuits", leg_l9_weighted_kp_and_parallel_circuits),
+        ("L10_hypergraph_mwd_peierls", leg_l10_hypergraph_mwd_peierls),
         ("N1_N6_sabotage_controls", leg_n1_n6_sabotage_controls),
         ("M1_M4_mutant_kills", leg_m1_m4_mutant_kills),
     ]
