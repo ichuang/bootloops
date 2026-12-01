@@ -23,7 +23,7 @@ Zero `float` or `complex` literals or calls appear anywhere in this module.
 from __future__ import annotations
 
 from fractions import Fraction
-from math import comb
+from math import comb, lcm
 from typing import Any
 
 from .automorphisms import row_transform
@@ -77,6 +77,27 @@ def verify_kp_tree_witness(
             raise RefusalError("FORGED-KP-WITNESS", "KP vertex witness entries must be strictly positive")
 
         root_bounds: list[Fraction] = [Fraction(0, 1)] * n
+        is_complete = n > 200 and all(len(a) == n - 1 for a in adj)
+        if is_complete:
+            pref = [scale] * (n + 1)
+            suff = [scale] * (n + 1)
+            for i in range(n):
+                pref[i + 1] = _ceil_div(pref[i] * (scale + y_int[i]), scale)
+            for i in range(n - 1, -1, -1):
+                suff[i] = _ceil_div((scale + y_int[i]) * suff[i + 1], scale)
+            for u in range(n):
+                prod_all = _ceil_div(pref[u] * suff[u + 1], scale)
+                prod_gt = suff[u + 1]
+                lhs = t_val * weights[u] * Fraction(prod_all, scale)
+                rhs = Fraction(y_int[u], scale)
+                if lhs > rhs:
+                    raise RefusalError(
+                        "FORGED-KP-WITNESS",
+                        f"Vertex {u} violates KP tree inequality: {lhs} > {rhs}",
+                    )
+                root_bounds[u] = t_val * weights[u] * Fraction(prod_gt, scale)
+            return True, root_bounds
+
         for u in range(n):
             prod_all = scale
             prod_gt = scale
@@ -181,32 +202,63 @@ def solve_kp_tree_witness(
 
     if not use_directed:
         y = [max(1, wf) for wf in w_fix]
-        nbr_lists = [sorted(a) for a in adj]
+        is_complete = n > 200 and all(len(a) == n - 1 for a in adj)
+        nbr_lists = [] if is_complete else [sorted(a) for a in adj]
         converged = False
         tol_step = scale // 10 ** 9
         for _ in range(max_iters):
             nxt = [0] * n
             max_rel_diff = 0
             cap_hit = False
-            for u in range(n):
-                prod = scale
-                for v in nbr_lists[u]:
-                    prod = _ceil_div(prod * (scale + y[v]), scale)
-                    if prod > 10 * scale:
+            if is_complete:
+                pref = [scale] * (n + 1)
+                suff = [scale] * (n + 1)
+                for i in range(n):
+                    pref[i + 1] = _ceil_div(pref[i] * (scale + y[i]), scale)
+                    if pref[i + 1] > 10 * scale:
                         cap_hit = True
                         break
                 if cap_hit:
-                    break
-                val = _ceil_div(w_fix[u] * prod, scale)
-                if val > 10 * scale:
-                    cap_hit = True
-                    break
-                nxt[u] = max(1, val)
-                diff = abs(nxt[u] - y[u])
-                if diff > max_rel_diff:
-                    max_rel_diff = diff
-            if cap_hit:
-                return False, None, None
+                    return False, None, None
+                for i in range(n - 1, -1, -1):
+                    suff[i] = _ceil_div((scale + y[i]) * suff[i + 1], scale)
+                    if suff[i] > 10 * scale:
+                        cap_hit = True
+                        break
+                if cap_hit:
+                    return False, None, None
+                for u in range(n):
+                    prod = _ceil_div(pref[u] * suff[u + 1], scale)
+                    val = _ceil_div(w_fix[u] * prod, scale)
+                    if val > 10 * scale:
+                        cap_hit = True
+                        break
+                    nxt[u] = max(1, val)
+                    diff = abs(nxt[u] - y[u])
+                    if diff > max_rel_diff:
+                        max_rel_diff = diff
+                if cap_hit:
+                    return False, None, None
+            else:
+                for u in range(n):
+                    prod = scale
+                    for v in nbr_lists[u]:
+                        prod = _ceil_div(prod * (scale + y[v]), scale)
+                        if prod > 10 * scale:
+                            cap_hit = True
+                            break
+                    if cap_hit:
+                        break
+                    val = _ceil_div(w_fix[u] * prod, scale)
+                    if val > 10 * scale:
+                        cap_hit = True
+                        break
+                    nxt[u] = max(1, val)
+                    diff = abs(nxt[u] - y[u])
+                    if diff > max_rel_diff:
+                        max_rel_diff = diff
+                if cap_hit:
+                    return False, None, None
             y = nxt
             if max_rel_diff <= tol_step:
                 converged = True
@@ -710,6 +762,136 @@ def eval_cluster_shard(
     }
 
 
+def _exact_elem_sym_poly(weights: list[Fraction], k: int) -> Fraction:
+    """Exact k-th elementary symmetric polynomial e_k(weights) = sum_{|S|=k} prod_{i in S} weights[i]."""
+    n = len(weights)
+    if k <= 0:
+        return Fraction(1, 1)
+    if k > n:
+        return Fraction(0, 1)
+    den = 1
+    for w in weights:
+        if w != 0:
+            den = lcm(den, w.denominator)
+    if den.bit_length() <= 240:
+        scale_w = [w.numerator * (den // w.denominator) for w in weights]
+        dp = [0] * (k + 1)
+        dp[0] = 1
+        seen = 0
+        for x in scale_w:
+            if x == 0:
+                continue
+            seen = min(k, seen + 1)
+            for j in range(seen, 0, -1):
+                dp[j] += dp[j - 1] * x
+        return Fraction(dp[k], den ** k)
+    dp_f = [Fraction(0, 1)] * (k + 1)
+    dp_f[0] = Fraction(1, 1)
+    seen = 0
+    for w in weights:
+        if w == 0:
+            continue
+        seen = min(k, seen + 1)
+        for j in range(seen, 0, -1):
+            dp_f[j] += dp_f[j - 1] * w
+    return dp_f[k]
+
+
+def _compute_cluster_tail_summary(
+    problem: DecodingProblem,
+    adj_full: list[frozenset[int]],
+    weights: list[Fraction],
+    p: Fraction,
+    noise_norm: str,
+    *,
+    degree: int,
+    t_cl: int,
+    decoded_max: int,
+    max_s: int,
+    rem_only_at_max: bool,
+    failing_weights: dict[int, Fraction],
+    checked_weights: dict[int, Fraction] | None,
+    digits: int,
+    kp_info: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Compute exact rational fail_sum, scalar/KP thresholds, candidate remainders, and total LER UB."""
+    n = problem.num_mechanisms
+    q_max = max(weights, default=p)
+    if degree >= 1 and p > 0:
+        mult_eff = q_max / p
+        scalar_p_th = Fraction(1, 1) / (_EULER_E_UPPER * degree * mult_eff) if mult_eff > 0 else Fraction(1, 1)
+    else:
+        scalar_p_th = Fraction(1, 1)
+    scalar_subthreshold = p < scalar_p_th
+
+    s_rem = decoded_max + 1
+    if kp_info is None:
+        kp_info = compute_kp_threshold_and_tail(
+            problem,
+            adj_full,
+            p,
+            noise_norm,
+            s_rem=s_rem,
+            exact_checked_weights=checked_weights,
+        )
+    kp_p_th = kp_info["kp_threshold_p"]
+    kp_subthreshold = bool(kp_info["kp_asymptotic_subthreshold_at_p"])
+    p_th_cert = max(scalar_p_th, kp_p_th)
+    asymptotic_subthreshold = scalar_subthreshold or kp_subthreshold
+
+    fail_sum = sum((failing_weights[s] for s in range(t_cl + 1, decoded_max + 1)), Fraction(0, 1))
+    animal_rem_ub = Fraction(n, 1) * ((_EULER_E_UPPER * max(1, degree)) ** (s_rem - 1)) * (q_max ** s_rem)
+    binom_rem_ub = comb(n, s_rem) * (q_max ** s_rem) if s_rem <= n else Fraction(0, 1)
+    het_binom_ub = _exact_elem_sym_poly(weights, s_rem)
+
+    candidates: list[tuple[Fraction, str]] = [
+        (animal_rem_ub, "animal"),
+        (binom_rem_ub, "binom"),
+        (het_binom_ub, "het_binom"),
+    ]
+    if rem_only_at_max and checked_weights is not None and s_rem in checked_weights:
+        candidates.append((checked_weights[s_rem], "exact_connected_weight"))
+    if kp_info["kp_tail_ub"] is not None:
+        candidates.append((kp_info["kp_tail_ub"], "weighted_kp_tree"))
+
+    rem_ub, best_tag = min(candidates, key=lambda item: item[0])
+    rem_source = f"{best_tag}_min_cap"
+
+    total_ub = min(Fraction(1, 1), fail_sum + rem_ub)
+    naive_union = min(Fraction(1, 1), comb(n, t_cl + 1) * (q_max ** (t_cl + 1))) if (t_cl + 1) <= n else Fraction(0, 1)
+
+    _, fail_str = fraction_to_outward_strs(fail_sum, digits=digits)
+    _, hi_str = fraction_to_outward_strs(total_ub, digits=digits)
+    _, rem_str = fraction_to_outward_strs(rem_ub, digits=digits)
+    _, het_str = fraction_to_outward_strs(het_binom_ub, digits=digits)
+    _, binom_str = fraction_to_outward_strs(binom_rem_ub, digits=digits)
+    _, animal_str = fraction_to_outward_strs(animal_rem_ub, digits=digits)
+    _, pth_str = fraction_to_outward_strs(p_th_cert, digits=digits)
+    _, scalar_pth_str = fraction_to_outward_strs(scalar_p_th, digits=digits)
+    _, kp_pth_str = fraction_to_outward_strs(kp_p_th, digits=digits)
+    _, naive_str = fraction_to_outward_strs(naive_union, digits=digits)
+
+    return {
+        "s_rem": s_rem,
+        "fail_sum": fail_sum,
+        "fail_sum_hi": fail_str,
+        "rem_ub": rem_ub,
+        "rem_source": rem_source,
+        "het_binom_ub_str": het_str,
+        "binom_rem_ub_str": binom_str,
+        "animal_rem_ub_str": animal_str,
+        "total_ub": total_ub,
+        "ler_hi": hi_str,
+        "remainder_ub": rem_str,
+        "certified_threshold_p": pth_str,
+        "scalar_threshold_p": scalar_pth_str,
+        "kp_threshold_p": kp_pth_str,
+        "kp_info": kp_info,
+        "asymptotic_subthreshold": asymptotic_subthreshold,
+        "naive_global_union_hi": naive_str,
+    }
+
+
 def aggregate_cluster_shards(
     problem: DecodingProblem,
     shards: list[dict[str, Any]],
@@ -770,65 +952,30 @@ def aggregate_cluster_shards(
     t_cl = (first_fail_size - 1) if first_fail_size is not None else decoded_max
 
     weights, _max_mult, noise_norm = _mechanism_weights(problem, p, noise)
-    q_max = max(weights, default=p)
-
-    # Certified Peierls asymptotic convergence threshold:
-    # 1) Uniform scalar animal bound: e_hi * D * mult_eff < 1
-    if degree >= 1 and p > 0:
-        mult_eff = q_max / p
-        scalar_p_th = Fraction(1, 1) / (_EULER_E_UPPER * degree * mult_eff) if mult_eff > 0 else Fraction(1, 1)
-    else:
-        scalar_p_th = Fraction(1, 1)
-    scalar_subthreshold = p < scalar_p_th
-
-    # 2) Exact-rational heterogeneous weighted BFS-tree / Kotecky-Preiss polymer witness
     adj_full = _mechanism_power_graph(problem, radius)
-    s_rem = decoded_max + 1
-    kp_info = compute_kp_threshold_and_tail(
+    tail = _compute_cluster_tail_summary(
         problem,
         adj_full,
+        weights,
         p,
         noise_norm,
-        s_rem=s_rem,
-        exact_checked_weights=checked_weights,
+        degree=degree,
+        t_cl=t_cl,
+        decoded_max=decoded_max,
+        max_s=max_s,
+        rem_only_at_max=rem_only_at_max,
+        failing_weights=failing_weights,
+        checked_weights=checked_weights,
+        digits=digits,
     )
-    kp_p_th = kp_info["kp_threshold_p"]
-    kp_subthreshold = bool(kp_info["kp_asymptotic_subthreshold_at_p"])
-    p_th_cert = max(scalar_p_th, kp_p_th)
-    asymptotic_subthreshold = scalar_subthreshold or kp_subthreshold
-
-    # Finite-size truncated cluster union bound:
-    # sum_{s = t_cl+1}^{decoded_max} failing_weights[s] + remainder_at_{decoded_max + 1}
-    fail_sum = sum((failing_weights[s] for s in range(t_cl + 1, decoded_max + 1)), Fraction(0, 1))
-    animal_rem_ub = Fraction(n, 1) * ((_EULER_E_UPPER * max(1, degree)) ** (s_rem - 1)) * (q_max ** s_rem)
-    binom_rem_ub = comb(n, s_rem) * (q_max ** s_rem) if s_rem <= n else Fraction(0, 1)
-
-    candidates: list[tuple[Fraction, str]] = [
-        (animal_rem_ub, "animal"),
-        (binom_rem_ub, "binom"),
-    ]
-    if rem_only_at_max and s_rem == max_s:
-        candidates.append((checked_weights[s_rem], "exact_connected_weight"))
-    if kp_info["kp_tail_ub"] is not None:
-        candidates.append((kp_info["kp_tail_ub"], "weighted_kp_tree"))
-
-    rem_ub, best_tag = min(candidates, key=lambda item: item[0])
-    rem_source = f"{best_tag}_min_cap"
-
-    total_ub = min(Fraction(1, 1), fail_sum + rem_ub)
-    naive_union = min(Fraction(1, 1), comb(n, t_cl + 1) * (q_max ** (t_cl + 1))) if (t_cl + 1) <= n else Fraction(0, 1)
-
-    _, hi_str = fraction_to_outward_strs(total_ub, digits=digits)
-    _, rem_str = fraction_to_outward_strs(rem_ub, digits=digits)
-    _, pth_str = fraction_to_outward_strs(p_th_cert, digits=digits)
-    _, scalar_pth_str = fraction_to_outward_strs(scalar_p_th, digits=digits)
-    _, kp_pth_str = fraction_to_outward_strs(kp_p_th, digits=digits)
-    _, naive_str = fraction_to_outward_strs(naive_union, digits=digits)
+    kp_info = tail["kp_info"]
+    s_rem = tail["s_rem"]
 
     out: dict[str, Any] = {
         "mode": "cluster_cert",
         "status": "proved",
         "evidence_kind": "analytical_certified_cluster_bound",
+        "problem_sha256": p_sha,
         "assumption": (
             f"localized decoder on G^{radius} (detector_range={det_range}); "
             f"noise={noise_norm}; truncated at connected cluster size {s_rem} (no infinite-tail singularity)"
@@ -843,13 +990,19 @@ def aggregate_cluster_shards(
         "certified_component_radius": t_cl,
         "decoded_through_size": decoded_max,
         "remainder_size": s_rem,
-        "remainder_source": rem_source,
+        "remainder_source": tail["rem_source"],
         "checked_counts_by_size": {str(s): checked_counts[s] for s in range(1, max_s + 1)},
         "failing_counts_by_size": {str(s): failing_counts[s] for s in range(1, decoded_max + 1)},
+        "checked_weights_by_size_exact": {
+            str(s): f"{checked_weights[s].numerator}/{checked_weights[s].denominator}" for s in range(1, max_s + 1)
+        },
+        "failing_weights_by_size_exact": {
+            str(s): f"{failing_weights[s].numerator}/{failing_weights[s].denominator}" for s in range(1, decoded_max + 1)
+        },
         "first_failure": first_failure,
-        "certified_threshold_p": pth_str,
-        "scalar_threshold_p": scalar_pth_str,
-        "kp_threshold_p": kp_pth_str,
+        "certified_threshold_p": tail["certified_threshold_p"],
+        "scalar_threshold_p": tail["scalar_threshold_p"],
+        "kp_threshold_p": tail["kp_threshold_p"],
         "kp_witness_verified": bool(kp_info["kp_witness_verified"]),
         "kp_witness_kind": kp_info["kp_witness_kind"],
         "kp_t_scale": (
@@ -862,12 +1015,14 @@ def aggregate_cluster_shards(
             if kp_info["kp_tail_ub"] is not None
             else None
         ),
-        "asymptotic_subthreshold_at_p": asymptotic_subthreshold,
-        "remainder_ub": rem_str,
+        "het_binom_rem_ub": tail["het_binom_ub_str"],
+        "asymptotic_subthreshold_at_p": tail["asymptotic_subthreshold"],
+        "fail_sum_hi": tail["fail_sum_hi"],
+        "remainder_ub": tail["remainder_ub"],
         "ler_lo": "0",
-        "ler_hi": hi_str,
-        "ler_hi_exact": f"{total_ub.numerator}/{total_ub.denominator}",
-        "naive_global_union_hi": naive_str,
+        "ler_hi": tail["ler_hi"],
+        "ler_hi_exact": f"{tail['total_ub'].numerator}/{tail['total_ub'].denominator}",
+        "naive_global_union_hi": tail["naive_global_union_hi"],
     }
     if orbits is not None:
         out["verified_orbits_count"] = len(orbits)
@@ -1203,59 +1358,30 @@ def aggregate_cluster_orbit_shards(
     t_cl = (first_fail_size - 1) if first_fail_size is not None else decoded_max
 
     weights, _max_mult, noise_norm = _mechanism_weights(problem, p, noise)
-    q_max = max(weights, default=p)
-    if degree >= 1 and p > 0:
-        mult_eff = q_max / p
-        scalar_p_th = Fraction(1, 1) / (_EULER_E_UPPER * degree * mult_eff) if mult_eff > 0 else Fraction(1, 1)
-    else:
-        scalar_p_th = Fraction(1, 1)
-    scalar_subthreshold = p < scalar_p_th
-
     adj_full = _mechanism_power_graph(problem, radius)
-    s_rem = decoded_max + 1
-    kp_info = compute_kp_threshold_and_tail(
+    tail = _compute_cluster_tail_summary(
         problem,
         adj_full,
+        weights,
         p,
         noise_norm,
-        s_rem=s_rem,
-        exact_checked_weights=checked_weights,
+        degree=degree,
+        t_cl=t_cl,
+        decoded_max=decoded_max,
+        max_s=max_s,
+        rem_only_at_max=rem_only_at_max,
+        failing_weights=failing_weights,
+        checked_weights=checked_weights,
+        digits=digits,
     )
-    kp_p_th = kp_info["kp_threshold_p"]
-    kp_subthreshold = bool(kp_info["kp_asymptotic_subthreshold_at_p"])
-    p_th_cert = max(scalar_p_th, kp_p_th)
-    asymptotic_subthreshold = scalar_subthreshold or kp_subthreshold
-
-    fail_sum = sum((failing_weights[s] for s in range(t_cl + 1, decoded_max + 1)), Fraction(0, 1))
-    animal_rem_ub = Fraction(n, 1) * ((_EULER_E_UPPER * max(1, degree)) ** (s_rem - 1)) * (q_max ** s_rem)
-    binom_rem_ub = comb(n, s_rem) * (q_max ** s_rem) if s_rem <= n else Fraction(0, 1)
-
-    candidates: list[tuple[Fraction, str]] = [
-        (animal_rem_ub, "animal"),
-        (binom_rem_ub, "binom"),
-    ]
-    if rem_only_at_max and s_rem == max_s:
-        candidates.append((checked_weights[s_rem], "exact_connected_weight"))
-    if kp_info["kp_tail_ub"] is not None:
-        candidates.append((kp_info["kp_tail_ub"], "weighted_kp_tree"))
-
-    rem_ub, best_tag = min(candidates, key=lambda item: item[0])
-    rem_source = f"{best_tag}_min_cap"
-
-    total_ub = min(Fraction(1, 1), fail_sum + rem_ub)
-    naive_union = min(Fraction(1, 1), comb(n, t_cl + 1) * (q_max ** (t_cl + 1))) if (t_cl + 1) <= n else Fraction(0, 1)
-
-    _, hi_str = fraction_to_outward_strs(total_ub, digits=digits)
-    _, rem_str = fraction_to_outward_strs(rem_ub, digits=digits)
-    _, pth_str = fraction_to_outward_strs(p_th_cert, digits=digits)
-    _, scalar_pth_str = fraction_to_outward_strs(scalar_p_th, digits=digits)
-    _, kp_pth_str = fraction_to_outward_strs(kp_p_th, digits=digits)
-    _, naive_str = fraction_to_outward_strs(naive_union, digits=digits)
+    kp_info = tail["kp_info"]
+    s_rem = tail["s_rem"]
 
     return {
         "mode": "cluster_cert",
         "status": "proved",
         "evidence_kind": "analytical_certified_cluster_bound",
+        "problem_sha256": p_sha,
         "orbit_compressed": True,
         "verified_orbits_count": n_orb,
         "group_order": group_order,
@@ -1274,13 +1400,19 @@ def aggregate_cluster_orbit_shards(
         "certified_component_radius": t_cl,
         "decoded_through_size": decoded_max,
         "remainder_size": s_rem,
-        "remainder_source": rem_source,
+        "remainder_source": tail["rem_source"],
         "checked_counts_by_size": {str(s): checked_ints[s] for s in range(1, max_s + 1)},
         "failing_counts_by_size": {str(s): failing_ints[s] for s in range(1, decoded_max + 1)},
+        "checked_weights_by_size_exact": {
+            str(s): f"{checked_weights[s].numerator}/{checked_weights[s].denominator}" for s in range(1, max_s + 1)
+        },
+        "failing_weights_by_size_exact": {
+            str(s): f"{failing_weights[s].numerator}/{failing_weights[s].denominator}" for s in range(1, decoded_max + 1)
+        },
         "first_failure": first_failure,
-        "certified_threshold_p": pth_str,
-        "scalar_threshold_p": scalar_pth_str,
-        "kp_threshold_p": kp_pth_str,
+        "certified_threshold_p": tail["certified_threshold_p"],
+        "scalar_threshold_p": tail["scalar_threshold_p"],
+        "kp_threshold_p": tail["kp_threshold_p"],
         "kp_witness_verified": bool(kp_info["kp_witness_verified"]),
         "kp_witness_kind": kp_info["kp_witness_kind"],
         "kp_t_scale": (
@@ -1293,13 +1425,133 @@ def aggregate_cluster_orbit_shards(
             if kp_info["kp_tail_ub"] is not None
             else None
         ),
-        "asymptotic_subthreshold_at_p": asymptotic_subthreshold,
-        "remainder_ub": rem_str,
+        "het_binom_rem_ub": tail["het_binom_ub_str"],
+        "asymptotic_subthreshold_at_p": tail["asymptotic_subthreshold"],
+        "fail_sum_hi": tail["fail_sum_hi"],
+        "remainder_ub": tail["remainder_ub"],
         "ler_lo": "0",
-        "ler_hi": hi_str,
-        "ler_hi_exact": f"{total_ub.numerator}/{total_ub.denominator}",
-        "naive_global_union_hi": naive_str,
+        "ler_hi": tail["ler_hi"],
+        "ler_hi_exact": f"{tail['total_ub'].numerator}/{tail['total_ub'].denominator}",
+        "naive_global_union_hi": tail["naive_global_union_hi"],
     }
+
+
+def evaluate_cluster_polynomial(
+    problem: DecodingProblem,
+    cert: dict[str, Any],
+    physical_p_list: list[str | int | Fraction],
+    *,
+    noise: str | None = None,
+    digits: int = 30,
+) -> list[dict[str, Any]]:
+    """Evaluate exact LER upper bounds across a grid of `physical_p` from one enumeration receipt."""
+    p_sha = problem.canonical_sha256()
+    if cert.get("problem_sha256") and cert["problem_sha256"] != p_sha:
+        raise RefusalError("SHARD-PROBLEM-MISMATCH", "Certificate problem_sha256 mismatch")
+    p_ref = parse_exact_probability(cert["physical_p"], allow_zero=False, allow_one=False, max_half=True)
+    noise_eff = str(noise if noise is not None else cert["noise"])
+    radius = int(cert["mechanism_radius"])
+    degree = int(cert["interaction_degree"])
+    t_cl = int(cert["certified_component_radius"])
+    decoded_max = int(cert["decoded_through_size"])
+    s_rem = int(cert["remainder_size"])
+    rem_only_at_max = s_rem > decoded_max
+    max_s = s_rem if ("checked_weights_by_size_exact" in cert and str(s_rem) in cert["checked_weights_by_size_exact"]) else decoded_max
+
+    fw_raw = cert.get("failing_weights_by_size_exact")
+    if not isinstance(fw_raw, dict):
+        raise RefusalError("MISSING-WEIGHT-POLYNOMIAL", "Certificate lacks failing_weights_by_size_exact")
+    cw_raw = cert.get("checked_weights_by_size_exact")
+
+    w_ref, _mm, noise_norm = _mechanism_weights(problem, p_ref, noise_eff)
+    adj_full = _mechanism_power_graph(problem, radius)
+    # Cache scale-invariant KP convergence threshold once using reference p_ref
+    kp_ref = compute_kp_threshold_and_tail(problem, adj_full, p_ref, noise_norm, s_rem=s_rem)
+    kp_pth_ref = kp_ref["kp_threshold_p"]
+
+    results: list[dict[str, Any]] = []
+    for p_in in physical_p_list:
+        p_t = parse_exact_probability(p_in, allow_zero=True, allow_one=False, max_half=True)
+        w_t, _, _ = _mechanism_weights(problem, p_t, noise_norm)
+        for m_idx in range(problem.num_mechanisms):
+            if w_t[m_idx] * p_ref != w_ref[m_idx] * p_t:
+                raise RefusalError(
+                    "NONLINEAR-PRIOR-SCALING",
+                    f"Mechanism {m_idx} probability does not scale linearly from p={p_ref} to p={p_t}",
+                )
+        ratio = p_t / p_ref
+        fw_scaled = {
+            s: Fraction(fw_raw[str(s)]) * (ratio ** s)
+            for s in range(1, decoded_max + 1)
+        }
+        cw_scaled = (
+            {s: Fraction(cw_raw[str(s)]) * (ratio ** s) for s in range(1, max_s + 1)}
+            if isinstance(cw_raw, dict)
+            else None
+        )
+        # Recompute KP tail only when below kp_pth_ref; otherwise kp_tail_ub is None
+        if p_t <= 0:
+            kp_t = {
+                "kp_threshold_p": kp_pth_ref,
+                "kp_asymptotic_subthreshold_at_p": True,
+                "kp_tail_ub": Fraction(0, 1),
+                "kp_t_scale": Fraction(1, 1),
+                "kp_witness_verified": True,
+                "kp_witness_kind": "trivial_zero_p",
+            }
+        elif p_t < kp_pth_ref:
+            kp_t = compute_kp_threshold_and_tail(
+                problem,
+                adj_full,
+                p_t,
+                noise_norm,
+                s_rem=s_rem,
+                exact_checked_weights=cw_scaled,
+                bisect_steps=6,
+            )
+            kp_t["kp_threshold_p"] = kp_pth_ref
+            kp_t["kp_asymptotic_subthreshold_at_p"] = p_t < kp_pth_ref
+        else:
+            kp_t = {
+                "kp_threshold_p": kp_pth_ref,
+                "kp_asymptotic_subthreshold_at_p": False,
+                "kp_tail_ub": cw_scaled[s_rem] if (rem_only_at_max and cw_scaled is not None and s_rem in cw_scaled) else None,
+                "kp_t_scale": None,
+                "kp_witness_verified": bool(kp_ref["kp_witness_verified"]),
+                "kp_witness_kind": str(kp_ref["kp_witness_kind"]),
+            }
+
+        tail = _compute_cluster_tail_summary(
+            problem,
+            adj_full,
+            w_t,
+            p_t,
+            noise_norm,
+            degree=degree,
+            t_cl=t_cl,
+            decoded_max=decoded_max,
+            max_s=max_s,
+            rem_only_at_max=rem_only_at_max,
+            failing_weights=fw_scaled,
+            checked_weights=cw_scaled,
+            digits=digits,
+            kp_info=kp_t,
+        )
+        results.append(
+            {
+                "physical_p": f"{p_t.numerator}/{p_t.denominator}",
+                "noise": noise_norm,
+                "fail_sum_hi": tail["fail_sum_hi"],
+                "remainder_ub": tail["remainder_ub"],
+                "remainder_source": tail["rem_source"],
+                "het_binom_rem_ub": tail["het_binom_ub_str"],
+                "ler_hi": tail["ler_hi"],
+                "ler_hi_exact": f"{tail['total_ub'].numerator}/{tail['total_ub'].denominator}",
+                "asymptotic_subthreshold_at_p": tail["asymptotic_subthreshold"],
+                "kp_threshold_p": tail["kp_threshold_p"],
+            }
+        )
+    return results
 
 
 def certify_cluster_peierls(
