@@ -797,8 +797,14 @@ enumerated all 497,712 clusters of size at most three and found **144 failing
 clusters of weight three**. That disproves the radius 5 which the older
 example input `bb144_peierls_cluster.json` simply assumes, and it caps that
 decoder at order p³. For circuit-level qLDPC memories (`qldpc_memory`), the
-cluster degree reaches several hundred, and the certified threshold of the
-scalar tail falls below 10⁻⁴; this is the main open barrier for qLDPC codes.
+unweighted scalar tail falls below 10⁻⁴ when degree D reaches several hundred,
+whereas the heterogeneous Kotecký–Preiss tree verifier (`kp_threshold_p`) paired
+with depth-optimal parallel BB/colored schedules (`schedule="bb_parallel"`) lifts
+certified circuit-level thresholds above 10⁻⁴ (`4.0 × 10⁻⁴` on `bb54_parallel_r2`,
+`3.0 × 10⁻⁴` on `bb72_parallel_r2`, `1.5 × 10⁻⁴` on `bb144_parallel_r2` under
+depolarizing noise). `hypergraph_peierls` provides the companion optimal-MWD
+Peierls bound on G_mech^1 (`optimal_mwd_theoretical_ceiling`), and `matching_peierls`
+auto-extends `l_exact` to suppress local-stochastic truncation plateaus.
 [Guide](ftqc_decoders/GUIDE.md#hypergraph-cluster-peierls-enclosure-cluster_cert)
 
 ### 6.3 Lattice surgery without ideal resets: `windowed-cluster`

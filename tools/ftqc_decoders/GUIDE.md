@@ -359,12 +359,27 @@ The study enumerates every connected cluster of mechanisms up to
 and records failures by size. `certified_component_radius` (t_cl) is the
 largest size through which no cluster fails. `ler_hi` is the sum of the
 weights of the failing clusters of size t_cl + 1 through `max_cluster_size`,
-plus a remainder for all larger clusters: the smaller of a binomial bound and
-a lattice-animal bound N (e D)^(s−1) q^s, where D is `interaction_degree`.
+plus a remainder for all larger clusters: the minimum of a binomial bound,
+an unweighted lattice-animal bound N (e D)^(s−1) q^s (where D is `interaction_degree`),
+and an exact-rational heterogeneous weighted BFS-tree / Kotecký–Preiss witness
+(`solve_kp_tree_witness`, `verify_kp_tree_witness`) that charges each mechanism by
+its actual probability q_m rather than q_max.
 Because the remainder is truncated at one size, the bound stays finite even
-above the convergence threshold of the animal series; that threshold is
-reported as `certified_threshold_p`, with `asymptotic_subthreshold_at_p`
-saying whether p lies below it. Noise is `depolarizing` or `local-stochastic`.
+above the convergence threshold of the animal series; `certified_threshold_p`
+reports `max(scalar_threshold_p, kp_threshold_p)`, with
+`asymptotic_subthreshold_at_p` saying whether p lies below it. Noise is
+`depolarizing` or `local-stochastic`.
+
+Memory circuits (`qldpc_memory`) support `"schedule": "flagged"` (default),
+`"bb_parallel"` (7-CNOT-tick cyclic BB schedule after Bravyi et al. 2024,
+generalized to GBB), and `"colored"` (bipartite edge-colored CSS schedule), with
+optional sector projection in `problem_from_circuit_for_cluster(..., sector=...)`.
+For an optimal equal-weight MWD ceiling on G_mech^1 (Kovalev–Pryadko), use
+`study: "hypergraph_peierls"` (`hypergraph_peierls.py`), which is explicitly tagged
+`decoder_class: "optimal_mwd_theoretical_ceiling"` and checked against `d_circ`.
+`matching_peierls` (`certify_matching_peierls`) defaults to `auto_l_exact=True`,
+extending walk DP until the spectral tail is at most 1% of the leading sum (or
+`max_l_exact`).
 
 Problems are static CSS codes (any named `ftqc_codes` code through
 `{"kind": "css_code", "code": ...}`, for example `bb18`, `bb54`, `bb72` or

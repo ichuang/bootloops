@@ -32,6 +32,425 @@ from .dem import DecodingProblem
 from .linked_cluster import _mechanism_power_graph, decode_localized
 
 _EULER_E_UPPER = Fraction(27183, 10_000)
+_KP_SCALE = 10 ** 15
+
+
+def _ceil_div(num: int, den: int) -> int:
+    return (num + den - 1) // den
+
+
+def verify_kp_tree_witness(
+    adj: list[frozenset[int]],
+    weights: list[Fraction],
+    witness: dict[str, Any],
+    *,
+    t_scale: Fraction | None = None,
+) -> tuple[bool, list[Fraction]]:
+    """Verify an exact-rational heterogeneous BFS-tree / Kotecky-Preiss polymer witness.
+
+    Supports both undirected vertex witnesses (`kind == 'vertex'`) and directed
+    non-backtracking edge witnesses (`kind == 'directed_edge'`).
+    Returns `(True, root_bounds)` where `root_bounds[u]` upper-bounds
+    `sum_{C connected, min(C)=u} t^|C| prod_{m in C} weights[m]`.
+    Raises `RefusalError('FORGED-KP-WITNESS', ...)` on any violation.
+    """
+    n = len(adj)
+    if len(weights) != n:
+        raise RefusalError("FORGED-KP-WITNESS", "weights length mismatch")
+    if not isinstance(witness, dict):
+        raise RefusalError("FORGED-KP-WITNESS", "witness must be a dict")
+
+    t_val = Fraction(str(witness.get("t_scale", "1"))) if t_scale is None else Fraction(t_scale)
+    if t_val < Fraction(1, 1):
+        raise RefusalError("FORGED-KP-WITNESS", f"t_scale must be >= 1, got {t_val}")
+    kind = witness.get("kind", "vertex")
+    scale = int(witness.get("scale", _KP_SCALE))
+    if scale < 10 ** 6:
+        raise RefusalError("FORGED-KP-WITNESS", f"witness scale {scale} too small")
+
+    if kind == "vertex":
+        raw_y = witness.get("y")
+        if not isinstance(raw_y, list) or len(raw_y) != n:
+            raise RefusalError("FORGED-KP-WITNESS", f"vertex witness y must have length {n}")
+        y_int = [int(x) for x in raw_y]
+        if any(x <= 0 for x in y_int):
+            raise RefusalError("FORGED-KP-WITNESS", "KP vertex witness entries must be strictly positive")
+
+        root_bounds: list[Fraction] = [Fraction(0, 1)] * n
+        for u in range(n):
+            prod_all = scale
+            prod_gt = scale
+            for v in adj[u]:
+                fac = scale + y_int[v]
+                prod_all = _ceil_div(prod_all * fac, scale)
+                if v > u:
+                    prod_gt = _ceil_div(prod_gt * fac, scale)
+            lhs = t_val * weights[u] * Fraction(prod_all, scale)
+            rhs = Fraction(y_int[u], scale)
+            if lhs > rhs:
+                raise RefusalError(
+                    "FORGED-KP-WITNESS",
+                    f"Vertex {u} violates KP tree inequality: {lhs} > {rhs}",
+                )
+            root_bounds[u] = t_val * weights[u] * Fraction(prod_gt, scale)
+        return True, root_bounds
+
+    if kind == "directed_edge":
+        edges = witness.get("edges")
+        raw_y = witness.get("y_edge")
+        if not isinstance(edges, list) or not isinstance(raw_y, list) or len(edges) != len(raw_y):
+            raise RefusalError("FORGED-KP-WITNESS", "directed_edge witness requires matching edges and y_edge")
+        edge_idx: dict[tuple[int, int], int] = {}
+        for idx, pair in enumerate(edges):
+            if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+                raise RefusalError("FORGED-KP-WITNESS", f"invalid edge pair at {idx}")
+            edge_idx[(int(pair[0]), int(pair[1]))] = idx
+        y_int = [int(x) for x in raw_y]
+        if any(x <= 0 for x in y_int):
+            raise RefusalError("FORGED-KP-WITNESS", "KP edge witness entries must be strictly positive")
+
+        # Verify every directed edge (p, u) in G has an entry and satisfies the inequality
+        for u in range(n):
+            # Total product over all v in N(u) via prefix/suffix integer ceilings
+            nbrs = sorted(adj[u])
+            deg = len(nbrs)
+            y_out = []
+            for v in nbrs:
+                e_id = edge_idx.get((u, v))
+                if e_id is None:
+                    raise RefusalError("FORGED-KP-WITNESS", f"Missing directed edge ({u}, {v})")
+                y_out.append(y_int[e_id])
+            pref = [scale] * (deg + 1)
+            suff = [scale] * (deg + 1)
+            for k in range(deg):
+                pref[k + 1] = _ceil_div(pref[k] * (scale + y_out[k]), scale)
+            for k in range(deg - 1, -1, -1):
+                suff[k] = _ceil_div(suff[k + 1] * (scale + y_out[k]), scale)
+            for k, p_nbr in enumerate(nbrs):
+                e_pu = edge_idx.get((p_nbr, u))
+                if e_pu is None:
+                    raise RefusalError("FORGED-KP-WITNESS", f"Missing directed edge ({p_nbr}, {u})")
+                prod_ex = _ceil_div(pref[k] * suff[k + 1], scale)
+                lhs = t_val * weights[u] * Fraction(prod_ex, scale)
+                rhs = Fraction(y_int[e_pu], scale)
+                if lhs > rhs:
+                    raise RefusalError(
+                        "FORGED-KP-WITNESS",
+                        f"Directed edge ({p_nbr}->{u}) violates KP tree inequality: {lhs} > {rhs}",
+                    )
+
+        root_bounds = [Fraction(0, 1)] * n
+        for u in range(n):
+            prod_gt = scale
+            for v in adj[u]:
+                if v > u:
+                    prod_gt = _ceil_div(prod_gt * (scale + y_int[edge_idx[(u, v)]]), scale)
+            root_bounds[u] = t_val * weights[u] * Fraction(prod_gt, scale)
+        return True, root_bounds
+
+    raise RefusalError("FORGED-KP-WITNESS", f"Unknown KP witness kind {kind!r}")
+
+
+def solve_kp_tree_witness(
+    adj: list[frozenset[int]],
+    weights: list[Fraction],
+    *,
+    t_scale: Fraction = Fraction(1, 1),
+    directed: bool | None = None,
+    max_iters: int = 80,
+) -> tuple[bool, dict[str, Any] | None, list[Fraction] | None]:
+    """Solve for an exact-rational heterogeneous BFS-tree / KP witness at scale `t_scale`.
+
+    Uses integer-scaled fixed-point iteration `(Phi_t)` with upward rounding and verifies
+    the final witness strictly with `verify_kp_tree_witness`.
+    """
+    n = len(adj)
+    if n == 0:
+        w0: dict[str, Any] = {"kind": "vertex", "scale": _KP_SCALE, "t_scale": f"{t_scale.numerator}/{t_scale.denominator}", "y": []}
+        return True, w0, []
+    if len(weights) != n:
+        raise RefusalError("INVALID-KP-INPUT", "weights length mismatch")
+    if t_scale < Fraction(1, 1):
+        raise RefusalError("INVALID-KP-INPUT", "t_scale must be >= 1")
+
+    total_dir_edges = sum(len(a) for a in adj)
+    use_directed = (total_dir_edges <= 4_000) if directed is None else directed
+    scale = _KP_SCALE
+    w_num = [t_scale * w for w in weights]
+    w_fix = [max(1, _ceil_div(wn.numerator * scale, wn.denominator)) for wn in w_num]
+
+    if not use_directed:
+        y = [max(1, wf) for wf in w_fix]
+        nbr_lists = [sorted(a) for a in adj]
+        converged = False
+        tol_step = scale // 10 ** 9
+        for _ in range(max_iters):
+            nxt = [0] * n
+            max_rel_diff = 0
+            cap_hit = False
+            for u in range(n):
+                prod = scale
+                for v in nbr_lists[u]:
+                    prod = _ceil_div(prod * (scale + y[v]), scale)
+                    if prod > 10 * scale:
+                        cap_hit = True
+                        break
+                if cap_hit:
+                    break
+                val = _ceil_div(w_fix[u] * prod, scale)
+                if val > 10 * scale:
+                    cap_hit = True
+                    break
+                nxt[u] = max(1, val)
+                diff = abs(nxt[u] - y[u])
+                if diff > max_rel_diff:
+                    max_rel_diff = diff
+            if cap_hit:
+                return False, None, None
+            y = nxt
+            if max_rel_diff <= tol_step:
+                converged = True
+                break
+        if not converged or max_rel_diff > 0:
+            y = [max(1, _ceil_div(val * 1001, 1000)) for val in y]
+        wit = {
+            "kind": "vertex",
+            "scale": scale,
+            "t_scale": f"{t_scale.numerator}/{t_scale.denominator}",
+            "y": y,
+        }
+        try:
+            _, root_bounds = verify_kp_tree_witness(adj, weights, wit, t_scale=t_scale)
+            return True, wit, root_bounds
+        except RefusalError:
+            return False, None, None
+
+    # Directed non-backtracking edge iteration
+    edges: list[tuple[int, int]] = []
+    edge_idx: dict[tuple[int, int], int] = {}
+    nbr_lists = [sorted(a) for a in adj]
+    for u in range(n):
+        for v in nbr_lists[u]:
+            edge_idx[(u, v)] = len(edges)
+            edges.append((u, v))
+    m_dir = len(edges)
+    if m_dir == 0:
+        wit_empty: dict[str, Any] = {
+            "kind": "vertex",
+            "scale": scale,
+            "t_scale": f"{t_scale.numerator}/{t_scale.denominator}",
+            "y": [max(1, wf) for wf in w_fix],
+        }
+        _, root_bounds = verify_kp_tree_witness(adj, weights, wit_empty, t_scale=t_scale)
+        return True, wit_empty, root_bounds
+
+    out_e = [[edge_idx[(u, v)] for v in nbr_lists[u]] for u in range(n)]
+    in_e = [[edge_idx[(v, u)] for v in nbr_lists[u]] for u in range(n)]
+    y_e = [w_fix[v] for (_u, v) in edges]
+    converged = False
+    tol_step = scale // 10 ** 9
+    for _ in range(max_iters):
+        nxt_e = [0] * m_dir
+        max_diff = 0
+        cap_hit = False
+        for u in range(n):
+            oes = out_e[u]
+            ies = in_e[u]
+            deg = len(oes)
+            pref = [scale] * (deg + 1)
+            suff = [scale] * (deg + 1)
+            for k in range(deg):
+                pref[k + 1] = _ceil_div(pref[k] * (scale + y_e[oes[k]]), scale)
+                if pref[k + 1] > 10 * scale:
+                    cap_hit = True
+                    break
+            if cap_hit:
+                break
+            for k in range(deg - 1, -1, -1):
+                suff[k] = _ceil_div(suff[k + 1] * (scale + y_e[oes[k]]), scale)
+                if suff[k] > 10 * scale:
+                    cap_hit = True
+                    break
+            if cap_hit:
+                break
+            wfu = w_fix[u]
+            for k in range(deg):
+                prod_ex = _ceil_div(pref[k] * suff[k + 1], scale)
+                val = max(1, _ceil_div(wfu * prod_ex, scale))
+                if val > 10 * scale:
+                    cap_hit = True
+                    break
+                eid = ies[k]
+                nxt_e[eid] = val
+                d = abs(val - y_e[eid])
+                if d > max_diff:
+                    max_diff = d
+            if cap_hit:
+                break
+        if cap_hit:
+            return False, None, None
+        y_e = nxt_e
+        if max_diff <= tol_step:
+            converged = True
+            break
+    if not converged or max_diff > 0:
+        y_e = [max(1, _ceil_div(val * 1001, 1000)) for val in y_e]
+    wit_d = {
+        "kind": "directed_edge",
+        "scale": scale,
+        "t_scale": f"{t_scale.numerator}/{t_scale.denominator}",
+        "edges": [list(e) for e in edges],
+        "y_edge": y_e,
+    }
+    try:
+        _, root_bounds = verify_kp_tree_witness(adj, weights, wit_d, t_scale=t_scale)
+        return True, wit_d, root_bounds
+    except RefusalError:
+        return False, None, None
+
+
+def compute_kp_threshold_and_tail(
+    problem: DecodingProblem,
+    adj: list[frozenset[int]],
+    physical_p: Fraction,
+    noise: str,
+    *,
+    s_rem: int,
+    exact_checked_weights: dict[int, Fraction] | None = None,
+    bisect_steps: int = 10,
+) -> dict[str, Any]:
+    """Compute certified heterogeneous KP threshold `p_th_KP` and optimal-t tail bound at `s_rem`."""
+    if physical_p <= 0:
+        return {
+            "kp_threshold_p": Fraction(1, 1),
+            "kp_asymptotic_subthreshold_at_p": True,
+            "kp_tail_ub": Fraction(0, 1),
+            "kp_t_scale": Fraction(1, 1),
+            "kp_witness_verified": True,
+            "kp_witness_kind": "trivial_zero_p",
+        }
+
+    weights_at_p, _mm, _nn = _mechanism_weights(problem, physical_p, noise)
+    # Unit-p multipliers `mult_u = weights_at_p[u] / physical_p`
+    mults = [w / physical_p for w in weights_at_p]
+
+    def feasible_at(p_cand: Fraction) -> tuple[bool, dict[str, Any] | None, list[Fraction] | None]:
+        w_cand = [min(Fraction(1, 1), m * p_cand) for m in mults]
+        return solve_kp_tree_witness(adj, w_cand, t_scale=Fraction(1, 1))
+
+    # Find bracket [lo, hi] for p_th_KP
+    ok_cur, wit_cur, rb_cur = feasible_at(physical_p)
+    if ok_cur:
+        lo = physical_p
+        hi = min(Fraction(1, 2), physical_p * 2)
+        while hi < Fraction(1, 2):
+            ok_hi, _, _ = feasible_at(hi)
+            if not ok_hi:
+                break
+            lo = hi
+            hi = min(Fraction(1, 2), hi * 2)
+        if hi == Fraction(1, 2) and feasible_at(hi)[0]:
+            lo = hi
+    else:
+        hi = physical_p
+        lo = physical_p / 2
+        for _ in range(20):
+            if feasible_at(lo)[0]:
+                break
+            hi = lo
+            lo = lo / 2
+
+    best_p = lo
+    if hi > lo:
+        a, b = lo, hi
+        for _ in range(bisect_steps):
+            mid = (a + b) / 2
+            if feasible_at(mid)[0]:
+                a = mid
+            else:
+                b = mid
+        best_p = a
+
+    if not ok_cur:
+        return {
+            "kp_threshold_p": best_p,
+            "kp_asymptotic_subthreshold_at_p": False,
+            "kp_tail_ub": None,
+            "kp_t_scale": None,
+            "kp_witness_verified": False,
+            "kp_witness_kind": None,
+        }
+
+    # Optimize rational scaling t >= 1 at `physical_p` to minimize t^(-s_rem) * (sum_u y_u^root(t) - sum_{k<s_rem} t^k W_k)
+    best_tail: Fraction | None = None
+    best_t = Fraction(1, 1)
+    best_wit = wit_cur
+
+    def eval_t(t_val: Fraction) -> tuple[bool, Fraction | None, dict[str, Any] | None]:
+        ok_t, wit_t, rb_t = solve_kp_tree_witness(adj, weights_at_p, t_scale=t_val)
+        if not ok_t or rb_t is None:
+            return False, None, None
+        root_sum = sum(rb_t, Fraction(0, 1))
+        if exact_checked_weights:
+            sub_sum = sum(
+                (t_val ** k) * exact_checked_weights.get(k, Fraction(0, 1))
+                for k in range(1, s_rem)
+            )
+            net = max(Fraction(0, 1), root_sum - sub_sum)
+        else:
+            net = root_sum
+        tail = net / (t_val ** s_rem)
+        return True, tail, wit_t
+
+    _, t1_tail, _ = eval_t(Fraction(1, 1))
+    best_tail = t1_tail
+
+    # Exponentially probe t = 2, 4, 8, ... and refine around the maximum feasible t_max
+    t_lo = Fraction(1, 1)
+    t_step = Fraction(2, 1)
+    while t_step <= Fraction(1 << 20, 1):
+        ok_t, tail_t, wit_t = eval_t(t_step)
+        if ok_t and tail_t is not None:
+            t_lo = t_step
+            if best_tail is None or tail_t < best_tail:
+                best_tail = tail_t
+                best_t = t_step
+                best_wit = wit_t
+            t_step *= 2
+        else:
+            break
+
+    # Refine between t_lo and t_step using 4 binary steps, testing 0.85*t_max, 0.95*t_max
+    t_hi = t_step
+    for _ in range(4):
+        mid = (t_lo + t_hi) / 2
+        ok_m, tail_m, wit_m = eval_t(mid)
+        if ok_m and tail_m is not None:
+            t_lo = mid
+            if best_tail is None or tail_m < best_tail:
+                best_tail = tail_m
+                best_t = mid
+                best_wit = wit_m
+        else:
+            t_hi = mid
+
+    for frac in (Fraction(90, 100),):
+        cand_t = max(Fraction(1, 1), t_lo * frac)
+        ok_c, tail_c, wit_c = eval_t(cand_t)
+        if ok_c and tail_c is not None and (best_tail is None or tail_c < best_tail):
+            best_tail = tail_c
+            best_t = cand_t
+            best_wit = wit_c
+
+    return {
+        "kp_threshold_p": best_p,
+        "kp_asymptotic_subthreshold_at_p": True,
+        "kp_tail_ub": best_tail,
+        "kp_t_scale": best_t,
+        "kp_witness_verified": True,
+        "kp_witness_kind": best_wit["kind"] if best_wit else None,
+        "kp_witness": best_wit,
+    }
 
 
 def require_local_decoder(decoder_spec: str | dict[str, Any]) -> tuple[str | dict[str, Any], int]:
@@ -326,29 +745,48 @@ def aggregate_cluster_shards(
     weights, _max_mult, noise_norm = _mechanism_weights(problem, p, noise)
     q_max = max(weights, default=p)
 
-    # Certified Peierls asymptotic convergence threshold (where animal factor e_hi * D * q_max < 1)
+    # Certified Peierls asymptotic convergence threshold:
+    # 1) Uniform scalar animal bound: e_hi * D * mult_eff < 1
     if degree >= 1 and p > 0:
-        # q_max = mult_eff * p
         mult_eff = q_max / p
-        p_th_cert = Fraction(1, 1) / (_EULER_E_UPPER * degree * mult_eff) if mult_eff > 0 else Fraction(1, 1)
+        scalar_p_th = Fraction(1, 1) / (_EULER_E_UPPER * degree * mult_eff) if mult_eff > 0 else Fraction(1, 1)
     else:
-        p_th_cert = Fraction(1, 1)
-    asymptotic_subthreshold = p < p_th_cert
+        scalar_p_th = Fraction(1, 1)
+    scalar_subthreshold = p < scalar_p_th
+
+    # 2) Exact-rational heterogeneous weighted BFS-tree / Kotecky-Preiss polymer witness
+    adj_full = _mechanism_power_graph(problem, radius)
+    s_rem = decoded_max + 1
+    kp_info = compute_kp_threshold_and_tail(
+        problem,
+        adj_full,
+        p,
+        noise_norm,
+        s_rem=s_rem,
+        exact_checked_weights=checked_weights,
+    )
+    kp_p_th = kp_info["kp_threshold_p"]
+    kp_subthreshold = bool(kp_info["kp_asymptotic_subthreshold_at_p"])
+    p_th_cert = max(scalar_p_th, kp_p_th)
+    asymptotic_subthreshold = scalar_subthreshold or kp_subthreshold
 
     # Finite-size truncated cluster union bound:
     # sum_{s = t_cl+1}^{decoded_max} failing_weights[s] + remainder_at_{decoded_max + 1}
     fail_sum = sum((failing_weights[s] for s in range(t_cl + 1, decoded_max + 1)), Fraction(0, 1))
-    s_rem = decoded_max + 1
     animal_rem_ub = Fraction(n, 1) * ((_EULER_E_UPPER * max(1, degree)) ** (s_rem - 1)) * (q_max ** s_rem)
     binom_rem_ub = comb(n, s_rem) * (q_max ** s_rem) if s_rem <= n else Fraction(0, 1)
 
+    candidates: list[tuple[Fraction, str]] = [
+        (animal_rem_ub, "animal"),
+        (binom_rem_ub, "binom"),
+    ]
     if rem_only_at_max and s_rem == max_s:
-        exact_rem_ub = checked_weights[s_rem]
-        rem_ub = min(exact_rem_ub, animal_rem_ub, binom_rem_ub)
-        rem_source = "exact_connected_weight_min_animal_binom"
-    else:
-        rem_ub = min(animal_rem_ub, binom_rem_ub)
-        rem_source = "animal_min_binom"
+        candidates.append((checked_weights[s_rem], "exact_connected_weight"))
+    if kp_info["kp_tail_ub"] is not None:
+        candidates.append((kp_info["kp_tail_ub"], "weighted_kp_tree"))
+
+    rem_ub, best_tag = min(candidates, key=lambda item: item[0])
+    rem_source = f"{best_tag}_min_cap"
 
     total_ub = min(Fraction(1, 1), fail_sum + rem_ub)
     naive_union = min(Fraction(1, 1), comb(n, t_cl + 1) * (q_max ** (t_cl + 1))) if (t_cl + 1) <= n else Fraction(0, 1)
@@ -356,6 +794,8 @@ def aggregate_cluster_shards(
     _, hi_str = fraction_to_outward_strs(total_ub, digits=digits)
     _, rem_str = fraction_to_outward_strs(rem_ub, digits=digits)
     _, pth_str = fraction_to_outward_strs(p_th_cert, digits=digits)
+    _, scalar_pth_str = fraction_to_outward_strs(scalar_p_th, digits=digits)
+    _, kp_pth_str = fraction_to_outward_strs(kp_p_th, digits=digits)
     _, naive_str = fraction_to_outward_strs(naive_union, digits=digits)
 
     out: dict[str, Any] = {
@@ -381,6 +821,20 @@ def aggregate_cluster_shards(
         "failing_counts_by_size": {str(s): failing_counts[s] for s in range(1, decoded_max + 1)},
         "first_failure": first_failure,
         "certified_threshold_p": pth_str,
+        "scalar_threshold_p": scalar_pth_str,
+        "kp_threshold_p": kp_pth_str,
+        "kp_witness_verified": bool(kp_info["kp_witness_verified"]),
+        "kp_witness_kind": kp_info["kp_witness_kind"],
+        "kp_t_scale": (
+            f"{kp_info['kp_t_scale'].numerator}/{kp_info['kp_t_scale'].denominator}"
+            if kp_info["kp_t_scale"] is not None
+            else None
+        ),
+        "kp_tail_ub": (
+            fraction_to_outward_strs(kp_info["kp_tail_ub"], digits=digits)[1]
+            if kp_info["kp_tail_ub"] is not None
+            else None
+        ),
         "asymptotic_subthreshold_at_p": asymptotic_subthreshold,
         "remainder_ub": rem_str,
         "ler_lo": "0",
@@ -428,6 +882,292 @@ def certify_cluster_peierls(
     )
 
 
+def _bb_monomial_fn(l: int, m: int, term: str):
+    t = term.strip().lower()
+    if not t or t[0] not in ("x", "y") or not t[1:].isdigit():
+        raise RefusalError("INVALID-BB-MONOMIAL", f"Expected x<k> or y<k>, got {term!r}")
+    k = int(t[1:])
+    if t[0] == "x":
+        return lambda i_x, i_y: ((i_x + k) % l, i_y)
+    return lambda i_x, i_y: (i_x, (i_y + k) % m)
+
+
+def build_bb_parallel_memory_circuit(
+    code_spec: Any,
+    *,
+    rounds: int = 2,
+    basis: str = "Z",
+    bad_hook: bool = False,
+) -> Any:
+    """Build a depth-optimal flag-free parallel CSS memory circuit for Abelian BB / GBB codes.
+
+    Follows Bravyi et al. (Nature 627, 2024) 7-CNOT-tick cyclic scheduling for weight-6
+    checks (`|A|=|B|=3`), generalized cleanly to arbitrary `(|A|, |B|)` (e.g. 10 ticks for
+    weight-8 `gb54`). Every round extracts both X and Z stabilizers simultaneously on
+    `4 * l * m` qubits with explicit `Idle` ops on every live wire and verified check commutation.
+    """
+    from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
+    from ftqc_faults.audit.circuit import Circuit
+    from ftqc_faults.audit.library import with_idles
+
+    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    b = basis.upper()
+    if b not in ("X", "Z") or rounds < 1:
+        raise RefusalError("INVALID-MEMORY-SPEC", f"Expected X/Z and rounds>=1, got basis={basis!r}, rounds={rounds}")
+
+    meta = getattr(code, "meta", {}) or {}
+    if meta.get("family") != "bb":
+        return build_css_colored_memory_circuit(code, rounds=rounds, basis=b)
+
+    l = int(meta["l"])
+    m = int(meta["m"])
+    A = list(meta["A"])
+    B = list(meta["B"])
+    half_n = l * m
+    n = 2 * half_n
+    x_anc0 = n
+    z_anc0 = n + half_n
+    total_q = 2 * n
+
+    ex = gf2.Echelon(code.hx)
+    ez = gf2.Echelon(code.hz)
+    raw_lx = [v for v in gf2.nullspace(code.hz, n) if ex.add(v)]
+    raw_lz = [v for v in gf2.nullspace(code.hx, n) if ez.add(v)]
+    lx, lz = fc_basis.pair_css_representatives(code, raw_lx, raw_lz)
+    logs = lz if b == "Z" else lx
+
+    # Construct interleaved X/Z CNOT schedule guaranteeing X/Z check commutation:
+    # For |A|=3, |B|=3 (gross_cycle.py / Bravyi et al. 2024):
+    #   x_order = [None, (0, A[1]), (1, B[1]), (1, B[0]), (1, B[2]), (0, A[0]), (0, A[2])]
+    #   z_order = [(1, A[0]), (1, A[2]), (0, B[0]), (0, B[1]), (0, B[2]), (1, A[1]), None]
+    # Generalized for arbitrary |A| >= 2, |B| >= 1:
+    # Split A into A_early = [A[1]] (1 term) and A_late = [A[0]] + A[2:].
+    # Tick structure:
+    #   len(A_late) ticks: Z touches (1, A_late[t]), X touches (0, A_early) on last tick (others None)
+    #   len(B) ticks:      X touches (1, B_ord[t]), Z touches (0, B[t])
+    #   len(A_late) ticks: Z touches (1, A_early) on first tick (others None), X touches (0, A_late[t])
+    if len(A) == 3 and len(B) == 3:
+        if not bad_hook:
+            x_order = [None, (0, A[1]), (1, B[1]), (1, B[0]), (1, B[2]), (0, A[0]), (0, A[2])]
+            z_order = [(1, A[0]), (1, A[2]), (0, B[0]), (0, B[1]), (0, B[2]), (1, A[1]), None]
+        else:
+            # Bad hook alignment: execute all X(A), X(B) in naive order matching Z
+            x_order = [(0, A[0]), (0, A[1]), (0, A[2]), (1, B[0]), (1, B[1]), (1, B[2])]
+            z_order = [(0, B[0]), (0, B[1]), (0, B[2]), (1, A[0]), (1, A[1]), (1, A[2])]
+    else:
+        a_early = [A[1]] if len(A) >= 2 else []
+        a_late = ([A[0]] + A[2:]) if len(A) >= 2 else list(A)
+        k_late = len(a_late)
+        x_early = [None] * max(0, k_late - len(a_early)) + [(0, t) for t in a_early]
+        z_early = [(1, t) for t in a_late]
+        b_x = [(1, t) for t in (([B[1], B[0]] + B[2:]) if len(B) >= 2 else B)]
+        b_z = [(0, t) for t in B]
+        x_late = [(0, t) for t in a_late]
+        z_late = [(1, t) for t in a_early] + [None] * max(0, k_late - len(a_early))
+        x_order = x_early + b_x + x_late
+        z_order = z_early + b_z + z_late
+
+    # Precompute 1-round CNOT layers and verify exact stabilizer extraction & commutation
+    round_cnot_layers: list[list[tuple[str, int, int]]] = []
+    for xt, zt in zip(x_order, z_order):
+        tick: list[tuple[str, int, int]] = []
+        used_q: set[int] = set()
+        if xt is not None:
+            half, term = xt
+            fn = _bb_monomial_fn(l, m, term)
+            for idx in range(half_n):
+                ix, iy = divmod(idx, m)
+                jx, jy = fn(ix, iy)
+                dq = half * half_n + jx * m + jy
+                aq = x_anc0 + idx
+                if dq in used_q or aq in used_q:
+                    raise RefusalError("PARALLEL-TICK-COLLISION", f"BB X-tick collision on {term}")
+                used_q.add(dq)
+                used_q.add(aq)
+                tick.append(("CX", aq, dq))
+        if zt is not None:
+            half, term = zt
+            fn = _bb_monomial_fn(l, m, term)
+            for idx in range(half_n):
+                ix, iy = divmod(idx, m)
+                jx, jy = fn(ix, iy)
+                # Z check i has transpose of A/B: row j of B^T has column i iff B[i, j]=1 -> dq=idx?
+                # Wait: codes.bb puts hz = [B^T | A^T], where (B^T)[r, c] = B[c, r].
+                # If fn maps row c -> col r = c + shift, then for row r, c = r - shift!
+                # Equivalently: iterating over c = idx gives (r = fn(c), c = idx), i.e., Z-ancilla is at r!
+                rx, ry = jx, jy
+                r_idx = rx * m + ry
+                dq = half * half_n + idx
+                aq = z_anc0 + r_idx
+                if dq in used_q or aq in used_q:
+                    raise RefusalError("PARALLEL-TICK-COLLISION", f"BB Z-tick collision on {term}")
+                used_q.add(dq)
+                used_q.add(aq)
+                tick.append(("CX", dq, aq))
+        round_cnot_layers.append(tick)
+
+    # Exact stabilizer pullback check on 1 round (unless deliberately bad_hook)
+    if not bad_hook:
+        cnots_rev = [op for tick in reversed(round_cnot_layers) for op in tick]
+        data_mask = (1 << n) - 1
+        for is_x, rows, anc0, forbidden_lo, forbidden_hi in (
+            (True, code.hx, x_anc0, z_anc0, total_q),
+            (False, code.hz, z_anc0, x_anc0, z_anc0),
+        ):
+            for j, row in enumerate(rows):
+                mask = 1 << (anc0 + j)
+                for _op, c, t in cnots_rev:
+                    src, dst = (c, t) if is_x else (t, c)
+                    if (mask >> src) & 1:
+                        mask ^= 1 << dst
+                forb_mask = ((1 << forbidden_hi) - 1) ^ ((1 << forbidden_lo) - 1)
+                if (mask & data_mask) != row or (mask & forb_mask) != 0:
+                    raise RefusalError(
+                        "BB-CYCLE-COMMUTATION-FAILED",
+                        f"Parallel BB schedule failed check pullback at {'X' if is_x else 'Z'} check {j}",
+                    )
+
+    data_prep, data_meas = ("R", "M") if b == "Z" else ("RX", "MX")
+    layers: list[list[tuple[Any, ...]]] = [[(data_prep, q) for q in range(n)]]
+    det_records: list[list[int]] = []
+    meas_count = 0
+    prev_x_recs: list[int] | None = None
+    prev_z_recs: list[int] | None = None
+
+    for rnd in range(rounds):
+        prep_anc = [("RX", x_anc0 + i) for i in range(half_n)] + [("R", z_anc0 + i) for i in range(half_n)]
+        layers.append(prep_anc)
+        for tick in round_cnot_layers:
+            layers.append(list(tick))
+        meas_anc = [("MX", x_anc0 + i) for i in range(half_n)] + [("M", z_anc0 + i) for i in range(half_n)]
+        layers.append(meas_anc)
+        x_recs = [meas_count + i for i in range(half_n)]
+        z_recs = [meas_count + half_n + i for i in range(half_n)]
+        meas_count += 2 * half_n
+
+        if rnd == 0:
+            if b == "Z":
+                for r in z_recs:
+                    det_records.append([r])
+            else:
+                for r in x_recs:
+                    det_records.append([r])
+        else:
+            assert prev_x_recs is not None and prev_z_recs is not None
+            for i in range(half_n):
+                det_records.append([prev_x_recs[i], x_recs[i]])
+                det_records.append([prev_z_recs[i], z_recs[i]])
+        prev_x_recs = x_recs
+        prev_z_recs = z_recs
+
+    layers.append([(data_meas, q) for q in range(n)])
+    final_recs = {q: meas_count + q for q in range(n)}
+    assert prev_x_recs is not None and prev_z_recs is not None
+    final_checks = code.hz if b == "Z" else code.hx
+    prev_final_recs = prev_z_recs if b == "Z" else prev_x_recs
+    for idx, chk in enumerate(final_checks):
+        det_records.append([prev_final_recs[idx]] + [final_recs[q] for q in gf2.supp(chk)])
+    obs_records = [[final_recs[q] for q in gf2.supp(l_mask)] for l_mask in logs]
+    tag = f"{code.name}_r{rounds}_{b}_bb_parallel" + ("_bad_hook" if bad_hook else "")
+    return Circuit(with_idles(layers, total_q), total_q, detectors=det_records, observables=obs_records, outputs=[], name=tag)
+
+
+def build_css_colored_memory_circuit(
+    code_spec: Any,
+    *,
+    rounds: int = 2,
+    basis: str = "Z",
+) -> Any:
+    """Build a depth-optimal bipartite edge-colored CSS memory circuit (X then Z per round, explicit idles)."""
+    from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
+    from ftqc_faults.audit.circuit import Circuit
+    from ftqc_faults.audit.library import with_idles
+
+    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    b = basis.upper()
+    if b not in ("X", "Z") or rounds < 1:
+        raise RefusalError("INVALID-MEMORY-SPEC", f"Expected X/Z and rounds>=1, got basis={basis!r}, rounds={rounds}")
+
+    n = code.n
+    nx_c = len(code.hx)
+    nz_c = len(code.hz)
+    x_anc0 = n
+    z_anc0 = n + nx_c
+    total_q = n + nx_c + nz_c
+
+    ex = gf2.Echelon(code.hx)
+    ez = gf2.Echelon(code.hz)
+    raw_lx = [v for v in gf2.nullspace(code.hz, n) if ex.add(v)]
+    raw_lz = [v for v in gf2.nullspace(code.hx, n) if ez.add(v)]
+    lx, lz = fc_basis.pair_css_representatives(code, raw_lx, raw_lz)
+    logs = lz if b == "Z" else lx
+
+    def _edge_color_layers(rows: list[int], anc0: int, is_x: bool) -> list[list[tuple[str, int, int]]]:
+        edges = [(anc0 + r_i, q) for r_i, row in enumerate(rows) for q in gf2.supp(row)]
+        # Greedy minimal bipartite edge-coloring by vertex availability
+        out_layers: list[list[tuple[str, int, int]]] = []
+        used_in_layer: list[set[int]] = []
+        for aq, dq in edges:
+            placed = False
+            for li, used in enumerate(used_in_layer):
+                if aq not in used and dq not in used:
+                    used.add(aq)
+                    used.add(dq)
+                    out_layers[li].append(("CX", aq, dq) if is_x else ("CX", dq, aq))
+                    placed = True
+                    break
+            if not placed:
+                used_in_layer.append({aq, dq})
+                out_layers.append([("CX", aq, dq) if is_x else ("CX", dq, aq)])
+        return out_layers
+
+    x_layers = _edge_color_layers(code.hx, x_anc0, True)
+    z_layers = _edge_color_layers(code.hz, z_anc0, False)
+
+    data_prep, data_meas = ("R", "M") if b == "Z" else ("RX", "MX")
+    layers: list[list[tuple[Any, ...]]] = [[(data_prep, q) for q in range(n)]]
+    det_records: list[list[int]] = []
+    meas_count = 0
+    prev_x_recs: list[int] | None = None
+    prev_z_recs: list[int] | None = None
+
+    for rnd in range(rounds):
+        layers.append([("RX", x_anc0 + i) for i in range(nx_c)] + [("R", z_anc0 + i) for i in range(nz_c)])
+        layers.extend([list(tk) for tk in x_layers])
+        layers.extend([list(tk) for tk in z_layers])
+        layers.append([("MX", x_anc0 + i) for i in range(nx_c)] + [("M", z_anc0 + i) for i in range(nz_c)])
+        x_recs = [meas_count + i for i in range(nx_c)]
+        z_recs = [meas_count + nx_c + i for i in range(nz_c)]
+        meas_count += nx_c + nz_c
+
+        if rnd == 0:
+            if b == "Z":
+                for r in z_recs:
+                    det_records.append([r])
+            else:
+                for r in x_recs:
+                    det_records.append([r])
+        else:
+            assert prev_x_recs is not None and prev_z_recs is not None
+            for i in range(nx_c):
+                det_records.append([prev_x_recs[i], x_recs[i]])
+            for i in range(nz_c):
+                det_records.append([prev_z_recs[i], z_recs[i]])
+        prev_x_recs = x_recs
+        prev_z_recs = z_recs
+
+    layers.append([(data_meas, q) for q in range(n)])
+    final_recs = {q: meas_count + q for q in range(n)}
+    assert prev_x_recs is not None and prev_z_recs is not None
+    final_checks = code.hz if b == "Z" else code.hx
+    prev_final_recs = prev_z_recs if b == "Z" else prev_x_recs
+    for idx, chk in enumerate(final_checks):
+        det_records.append([prev_final_recs[idx]] + [final_recs[q] for q in gf2.supp(chk)])
+    obs_records = [[final_recs[q] for q in gf2.supp(l_mask)] for l_mask in logs]
+    tag = f"{code.name}_r{rounds}_{b}_colored"
+    return Circuit(with_idles(layers, total_q), total_q, detectors=det_records, observables=obs_records, outputs=[], name=tag)
+
+
 def build_qldpc_memory_circuit(
     code_spec: str,
     *,
@@ -435,8 +1175,16 @@ def build_qldpc_memory_circuit(
     basis: str = "Z",
     flagged: bool = True,
     bad_hook: bool = False,
+    schedule: str = "flagged",
 ) -> Any:
-    """Build a scheduled CSS memory circuit (`1`-flag Chao-Reichardt checks for weight >= 4)."""
+    """Build a scheduled CSS memory circuit (`flagged`, `bb_parallel`, or `colored`)."""
+    sched = schedule.lower()
+    if sched == "bb_parallel":
+        return build_bb_parallel_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
+    if sched == "colored":
+        return build_css_colored_memory_circuit(code_spec, rounds=rounds, basis=basis)
+    if sched != "flagged":
+        raise RefusalError("INVALID-SCHEDULE", f"Unknown schedule {schedule!r}; expected flagged, bb_parallel, or colored")
     from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
     from ftqc_faults.audit.circuit import Circuit
     from ftqc_faults.audit.library import with_idles
@@ -537,15 +1285,32 @@ def problem_from_circuit_for_cluster(
     *,
     prior: str | int | Fraction = "1/10000",
     name: str | None = None,
+    sector: str = "ALL",
 ) -> DecodingProblem:
-    """Convert an `ftqc_faults.audit.Circuit` into a `DecodingProblem` preserving exact LS & Dep multiplicities."""
+    """Convert an `ftqc_faults.audit.Circuit` into a `DecodingProblem` preserving exact LS & Dep multiplicities.
+
+    When `sector` is `'X'` or `'Z'`, projects detectors to that measurement basis while
+    retaining every physical gate location and fault mode in `circuit`.
+    """
     from ftqc_faults.audit.record_model import RecordModel
     from .dem import transpose_bitmasks
 
+    sec = sector.upper()
+    if sec not in ("ALL", "X", "Z"):
+        raise RefusalError("INVALID-SECTOR", f"sector must be ALL, X, or Z, got {sector!r}")
+
     p0 = parse_exact_probability(prior, allow_zero=False, allow_one=False, max_half=True)
     rm = RecordModel(circuit)
-    nd = int(rm.nd)
-    det_mask_all = (1 << nd) - 1
+    if sec == "ALL":
+        selected_dets = list(range(int(rm.nd)))
+    else:
+        selected_dets = [
+            i
+            for i, det in enumerate(circuit.detectors)
+            if det and all(circuit.meas[j][3] == sec for j in det)
+        ]
+    sel_map = {orig: new for new, orig in enumerate(selected_dets)}
+    nd = len(selected_dets)
     n_obs = len(circuit.observables)
     obs_mask_all = (1 << n_obs) - 1
 
@@ -560,8 +1325,20 @@ def problem_from_circuit_for_cluster(
         loc_cnt: dict[tuple[int, int], int] = {}
         for label in sorted(group):
             sig = int(group[label])
-            d_m = sig & det_mask_all
-            o_m = (sig >> nd) & obs_mask_all
+            if sec == "ALL":
+                d_m = sig & ((1 << int(rm.nd)) - 1)
+            else:
+                raw_d = sig & rm.mask
+                d_m = 0
+                cur = raw_d
+                while cur:
+                    lsb = cur & -cur
+                    bit = lsb.bit_length() - 1
+                    mapped = sel_map.get(bit)
+                    if mapped is not None:
+                        d_m |= 1 << mapped
+                    cur ^= lsb
+            o_m = (sig >> int(rm.nd)) & obs_mask_all
             if d_m == 0 and o_m == 0:
                 continue
             key = (d_m, o_m)
@@ -593,6 +1370,7 @@ def problem_from_circuit_for_cluster(
         witness_map=w_map,
         source_meta={
             "kind": "audit_record_model_cluster",
+            "sector": sec,
             "circuit_sha256": circuit.sha256(),
             "locations": len(rm.groups),
             "dep_multiplicities": [f"{dep_mult[k].numerator}/{dep_mult[k].denominator}" for k in ordered],

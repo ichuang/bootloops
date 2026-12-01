@@ -377,6 +377,9 @@ def certify_matching_peierls(
     mg: MatchingGraph,
     *,
     l_exact: int | None = None,
+    auto_l_exact: bool = True,
+    tail_ratio_target: Fraction = Fraction(1, 100),
+    max_l_exact: int = 120,
     digits: int = 30,
 ) -> dict[str, Any]:
     """Compute a zero-float certified Peierls upper bound on equal-weight MWPM failure."""
@@ -500,19 +503,36 @@ def certify_matching_peierls(
     if target_l_exact < d_circ + 2:
         target_l_exact = d_circ + 2
 
+    use_auto = (l_exact is None) and auto_l_exact
+    l_cap = max(target_l_exact, max_l_exact) if use_auto else target_l_exact
+
     total_ub = mg.undetectable_logical_prob
     # Length 2 boundary-to-boundary: (B, 0) -> (v, obs) -> (B, 1)
     l2_num = sum(wf * end_map.get(sh, 0) for sh, wf in start_vec)
     if l2_num > 0:
         total_ub += Fraction(l2_num, _FIX * _FIX)
 
-    # Boundary-to-boundary walk DP for L = 3 .. target_l_exact
+    # Boundary-to-boundary walk DP for L = 3 .. l_actual
     state = [0] * m
     for sh, wf in start_vec:
         for idx in out_of[sh]:
             state[idx] += _mul_fix_up(wf, dir_edges[idx][4])
 
-    for step in range(1, target_l_exact - 1):
+    subthreshold = rho_ub < Fraction(1, 1)
+    end_dot_u = (
+        sum(
+            (Fraction(u_vec[j] * end_map.get(dir_edges[j][1], 0), _FIX) for j in range(m)),
+            Fraction(0, 1),
+        )
+        if subthreshold
+        else Fraction(0, 1)
+    )
+    rho_factor = (rho_ub / (Fraction(1, 1) - rho_ub)) if subthreshold else Fraction(0, 1)
+
+    l_actual = target_l_exact
+    tail_ub = Fraction(0, 1)
+
+    for step in range(1, l_cap - 1):
         length = step + 2
         val_num = sum(state[j] * end_map.get(dir_edges[j][1], 0) for j in range(m))
         val_fix = -((-val_num) // _FIX)
@@ -521,19 +541,29 @@ def certify_matching_peierls(
             if length % 2 == 1:
                 term *= inv_sqrt_t
             total_ub += term
-        if step < target_l_exact - 2:
-            nxt_s = [0] * m
-            for i in range(m):
-                si = state[i]
-                if si:
-                    for j in adj_nb[i]:
-                        nxt_s[j] += _mul_fix_up(si, dir_edges[j][4])
-            state = nxt_s
 
-    # At end of loop, `state` holds exact-or-upper walks of total length `target_l_exact`.
+        if length >= target_l_exact:
+            l_actual = length
+            if not subthreshold or not use_auto or has_bulk_odd or length >= l_cap:
+                break
+            c_u_cur = max(
+                (Fraction(state[j], _FIX * u_vec[j]) for j in range(m) if state[j] > 0),
+                default=Fraction(0, 1),
+            )
+            cur_tail = c_u_cur * end_dot_u * rho_factor
+            if cur_tail <= tail_ratio_target * max(total_ub, Fraction(1, 10 ** 30)):
+                break
+
+        nxt_s = [0] * m
+        for i in range(m):
+            si = state[i]
+            if si:
+                for j in adj_nb[i]:
+                    nxt_s[j] += _mul_fix_up(si, dir_edges[j][4])
+        state = nxt_s
+
+    # At end of loop, `state` holds exact-or-upper walks of total length `l_actual`.
     # If rho_ub < 1, T^r(state) <= c_u * rho_ub^r * u_vec for all r >= 1.
-    tail_ub = Fraction(0, 1)
-    subthreshold = rho_ub < Fraction(1, 1)
     if not subthreshold:
         total_ub = Fraction(1, 1)
     else:
@@ -541,11 +571,7 @@ def certify_matching_peierls(
             (Fraction(state[j], _FIX * u_vec[j]) for j in range(m) if state[j] > 0),
             default=Fraction(0, 1),
         )
-        end_dot_u = sum(
-            (Fraction(u_vec[j] * end_map.get(dir_edges[j][1], 0), _FIX) for j in range(m)),
-            Fraction(0, 1),
-        )
-        tail_ub += c_u * end_dot_u * rho_ub / (Fraction(1, 1) - rho_ub)
+        tail_ub += c_u * end_dot_u * rho_factor
 
         # If bulk odd-observable cycles exist (e.g. toric/periodic boundary), bound v0-rooted cycles too
         if has_bulk_odd:
@@ -557,14 +583,14 @@ def certify_matching_peierls(
                     # Allowed if destination >= v0
                     if dir_edges[idx][3] >= v0:
                         cyc_state[idx] = dir_edges[idx][4]
-                for step in range(1, target_l_exact + 1):
+                for step in range(1, l_actual + 1):
                     val_fix = sum(cyc_state[j] for j in range(m) if dir_edges[j][1] == dst_sheet)
                     if val_fix > 0:
                         term = Fraction(val_fix, _FIX)
                         if step % 2 == 1:
                             term *= inv_sqrt_t
                         total_ub += term
-                    if step < target_l_exact:
+                    if step < l_actual:
                         nxt_c = [0] * m
                         for i in range(m):
                             si = cyc_state[i]
@@ -581,7 +607,7 @@ def certify_matching_peierls(
                     (Fraction(u_vec[j], 1) for j in range(m) if dir_edges[j][1] == dst_sheet),
                     Fraction(0, 1),
                 )
-                tail_ub += c_v0 * end_v0_u * rho_ub / (Fraction(1, 1) - rho_ub)
+                tail_ub += c_v0 * end_v0_u * rho_factor
 
         total_ub = min(Fraction(1, 1), total_ub + tail_ub)
 
@@ -613,7 +639,7 @@ def certify_matching_peierls(
         "num_locations": mg.num_locations,
         "d_circ": d_circ,
         "has_bulk_odd_cycles": has_bulk_odd,
-        "l_exact": target_l_exact,
+        "l_exact": l_actual,
         "chernoff_t": f"{t_rat.numerator}/{t_rat.denominator}",
         "subthreshold_condition_met": subthreshold,
         "rho_ub": rho_str,
