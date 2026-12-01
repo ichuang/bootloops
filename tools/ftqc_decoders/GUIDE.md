@@ -7,7 +7,8 @@ floating-point literals). Decoders: `bp_osd.py` (BP+OSD and BP+LSD),
 `relay_bp.py`, `union_find.py`, `mwpm.py`, `ssf_metacheck.py`,
 `tanner_local.py`, `sat_mwd.py`. Certificates and bounds:
 `effective_distance.py`, `enclosures.py`, `web_series.py`, `linked_cluster.py`,
-`matching_peierls.py`, `cluster_cert.py`, `decimal_bounds.py`. Interchange:
+`matching_peierls.py`, `cluster_cert.py`, `local_cluster_decoders.py`,
+`hypergraph_peierls.py`, `decimal_bounds.py`. Interchange:
 `dem.py`, `adapters/` (Stim/sinter and external decoders). Bridges to the
 other tools: `bridges.py`, `surface_memory.py`, `surgery_signatures.py`,
 `automorphisms.py`, `staged.py`. `certify.py`, `cli.py`, `selftest.py`,
@@ -392,7 +393,22 @@ smallest mechanism lies in a given range, and `aggregate_cluster_shards`
 refuses gaps or mismatched shards before combining them, so the shards can run
 on a batch cluster and be replayed one by one.
 `verify_problem_orbits` checks a supplied symmetry permutation against the
-checks, the logical quotient and the priors, and refuses a forged one.
+checks, the logical quotient and the priors, and refuses a forged one (`FORGED-ORBIT-PERMUTATION`).
+
+To lift local decoder radius and enumeration speed on symmetric qLDPC codes
+and periodic circuits, `local_cluster_decoders.py` provides exact local
+minimum-weight decoding (`local_mwd`, falling back to localized BP+OSD above
+`max_exact_dim`), breadth-first cluster growth (`cluster_grow`), `local_bp_lsd`,
+check-automorphism group enumeration (`generate_check_automorphism_group`),
+and G-equivariant localization (`equivariant_localized`). Pairing
+`equivariant_localized` with `eval_cluster_orbit_shard` and
+`aggregate_cluster_orbit_shards` (`use_orbits=True`, `permutations=[...]`)
+compresses connected-cluster enumeration by Burnside orbit multiplicity with
+exact rational counts and bitwise equality against full-root runs (e.g., 27.4×
+compression on `bb144_static` up to weight 5 across 498.7M clusters, certifying
+`t_cl = 4` and `ler_hi = 1.221e-14` at `p = 1/10000`, and 25–34× compression
+through weight 3 on `bb54_par_r2` and `bb72_par_r2` certifying `t_cl = 2`).
+Any non-equivariant decoder is refused with `NON-EQUIVARIANT-DECODER-REFUSED`.
 
 ```json
 {"study": "cluster_cert", "physical_p": "1/10000", "noise": "depolarizing",

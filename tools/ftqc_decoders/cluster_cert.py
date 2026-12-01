@@ -454,32 +454,46 @@ def compute_kp_threshold_and_tail(
 
 
 def require_local_decoder(decoder_spec: str | dict[str, Any]) -> tuple[str | dict[str, Any], int]:
-    """Verify `decoder_spec` is provably local on `G^(r+1)` and return `(base, detector_range)`."""
+    """Verify `decoder_spec` is provably local on `G^(r+1)` and return `(dispatch_spec, detector_range)`."""
     if isinstance(decoder_spec, str):
         alg = decoder_spec.strip()
         if alg == "localized":
             return "union_find", 1
         raise RefusalError(
             "NON-LOCAL-DECODER-REFUSED",
-            f"Decoder {alg!r} is not provably cluster-local; wrap in localized(base, detector_range>=1)",
+            f"Decoder {alg!r} is not provably cluster-local; wrap in localized/equivariant_localized or use cluster_grow",
         )
     if not isinstance(decoder_spec, dict):
         raise RefusalError("INVALID-DECODER-SPEC", "Decoder spec must be str or dict")
 
     alg = str(decoder_spec.get("algorithm", "")).strip()
-    if alg != "localized":
-        raise RefusalError(
-            "NON-LOCAL-DECODER-REFUSED",
-            f"Decoder algorithm {alg!r} is not provably cluster-local; require 'localized'",
-        )
-    r = int(decoder_spec.get("detector_range", 1))
-    if r < 1:
-        raise RefusalError(
-            "INVALID-DETECTOR-RANGE",
-            f"Hypergraph cluster certification requires detector_range >= 1, got {r}",
-        )
-    base = decoder_spec.get("base", {"algorithm": "bp_osd", "osd_order": 2})
-    return base, r
+    if alg in ("localized", "equivariant_localized"):
+        r = int(decoder_spec.get("detector_range", 1))
+        if r < 1:
+            raise RefusalError(
+                "INVALID-DETECTOR-RANGE",
+                f"Hypergraph cluster certification requires detector_range >= 1, got {r}",
+            )
+        base = decoder_spec.get("base", {"algorithm": "bp_osd", "osd_order": 2})
+        return (decoder_spec if alg == "equivariant_localized" else base), r
+
+    if alg == "cluster_grow":
+        h = int(decoder_spec.get("max_hops", 1))
+        if h < 1:
+            raise RefusalError("INVALID-DETECTOR-RANGE", f"cluster_grow requires max_hops >= 1, got {h}")
+        return decoder_spec, 2 * h
+
+    if alg == "local_bp_lsd":
+        t_bp = int(decoder_spec.get("bp_iters", 3))
+        h = int(decoder_spec.get("max_hops", 2))
+        if t_bp < 0 or h < 1:
+            raise RefusalError("INVALID-DETECTOR-RANGE", "local_bp_lsd requires bp_iters >= 0 and max_hops >= 1")
+        return decoder_spec, 2 * (t_bp + h)
+
+    raise RefusalError(
+        "NON-LOCAL-DECODER-REFUSED",
+        f"Decoder algorithm {alg!r} is not provably cluster-local; require 'localized', 'equivariant_localized', 'cluster_grow', or 'local_bp_lsd'",
+    )
 
 
 def verify_problem_orbits(
@@ -618,12 +632,20 @@ def eval_cluster_shard(
     r_lo = max(0, root_start)
     r_hi = n if root_end is None else min(n, root_end)
 
+    from .effective_distance import run_decoder
+
     checked_counts = {str(s): 0 for s in range(1, max_cluster_size + 1)}
     failing_counts = {str(s): 0 for s in range(1, max_cluster_size + 1)}
     checked_weights = {str(s): Fraction(0, 1) for s in range(1, max_cluster_size + 1)}
     failing_weights = {str(s): Fraction(0, 1) for s in range(1, max_cluster_size + 1)}
     first_failure: dict[str, Any] | None = None
     total = 0
+    direct_dispatch = isinstance(base_dec, dict) and str(base_dec.get("algorithm", "")).strip() in (
+        "equivariant_localized",
+        "cluster_grow",
+        "local_bp_lsd",
+    )
+    syn_cache: dict[int, tuple[bool, int]] = {}
 
     for cluster in connected_sets_for_roots(adj, max_cluster_size, root_start=r_lo, root_end=r_hi):
         total += 1
@@ -646,12 +668,17 @@ def eval_cluster_shard(
             continue
 
         syn = problem.syndrome_of(mask)
-        res = decode_localized(problem, syn, base=base_dec, detector_range=det_range)
-        failed = (
-            (not res.converged)
-            or (problem.syndrome_of(res.error_mask) != syn)
-            or (problem.observable_of(mask ^ res.error_mask) != 0)
-        )
+        cached = syn_cache.get(syn)
+        if cached is None:
+            if direct_dispatch:
+                res = run_decoder(problem, syn, base_dec)
+            else:
+                res = decode_localized(problem, syn, base=base_dec, detector_range=det_range)
+            syn_ok = res.converged and (problem.syndrome_of(res.error_mask) == syn)
+            cached = (syn_ok, res.error_mask)
+            syn_cache[syn] = cached
+        syn_ok, e_hat = cached
+        failed = (not syn_ok) or (problem.observable_of(mask ^ e_hat) != 0)
         if failed:
             failing_counts[s_key] += 1
             failing_weights[s_key] += w_prod
@@ -659,8 +686,8 @@ def eval_cluster_shard(
                 first_failure = {
                     "size": s,
                     "mechanisms": list(cluster),
-                    "residual_observable": problem.observable_of(mask ^ res.error_mask),
-                    "converged": res.converged,
+                    "residual_observable": problem.observable_of(mask ^ e_hat),
+                    "converged": syn_ok,
                 }
 
     return {
@@ -847,6 +874,434 @@ def aggregate_cluster_shards(
     return out
 
 
+def eval_cluster_orbit_shard(
+    problem: DecodingProblem,
+    decoder_spec: dict[str, Any],
+    permutations: list[list[int]],
+    physical_p: str | int | Fraction | None = None,
+    *,
+    max_cluster_size: int = 2,
+    noise: str = "depolarizing",
+    orbit_start: int = 0,
+    orbit_end: int | None = None,
+    subshard_idx: int = 0,
+    subshard_mod: int = 1,
+    budget_cap: int = 500_000,
+    decode_failures_only: bool = False,
+) -> dict[str, Any]:
+    """Enumerate and decode orbit-compressed clusters using exact Burnside multiplicities.
+
+    Requires `decoder_spec` to be `equivariant_localized` (refusing non-equivariant
+    decoders with `NON-EQUIVARIANT-DECODER-REFUSED`) and verifies `permutations`
+    as check-permuting automorphisms (`FORGED-ORBIT-PERMUTATION`).
+    """
+    from .effective_distance import run_decoder
+    from .local_cluster_decoders import (
+        _apply_perm_mask,
+        decode_equivariant_localized,
+        generate_check_automorphism_group,
+    )
+
+    if not isinstance(decoder_spec, dict) or str(decoder_spec.get("algorithm", "")).strip() != "equivariant_localized":
+        raise RefusalError(
+            "NON-EQUIVARIANT-DECODER-REFUSED",
+            "Orbit-compressed cluster certification requires 'equivariant_localized' decoder",
+        )
+    det_range = int(decoder_spec.get("detector_range", 2))
+    if det_range < 1:
+        raise RefusalError("INVALID-DETECTOR-RANGE", f"detector_range must be >= 1, got {det_range}")
+    base_dec = decoder_spec.get("base", "local_mwd")
+    if max_cluster_size < 1:
+        raise RefusalError("INVALID-CLUSTER-SIZE", "max_cluster_size must be >= 1")
+    if subshard_mod < 1 or not (0 <= subshard_idx < subshard_mod):
+        raise RefusalError("INVALID-SHARD-CONFIG", f"Invalid subshard {subshard_idx}/{subshard_mod}")
+
+    group = generate_check_automorphism_group(problem, permutations)
+    orbits = group["orbits"]
+    mech_to_orbit = group["mech_to_orbit"]
+    n_orb = len(orbits)
+    o_lo = max(0, orbit_start)
+    o_hi = n_orb if orbit_end is None else min(n_orb, orbit_end)
+
+    radius = det_range + 1
+    adj = _mechanism_power_graph(problem, radius)
+    degree = max((len(a) for a in adj), default=0)
+    weights, _max_mult, noise_norm = _mechanism_weights(problem, physical_p, noise)
+
+    # Precompute one group element mapping r_a -> v for each v in O_a (for rare stabilizer ambiguity fallback)
+    orb_coset_reps: list[list[int]] = []
+    for orb in orbits:
+        r_a = orb["root"]
+        seen_v: dict[int, int] = {}
+        for g_idx, mp in enumerate(group["mech_perms"]):
+            v = mp[r_a]
+            if v not in seen_v:
+                seen_v[v] = g_idx
+        orb_coset_reps.append([seen_v[v] for v in orb["members"]])
+
+    checked_counts = {str(s): Fraction(0, 1) for s in range(1, max_cluster_size + 1)}
+    failing_counts = {str(s): Fraction(0, 1) for s in range(1, max_cluster_size + 1)}
+    checked_weights = {str(s): Fraction(0, 1) for s in range(1, max_cluster_size + 1)}
+    failing_weights = {str(s): Fraction(0, 1) for s in range(1, max_cluster_size + 1)}
+    first_failure: dict[str, Any] | None = None
+    total_raw = 0
+
+    chk_perms = group["chk_perms"]
+    mech_invs = group["mech_invs"]
+    mech_perms = group["mech_perms"]
+    star_cache: dict[int, tuple[bool, int]] = {}
+
+    def decode_eq_cached(syn: int) -> tuple[bool, int, bool]:
+        if syn == 0:
+            return True, 0, False
+        # Canonicalize whole `syn` when it has 1 group (or use decode_equivariant_localized for multi-group)
+        res_eq = decode_equivariant_localized(
+            problem,
+            syn,
+            base=base_dec,
+            detector_range=det_range,
+            group=group,
+        )
+        syn_ok = res_eq.converged and (problem.syndrome_of(res_eq.error_mask) == syn)
+        return syn_ok, res_eq.error_mask, bool(res_eq.stats.get("stabilizer_ambiguous", False))
+
+    # Faster canonicalized decoder caching by single-group canonical syndrome `best_s`
+    from .linked_cluster import _detector_neighbors, syndrome_groups
+    det_nbrs = _detector_neighbors(problem)
+
+    def fast_eq_decode(syn: int) -> tuple[bool, int, bool]:
+        if syn == 0:
+            return True, 0, False
+        grps = syndrome_groups(problem, syn, det_range, _nbrs=det_nbrs)
+        total_e = 0
+        conv_all = True
+        ambig = False
+        for g in grps:
+            best_s = None
+            best_h = 0
+            stab_hs: list[int] = []
+            for h_idx, c_perm in enumerate(chk_perms):
+                cand = _apply_perm_mask(g, c_perm)
+                if best_s is None or cand < best_s:
+                    best_s = cand
+                    best_h = h_idx
+                    stab_hs = [h_idx]
+                elif cand == best_s:
+                    stab_hs.append(h_idx)
+            assert best_s is not None
+            cached = star_cache.get(best_s)
+            if cached is None:
+                r_star = run_decoder(problem, best_s, base_dec)
+                ok_star = r_star.converged and (problem.syndrome_of(r_star.error_mask) == best_s)
+                cached = (ok_star, r_star.error_mask)
+                star_cache[best_s] = cached
+            ok_star, e_star = cached
+            if not ok_star:
+                conv_all = False
+                continue
+            if len(stab_hs) > 1:
+                h0_inv = mech_invs[best_h]
+                base_obs = problem.observable_of(e_star)
+                for s_idx in stab_hs[1:]:
+                    conj = _apply_perm_mask(_apply_perm_mask(e_star, h0_inv), mech_perms[s_idx])
+                    if problem.observable_of(conj) != base_obs:
+                        ambig = True
+                        break
+            total_e ^= _apply_perm_mask(e_star, mech_invs[best_h])
+        return conv_all and (problem.syndrome_of(total_e) == syn), total_e, ambig
+
+    def iter_orbit_clusters(a: int, r_a: int):
+        def extend(sub: tuple[int, ...], ext: set[int], closed: set[int]):
+            yield sub
+            if len(sub) == max_cluster_size:
+                return
+            ext_loc = set(ext)
+            while ext_loc:
+                w = ext_loc.pop()
+                new = {u for u in adj[w] if u > r_a and mech_to_orbit[u] >= a and u not in closed}
+                yield from extend(sub + (w,), ext_loc | new, closed | new)
+
+        if subshard_idx == 0:
+            yield (r_a,)
+        if max_cluster_size >= 2:
+            first = {u for u in adj[r_a] if u > r_a and mech_to_orbit[u] >= a}
+            ext_top = set(first)
+            closed_top = first | {r_a}
+            branch_idx = 0
+            while ext_top:
+                w = ext_top.pop()
+                if branch_idx % subshard_mod == subshard_idx:
+                    new = {u for u in adj[w] if u > r_a and mech_to_orbit[u] >= a and u not in closed_top}
+                    yield from extend((r_a, w), ext_top | new, closed_top | new)
+                branch_idx += 1
+
+    for a in range(o_lo, o_hi):
+        orb = orbits[a]
+        r_a = orb["root"]
+        orb_size = orb["size"]
+        for cluster in iter_orbit_clusters(a, r_a):
+            total_raw += 1
+            if total_raw > budget_cap:
+                raise RefusalError(
+                    "CLUSTER-BUDGET-EXCEEDED",
+                    f"Orbit shard [{o_lo}, {o_hi}) sub {subshard_idx}/{subshard_mod} exceeded budget_cap={budget_cap}",
+                )
+            s = len(cluster)
+            s_key = str(s)
+            cnt_in_a = sum(1 for v in cluster if mech_to_orbit[v] == a)
+            mult = Fraction(orb_size, cnt_in_a)
+            w_prod = Fraction(1, 1)
+            mask = 0
+            for j in cluster:
+                w_prod *= weights[j]
+                mask |= 1 << j
+            checked_counts[s_key] += mult
+            checked_weights[s_key] += mult * w_prod
+
+            if decode_failures_only and s == max_cluster_size:
+                continue
+
+            syn = problem.syndrome_of(mask)
+            syn_ok, e_hat, ambig = fast_eq_decode(syn)
+            if not ambig:
+                failed = (not syn_ok) or (problem.observable_of(mask ^ e_hat) != 0)
+                if failed:
+                    failing_counts[s_key] += mult
+                    failing_weights[s_key] += mult * w_prod
+                    if first_failure is None or s < first_failure["size"]:
+                        first_failure = {
+                            "size": s,
+                            "mechanisms": list(cluster),
+                            "residual_observable": problem.observable_of(mask ^ e_hat),
+                            "converged": syn_ok,
+                        }
+            else:
+                unit_mult = Fraction(1, cnt_in_a)
+                for g_idx in orb_coset_reps[a]:
+                    g_mask = _apply_perm_mask(mask, mech_perms[g_idx])
+                    g_syn = problem.syndrome_of(g_mask)
+                    g_ok, g_e, _ = fast_eq_decode(g_syn)
+                    if (not g_ok) or (problem.observable_of(g_mask ^ g_e) != 0):
+                        failing_counts[s_key] += unit_mult
+                        failing_weights[s_key] += unit_mult * w_prod
+                        if first_failure is None or s < first_failure["size"]:
+                            g_cl = sorted(_apply_perm_mask(1 << j, mech_perms[g_idx]).bit_length() - 1 for j in cluster)
+                            first_failure = {
+                                "size": s,
+                                "mechanisms": g_cl,
+                                "residual_observable": problem.observable_of(g_mask ^ g_e),
+                                "converged": g_ok,
+                            }
+
+    return {
+        "schema": "ftqc_decoders-cluster-orbit-shard-1",
+        "problem_sha256": problem.canonical_sha256(),
+        "orbit_start": o_lo,
+        "orbit_end": o_hi,
+        "num_orbits": n_orb,
+        "group_order": group["order"],
+        "subshard_idx": subshard_idx,
+        "subshard_mod": subshard_mod,
+        "detector_range": det_range,
+        "mechanism_radius": radius,
+        "interaction_degree": degree,
+        "max_cluster_size": max_cluster_size,
+        "decode_failures_only": decode_failures_only,
+        "noise": noise_norm,
+        "raw_clusters_enumerated": total_raw,
+        "syndrome_cache_size": len(star_cache),
+        "checked_counts": {k: f"{v.numerator}/{v.denominator}" for k, v in checked_counts.items()},
+        "failing_counts": {k: f"{v.numerator}/{v.denominator}" for k, v in failing_counts.items()},
+        "checked_weights": {k: f"{v.numerator}/{v.denominator}" for k, v in checked_weights.items()},
+        "failing_weights": {k: f"{v.numerator}/{v.denominator}" for k, v in failing_weights.items()},
+        "first_failure": first_failure,
+    }
+
+
+def aggregate_cluster_orbit_shards(
+    problem: DecodingProblem,
+    shards: list[dict[str, Any]],
+    *,
+    physical_p: str | int | Fraction,
+    noise: str = "depolarizing",
+    digits: int = 30,
+) -> dict[str, Any]:
+    """Combine Burnside orbit-compressed shards into a certified `cluster_cert` bound."""
+    if not shards:
+        raise RefusalError("EMPTY-SHARDS", "At least one shard is required")
+    p = parse_exact_probability(physical_p, allow_zero=True, allow_one=False, max_half=True)
+    n = problem.num_mechanisms
+    p_sha = problem.canonical_sha256()
+
+    ordered = sorted(
+        shards,
+        key=lambda s: (int(s["orbit_start"]), int(s["orbit_end"]), int(s.get("subshard_idx", 0))),
+    )
+    det_range = int(ordered[0]["detector_range"])
+    radius = int(ordered[0]["mechanism_radius"])
+    degree = int(ordered[0]["interaction_degree"])
+    max_s = int(ordered[0]["max_cluster_size"])
+    n_orb = int(ordered[0]["num_orbits"])
+    group_order = int(ordered[0]["group_order"])
+    rem_only_at_max = bool(ordered[0].get("decode_failures_only", False))
+
+    # Verify complete coverage of all orbits [0, n_orb) and all subshards [0, mod)
+    by_range: dict[tuple[int, int], set[tuple[int, int]]] = {}
+    checked_counts = {s: Fraction(0, 1) for s in range(1, max_s + 1)}
+    failing_counts = {s: Fraction(0, 1) for s in range(1, max_s + 1)}
+    checked_weights = {s: Fraction(0, 1) for s in range(1, max_s + 1)}
+    failing_weights = {s: Fraction(0, 1) for s in range(1, max_s + 1)}
+    first_failure: dict[str, Any] | None = None
+    total_raw = 0
+
+    for sh in ordered:
+        if sh.get("problem_sha256") != p_sha:
+            raise RefusalError("SHARD-PROBLEM-MISMATCH", "Orbit shard problem_sha256 mismatch")
+        if int(sh["detector_range"]) != det_range or int(sh["max_cluster_size"]) != max_s:
+            raise RefusalError("SHARD-CONFIG-MISMATCH", "Orbit shard detector_range or max_cluster_size mismatch")
+        os_, oe_ = int(sh["orbit_start"]), int(sh["orbit_end"])
+        sub_i = int(sh.get("subshard_idx", 0))
+        sub_m = int(sh.get("subshard_mod", 1))
+        by_range.setdefault((os_, oe_), set()).add((sub_i, sub_m))
+        total_raw += int(sh["raw_clusters_enumerated"])
+        for s in range(1, max_s + 1):
+            sk = str(s)
+            checked_counts[s] += Fraction(sh["checked_counts"][sk])
+            failing_counts[s] += Fraction(sh["failing_counts"][sk])
+            checked_weights[s] += Fraction(sh["checked_weights"][sk])
+            failing_weights[s] += Fraction(sh["failing_weights"][sk])
+        ff = sh.get("first_failure")
+        if ff is not None and (first_failure is None or int(ff["size"]) < int(first_failure["size"])):
+            first_failure = ff
+
+    cursor = 0
+    for os_, oe_ in sorted(by_range.keys()):
+        if os_ != cursor:
+            raise RefusalError("SHARD-COVERAGE-GAP", f"Expected orbit_start={cursor}, got {os_}")
+        subs = by_range[(os_, oe_)]
+        mods = {m for _, m in subs}
+        if len(mods) != 1:
+            raise RefusalError("SHARD-CONFIG-MISMATCH", f"Mixed subshard_mod in orbit range [{os_}, {oe_})")
+        mod_val = next(iter(mods))
+        if {i for i, _ in subs} != set(range(mod_val)):
+            raise RefusalError("SHARD-COVERAGE-GAP", f"Missing subshards in orbit range [{os_}, {oe_})")
+        cursor = oe_
+    if cursor != n_orb:
+        raise RefusalError("SHARD-COVERAGE-GAP", f"Orbit shards ended at {cursor}, expected {n_orb}")
+
+    # Convert exact integer Fractions to ints for counts
+    checked_ints: dict[int, int] = {}
+    failing_ints: dict[int, int] = {}
+    for s in range(1, max_s + 1):
+        if checked_counts[s].denominator != 1 or failing_counts[s].denominator != 1:
+            raise RefusalError("BURNSIDE-INTEGRALITY-ERROR", f"Non-integer Burnside count at size {s}")
+        checked_ints[s] = checked_counts[s].numerator
+        failing_ints[s] = failing_counts[s].numerator
+
+    decoded_max = max_s - 1 if rem_only_at_max else max_s
+    first_fail_size = next((s for s in range(1, decoded_max + 1) if failing_ints[s] > 0), None)
+    t_cl = (first_fail_size - 1) if first_fail_size is not None else decoded_max
+
+    weights, _max_mult, noise_norm = _mechanism_weights(problem, p, noise)
+    q_max = max(weights, default=p)
+    if degree >= 1 and p > 0:
+        mult_eff = q_max / p
+        scalar_p_th = Fraction(1, 1) / (_EULER_E_UPPER * degree * mult_eff) if mult_eff > 0 else Fraction(1, 1)
+    else:
+        scalar_p_th = Fraction(1, 1)
+    scalar_subthreshold = p < scalar_p_th
+
+    adj_full = _mechanism_power_graph(problem, radius)
+    s_rem = decoded_max + 1
+    kp_info = compute_kp_threshold_and_tail(
+        problem,
+        adj_full,
+        p,
+        noise_norm,
+        s_rem=s_rem,
+        exact_checked_weights=checked_weights,
+    )
+    kp_p_th = kp_info["kp_threshold_p"]
+    kp_subthreshold = bool(kp_info["kp_asymptotic_subthreshold_at_p"])
+    p_th_cert = max(scalar_p_th, kp_p_th)
+    asymptotic_subthreshold = scalar_subthreshold or kp_subthreshold
+
+    fail_sum = sum((failing_weights[s] for s in range(t_cl + 1, decoded_max + 1)), Fraction(0, 1))
+    animal_rem_ub = Fraction(n, 1) * ((_EULER_E_UPPER * max(1, degree)) ** (s_rem - 1)) * (q_max ** s_rem)
+    binom_rem_ub = comb(n, s_rem) * (q_max ** s_rem) if s_rem <= n else Fraction(0, 1)
+
+    candidates: list[tuple[Fraction, str]] = [
+        (animal_rem_ub, "animal"),
+        (binom_rem_ub, "binom"),
+    ]
+    if rem_only_at_max and s_rem == max_s:
+        candidates.append((checked_weights[s_rem], "exact_connected_weight"))
+    if kp_info["kp_tail_ub"] is not None:
+        candidates.append((kp_info["kp_tail_ub"], "weighted_kp_tree"))
+
+    rem_ub, best_tag = min(candidates, key=lambda item: item[0])
+    rem_source = f"{best_tag}_min_cap"
+
+    total_ub = min(Fraction(1, 1), fail_sum + rem_ub)
+    naive_union = min(Fraction(1, 1), comb(n, t_cl + 1) * (q_max ** (t_cl + 1))) if (t_cl + 1) <= n else Fraction(0, 1)
+
+    _, hi_str = fraction_to_outward_strs(total_ub, digits=digits)
+    _, rem_str = fraction_to_outward_strs(rem_ub, digits=digits)
+    _, pth_str = fraction_to_outward_strs(p_th_cert, digits=digits)
+    _, scalar_pth_str = fraction_to_outward_strs(scalar_p_th, digits=digits)
+    _, kp_pth_str = fraction_to_outward_strs(kp_p_th, digits=digits)
+    _, naive_str = fraction_to_outward_strs(naive_union, digits=digits)
+
+    return {
+        "mode": "cluster_cert",
+        "status": "proved",
+        "evidence_kind": "analytical_certified_cluster_bound",
+        "orbit_compressed": True,
+        "verified_orbits_count": n_orb,
+        "group_order": group_order,
+        "raw_clusters_enumerated": total_raw,
+        "total_clusters_enumerated": sum(checked_ints.values()),
+        "assumption": (
+            f"G-equivariant localized decoder on G^{radius} (detector_range={det_range}, |G|={group_order}); "
+            f"noise={noise_norm}; truncated at connected cluster size {s_rem}"
+        ),
+        "physical_p": f"{p.numerator}/{p.denominator}",
+        "noise": noise_norm,
+        "detector_range": det_range,
+        "mechanism_radius": radius,
+        "interaction_degree": degree,
+        "num_mechanisms": n,
+        "certified_component_radius": t_cl,
+        "decoded_through_size": decoded_max,
+        "remainder_size": s_rem,
+        "remainder_source": rem_source,
+        "checked_counts_by_size": {str(s): checked_ints[s] for s in range(1, max_s + 1)},
+        "failing_counts_by_size": {str(s): failing_ints[s] for s in range(1, decoded_max + 1)},
+        "first_failure": first_failure,
+        "certified_threshold_p": pth_str,
+        "scalar_threshold_p": scalar_pth_str,
+        "kp_threshold_p": kp_pth_str,
+        "kp_witness_verified": bool(kp_info["kp_witness_verified"]),
+        "kp_witness_kind": kp_info["kp_witness_kind"],
+        "kp_t_scale": (
+            f"{kp_info['kp_t_scale'].numerator}/{kp_info['kp_t_scale'].denominator}"
+            if kp_info["kp_t_scale"] is not None
+            else None
+        ),
+        "kp_tail_ub": (
+            fraction_to_outward_strs(kp_info["kp_tail_ub"], digits=digits)[1]
+            if kp_info["kp_tail_ub"] is not None
+            else None
+        ),
+        "asymptotic_subthreshold_at_p": asymptotic_subthreshold,
+        "remainder_ub": rem_str,
+        "ler_lo": "0",
+        "ler_hi": hi_str,
+        "ler_hi_exact": f"{total_ub.numerator}/{total_ub.denominator}",
+        "naive_global_union_hi": naive_str,
+    }
+
+
 def certify_cluster_peierls(
     problem: DecodingProblem,
     decoder_spec: str | dict[str, Any],
@@ -857,9 +1312,34 @@ def certify_cluster_peierls(
     budget_cap: int = 500_000,
     decode_failures_only: bool = False,
     permutations: list[list[int]] | None = None,
+    use_orbits: bool = False,
     digits: int = 30,
 ) -> dict[str, Any]:
     """Single-process certified connected-cluster bound on `problem`."""
+    if use_orbits or (
+        permutations is not None
+        and isinstance(decoder_spec, dict)
+        and str(decoder_spec.get("algorithm", "")).strip() == "equivariant_localized"
+    ):
+        if permutations is None:
+            raise RefusalError("FORGED-ORBIT-PERMUTATION", "Orbit compression requires permutations")
+        sh_orb = eval_cluster_orbit_shard(
+            problem,
+            decoder_spec,
+            permutations,
+            physical_p,
+            max_cluster_size=max_cluster_size,
+            noise=noise,
+            budget_cap=budget_cap,
+            decode_failures_only=decode_failures_only,
+        )
+        return aggregate_cluster_orbit_shards(
+            problem,
+            [sh_orb],
+            physical_p=physical_p,
+            noise=noise,
+            digits=digits,
+        )
     orbits = verify_problem_orbits(problem, permutations) if permutations is not None else None
     shard = eval_cluster_shard(
         problem,

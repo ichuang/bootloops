@@ -637,6 +637,75 @@ def leg_l10_hypergraph_mwd_peierls() -> str:
     return "Steane MWD Peierls calibrated vs exact_eigenvalue, receipt verified, H6 refused"
 
 
+def leg_l11_equivariant_local_decoders_and_orbits() -> str:
+    from ftqc_codes import codes as fc_codes
+    from ftqc_decoders import (
+        certify_cluster_peierls,
+        eval_cluster_orbit_shard,
+        eval_cluster_shard,
+        generate_check_automorphism_group,
+    )
+
+    bb18_code = fc_codes.load("bb18")
+    l_dim = int(bb18_code.meta["l"])
+    m_dim = int(bb18_code.meta["m"])
+    half = l_dim * m_dim
+
+    def shift_perm(dx: int, dy: int) -> list[int]:
+        perm = [0] * (2 * half)
+        for blk in (0, 1):
+            for ix in range(l_dim):
+                for iy in range(m_dim):
+                    src = blk * half + ix * m_dim + iy
+                    dst = blk * half + ((ix + dx) % l_dim) * m_dim + ((iy + dy) % m_dim)
+                    perm[src] = dst
+        return perm
+
+    gens18 = [shift_perm(1, 0), shift_perm(0, 1)]
+    prob18 = fd.DecodingProblem.from_css_code("bb18", sector="Z", prior="1/10000")
+
+    # 1. local_mwd, cluster_grow, and local_bp_lsd solve single-fault syndromes
+    for alg in ("local_mwd", "cluster_grow", "local_bp_lsd"):
+        dec = {"algorithm": "localized", "base": {"algorithm": alg}, "detector_range": 1}
+        for m in range(prob18.num_mechanisms):
+            err = 1 << m
+            res = fd.run_decoder(prob18, prob18.syndrome_of(err), dec)
+            assert prob18.syndrome_of(err ^ res.error_mask) == 0, f"{alg} left syndrome at m={m}"
+            assert prob18.observable_of(err ^ res.error_mask) == 0, f"{alg} logical flip at single fault m={m}"
+
+    # 2. Orbit automorphism group and bitwise exactness of orbit-compressed cluster_cert
+    grp = generate_check_automorphism_group(prob18, gens18)
+    assert grp["order"] == 9 and len(grp["orbits"]) == 2
+    dec_eq = {"algorithm": "equivariant_localized", "base": {"algorithm": "local_mwd"}, "detector_range": 1, "permutations": gens18}
+    full = certify_cluster_peierls(prob18, dec_eq, "1/10000", max_cluster_size=2, noise="depolarizing", use_orbits=False)
+    orb = certify_cluster_peierls(prob18, dec_eq, "1/10000", max_cluster_size=2, noise="depolarizing", use_orbits=True, permutations=gens18)
+    assert orb["orbit_compressed"] is True
+    assert full["checked_counts_by_size"] == orb["checked_counts_by_size"]
+    assert full["failing_counts_by_size"] == orb["failing_counts_by_size"]
+    assert full["ler_hi"] == orb["ler_hi"]
+
+    # 3. H4 (non-equivariant & non-local decoder refused) and H5 (forged permutation refused)
+    try:
+        eval_cluster_orbit_shard(prob18, {"algorithm": "bp_osd", "osd_order": 2}, gens18, "1/10000", max_cluster_size=2)
+        raise AssertionError("Non-equivariant decoder was not refused on orbit shard")
+    except fd.RefusalError as exc:
+        assert exc.code == "NON-EQUIVARIANT-DECODER-REFUSED"
+    try:
+        eval_cluster_shard(prob18, {"algorithm": "bp_osd", "osd_order": 2}, "1/10000", max_cluster_size=2)
+        raise AssertionError("Non-local decoder was not refused on cluster shard")
+    except fd.RefusalError as exc:
+        assert exc.code == "NON-LOCAL-DECODER-REFUSED"
+
+    forged = list(range(prob18.num_mechanisms))
+    forged[0], forged[1] = forged[1], forged[0]
+    try:
+        eval_cluster_orbit_shard(prob18, dec_eq, [forged], "1/10000", max_cluster_size=2)
+        raise AssertionError("Forged permutation was not refused")
+    except fd.RefusalError as exc:
+        assert exc.code == "FORGED-ORBIT-PERMUTATION"
+    return "local_mwd/cluster_grow/local_bp_lsd, BB18 orbit bitwise exactness, and H4/H5 pass"
+
+
 def leg_surface_memory():
     from ftqc_decoders.surface_memory import benchmark
 
@@ -667,6 +736,7 @@ def run_all(argv: list[str] | None = None) -> int:
         ("L8_cluster_cert", leg_l8_cluster_cert),
         ("L9_weighted_kp_and_parallel_circuits", leg_l9_weighted_kp_and_parallel_circuits),
         ("L10_hypergraph_mwd_peierls", leg_l10_hypergraph_mwd_peierls),
+        ("L11_equivariant_local_decoders_and_orbits", leg_l11_equivariant_local_decoders_and_orbits),
         ("N1_N6_sabotage_controls", leg_n1_n6_sabotage_controls),
         ("M1_M4_mutant_kills", leg_m1_m4_mutant_kills),
     ]

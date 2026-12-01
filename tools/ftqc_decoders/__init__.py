@@ -40,12 +40,14 @@ from .enclosures import (
     enclose_stratified_shells,
 )
 from .cluster_cert import (
+    aggregate_cluster_orbit_shards,
     aggregate_cluster_shards,
     build_bb_parallel_memory_circuit,
     build_css_colored_memory_circuit,
     build_qldpc_memory_circuit,
     certify_cluster_peierls,
     compute_kp_threshold_and_tail,
+    eval_cluster_orbit_shard,
     eval_cluster_shard,
     problem_from_circuit_for_cluster,
     require_local_decoder,
@@ -55,6 +57,13 @@ from .cluster_cert import (
 )
 from .hypergraph_peierls import certify_hypergraph_mwd_peierls, verify_hypergraph_mwd_witness
 from .linked_cluster import decode_localized, enclose_linked_cluster
+from .local_cluster_decoders import (
+    decode_cluster_grow,
+    decode_equivariant_localized,
+    decode_local_bp_lsd,
+    decode_local_mwd,
+    generate_check_automorphism_group,
+)
 from .matching_peierls import (
     MatchingGraph,
     certify_matching_peierls,
@@ -100,6 +109,7 @@ __all__ = [
     "build_check_matrix_for_external",
     "build_receipt",
     "build_weight0_lrat_proof",
+    "aggregate_cluster_orbit_shards",
     "aggregate_cluster_shards",
     "build_bb_parallel_memory_circuit",
     "build_css_colored_memory_circuit",
@@ -108,7 +118,13 @@ __all__ = [
     "certify_hypergraph_mwd_peierls",
     "certify_matching_peierls",
     "compute_kp_threshold_and_tail",
+    "decode_cluster_grow",
+    "decode_equivariant_localized",
+    "decode_local_bp_lsd",
+    "decode_local_mwd",
+    "eval_cluster_orbit_shard",
     "eval_cluster_shard",
+    "generate_check_automorphism_group",
     "problem_from_circuit_for_cluster",
     "require_local_decoder",
     "solve_kp_tree_witness",
