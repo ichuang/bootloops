@@ -791,20 +791,30 @@ python3 -m ftqc_decoders verify "$out/cc-receipt.json"
 ```
 
 On [[72,12,6]] this enumerates 2,628 clusters in a few seconds and certifies
-t_cl = 2. With clusters up to size three, the static bounds at p = 10⁻⁴ are
-1.7 × 10⁻⁹ (BB54), 8.5 × 10⁻¹⁰ (BB72) and 1.9 × 10⁻⁹ (BB144). The BB144 run
-enumerated all 497,712 clusters of size at most three and found **144 failing
-clusters of weight three**. That disproves the radius 5 which the older
-example input `bb144_peierls_cluster.json` simply assumes, and it caps that
-decoder at order p³. For circuit-level qLDPC memories (`qldpc_memory`), the
-unweighted scalar tail falls below 10⁻⁴ when degree D reaches several hundred,
-whereas the heterogeneous Kotecký–Preiss tree verifier (`kp_threshold_p`) paired
-with depth-optimal parallel BB/colored schedules (`schedule="bb_parallel"`) lifts
-certified circuit-level thresholds above 10⁻⁴ (`4.0 × 10⁻⁴` on `bb54_parallel_r2`,
-`3.0 × 10⁻⁴` on `bb72_parallel_r2`, `1.5 × 10⁻⁴` on `bb144_parallel_r2` under
-depolarizing noise). `hypergraph_peierls` provides the companion optimal-MWD
-Peierls bound on G_mech^1 (`optimal_mwd_theoretical_ceiling`), and `matching_peierls`
-auto-extends `l_exact` to suppress local-stochastic truncation plateaus.
+t_cl = 2. Earlier global-OSD runs on BB144 enumerated 497,712 clusters of
+size at most three and found **144 failing clusters of weight three** (`t_cl = 2`,
+`ler_hi = 1.862e-9`), which were single-group BP+OSD trapping sets. With exact
+local minimum-weight decoding (`local_mwd`) wrapped in G-equivariant
+localization (`equivariant_localized`) and Burnside automorphism orbit
+compression (`use_orbits=True`), all weight-three and weight-four failures on
+static BB144 disappear: enumerating 498,685,116 clusters through size five
+(`18,220,518` raw orbit-compressed evaluations, 27.4× compression) certifies
+**t_cl = 4** and tightens the BB144 static bound at p = 10⁻⁴ by five orders of
+magnitude to **1.221 × 10⁻¹⁴**. For circuit-level qLDPC memories
+(`qldpc_memory`), the unweighted scalar tail falls below 10⁻⁴ when degree D
+reaches several hundred, whereas the heterogeneous Kotecký–Preiss tree verifier
+(`kp_threshold_p`) paired with depth-optimal parallel BB/colored schedules
+(`schedule="bb_parallel"`) lifts certified circuit-level thresholds above
+10⁻⁴ (`4.0 × 10⁻⁴` on `bb54_parallel_r2`, `3.0 × 10⁻⁴` on `bb72_parallel_r2`,
+`1.5 × 10⁻⁴` on `bb144_parallel_r2` under depolarizing noise) and certifies
+`t_cl = 2` (`0` fails through weight two) through weight three on `bb54_parallel_r2`
+(`34.9M` clusters, `1.926e-4`) and `bb72_parallel_r2` (`82.8M` clusters,
+`6.099e-4`) as well as `gb54_parallel_r2` (`w = 2`). By contrast, the irregular
+non-Abelian two-round colored `HGP58` circuit exposes weight-one failures
+(`t_cl = 0`) at detector range two. `hypergraph_peierls` provides the companion
+optimal-MWD Peierls bound on G_mech^1 (`optimal_mwd_theoretical_ceiling`), and
+`matching_peierls` auto-extends `l_exact` to suppress local-stochastic
+truncation plateaus.
 [Guide](ftqc_decoders/GUIDE.md#hypergraph-cluster-peierls-enclosure-cluster_cert)
 
 ### 6.3 Lattice surgery without ideal resets: `windowed-cluster`

@@ -97,6 +97,51 @@ def run_decoder(
         return decode_localized(
             problem, syndrome, cfg.get("base", "union_find"), int(cfg.get("detector_range", 1))
         )
+    if alg == "local_mwd":
+        from .local_cluster_decoders import decode_local_mwd
+
+        return decode_local_mwd(
+            problem,
+            syndrome,
+            hop_pad=int(cfg.get("hop_pad", 0)),
+            max_exact_dim=int(cfg.get("max_exact_dim", 14)),
+            osd_order=int(cfg.get("osd_order", 2)),
+            osd_search_depth=int(cfg.get("osd_search_depth", 24)),
+        )
+    if alg == "cluster_grow":
+        from .local_cluster_decoders import decode_cluster_grow
+
+        return decode_cluster_grow(
+            problem,
+            syndrome,
+            max_hops=int(cfg.get("max_hops", 1)),
+            max_exact_dim=int(cfg.get("max_exact_dim", 14)),
+            osd_order=int(cfg.get("osd_order", 2)),
+            osd_search_depth=int(cfg.get("osd_search_depth", 24)),
+        )
+    if alg == "local_bp_lsd":
+        from .local_cluster_decoders import decode_local_bp_lsd
+
+        return decode_local_bp_lsd(
+            problem,
+            syndrome,
+            bp_iters=int(cfg.get("bp_iters", 3)),
+            max_hops=int(cfg.get("max_hops", 2)),
+            alpha=Fraction(cfg.get("alpha", "3/4")),
+            osd_order=int(cfg.get("osd_order", 2)),
+            max_exact_dim=int(cfg.get("max_exact_dim", 12)),
+        )
+    if alg == "equivariant_localized":
+        from .local_cluster_decoders import decode_equivariant_localized
+
+        return decode_equivariant_localized(
+            problem,
+            syndrome,
+            base=cfg.get("base", "local_mwd"),
+            detector_range=int(cfg.get("detector_range", 2)),
+            group=cfg.get("group"),
+            generators=cfg.get("permutations"),
+        )
     if alg == "union_find":
         return decode_union_find(problem, syndrome, use_bp_guidance=False)
     if alg == "belief_find":
