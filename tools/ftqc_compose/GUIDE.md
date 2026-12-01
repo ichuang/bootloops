@@ -694,16 +694,14 @@ three-patch ZZ → XX sequence at d = 19 (5.083 × 10⁻¹²). These are sweep
 results; no receipt for them is banked in `examples/`.
 
 **qLDPC codes** (`engine: "cluster-cert"`) price an adaptive two-window
-surgery on one block of `code` (`hgp8` or `bb18` in the tests). The first
-window measures Z on a data slot times Z on a resource slot. The second
-window, which uses the first window's record after the reaction latency,
+surgery on one block of `code` (`hgp8`, `bb18`, `bb54`, or any registry code). The first
+window measures Z on a data slot times Z on a resource slot (or custom `operation_paulis`). The second
+window, which uses the first window's record after the reaction latency (`NON-CAUSAL-FEEDFORWARD`),
 reads the data slot in X or in Y depending on that record. The study checks
 that each of these logical Paulis, and the X reset of the resource,
-commutes with the logical operators of every spectator slot, so the
-operation leaves the spectators untouched. Each window is priced with
-`ftqc_decoders.cluster_cert`, which requires a `decoder` it accepts as local,
-and the adaptive window is charged at its worse branch. `model_scope` is
-`static` (code capacity, the default) or `circuit`; `max_cluster_size` sets
+commutes with the logical operators of every spectator slot (`SPECTATOR-DISTURBED`), and optionally enforces `require_buffer_ge_d` (`buffer_rounds >= distance`, refusing `INSUFFICIENT-BUFFER`). Each window's sector-projected circuit (`sector`, `schedule`: `"flagged"`, `"bb_parallel"`, `"colored"`) is priced with
+`ftqc_decoders.cluster_cert` under an explicit local decoder (`localized` / `equivariant_localized`), with optional sector-keyed `permutations` and `use_orbits=True` Burnside compression and `linear_ancilla_bridge_qubits` accounting; both Z and X sectors contribute KP tree thresholds, `het_binom` remainder bounds, and the worse adaptive branch's `convexity_total_ler_hi`.
+`model_scope` is `static` (code capacity, the default) or `circuit`; `max_cluster_size` sets
 the enumeration depth.
 
 ```json
@@ -781,11 +779,11 @@ explicit `decoder` that `cluster_cert` accepts as local; a global decoder
 such as plain BP+OSD raises `NON-LOCAL-DECODER-REFUSED`. Its cluster terms
 come from a live `qldpc_study` (the adaptive surgery of `windowed-cluster`
 with `engine: "cluster-cert"`) or from `certified_cluster_terms` copied from
-a cluster-certification receipt; a radius given any other way raises
+a `phase2_qldpc_cluster_certification-1`, `phase3_qldpc_cluster_certification-1`,
+or `ftqc_decoders-cluster-cert-1` receipt; a radius given any other way raises
 `UNVERIFIED-RADIUS-FORBIDDEN`. Magic resources consumed by the blocks come
-from `qldpc_factories`, with scheme `surface-ccz` or
-`audited-magic-transfer`. The effective fault order is the certified cluster
-radius plus one.
+from `qldpc_factories`, with scheme `surface-ccz`, `surface-rm15`, or
+`audited-magic-transfer` (whereas `msc3_z_flagged` is refused with `CULTIVATION-ESCAPE-GAP`), and the summary emits `resource_breakdown` (`Q_peak`, `data_qubits`, `surgery_bridge_qubits`, `factory_qubits`, `factory_share_exact`). The effective fault order is the certified cluster radius plus one.
 
 ## License
 

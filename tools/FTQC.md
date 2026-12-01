@@ -841,8 +841,11 @@ being applied as gates. That keeps both sectors graphlike, which
 Certified results at p = 10⁻⁴: a two-patch surgery crosses 10⁻¹⁰ at
 **d = 17** (2.0 × 10⁻¹¹), and a continuous three-patch ZZ → XX sequence with
 no intermediate reset crosses at **d = 19** (5.1 × 10⁻¹²), both under
-depolarizing noise. Adaptive two-window surgery on HGP8 and BB18 is verified
-to leave the spectator logical qubits untouched.
+depolarizing noise. Adaptive two-window surgery on HGP8, BB18, and 7-tick
+`bb_parallel` BB54 is verified under Burnside orbit compression to leave the
+spectator logical qubits untouched while keeping `kp_threshold_p > 10⁻⁴`
+(`4.00 × 10⁻⁴` on BB54 `bb_parallel` with local MWD, yielding convex two-window
+total error `3.880 × 10⁻⁴` at `w = 2`).
 
 ```sh
 python3 -m unittest ftqc_compose.test_windowed_cluster
@@ -925,12 +928,18 @@ p = 10⁻⁴ improve on the concatenated-code results by:
 | 8-bit adder | d = 21 | 2.09 × 10⁹ | 29× |
 | 8-bit comparator (held out, certified with no code changes) | d = 21 | 2.43 × 10⁹ | 990× |
 
-Two findings come with these numbers. First, the CCZ factories take 93–99%
-of the peak qubit count, so further savings depend mainly on an all-order
-bound for cultivation. Second, qLDPC blocks give smaller footprints in
-published simulations, but under this standard they are certified only at
-the static level (below 10⁻⁸). The circuit-level degree barrier of
-section 6.2 prevents a certified win so far.
+Two findings come with these numbers. First, closed-box CCZ factories dominate
+non-Clifford workloads, taking 99.4–99.97% of `Q_peak` even when BB144 blocks +
+linear-ancilla bridges shrink data+routing qubits by 7.1–46.3× (bounding total
+qubit reduction to 1.00–1.19× until magic-state cultivation earns an all-order
+escape bound). Second, across Clifford and memory workloads where no magic
+factory is present (`Mem-12`, `Mem-64`, `Mem-144`, `B0-Grover2`), audited static
+`BB144` (`t_cl = 4`, `ler_hi = 1.221 × 10⁻¹⁴` per window) cuts total `Q_peak`
+by **3.77–22.63×** under depolarizing noise and **6.91–41.45×** under local-stochastic
+noise (and space-time volume by up to **79.45×** on `Mem-144 LS`), while at the
+circuit level `bb_parallel` + heterogeneous KP witnesses lift certified thresholds
+above `10⁻⁴` (`4.00 × 10⁻⁴` on BB54, `3.00 × 10⁻⁴` on BB72, `1.50 × 10⁻⁴` on BB144)
+with cluster bounds within `1.13–1.54×` of Monte Carlo benchmarks.
 [Algorithm certification guide](ftqc_compose/GUIDE.md#algorithm-space-time-and-error-certification)
 
 ---

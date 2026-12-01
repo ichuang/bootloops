@@ -560,6 +560,7 @@ def _validate_macro_boxes(sched: dict, interface: str, hardware: str, connectivi
             factories_out.append({
                 "name": b.get("name", f"factory_{idx}"),
                 "resource": rkind,
+                "q_span": qe - qs,
                 "total_outputs": deliveries * out_per,
                 "retry_cap": retry_cap,
                 "retry_mode": retry_mode,
@@ -668,10 +669,23 @@ def _validate_macro_boxes(sched: dict, interface: str, hardware: str, connectivi
                     )
                 avail -= cnt
 
+    peak_fac_q = max(
+        (
+            sum(
+                qe - qs
+                for qs, qe, ts, te, bk, _ in parsed_boxes
+                if bk == "factory" and ts <= ts_sorted[ti] and te >= ts_sorted[ti + 1]
+            )
+            for ti in range(nt_cells)
+        ),
+        default=0,
+    )
+
     return {
         "mode": "macro-boxes",
         "Q_peak": q_peak,
         "peak_live_qubits": peak_live,
+        "peak_factory_qubits": peak_fac_q,
         "D_ticks": d_ticks,
         "V_QxD": q_peak * d_ticks,
         "V_active": v_active,
@@ -1230,11 +1244,16 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
                 "ler_hi": wres["convexity_total_ler_hi"],
             })
 
+        allowed_cluster_schemas = (
+            "phase2_qldpc_cluster_certification-1",
+            "phase3_qldpc_cluster_certification-1",
+            "ftqc_decoders-cluster-cert-1",
+        )
         for idx, cr in enumerate(ft_spec.get("certified_cluster_terms", [])):
             # Audited exhaustive cluster receipt term (refusing unverified radius!)
             if "certified_component_radius" not in cr or "num_mechanisms" not in cr:
                 raise ValueError(f"certified_cluster_terms[{idx}]: missing exhaustive cluster certification fields")
-            if cr.get("source_schema") != "phase2_qldpc_cluster_certification-1":
+            if cr.get("source_schema") not in allowed_cluster_schemas:
                 raise ValueError(f"certified_cluster_terms[{idx}]: invalid cluster receipt schema")
             t_cl = _nonneg_int(cr["certified_component_radius"], f"certified_cluster_terms[{idx}].r_cert")
             mult = _pos_int(cr.get("count", 1), f"certified_cluster_terms[{idx}].count")
@@ -1244,6 +1263,7 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             min_order = ord_here if min_order is None else min(min_order, ord_here)
             block_summaries.append({
                 "source": "audited_cluster_receipt",
+                "source_schema": cr.get("source_schema"),
                 "label": cr.get("label", f"cluster_{idx}"),
                 "r_cert": t_cl,
                 "count": mult,
@@ -1253,9 +1273,10 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
         if not block_summaries:
             raise ValueError("windowed-cluster-cert requires qldpc_study or certified_cluster_terms")
 
-        # Magic resource accounting for qLDPC blocks
+        # Magic resource accounting for qLDPC blocks (supports surface-ccz, surface-rm15, audited-magic-transfer)
         consumed_res = ft_spec.get("consumed_resources", {})
         qldpc_facs = ft_spec.get("qldpc_factories", {})
+        derived_qldpc_facs = {}
         for rkind, need_cnt in consumed_res.items():
             ncnt = _nonneg_int(need_cnt, f"consumed_resources.{rkind}")
             if ncnt == 0:
@@ -1267,24 +1288,56 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             if rkind in qldpc_facs:
                 qf = qldpc_facs[rkind]
                 qscheme = qf.get("scheme")
-                if qscheme == "surface-ccz":
-                    from .surface_magic_factory import certify_surface_ccz_factory, load_bound_cache_receipts
+                if qscheme == "msc3_z_flagged":
+                    from .surface_magic_factory import audit_msc3_cultivation_gap
+                    msc = audit_msc3_cultivation_gap()
+                    raise ValueError(f"{msc['refusal_code']}: {msc['gap_reason']}")
+                if qscheme in ("surface-ccz", "surface-rm15"):
+                    from .surface_magic_factory import (
+                        certify_surface_ccz_factory,
+                        certify_surface_rm15_factory,
+                        load_bound_cache_receipts,
+                    )
                     if qf.get("receipt_cache_paths") is not None:
                         _CACHE_RECORDS.extend(load_bound_cache_receipts(qf["receipt_cache_paths"]))
-                    der = certify_surface_ccz_factory(
-                        {
-                            "physical_p": str(p),
-                            "noise": dec_noise,
-                            "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
-                            "d1": _pos_int(qf.get("d1", 15), f"{rkind}.d1"),
-                            "d2": _pos_int(qf.get("d2", 19), f"{rkind}.d2"),
-                            "output_kind": rkind,
-                        }
-                    )
+                    if qscheme == "surface-rm15":
+                        der = certify_surface_rm15_factory(
+                            {
+                                "physical_p": str(p),
+                                "noise": dec_noise,
+                                "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
+                                "d1": _pos_int(qf.get("d1", 13), f"{rkind}.d1"),
+                                "d2": _pos_int(qf.get("d2", 17), f"{rkind}.d2"),
+                                "stages": _pos_int(qf.get("stages", 2), f"{rkind}.stages"),
+                            }
+                        )
+                    else:
+                        der = certify_surface_ccz_factory(
+                            {
+                                "physical_p": str(p),
+                                "noise": dec_noise,
+                                "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
+                                "d1": _pos_int(qf.get("d1", 15), f"{rkind}.d1"),
+                                "d2": _pos_int(qf.get("d2", 19), f"{rkind}.d2"),
+                                "output_kind": rkind,
+                            }
+                        )
                     m_unit = Fraction(der["output_error_exact"])
                     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    for fb in matching_boxes:
+                        if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
+                            raise ValueError(
+                                f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}"
+                            )
+                    derived_qldpc_facs[rkind] = {
+                        "scheme": qscheme,
+                        "output_error_upper": der["output_error_upper"],
+                        "accept_prob_lower": der["accept_prob_lower"],
+                        "unit_qubits": der["unit_qubits"],
+                        "unit_ticks": der["unit_ticks"],
+                    }
                     magic_err += ncnt * m_unit
                 elif qscheme == "audited-magic-transfer":
                     if not qf.get("source_sha256") or not qf.get("source_path"):
@@ -1297,11 +1350,26 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
                 else:
                     raise ValueError(f"unknown qldpc_factories scheme {qscheme!r}")
 
+        q_peak = int(sched_info.get("Q_peak", 0))
+        fac_q = int(sched_info.get("peak_factory_qubits", 0))
+        if not fac_q:
+            fac_q = sum(int(fb.get("q_span", 0)) for fb in sched_info.get("factories", []))
+        bridge_q = _nonneg_int(ft_spec.get("surgery_bridge_qubits", 0), "ft_bound.surgery_bridge_qubits")
+        data_q = max(0, q_peak - fac_q - bridge_q)
+        fac_share = Fraction(fac_q, max(1, q_peak))
         total_ft = min(Fraction(1), cluster_err + magic_err + retry_tail)
         return total_ft, {
             "engine": "windowed-cluster-cert",
             "decoder": dec_cfg,
             "blocks": block_summaries,
+            "qldpc_factories": derived_qldpc_facs,
+            "resource_breakdown": {
+                "Q_peak": q_peak,
+                "data_qubits": data_q,
+                "surgery_bridge_qubits": bridge_q,
+                "factory_qubits": fac_q,
+                "factory_share_exact": f"{fac_share.numerator}/{fac_share.denominator}",
+            },
             "cluster_error_upper": str(up(cluster_err, SIG)),
             "magic_error_upper": str(up(magic_err, SIG)),
             "retry_exhaustion_upper": str(retry_tail),

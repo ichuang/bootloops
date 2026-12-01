@@ -215,6 +215,108 @@ class TestWindowedCluster(unittest.TestCase):
         self.assertEqual(len(r18["spectator_slots"]), 2)
         self.assertTrue(r18["asymptotic_subthreshold_at_p"])
 
+    def test_phase4_qldpc_parallel_orbits_and_h8_h9_h10(self):
+        from ftqc_codes import codes as fc_codes
+        from ftqc_codes.automorphisms import basis as fc_basis
+
+        bb18 = fc_codes.load("bb18")
+        l_dim, m_dim = int(bb18.meta["l"]), int(bb18.meta["m"])
+        half = l_dim * m_dim
+        gens18 = []
+        for dx, dy in ((1, 0), (0, 1)):
+            perm = [0] * (2 * half)
+            for h in (0, 1):
+                for ix in range(l_dim):
+                    for iy in range(m_dim):
+                        perm[h * half + ix * m_dim + iy] = h * half + ((ix + dx) % l_dim) * m_dim + ((iy + dy) % m_dim)
+            gens18.append(perm)
+
+        # Static equivariant orbit-compressed adaptive surgery with witness export
+        res_orb = certify_windowed_qldpc_cluster(
+            {
+                "code": "bb18",
+                "model_scope": "static",
+                "physical_p": "1/10000",
+                "rounds": 4,
+                "buffer_rounds": 4,
+                "distance": 4,
+                "require_buffer_ge_d": True,
+                "reaction_latency": 1,
+                "max_cluster_size": 2,
+                "linear_ancilla_bridge_qubits": 6,
+                "permutations": gens18,
+                "use_orbits": True,
+                "decoder": {"algorithm": "equivariant_localized", "base": {"algorithm": "local_mwd"}, "detector_range": 1, "permutations": gens18},
+            }
+        )
+        self.assertEqual(res_orb["status"], "proved")
+        self.assertTrue(res_orb["orbit_compressed"])
+        self.assertEqual(res_orb["linear_ancilla_bridge_qubits"], 6)
+        self.assertTrue(res_orb["window_1_Z"]["kp_witness_verified"])
+        self.assertIsNotNone(res_orb["window_1_Z"]["kp_threshold_p"])
+
+        # Parallel circuit-level qLDPC window schedule
+        res_cir = certify_windowed_qldpc_cluster(
+            {
+                "code": "bb18",
+                "model_scope": "circuit",
+                "schedule": "bb_parallel",
+                "physical_p": "1/10000",
+                "rounds": 2,
+                "buffer_rounds": 2,
+                "max_cluster_size": 1,
+                "decoder": {"algorithm": "localized", "base": {"algorithm": "local_mwd"}, "detector_range": 2},
+            }
+        )
+        self.assertEqual(res_cir["schedule"], "bb_parallel")
+        self.assertTrue(res_cir["window_1_Z"]["kp_witness_verified"])
+
+        # H8: buffer_rounds < d refused when require_buffer_ge_d=True
+        with self.assertRaises(WindowedRefusalError) as c_h8:
+            certify_windowed_qldpc_cluster(
+                {
+                    "code": "bb18",
+                    "physical_p": "1/10000",
+                    "rounds": 2,
+                    "buffer_rounds": 2,
+                    "distance": 4,
+                    "require_buffer_ge_d": True,
+                    "decoder": {"algorithm": "localized", "base": {"algorithm": "local_mwd"}, "detector_range": 1},
+                }
+            )
+        self.assertEqual(c_h8.exception.code, "INSUFFICIENT-BUFFER")
+
+        # H9: non-causal feedforward branch_use_tick < w1_b_end + reaction_latency refused
+        with self.assertRaises(WindowedRefusalError) as c_h9:
+            certify_windowed_qldpc_cluster(
+                {
+                    "code": "bb18",
+                    "physical_p": "1/10000",
+                    "rounds": 2,
+                    "buffer_rounds": 2,
+                    "reaction_latency": 2,
+                    "branch_use_tick": 4,
+                    "decoder": {"algorithm": "localized", "base": {"algorithm": "local_mwd"}, "detector_range": 1},
+                }
+            )
+        self.assertEqual(c_h9.exception.code, "NON-CAUSAL-FEEDFORWARD")
+
+        # H10: spectator disturbance via anticommuting operation Pauli refused
+        slots = [s["name"] for s in fc_basis.derive_paired_basis(bb18)["slots"]]
+        spec_slot = [s for s in slots if s not in (slots[0], slots[-1])][0]
+        with self.assertRaises(WindowedRefusalError) as c_h10:
+            certify_windowed_qldpc_cluster(
+                {
+                    "code": "bb18",
+                    "physical_p": "1/10000",
+                    "rounds": 2,
+                    "buffer_rounds": 2,
+                    "operation_paulis": [[(spec_slot, "X")]],
+                    "decoder": {"algorithm": "localized", "base": {"algorithm": "local_mwd"}, "detector_range": 1},
+                }
+            )
+        self.assertEqual(c_h10.exception.code, "SPECTATOR-DISTURBED")
+
 
 if __name__ == "__main__":
     unittest.main()
