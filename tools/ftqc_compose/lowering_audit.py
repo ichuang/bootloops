@@ -42,7 +42,7 @@ def extract_required_logical_counts(logical_out: list[dict[str, Any]]) -> dict[s
         counts = chk.get("op_counts")
         if isinstance(counts, dict):
             a = int(counts.get("AND", 0))
-            ccx = int(counts.get("CCX", 0))
+            ccx = int(counts.get("CCX", 0)) + int(counts.get("CSWAP", 0))
             ccz = int(counts.get("CCZ", 0))
             t = int(counts.get("T", 0)) + int(counts.get("TDG", 0))
             cx = int(counts.get("CX", 0)) + int(counts.get("CZ", 0)) + 3 * int(counts.get("SWAP", 0))

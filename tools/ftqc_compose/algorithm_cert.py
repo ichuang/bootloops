@@ -298,6 +298,41 @@ def _run_logical_checks(checks: list, ft_program: dict | None = None) -> list[di
                 "op_counts": _block_op_counts(bspec.get("program", {})),
                 "status": "proved",
             })
+        elif ck == "qasm3-arith":
+            from ftqc_uncompute.arith_verify import verify_arithmetic_qasm3
+
+            qasm_text = chk.get("qasm3")
+            if qasm_text is None and chk.get("qasm3_path"):
+                with open(str(chk["qasm3_path"]), "r", encoding="utf-8") as fh:
+                    qasm_text = fh.read()
+            if not isinstance(qasm_text, str) or not qasm_text.strip():
+                raise ValueError(f"logical_checks[{idx}] qasm3-arith requires non-empty 'qasm3' text or 'qasm3_path'")
+            pspec = chk.get("problem_spec")
+            if not isinstance(pspec, dict):
+                raise ValueError(f"logical_checks[{idx}] qasm3-arith requires dict 'problem_spec'")
+            ares = verify_arithmetic_qasm3(
+                qasm_text,
+                pspec,
+                solver=chk.get("solver"),
+                timeout=int(chk.get("timeout", 600)),
+                max_monomials=int(chk.get("max_monomials", 8192)),
+            )
+            if not ares.get("valid", False):
+                raise ValueError(
+                    f"logical_checks[{idx}] qasm3-arith failed verification: {ares.get('findings')}"
+                )
+            out.append({
+                "kind": "qasm3-arith",
+                "name": chk.get("name", f"qasm3_{idx}"),
+                "task": ares["task"],
+                "width": ares["width"],
+                "circuit_sha256": ares["circuit_sha256"],
+                "problem_spec": pspec,
+                "proof_method": ares["proof_method"],
+                "lrat_verified": bool(ares.get("lrat_verified", False)),
+                "op_counts": ares["op_counts"],
+                "valid": True,
+            })
         elif ck == "pebbling":
             from ftqc_uncompute.pebbling import PebbleDAG, PebbleStep, validate_pebbling_schedule
 
