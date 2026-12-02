@@ -311,6 +311,9 @@ def infer_default_automorphisms(code):
             gens.append(py + [N + x for x in py])
         if gens:
             return gens
+    if cmeta.get("kind") == "group_lifted_product" or "two_block_ga" in code.meta:
+        from . import lp_mitten
+        return lp_mitten.infer_group_automorphisms(code)
     return None
 
 

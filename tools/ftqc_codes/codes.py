@@ -332,6 +332,14 @@ NAMED = {
 }
 
 
+def _register_lp_mitten():
+    from . import lp_mitten
+    NAMED.update(lp_mitten.NAMED_EXTENSIONS)
+
+
+_register_lp_mitten()
+
+
 def load(spec):
     """spec: path to a JSON code / import / construction file, or 'family[:args]'."""
     if spec.endswith(".json"):
