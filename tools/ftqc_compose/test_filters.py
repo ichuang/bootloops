@@ -366,7 +366,7 @@ class Study(unittest.TestCase):
         self.assertEqual(len(r["contract"]["X"]["modes"]), 4)
         self.assertEqual(len(fl.filter_contract_result(dict(spec, modes=2))["contract"]["X"]["modes"]), 2)
         rec = receipt(spec)
-        self.assertEqual(rec["schema"], "ftqc_compose-1")
+        self.assertEqual(rec["schema"], "ftqc_compose-2")
         self.assertEqual(rec, receipt(copy.deepcopy(spec)))
         strong = fl.filter_contract_result(dict(spec, p="1/100"))
         self.assertEqual(strong["status"], "no bound")

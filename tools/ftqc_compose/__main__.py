@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+from ftqc.compat import compare_claims, extract_algo_claim_from_result, extract_claim
+from ftqc.provenance import bootloops_provenance, parse_strict_json
 from ftqc_codes.certify import Refusal as CodeRefusal
 from .supports import family_result
 
@@ -18,7 +20,7 @@ def digest(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
-def receipt(spec):
+def receipt(spec, *, schema_version: int = 2):
     from .contracts import Violation
 
     try:
@@ -30,7 +32,27 @@ def receipt(spec):
             "failed_obligation": "leaf simulation",
             "witness": failure.evidence,
         }
-    return {"schema": "ftqc_compose-1", "input_sha256": digest(spec), "result": result}
+    if schema_version == 1:
+        return {"schema": "ftqc_compose-1", "input_sha256": digest(spec), "result": result}
+    if isinstance(result, dict) and str(result.get("cert_schema", "")).startswith("ftqc_algo_cert-"):
+        claim = extract_algo_claim_from_result(result)
+    else:
+        claim = {
+            "kind": "compose-study",
+            "study_kind": spec.get("kind") if isinstance(spec, dict) else None,
+            "result_sha256": digest(result),
+        }
+    return {
+        "schema": "ftqc_compose-2",
+        "input_sha256": digest(spec),
+        "bootloops": bootloops_provenance(
+            "ftqc_compose",
+            dependencies=("ftqc_codes", "ftqc_decoders", "ftqc_gadgets", "ftqc_uncompute"),
+        ),
+        "claim": claim,
+        "claim_sha256": digest(claim),
+        "result": result,
+    }
 
 
 def evaluate(spec):
@@ -223,13 +245,35 @@ def main():
     verify = commands.add_parser("verify")
     verify.add_argument("spec", type=Path)
     verify.add_argument("receipt", type=Path)
+    verify.add_argument("--exact", action="store_true", help="require canonical byte equality")
+    verify.add_argument("--allow-tighter", action="store_true", help="accept strictly tighter error bounds")
+    verify.add_argument("--dep-dir", type=Path, help="directory of content-addressed external receipts")
     args = parser.parse_args()
     try:
-        result = receipt(json.loads(args.spec.read_text()))
+        from .surface_magic_factory import dependency_dir_scope
+
+        spec_obj = parse_strict_json(args.spec.read_text(), allow_duplicate_keys=True)
+        dep_dir = str(args.dep_dir) if getattr(args, "dep_dir", None) else None
+        with dependency_dir_scope(dep_dir):
+            result = receipt(spec_obj)
         if args.command == "verify":
-            if canonical(result) != canonical(json.loads(args.receipt.read_text())):
-                raise ValueError("receipt differs from recomputed evidence")
-            print("verified receipt:", result["result"]["status"])
+            stored = parse_strict_json(args.receipt.read_text(), allow_duplicate_keys=True)
+            if stored.get("input_sha256") != result.get("input_sha256"):
+                raise ValueError("receipt differs from recomputed evidence (input_sha256 mismatch)")
+            if canonical(result) == canonical(stored):
+                tier = "EXACT"
+            elif args.exact:
+                raise ValueError("receipt differs from recomputed evidence (--exact)")
+            else:
+                try:
+                    tier, diffs = compare_claims(extract_claim(stored), extract_claim(result))
+                except ValueError as exc:
+                    raise ValueError(f"receipt differs from recomputed evidence ({exc})") from None
+                if tier == "SOUND-STRONGER" and args.allow_tighter:
+                    pass
+                elif tier != "CLAIM-EQUIVALENT":
+                    raise ValueError(f"receipt differs from recomputed evidence ({tier}: {diffs[:3]})")
+            print(f"verified receipt ({tier}):", result["result"]["status"])
             return 0
         content = json.dumps(result, indent=2, sort_keys=True) + "\n"
         if args.o:

@@ -123,6 +123,57 @@ def _cached_surface_surgery_ler(d: int, rounds: int, p_str: str, noise: str) -> 
 
 _VERIFIED_RECEIPT_CACHE: dict[tuple[str, int, int, str, str], Fraction] = {}
 _CACHE_HITS: set[tuple[str, int, int, str, str]] = set()
+_DEP_DIR_OVERRIDE: str | None = None
+
+
+@contextmanager
+def dependency_dir_scope(dep_dir: str | None):
+    """Temporarily resolve cached dependency receipts inside `dep_dir`."""
+    global _DEP_DIR_OVERRIDE
+    prev = _DEP_DIR_OVERRIDE
+    _DEP_DIR_OVERRIDE = str(dep_dir) if dep_dir else None
+    try:
+        yield
+    finally:
+        _DEP_DIR_OVERRIDE = prev
+
+
+def _resolve_dependency_file(path_val: str | None, id_val: str | None, want_sha: str):
+    import hashlib
+    import os
+    from pathlib import Path
+
+    if path_val:
+        p = Path(path_val)
+        try:
+            if p.is_file():
+                return p
+        except OSError:
+            pass
+    dep_root_str = _DEP_DIR_OVERRIDE or os.environ.get("FTQC_DEP_DIR")
+    if dep_root_str:
+        dep_root = Path(dep_root_str)
+        candidates = []
+        if id_val:
+            candidates.append(dep_root / id_val)
+        if path_val:
+            candidates.append(dep_root / Path(path_val).name)
+        if want_sha:
+            candidates.append(dep_root / f"{want_sha.lower()}.json")
+        for cand in candidates:
+            if cand.is_file():
+                return cand
+        if dep_root.is_dir():
+            if want_sha:
+                for cand in sorted(dep_root.rglob("*.json")):
+                    if hashlib.sha256(cand.read_bytes()).hexdigest() == want_sha.lower():
+                        return cand
+            target_name = id_val or (Path(path_val).name if path_val else None)
+            if target_name:
+                for cand in sorted(dep_root.rglob(target_name)):
+                    if cand.is_file():
+                        return cand
+    return Path(path_val) if path_val else None
 
 
 @contextmanager
@@ -166,21 +217,35 @@ def load_bound_cache_receipts(cache_spec: dict[str, Any]) -> list[dict[str, Any]
 
     if not isinstance(cache_spec, dict):
         raise ValueError("receipt_cache_paths must be an object")
-    unknown = set(cache_spec) - {"phase1_path", "phase1_sha256", "phase3_path", "phase3_sha256"}
+    allowed = {
+        "phase1_path",
+        "phase1_id",
+        "phase1_sha256",
+        "phase3_path",
+        "phase3_id",
+        "phase3_sha256",
+    }
+    unknown = set(cache_spec) - allowed
     if unknown:
         raise ValueError(f"receipt_cache_paths has unknown keys {sorted(unknown)}")
     records: list[dict[str, Any]] = []
     for tag in ("phase1", "phase3"):
         path = cache_spec.get(f"{tag}_path")
-        if not path:
+        dep_id = cache_spec.get(f"{tag}_id")
+        if not path and not dep_id:
             continue
         want = cache_spec.get(f"{tag}_sha256")
         if not isinstance(want, str) or len(want) != 64:
             raise ValueError(f"UNBOUND-CACHE-RECEIPT: {tag}_path needs a 64-hex {tag}_sha256")
-        got = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+        resolved = _resolve_dependency_file(path, dep_id, want)
+        if resolved is None or not resolved.is_file():
+            raise ValueError(
+                f"MISSING-CACHE-RECEIPT: {tag} receipt {dep_id or path!r} not found (supply --dep-dir)"
+            )
+        got = hashlib.sha256(resolved.read_bytes()).hexdigest()
         if got != want.lower():
             raise ValueError(f"CACHE-RECEIPT-DIGEST-MISMATCH: {tag} receipt has sha256 {got}, spec says {want}")
-        rows = seed_peierls_cache_from_receipts(**{f"{tag}_path": path})
+        rows = seed_peierls_cache_from_receipts(**{f"{tag}_path": str(resolved)})
         records.append({"receipt": tag, "sha256": got, "rows_loaded": rows})
     return records
 

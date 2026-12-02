@@ -3,6 +3,7 @@ from fractions import Fraction
 from pathlib import Path
 import unittest
 
+from ftqc.compat import compare_claims, extract_claim
 from .__main__ import canonical,receipt
 
 
@@ -11,7 +12,9 @@ class JoinedWritebackTests(unittest.TestCase):
         directory = Path(__file__).parent/"examples"
         spec = json.loads((directory/"packed-writeback-512.json").read_text())
         evidence = receipt(spec)
-        self.assertEqual(canonical(evidence),canonical(json.loads((directory/"packed-writeback-512.receipt.json").read_text())))
+        archived = json.loads((directory/"packed-writeback-512.receipt.json").read_text())
+        self.assertEqual(canonical(receipt(spec, schema_version=1)), canonical(archived))
+        self.assertEqual(compare_claims(extract_claim(archived), extract_claim(evidence))[0], "CLAIM-EQUIVALENT")
         r=evidence["result"]
         self.assertEqual((r["packed_workload_slots"],r["unaddressed_memory_sites"]),(1015,1984))
         self.assertEqual(len(r["cases"]),8)

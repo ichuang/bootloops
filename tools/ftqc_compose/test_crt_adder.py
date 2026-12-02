@@ -5,6 +5,7 @@ from fractions import Fraction
 from math import comb
 from pathlib import Path
 
+from ftqc.compat import compare_claims, extract_claim
 from .__main__ import canonical, receipt
 
 
@@ -14,7 +15,9 @@ class CRTAdderTests(unittest.TestCase):
     def test_archived_and_independent_probability(self):
         spec = json.loads((self.directory/"crt-adder-512.json").read_text())
         report = receipt(spec)
-        self.assertEqual(canonical(report), canonical(json.loads((self.directory/"crt-adder-512.receipt.json").read_text())))
+        archived = json.loads((self.directory/"crt-adder-512.receipt.json").read_text())
+        self.assertEqual(canonical(receipt(spec, schema_version=1)), canonical(archived))
+        self.assertEqual(compare_claims(extract_claim(archived), extract_claim(report))[0], "CLAIM-EQUIVALENT")
         r = report["result"]
         self.assertTrue(r["target_achieved"])
         self.assertEqual((r["rails"], r["deadline"], r["coordinates"]), (17514,189,1175))
