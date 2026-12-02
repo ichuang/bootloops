@@ -43,3 +43,20 @@ def dag_to_qualtran_descriptor(dag: ArithDAG) -> dict[str, Any]:
         "bloq_counts": call_counts,
         "analytical_t_complexity": dag.estimate_costs(),
     }
+
+
+def qualtran_to_qasm3(bloq: Any, metadata: dict[str, Any] | None = None) -> str:
+    """Flatten a live `qualtran.Bloq` to Cirq/OpenQASM 3.0 via `cirq_bridge`."""
+    if not qualtran_available():
+        raise ImportError("Optional dependency `qualtran` is not installed")
+    circ = bloq.as_composite_bloq().to_cirq_circuit()
+    from .cirq_bridge import cirq_to_qasm3
+
+    return cirq_to_qasm3(circ, metadata=metadata)
+
+
+def bloq_spec_to_qasm3(task: str, params: dict[str, Any], *, metadata: dict[str, Any] | None = None) -> str:
+    """Emit canonical OpenQASM 3.0 for an arithmetic task/Qualtran-aligned specification."""
+    from ..arith_circuits import build_arithmetic_qasm3
+
+    return build_arithmetic_qasm3(task, params, extra_metadata=metadata)

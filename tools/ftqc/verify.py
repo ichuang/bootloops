@@ -37,6 +37,17 @@ SECURITY_REFUSAL_CODES = (
     "INSUFFICIENT-BUFFER",
     "MISSING-LIVE-IDLE",
     "NON-CAUSAL-FEEDFORWARD",
+    "CLUSTER-UNVERIFIED",
+    "CODE-RECEIPT-UNVERIFIED",
+    "ENVELOPE-UNVERIFIED",
+    "CONTRACT-UNVERIFIED",
+    "FACTORY-FOOTPRINT-MISMATCH",
+    "LOWERING-MISSING",
+    "ACTIVE-LOCATIONS-UNDERSTATED",
+    "INVALID-GRID-FLOORPLAN",
+    "UNREGISTERED-COMPONENT",
+    "REGISTRY-DIGEST-MISMATCH",
+    "REGISTRY-PARAM-MISMATCH",
 )
 
 
@@ -180,8 +191,8 @@ def verify_receipt(
                 provenance_cmp=prov_cmp,
             )
 
-    # --- 1. ftqc_compose receipts (v1 and v2) & bare algorithm-cert payloads ---
-    if schema in ("ftqc_compose-1", "ftqc_compose-2", "ftqc_algo_cert-1", "ftqc_algo_cert-2"):
+    # --- 1. ftqc_compose receipts (v1 and v2) & algorithm-cert payloads (v1..v3) ---
+    if schema in ("ftqc_compose-1", "ftqc_compose-2", "ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3"):
         if spec is None:
             return _refusal_report(
                 schema=schema,
@@ -205,7 +216,7 @@ def verify_receipt(
 
         try:
             with dependency_dir_scope(str(dep_dir) if dep_dir else None):
-                if schema in ("ftqc_algo_cert-1", "ftqc_algo_cert-2"):
+                if schema in ("ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3"):
                     recomp = algorithm_cert_result(spec)
                 else:
                     recomp = compose_receipt(spec)

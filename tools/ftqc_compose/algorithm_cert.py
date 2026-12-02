@@ -35,6 +35,7 @@ from .stochastic import probability
 from .tails import SIG, binomial_tail, cone_bound_result, local_stochastic_tail, sci, up
 
 CERT_SCHEMA = "ftqc_algo_cert-2"
+CERT_SCHEMA_V3 = "ftqc_algo_cert-3"
 ENGINE_VERSIONS = {
     "cone-tail": "cone-tail-1",
     "composed-cone-stages": "composed-cone-stages-1",
@@ -46,6 +47,14 @@ ENGINE_VERSIONS = {
     "native-runway-adder": "native-runway-adder-1",
     "native-multi-call-runway-adder": "native-multi-call-runway-adder-1",
 }
+
+
+def _is_strict_v3(spec: dict) -> bool:
+    return bool(
+        spec.get("strict_competition", False)
+        or spec.get("schema_version") == 3
+        or spec.get("cert_schema") == CERT_SCHEMA_V3
+    )
 INTERFACES = {"Type-I", "Track-II-S", "Track-II-C"}
 NOISE_MODELS = {"IID-Dep", "LS"}
 HARDWARE_MENUS = {"Clifford+T", "native-CCZ", "2Q-Clifford+T"}
@@ -138,7 +147,7 @@ def grover_exact_error(n: int, r: int, marked: int = 1) -> Fraction:
     return eps
 
 
-def _eval_intrinsic(intrinsic: dict) -> tuple[Fraction, dict]:
+def _eval_intrinsic(intrinsic: dict, *, strict: bool = False) -> tuple[Fraction, dict]:
     if not isinstance(intrinsic, dict) or "mode" not in intrinsic:
         raise ValueError("intrinsic must be a dict with a mode")
     mode = intrinsic["mode"]
@@ -179,7 +188,9 @@ def _eval_intrinsic(intrinsic: dict) -> tuple[Fraction, dict]:
         eps = _nonneg_rat(fres["half_diamond_upper"], "fourier-add.half_diamond_upper")
         return eps, {"mode": "fourier-add", "fourier_sha256": _digest(fres), "exact": False}
     if mode == "rational-bound":
-        # Only permitted when accompanied by an explicit derivation receipt hash
+        if strict:
+            raise ValueError("ENVELOPE-UNVERIFIED: intrinsic mode 'rational-bound' is forbidden in ftqc_algo_cert-3")
+        # Only permitted in legacy mode when accompanied by an explicit derivation receipt hash
         if "derivation_sha256" not in intrinsic or not intrinsic.get("premise"):
             raise ValueError("intrinsic rational-bound requires derivation_sha256 and premise")
         eps = _nonneg_rat(intrinsic["upper"], "intrinsic.upper")
@@ -190,6 +201,33 @@ def _eval_intrinsic(intrinsic: dict) -> tuple[Fraction, dict]:
             "exact": bool(intrinsic.get("exact", False)),
         }
     raise ValueError(f"unknown intrinsic mode {mode!r}")
+
+
+def _kmx_op_counts(circuit) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for op in circuit.ops:
+        k = op.kind
+        if k == "Z_POW" and op.angle in (Fraction(1, 4), Fraction(-1, 4), Fraction(7, 4)):
+            k_key = "T" if op.angle == Fraction(1, 4) else "TDG"
+        else:
+            k_key = k
+        counts[k_key] = counts.get(k_key, 0) + 1
+        if op.condition is not None:
+            counts["COND_FIXUP"] = counts.get("COND_FIXUP", 0) + 1
+    return counts
+
+
+def _block_op_counts(program: dict) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for op in program.get("ops", []):
+        if not op:
+            continue
+        k = str(op[0])
+        if k == "ERASE":
+            counts["HMR"] = counts.get("HMR", 0) + 1
+        elif k in ("AND", "CX", "XF", "DROP", "ZERO"):
+            counts[k] = counts.get(k, 0) + 1
+    return counts
 
 
 def _run_logical_checks(checks: list, ft_program: dict | None = None) -> list[dict]:
@@ -222,6 +260,7 @@ def _run_logical_checks(checks: list, ft_program: dict | None = None) -> list[di
                 "circuit_sha256": circuit.sha256(),
                 "num_public_qubits": res.num_public_qubits,
                 "num_hmr": res.num_hmr,
+                "op_counts": _kmx_op_counts(circuit),
                 "valid": True,
             }
             if "expected_phase_monomials" in chk:
@@ -256,7 +295,43 @@ def _run_logical_checks(checks: list, ft_program: dict | None = None) -> list[di
                 "kind": "block-program",
                 "name": chk.get("name", f"blocks_{idx}"),
                 "program_sha256": bres["program_sha256"],
+                "op_counts": _block_op_counts(bspec.get("program", {})),
                 "status": "proved",
+            })
+        elif ck == "qasm3-arith":
+            from ftqc_uncompute.arith_verify import verify_arithmetic_qasm3
+
+            qasm_text = chk.get("qasm3")
+            if qasm_text is None and chk.get("qasm3_path"):
+                with open(str(chk["qasm3_path"]), "r", encoding="utf-8") as fh:
+                    qasm_text = fh.read()
+            if not isinstance(qasm_text, str) or not qasm_text.strip():
+                raise ValueError(f"logical_checks[{idx}] qasm3-arith requires non-empty 'qasm3' text or 'qasm3_path'")
+            pspec = chk.get("problem_spec")
+            if not isinstance(pspec, dict):
+                raise ValueError(f"logical_checks[{idx}] qasm3-arith requires dict 'problem_spec'")
+            ares = verify_arithmetic_qasm3(
+                qasm_text,
+                pspec,
+                solver=chk.get("solver"),
+                timeout=int(chk.get("timeout", 600)),
+                max_monomials=int(chk.get("max_monomials", 8192)),
+            )
+            if not ares.get("valid", False):
+                raise ValueError(
+                    f"logical_checks[{idx}] qasm3-arith failed verification: {ares.get('findings')}"
+                )
+            out.append({
+                "kind": "qasm3-arith",
+                "name": chk.get("name", f"qasm3_{idx}"),
+                "task": ares["task"],
+                "width": ares["width"],
+                "circuit_sha256": ares["circuit_sha256"],
+                "problem_spec": pspec,
+                "proof_method": ares["proof_method"],
+                "lrat_verified": bool(ares.get("lrat_verified", False)),
+                "op_counts": ares["op_counts"],
+                "valid": True,
             })
         elif ck == "pebbling":
             from ftqc_uncompute.pebbling import PebbleDAG, PebbleStep, validate_pebbling_schedule
@@ -491,7 +566,15 @@ def _validate_explicit_ticks(sched: dict, interface: str, hardware: str, connect
     }
 
 
-def _validate_macro_boxes(sched: dict, interface: str, hardware: str, connectivity: str, closed_box: bool) -> dict:
+def _validate_macro_boxes(
+    sched: dict,
+    interface: str,
+    hardware: str,
+    connectivity: str,
+    closed_box: bool,
+    *,
+    strict: bool = False,
+) -> dict:
     q_peak = _pos_int(sched["Q_peak"], "schedule.Q_peak")
     d_ticks = _pos_int(sched["D_ticks"], "schedule.D_ticks")
     boxes = sched.get("boxes")
@@ -509,7 +592,10 @@ def _validate_macro_boxes(sched: dict, interface: str, hardware: str, connectivi
         cols = _pos_int(grid["cols"], "grid.cols")
         if rows * cols < q_peak:
             raise ValueError(f"2D-Grid {rows}x{cols} has fewer sites than Q_peak={q_peak}")
-        for idx, edge in enumerate(grid.get("couplings", [])):
+        couplings = grid.get("couplings", [])
+        if strict and q_peak >= 2 and not couplings:
+            raise ValueError("INVALID-GRID-FLOORPLAN: 2D-Grid macro-boxes schedule has empty grid.couplings")
+        for idx, edge in enumerate(couplings):
             if (not isinstance(edge, list) or len(edge) != 2
                     or any(not isinstance(p, list) or len(p) != 2 for p in edge)):
                 raise ValueError(f"grid.couplings[{idx}] must be [[r1,c1],[r2,c2]]")
@@ -550,6 +636,8 @@ def _validate_macro_boxes(sched: dict, interface: str, hardware: str, connectivi
         area = (qe - qs) * (te - ts)
         if bkind == "idle" and locs < area:
             raise ValueError(f"boxes[{idx}] idle box has {locs} locations < {area} qubit-ticks")
+        if strict and locs < area:
+            raise ValueError(f"ACTIVE-LOCATIONS-UNDERSTATED: boxes[{idx}] ({bkind}) has locations={locs} < area={area}")
         total_locs += locs
         if bkind == "idle":
             idle_locs += locs
@@ -587,13 +675,32 @@ def _validate_macro_boxes(sched: dict, interface: str, hardware: str, connectivi
             exhaust = deliveries * (p_rej ** retry_cap)
             retry_exhaustion += exhaust
             batch_corr = bool(prod_spec.get("batch_correlated", out_per > 1))
-            if out_per > 1 and not batch_corr and not prod_spec.get("decoupling_receipt_sha256"):
-                raise ValueError(f"boxes[{idx}]: multi-output batch requires batch_correlated=True or decoupling receipt")
+            if out_per > 1 and not batch_corr:
+                if strict:
+                    dec_reg = prod_spec.get("decoupling_registry_id")
+                    if not isinstance(dec_reg, str) or not dec_reg:
+                        raise ValueError(
+                            f"FACTORY-FOOTPRINT-MISMATCH: boxes[{idx}] multi-output batch_correlated=False requires decoupling_registry_id"
+                        )
+                    from ftqc.registry import verify_registry_bound
+
+                    verify_registry_bound(
+                        kind="decoupling",
+                        reg_id=dec_reg,
+                        expected_sha256=prod_spec.get("decoupling_receipt_sha256"),
+                    )
+                elif not prod_spec.get("decoupling_receipt_sha256"):
+                    raise ValueError(f"boxes[{idx}]: multi-output batch requires batch_correlated=True or decoupling receipt")
             produced_events.append((te, rkind, deliveries * out_per, batch_corr))
             factories_out.append({
                 "name": b.get("name", f"factory_{idx}"),
                 "resource": rkind,
                 "q_span": qe - qs,
+                "t_span": te - ts,
+                "unit_qubits": unit_q,
+                "unit_ticks": unit_t,
+                "deliveries": deliveries,
+                "outputs_per_delivery": out_per,
                 "total_outputs": deliveries * out_per,
                 "retry_cap": retry_cap,
                 "retry_mode": retry_mode,
@@ -779,10 +886,10 @@ def _validate_macro_boxes(sched: dict, interface: str, hardware: str, connectivi
     }
 
 
-def _verify_code_params(code_spec: dict, where: str) -> dict:
+def _verify_code_params(code_spec: dict, where: str, *, strict: bool = False) -> dict:
     if not isinstance(code_spec, dict):
         raise ValueError(f"{where}: code spec must be a dict")
-    if "verified_component_radius" in code_spec and "receipt" not in code_spec and "builtin" not in code_spec:
+    if "verified_component_radius" in code_spec and "receipt" not in code_spec and "builtin" not in code_spec and "registry_id" not in code_spec:
         raise ValueError(f"{where}: bare verified_component_radius forbidden without code/decoder receipt")
     if "builtin" in code_spec:
         bname = code_spec["builtin"]
@@ -792,20 +899,63 @@ def _verify_code_params(code_spec: dict, where: str) -> dict:
         if code_spec.get("n", info["n"]) != info["n"] or code_spec.get("t", info["t"]) != info["t"]:
             raise ValueError(f"{where}: n/t mismatch against verified {bname} parameters")
         return dict(info, source=f"ftqc_codes.builtin:{bname}")
-    if "receipt" in code_spec:
-        rec = code_spec["receipt"]
-        if not isinstance(rec, dict) or rec.get("result", {}).get("status") not in ("proved", "verified", "certified"):
-            raise ValueError(f"{where}: embedded code/decoder receipt is not proved")
+    if "registry_id" in code_spec:
+        from ftqc.registry import verify_registry_bound
+
         n = _pos_int(code_spec["n"], f"{where}.n")
         t = _nonneg_int(code_spec["t"], f"{where}.t")
         d = _pos_int(code_spec.get("d", 2 * t + 1), f"{where}.d")
         if 2 * t + 1 > d:
             raise ValueError(f"{where}: claimed radius t={t} exceeds floor((d-1)/2) for d={d}")
+        _entry, _payload, sha = verify_registry_bound(
+            kind="code_receipt",
+            reg_id=str(code_spec["registry_id"]),
+            expected_sha256=code_spec.get("registry_sha256"),
+            expected_params={"n": n, "d": d, "t": t},
+        )
+        return {"n": n, "t": t, "d": d, "receipt_sha256": sha, "source": f"registry:{code_spec['registry_id']}"}
+    if "receipt" in code_spec:
+        rec = code_spec["receipt"]
+        n = _pos_int(code_spec["n"], f"{where}.n")
+        t = _nonneg_int(code_spec["t"], f"{where}.t")
+        d = _pos_int(code_spec.get("d", 2 * t + 1), f"{where}.d")
+        if 2 * t + 1 > d:
+            raise ValueError(f"{where}: claimed radius t={t} exceeds floor((d-1)/2) for d={d}")
+        if strict:
+            if not isinstance(rec, dict) or rec.get("schema") != "ftqc_codes-receipt-1":
+                raise ValueError(
+                    f"CODE-RECEIPT-UNVERIFIED: {where}: ftqc_algo_cert-3 requires verified 'ftqc_codes-receipt-1' or 'registry_id'"
+                )
+            from ftqc_codes import certify as fc_certify
+
+            try:
+                fc_certify.verify(rec, full=bool(code_spec.get("verify_full", True)))
+            except Exception as exc:
+                raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {where}: {exc}") from exc
+            facts = rec.get("facts", {})
+            lo_d = facts.get("d", {}).get("lower")
+            rec_n = facts.get("n")
+            rec_t = facts.get("t")
+            if rec_n != n or lo_d is None or int(lo_d) < d or rec_t is None or int(rec_t) < t:
+                raise ValueError(
+                    f"CODE-RECEIPT-UNVERIFIED: {where}: receipt proves n={rec_n}, d>={lo_d}, t={rec_t}, not n={n}, d={d}, t={t}"
+                )
+            return {"n": n, "t": t, "d": d, "receipt_sha256": _digest(rec), "source": "ftqc_codes-verified"}
+        if not isinstance(rec, dict) or rec.get("result", {}).get("status") not in ("proved", "verified", "certified"):
+            raise ValueError(f"{where}: embedded code/decoder receipt is not proved")
         return {"n": n, "t": t, "d": d, "receipt_sha256": _digest(rec), "source": "embedded-receipt"}
     raise ValueError(f"{where}: code parameters must reference a verified builtin or proved receipt")
 
 
-def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dict, closed_box: bool) -> tuple[Fraction, dict]:
+def _eval_ft_bound(
+    ft_spec: dict,
+    p: Fraction,
+    noise_model: str,
+    sched_info: dict,
+    closed_box: bool,
+    *,
+    strict: bool = False,
+) -> tuple[Fraction, dict]:
     if not isinstance(ft_spec, dict) or "engine" not in ft_spec:
         raise ValueError("ft_bound must be a dict with an engine")
     if ft_spec.get("heuristic", False) or ft_spec.get("engine") == "heuristic-surface":
@@ -819,7 +969,7 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
     if eng == "cone-tail":
         from ftqc_gadgets import cones
 
-        inner_info = _verify_code_params(ft_spec["inner"], "ft_bound.inner")
+        inner_info = _verify_code_params(ft_spec["inner"], "ft_bound.inner", strict=strict)
         prog = cones.Program.from_json(ft_spec["program"])
         flow = cones.Flow(prog)
         chk = cones.contained(prog, flow, samples=int(ft_spec.get("algebra_samples", 4)), seed=1)
@@ -835,7 +985,7 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             "contracts": ft_spec.get("contracts", {}),
         }
         if "outer" in ft_spec:
-            outer_info = _verify_code_params(ft_spec["outer"], "ft_bound.outer")
+            outer_info = _verify_code_params(ft_spec["outer"], "ft_bound.outer", strict=strict)
             tail_in["outer"] = {"n": outer_info["n"], "t": outer_info["t"]}
         # Check closed-box resource coverage in contracts
         led = cones.ledger(flow)
@@ -844,11 +994,52 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             for rkind in led["resources"]:
                 if rkind == "std":
                     continue
+                if strict and ft_spec.get("inline_verified_ancillas", {}).get(rkind):
+                    raise ValueError(
+                        f"CONTRACT-UNVERIFIED: ftqc_algo_cert-3 forbids unscheduled inline_verified_ancillas bypass for {rkind!r}"
+                    )
                 if rkind not in supplied_kinds and not ft_spec.get("inline_verified_ancillas", {}).get(rkind):
                     raise ValueError(
                         f"closed-box violation: cone program consumes {rkind!r} without a scheduled factory or inline receipt"
                     )
-        for fkind, fspec in ft_spec.get("physical_factories", {}).items():
+        phys_facs = ft_spec.get("physical_factories", {})
+        filt_specs = ft_spec.get("filter_contracts", {})
+        if strict:
+            if ft_spec.get("inline_verified_ancillas"):
+                raise ValueError("CONTRACT-UNVERIFIED: inline_verified_ancillas is forbidden in ftqc_algo_cert-3")
+            for ckind in ft_spec.get("contracts", {}):
+                if ckind == "std":
+                    continue
+                if ckind in phys_facs:
+                    continue
+                if ckind not in filt_specs:
+                    raise ValueError(
+                        f"CONTRACT-UNVERIFIED: contracts[{ckind!r}] lacks physical_factories or filter_contracts proof"
+                    )
+                from .filters import filter_contract_result
+
+                fcspec = dict(filt_specs[ckind])
+                if "registry_id" in fcspec:
+                    from ftqc.registry import verify_registry_bound
+
+                    _e, fc_out, _sha = verify_registry_bound(
+                        kind="filter_contract",
+                        reg_id=str(fcspec["registry_id"]),
+                        expected_sha256=fcspec.get("registry_sha256"),
+                    )
+                    derived_c = fc_out.get("contract", fc_out)
+                else:
+                    fcspec["p"] = str(p)
+                    derived_c = filter_contract_result(fcspec)
+                    if "contract" in derived_c:
+                        derived_c = derived_c["contract"]
+                c_given = ft_spec["contracts"][ckind]
+                for sec in ("X", "Z"):
+                    if sec in derived_c and _nonneg_rat(c_given.get(sec, {}).get("pi", "0"), f"{ckind}.{sec}.pi") < _nonneg_rat(derived_c[sec]["pi"], f"derived.{ckind}.{sec}.pi"):
+                        raise ValueError(
+                            f"CONTRACT-UNVERIFIED: contracts[{ckind!r}].{sec}.pi understates verified filter-contract error"
+                        )
+        for fkind, fspec in phys_facs.items():
             if fspec.get("scheme") != "bottom-up-and2":
                 raise ValueError(f"unknown physical_factories scheme for {fkind!r}")
             from .magic_factories_physical import certify_bottom_up_and2_factory
@@ -868,6 +1059,12 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             for fb in matching:
                 if Fraction(fb["accept_prob_lower"]) > Fraction(derived["accept_prob_lower"]):
                     raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {derived['accept_prob_lower']}")
+                if strict:
+                    if int(fb["unit_qubits"]) < int(derived["unit_qubits"]) or int(fb["unit_ticks"]) < int(derived["unit_ticks"]):
+                        raise ValueError(
+                            f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) "
+                            f"< derived ({derived['unit_qubits']}x{derived['unit_ticks']})"
+                        )
         tres = cone_bound_result(tail_in)
         cone_upper = _nonneg_rat(tres["upper"], "cone-bound.upper")
         extra_magic_junk = _nonneg_rat(ft_spec.get("extra_factory_junk_upper", "0"), "extra_factory_junk_upper")
@@ -881,7 +1078,7 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             "retry_exhaustion_upper": str(retry_tail),
             "extra_factory_junk_upper": str(extra_magic_junk),
             "effective_fault_order": (inner_info["t"] + 1) * (
-                (_verify_code_params(ft_spec["outer"], "ft_bound.outer")["t"] + 1) if "outer" in ft_spec else 1
+                (_verify_code_params(ft_spec["outer"], "ft_bound.outer", strict=strict)["t"] + 1) if "outer" in ft_spec else 1
             ),
         }
 
@@ -898,7 +1095,7 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             mult = _pos_int(st.get("multiplicity", 1), f"stages[{s_idx}].multiplicity")
             sub_ft = dict(st["cone_spec"], engine="cone-tail")
             # Evaluate single-stage cone bound without double-counting schedule-wide retry_tail
-            sub_val, sub_info = _eval_ft_bound(sub_ft, p, noise_model, dict(sched_info, retry_exhaustion_upper=Fraction(0)), closed_box)
+            sub_val, sub_info = _eval_ft_bound(sub_ft, p, noise_model, dict(sched_info, retry_exhaustion_upper=Fraction(0)), closed_box, strict=strict)
             acc_cone += mult * sub_val
             min_order = sub_info["effective_fault_order"] if min_order is None else min(min_order, sub_info["effective_fault_order"])
             led = sub_info["ledger"]
@@ -938,7 +1135,7 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
         # Direct fault-enumeration audit on explicit-ticks Clifford schedule via ftqc_faults.audit
         if sched_info["mode"] != "explicit-ticks":
             raise ValueError("direct-clifford-audit requires explicit-ticks schedule")
-        code_info = _verify_code_params(ft_spec["code"], "ft_bound.code")
+        code_info = _verify_code_params(ft_spec["code"], "ft_bound.code", strict=strict)
         # Re-verify cones.Direct on the block program if supplied, and count physical regions
         from ftqc_codes import codes as fcodes
         from ftqc_gadgets import cones
@@ -1019,10 +1216,19 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             mult = _pos_int(tm.get("count", 1), f"terms[{idx}].count")
             if tk == "binomial-tail":
                 # Verify t comes from a proved distance d >= 2*t + 1
-                d = _pos_int(tm["distance"], f"terms[{idx}].distance")
-                t = _nonneg_int(tm["radius"], f"terms[{idx}].radius")
-                if 2 * t + 1 > d or not tm.get("distance_source"):
-                    raise ValueError(f"terms[{idx}]: unverified radius {t} for distance {d}")
+                if strict:
+                    if "code" not in tm:
+                        raise ValueError(f"ENVELOPE-UNVERIFIED: terms[{idx}] binomial-tail requires verified 'code' object in ftqc_algo_cert-3")
+                    cinfo = _verify_code_params(tm["code"], f"terms[{idx}].code", strict=True)
+                    d = int(cinfo["d"])
+                    t = _nonneg_int(tm["radius"], f"terms[{idx}].radius")
+                    if t > int(cinfo["t"]) or 2 * t + 1 > d:
+                        raise ValueError(f"ENVELOPE-UNVERIFIED: terms[{idx}] radius {t} exceeds verified code t={cinfo['t']}")
+                else:
+                    d = _pos_int(tm["distance"], f"terms[{idx}].distance")
+                    t = _nonneg_int(tm["radius"], f"terms[{idx}].radius")
+                    if 2 * t + 1 > d or not tm.get("distance_source"):
+                        raise ValueError(f"terms[{idx}]: unverified radius {t} for distance {d}")
                 trials = _pos_int(tm["trials"], f"terms[{idx}].trials")
                 loc_mult = _pos_int(tm.get("locations_per_trial", 1), f"terms[{idx}].locations_per_trial")
                 q_rate = min(Fraction(1), loc_mult * p) if noise_model == "LS" else (Fraction(1) - (Fraction(1) - p) ** loc_mult)
@@ -1033,6 +1239,8 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
                 min_order = (t + 1) if min_order is None else min(min_order, t + 1)
                 term_summaries.append({"name": tm.get("name", f"term_{idx}"), "kind": tk, "upper": str(val_up)})
             elif tk == "pair-mark-binomial":
+                if strict:
+                    raise ValueError(f"ENVELOPE-UNVERIFIED: terms[{idx}] unverified 'pair-mark-binomial' is forbidden in ftqc_algo_cert-3")
                 # Exact I + 2J >= marks bound from BICYCLE_ADDER_512 (I ~ Bin(S, p), J ~ Bin(D, p))
                 if noise_model != "IID-Dep":
                     raise ValueError("pair-mark-binomial requires IID-Dep noise model")
@@ -1064,6 +1272,8 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
                 min_order = order_here if min_order is None else min(min_order, order_here)
                 term_summaries.append({"name": tm.get("name", f"pair_{idx}"), "kind": tk, "upper": str(val_up)})
             elif tk == "rm15-distill":
+                if strict:
+                    raise ValueError(f"ENVELOPE-UNVERIFIED: terms[{idx}] unverified 'rm15-distill' formula is forbidden in ftqc_algo_cert-3; use certified factory")
                 # Exact Reed-Muller [[15,1,3]] 15-to-1 Z-error distillation formula from and_delivery
                 r_in = _nonneg_rat(tm["input_error_upper"], f"terms[{idx}].input_error_upper")
                 if not tm.get("input_source"):
@@ -1083,9 +1293,31 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
                     "upper": str(val_up),
                 })
             elif tk == "receipt-bound":
-                if not tm.get("source_sha256") or not tm.get("source_path"):
-                    raise ValueError(f"terms[{idx}]: receipt-bound requires source_path and source_sha256")
-                val = _nonneg_rat(tm["upper"], f"terms[{idx}].upper")
+                if strict:
+                    reg_id = tm.get("registry_id")
+                    if not isinstance(reg_id, str) or not reg_id:
+                        raise ValueError(f"ENVELOPE-UNVERIFIED: terms[{idx}] receipt-bound requires registered 'registry_id' in ftqc_algo_cert-3")
+                    from ftqc.registry import verify_registry_bound
+
+                    _e, reg_payload, reg_sha = verify_registry_bound(
+                        kind=str(tm.get("registry_kind", "envelope_bound")),
+                        reg_id=reg_id,
+                        expected_sha256=tm.get("registry_sha256") or tm.get("source_sha256"),
+                    )
+                    reg_res = reg_payload.get("result", reg_payload)
+                    val_verified = _nonneg_rat(
+                        reg_res.get("eps_ft_upper", reg_res.get("ler_hi_exact", reg_res.get("upper", "1"))),
+                        f"registry[{reg_id}].upper",
+                    )
+                    val = max(val_verified, _nonneg_rat(tm["upper"], f"terms[{idx}].upper"))
+                    src_path = f"registry:{reg_id}"
+                    src_sha = reg_sha
+                else:
+                    if not tm.get("source_sha256") or not tm.get("source_path"):
+                        raise ValueError(f"terms[{idx}]: receipt-bound requires source_path and source_sha256")
+                    val = _nonneg_rat(tm["upper"], f"terms[{idx}].upper")
+                    src_path = str(tm["source_path"])
+                    src_sha = str(tm["source_sha256"])
                 val_up = up(mult * val, SIG)
                 acc += val_up
                 ord_k = _pos_int(tm.get("fault_order", 2), f"terms[{idx}].fault_order")
@@ -1093,8 +1325,8 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
                 term_summaries.append({
                     "name": tm.get("name", f"rec_{idx}"),
                     "kind": tk,
-                    "source_path": str(tm["source_path"]),
-                    "source_sha256": str(tm["source_sha256"]),
+                    "source_path": src_path,
+                    "source_sha256": src_sha,
                     "upper": str(val_up),
                 })
             else:
@@ -1197,6 +1429,12 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
                     raise ValueError(
                         f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}"
                     )
+                if strict:
+                    if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
+                        raise ValueError(
+                            f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) "
+                            f"< derived ({der['unit_qubits']}x{der['unit_ticks']})"
+                        )
             need_cnt = _nonneg_int(consumed_res.get(rkind, 0), f"consumed_resources.{rkind}")
             if closed_box:
                 produced_cnt = sum(int(fb["total_outputs"]) for fb in matching_boxes)
@@ -1333,13 +1571,38 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
             "ftqc_decoders-cluster-cert-1",
         )
         for idx, cr in enumerate(ft_spec.get("certified_cluster_terms", [])):
-            # Audited exhaustive cluster receipt term (refusing unverified radius!)
+            mult = _pos_int(cr.get("count", 1), f"certified_cluster_terms[{idx}].count")
+            if strict:
+                from ftqc.registry import verify_registry_cluster_term
+
+                vcr = verify_registry_cluster_term(
+                    cr,
+                    physical_p=p,
+                    noise_model=noise_model,
+                    decoder_cfg=dec_cfg,
+                )
+                t_cl = int(vcr["r_cert"])
+                c_ler = vcr["ler_exact"]
+                cluster_err += mult * c_ler
+                ord_here = t_cl + 1
+                min_order = ord_here if min_order is None else min(min_order, ord_here)
+                block_summaries.append({
+                    "source": "registry_cluster_cert",
+                    "registry_id": vcr["registry_id"],
+                    "registry_sha256": vcr["sha256"],
+                    "model_scope": vcr["model_scope"],
+                    "label": cr.get("label", vcr["registry_id"]),
+                    "r_cert": t_cl,
+                    "count": mult,
+                    "unit_ler_hi": str(up(c_ler, SIG)),
+                })
+                continue
+            # Legacy v1/v2 audited exhaustive cluster receipt term
             if "certified_component_radius" not in cr or "num_mechanisms" not in cr:
                 raise ValueError(f"certified_cluster_terms[{idx}]: missing exhaustive cluster certification fields")
             if cr.get("source_schema") not in allowed_cluster_schemas:
                 raise ValueError(f"certified_cluster_terms[{idx}]: invalid cluster receipt schema")
             t_cl = _nonneg_int(cr["certified_component_radius"], f"certified_cluster_terms[{idx}].r_cert")
-            mult = _pos_int(cr.get("count", 1), f"certified_cluster_terms[{idx}].count")
             c_ler = _nonneg_rat(cr["ler_hi"], f"certified_cluster_terms[{idx}].ler_hi")
             cluster_err += mult * c_ler
             ord_here = t_cl + 1
@@ -1414,6 +1677,12 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
                             raise ValueError(
                                 f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}"
                             )
+                        if strict:
+                            if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
+                                raise ValueError(
+                                    f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) "
+                                    f"< derived ({der['unit_qubits']}x{der['unit_ticks']})"
+                                )
                     derived_qldpc_facs[rkind] = {
                         "scheme": qscheme,
                         "output_error_upper": der["output_error_upper"],
@@ -1423,9 +1692,29 @@ def _eval_ft_bound(ft_spec: dict, p: Fraction, noise_model: str, sched_info: dic
                     }
                     magic_err += ncnt * m_unit
                 elif qscheme == "audited-magic-transfer":
-                    if not qf.get("source_sha256") or not qf.get("source_path"):
-                        raise ValueError(f"{rkind}: audited-magic-transfer requires source_path and source_sha256")
-                    m_unit = _nonneg_rat(qf["unit_error_upper"], f"{rkind}.unit_error_upper")
+                    if strict:
+                        reg_id = qf.get("registry_id")
+                        if not isinstance(reg_id, str) or not reg_id:
+                            raise ValueError(
+                                f"ENVELOPE-UNVERIFIED: {rkind}: ftqc_algo_cert-3 requires registered 'registry_id' for audited-magic-transfer"
+                            )
+                        from ftqc.registry import verify_registry_bound
+
+                        _e, reg_payload, _sha = verify_registry_bound(
+                            kind="magic_factory",
+                            reg_id=reg_id,
+                            expected_sha256=qf.get("registry_sha256") or qf.get("source_sha256"),
+                        )
+                        reg_res = reg_payload.get("result", reg_payload)
+                        verified_err = _nonneg_rat(
+                            reg_res.get("output_error_exact", reg_res.get("output_error_upper", "1")),
+                            f"registry[{reg_id}].output_error_upper",
+                        )
+                        m_unit = max(verified_err, _nonneg_rat(qf["unit_error_upper"], f"{rkind}.unit_error_upper"))
+                    else:
+                        if not qf.get("source_sha256") or not qf.get("source_path"):
+                            raise ValueError(f"{rkind}: audited-magic-transfer requires source_path and source_sha256")
+                        m_unit = _nonneg_rat(qf["unit_error_upper"], f"{rkind}.unit_error_upper")
                     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
@@ -1472,17 +1761,23 @@ def algorithm_cert_result(spec: dict) -> dict:
     bound to their SHA-256 digests but are not recomputed here. When any cached
     bound is used, the receipt lists the digests under `external_bound_receipts`,
     the status becomes `conditional-certified`, and the result is not
-    competition-eligible. The cache lives only for this call.
+    competition-eligible. Verified Organizers' Registry entries (`ftqc.registry`)
+    are checked live and keep `competition_eligible=True`.
     """
+    from ftqc import registry as ftqc_reg
     from .surface_magic_factory import receipt_cache_scope
 
     _CACHE_RECORDS.clear()
+    reg_hits_start = len(ftqc_reg._REGISTRY_HITS)
     try:
         with receipt_cache_scope() as hits:
             result = _algorithm_cert_result_inner(spec)
         records = list(_CACHE_RECORDS)
     finally:
         _CACHE_RECORDS.clear()
+    reg_hits = list(ftqc_reg._REGISTRY_HITS[reg_hits_start:])
+    if reg_hits:
+        result["registry_dependencies"] = reg_hits
     if hits:
         result["status"] = "conditional-certified"
         result["competition_eligible"] = False
@@ -1495,10 +1790,11 @@ def algorithm_cert_result(spec: dict) -> dict:
 
 
 def _algorithm_cert_result_inner(spec: dict) -> dict:
-    """Evaluate `kind == \"algorithm-cert\"` specification and return `ftqc_algo_cert-1` result."""
+    """Evaluate `kind == \"algorithm-cert\"` specification and return `ftqc_algo_cert-2` or `ftqc_algo_cert-3` result."""
     _reject_floats(spec)
     if not isinstance(spec, dict) or spec.get("kind") != "algorithm-cert":
         raise ValueError("expected kind == 'algorithm-cert'")
+    strict = _is_strict_v3(spec)
 
     algorithm = str(spec["algorithm"])
     interface = str(spec["interface"])
@@ -1646,15 +1942,31 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
         else:
             raise ValueError(f"unsupported native-study kind {skind!r}")
     else:
-        eps_alg, intrinsic_info = _eval_intrinsic(spec["intrinsic"])
+        eps_alg, intrinsic_info = _eval_intrinsic(spec["intrinsic"], strict=strict)
         logical_out = _run_logical_checks(spec.get("logical_checks", []), spec.get("ft_bound", {}).get("program"))
+        grid_fp_summary = None
         if smode == "explicit-ticks":
             sched_info = _validate_explicit_ticks(sched, interface, hardware, connectivity)
         elif smode == "macro-boxes":
-            sched_info = _validate_macro_boxes(sched, interface, hardware, connectivity, closed_box)
+            sched_info = _validate_macro_boxes(sched, interface, hardware, connectivity, closed_box, strict=strict)
+            if strict and connectivity == "2D-Grid":
+                from .grid_layout import validate_grid_floorplan
+
+                grid_fp_summary = validate_grid_floorplan(sched, sched_info, strict=True)
         else:
             raise ValueError(f"unknown schedule mode {smode!r}")
-        eps_ft, ft_info = _eval_ft_bound(spec["ft_bound"], p, noise_model, sched_info, closed_box)
+        eps_ft, ft_info = _eval_ft_bound(spec["ft_bound"], p, noise_model, sched_info, closed_box, strict=strict)
+        from .lowering_audit import audit_lowering
+
+        lowering_summary = audit_lowering(spec, logical_out, sched_info, ft_info, strict=strict)
+
+    if smode == "native-study":
+        grid_fp_summary = None
+        lowering_summary = None
+        if strict:
+            from .lowering_audit import audit_lowering
+
+            lowering_summary = audit_lowering(spec, logical_out, sched_info, ft_info, strict=True)
 
     if ft_info.get("effective_fault_order", 0) < 2:
         raise ValueError(f"fault-tolerance order {ft_info.get('effective_fault_order')} < 2 is unencoded/non-FT")
@@ -1681,9 +1993,9 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
     provenance = spec.get("provenance", {"origin": "native-cert-first"})
     d_per_call = sched_info["D_ticks"] // calls if sched_info["D_ticks"] % calls == 0 else None
 
-    return {
+    res_out = {
         "status": "certified" if closed_box else "conditional-certified",
-        "cert_schema": CERT_SCHEMA,
+        "cert_schema": CERT_SCHEMA_V3 if strict else CERT_SCHEMA,
         "algorithm": algorithm,
         "interface": interface,
         "calls": calls,
@@ -1718,6 +2030,11 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
         "premises": premises,
         "provenance": provenance,
     }
+    if lowering_summary is not None:
+        res_out["lowering_summary"] = lowering_summary
+    if grid_fp_summary is not None:
+        res_out["grid_floorplan_summary"] = grid_fp_summary
+    return res_out
 
 
 def main(argv: list[str] | None = None) -> int:

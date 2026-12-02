@@ -639,6 +639,16 @@ def build_surface_zz_xx_circuit(
     return circ, coords, {"observable_names": obs_names, **audit}
 
 
+import copy
+
+_WINDOW_PEIERLS_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+
+def clear_window_peierls_cache() -> None:
+    """Clear intra-run window Peierls memoization cache."""
+    _WINDOW_PEIERLS_CACHE.clear()
+
+
 def certify_windowed_matching_peierls(spec: dict[str, Any]) -> dict[str, Any]:
     """Certify surface-code windowed lattice surgery with Peierls bounds."""
     _reject_floats(spec, "spec")
@@ -650,6 +660,49 @@ def certify_windowed_matching_peierls(spec: dict[str, Any]) -> dict[str, Any]:
     ckind = spec.get("circuit_kind", "zz_xx")
     d = _pos_int(spec["distance"], "distance")
     require_buf = bool(spec.get("require_buffer_ge_d", True))
+    sectors_key = tuple(str(s) for s in spec.get("sectors", ("Z", "X")))
+    cache_key: tuple[Any, ...] | None = None
+    if ckind == "patch_pair":
+        cache_key = (
+            "patch_pair",
+            d,
+            _pos_int(spec.get("rounds", d), "rounds"),
+            str(spec.get("axis", "Z")).upper(),
+            str(p),
+            noise,
+            require_buf,
+            sectors_key,
+        )
+    elif ckind == "zz_xx":
+        cache_key = (
+            "zz_xx",
+            d,
+            _pos_int(spec.get("merge_rounds", d), "merge_rounds"),
+            _nonneg_int(spec.get("buffer_rounds", d), "buffer_rounds"),
+            str(p),
+            noise,
+            require_buf,
+            sectors_key,
+        )
+    if cache_key is not None and cache_key in _WINDOW_PEIERLS_CACHE:
+        return copy.deepcopy(_WINDOW_PEIERLS_CACHE[cache_key])
+    res = _certify_windowed_matching_peierls_uncached(spec, p, noise, ckind, d, require_buf, sectors_key)
+    if cache_key is not None:
+        if len(_WINDOW_PEIERLS_CACHE) >= 256:
+            _WINDOW_PEIERLS_CACHE.clear()
+        _WINDOW_PEIERLS_CACHE[cache_key] = copy.deepcopy(res)
+    return res
+
+
+def _certify_windowed_matching_peierls_uncached(
+    spec: dict[str, Any],
+    p: Fraction,
+    noise: str,
+    ckind: str,
+    d: int,
+    require_buf: bool,
+    sectors: tuple[str, ...],
+) -> dict[str, Any]:
 
     if ckind == "window_sequence":
         sched_val = validate_windowed_schedule({**spec, "distance": d, "require_buffer_ge_d": require_buf})
