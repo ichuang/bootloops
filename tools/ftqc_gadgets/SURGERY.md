@@ -61,3 +61,7 @@ p = 10⁻⁴ under depolarizing noise, two-patch surgery crosses 10⁻¹⁰ at d
 and the three-patch sequence at d = 19.
 [Results](../FTQC.md#63-lattice-surgery-without-ideal-resets-windowed-cluster) ·
 [Guide](../ftqc_compose/GUIDE.md#windowed-spacetime-composition-windowed-cluster)
+
+## Lifted-Surgery Cones and Mitten External Interfaces (`lifted_surgery.py`)
+
+`lifted_surgery.py` (`test_lifted_surgery.py`) provides Mitten external merge complexes (`I_B`, `I_H <= 12`, `I_F <= 14`) via minimal-overlap spanning-tree dressings on `surgery_geometry.restricted_cone`, Pinnacle 4-seed + Clifford frame cleanup (`pinnacle_four_seed_schedule`), and O(1)-round metacheck Lifted-Surgery cones (`M_X H_X == 0`) for `radial90`, `radial198`, `gb210`, and `na2bga_72`, enforcing `METACHECK-CLOSURE-FAIL` (`B3-b`) and `CHECK-WEIGHT-CAP-EXCEEDED` (`B3-c`).

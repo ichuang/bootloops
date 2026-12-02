@@ -6,6 +6,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-02. Added `ftqc_extractors/mitten_ports.py` (`test_mitten_ports.py`) and `ftqc_gadgets/lifted_surgery.py` (`test_lifted_surgery.py`): canonical square-invertible GF(2)[G] logical basis solver, `LP(Rep(d_rep), B)` magic ports, Pinnacle cyclic seed ports, Mitten `I_B`/`I_H`/`I_F` merged complexes with weight caps (`<=12`/`<=14`), and O(1)-metacheck Lifted-Surgery cones (`M_X H_X == 0`).
+
 - 2026-12-02. Added `ftqc_decoders/lp_schedules.py` (`test_lp_schedules.py`) and wired `schedule="group_lp"` into `cluster_cert.build_qldpc_memory_circuit`: group-algebraic 7-tick 2BGA/GB (`PINNACLE_SAFE_TERM_ORDERS` restoring full `d_circ=6` on `gb62`), 12-tick Latin-square cyclic LP (`radial90`), and 24-layer hook-free Mitten (`mitten150`–`mitten540`) schedules with exact stabilizer pullback checks, spacetime DEM automorphism lifting (`circuit_automorphism_generators`), and `max_group_size` passthrough on `cluster_cert`.
 
 - 2026-12-02. Added `ftqc_codes/lp_mitten.py` (`data/mitten_groups.json.gz`, `test_lp_mitten.py`): adds Pinnacle GB (`gb30`..`gb510`), Lifted-Surgery (`radial198`, `gb210`, `ghp882`, `bb144_lp3x3`, Pandey `na2bga_*`), Oratomic cyclic LP/BB (`lp35_1122`, `lp37_*`, `bb_248`), and Mitten (`mitten150`..`mitten975`, structured mittens) constructors, `verify_square_invertible`, and centralizer automorphism inference in `orbit_minweight.infer_default_automorphisms`.

@@ -8,7 +8,7 @@ compiler for the twelve-round gross-code search). Core: `algebra.py`,
 `extractor.py`, `circuit.py`, `proof.py`. Gross code: `gross.py`,
 `gross_cycle.py`, `gross_distance.py`, `gross_noisy.py`, `gross_probes.py`,
 `css_cover.py`. Surgery and compilation: `fixed_graph.py`, `block_reading.py`,
-`surgery_*.py`, `installed_surgery.py`, `addressable_surgery.py`, `pbc.py`,
+`surgery_*.py`, `mitten_ports.py`, `installed_surgery.py`, `addressable_surgery.py`, `pbc.py`,
 `pbc_surgery.py`, `bicycle.py`, `staged.py`. Logical T and injection:
 `t_*.py`, `magic*.py`, `injection*.py`, `import_injection.py`. Bridges:
 `audit.py`, `audit_bridge.py`, `action_orbit.py`. Tests `test_*.py`,
@@ -303,6 +303,10 @@ The `staged_install` input takes an `ftqc_gadgets` staged receipt, an injective 
 ## Code automorphisms
 
 The `action_orbit` study takes `code`, a paired `basis`, a list of verified `actions`, and signed logical `seed` and `targets`. It returns a shortest generator word for each reachable target and physically replays its sign and stabilizer coset. A completed orbit certifies unreachability under the supplied generators. Exceeding the state budget leaves the result inconclusive. The [LP and Gross examples](../FTQC.md#code-automorphisms) compare measurement settings with installed implementations.
+
+### Canonical Group-LP & Mitten Ports (`mitten_ports.py`)
+
+`mitten_ports.canonical_group_logical_basis(code)` solves square-invertible GF(2)[G] pivot blocks (`L(a_1)`, `R(b_1)`) for exact stabilizer commutation, canonical symplectic pairing `X_g . Z_h = delta_{g,h}`, and G-orbit closure (`P3-A`, `B3-a`), alongside `lp_rep_magic_port` (`LP(Rep(d_rep), B)`) and `pinnacle_cyclic_seed_ports`.
 
 CREDIT: extractor systems: Z. He, A. Cowtan, D. J. Williamson and T. J. Yoder
 (arXiv:2503.10390); the canonical HGP extractor: Blue, He, Zhou and Chuang
