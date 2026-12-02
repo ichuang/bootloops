@@ -8,7 +8,7 @@ floating-point literals). Decoders: `bp_osd.py` (BP+OSD and BP+LSD),
 `tanner_local.py`, `sat_mwd.py`. Certificates and bounds:
 `effective_distance.py`, `enclosures.py`, `web_series.py`, `linked_cluster.py`,
 `matching_peierls.py`, `cluster_cert.py`, `local_cluster_decoders.py`,
-`hypergraph_peierls.py`, `decimal_bounds.py`. Interchange:
+`hypergraph_peierls.py`, `lp_schedules.py`, `decimal_bounds.py`. Interchange:
 `dem.py`, `adapters/` (Stim/sinter and external decoders). Bridges to the
 other tools: `bridges.py`, `surface_memory.py`, `surgery_signatures.py`,
 `automorphisms.py`, `staged.py`. `certify.py`, `cli.py`, `selftest.py`,
@@ -387,7 +387,7 @@ reports `max(scalar_threshold_p, kp_threshold_p)`, with
 
 Memory circuits (`qldpc_memory`) support `"schedule": "flagged"` (default),
 `"bb_parallel"` (7-CNOT-tick cyclic BB schedule after Bravyi et al. 2024,
-generalized to GBB), and `"colored"` (bipartite edge-colored CSS schedule), with
+generalized to GBB), `"colored"` (bipartite edge-colored CSS schedule), and `"group_lp"` (`lp_schedules.build_group_lp_memory_circuit`: depth-7/12/24 group-algebraic schedules for `two_block_ga`, `lifted_product`, and non-Abelian `group_lifted_product` Mitten codes, plus `circuit_automorphism_generators` spacetime DEM symmetry lifting and `audit_single_round_hooks`), with
 optional sector projection in `problem_from_circuit_for_cluster(..., sector=...)`.
 For an optimal equal-weight MWD ceiling on G_mech^1 (Kovalev–Pryadko), use
 `study: "hypergraph_peierls"` (`hypergraph_peierls.py`), which is explicitly tagged

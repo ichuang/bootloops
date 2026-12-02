@@ -170,7 +170,7 @@ and newly minted receipts both verify cleanly.
 
 The registered battery runs `python3 tools/ftqc_codes/selftest.py` and then
 the unit tests `test_discovered_actions`, `test_carry_rm`, `test_packed_idle`,
-`test_concatenated_idle`, `test_bch_address` and `test_polynomial_digit`.
+`test_concatenated_idle`, `test_bch_address` and `test_polynomial_digit`, plus `test_lp_mitten` (non-Abelian/cyclic LP & Mitten planted controls).
 Without CaDiCaL or Lean it skips two legs (SAT, Lean) with named lines. The
 self-test alone runs 3,187 checks in 6.5 s on an Apple M2 (30 November
 2026), and the whole battery takes 11 s
@@ -280,6 +280,29 @@ arithmetic gadgets. Each has its own page with the proof and a replay command.
 - [Polynomial field digits](POLYNOMIAL_DIGIT.md) (`polynomial_digit.py`): a
   prime-field digit stored in evaluation symbols, where logical addition is a
   cyclic permutation of the symbols.
+
+## Non-Abelian LP and Mitten Codes (`lp_mitten.py`)
+
+**What it does:** Wraps `constructions.group_lifted_product`, `constructions.lifted_product`,
+and `families_highrate.two_block_ga` to build Pinnacle weight-6 GB codes (`gb30`..`gb510`),
+Lifted-Surgery codes (`radial198`, `gb210`, `ghp882`, `bb144_lp3x3`, Pandey non-Abelian 2BGA
+`na2bga_*`), Oratomic cyclic LP/BB codes (`lp35_1122`, `lp37_*`, `bb_248`), and Oratomic/Caltech
+Mitten (`mitten150`..`mitten975`, structured mittens) using validated GAP group multiplication
+tables (`data/mitten_groups.json.gz`), while adding `verify_square_invertible` and
+centralizer-based automorphism inference (`orbit_minweight.infer_default_automorphisms`).
+
+**When to reach for it:** Whenever benchmarking high-rate cyclic or non-Abelian lifted-product
+or two-block group-algebra processor/memory families, or verifying whether `L(a_1)` and `R(b_1)`
+are invertible over `GF(2)` for canonical logical bases.
+
+**What its output means:** Constructors return standard `CSSCode` objects with provenance and
+square-invertibility metadata; `verify_square_invertible` raises `certify.Refusal`
+(`SQUARE-INVERTIBILITY-FAILED`) if either block has rank `< |G|`. Large `NAMED` entries report
+published upper distance bounds under `paper_claims`, distinct from proved `lower` bounds.
+
+**Acceptance test:** `python3 -m unittest ftqc_codes.test_lp_mitten` checks independent `D_5`
+and `Z_7` planted-truth constructions, 4 single-defect failure controls (`B1-a`..`B1-d`),
+Leg G vs. SAT/LRAT distance agreement on `gb30`/`gb62`/`na2bga_72`, and catalog commutation.
 
 ## License
 

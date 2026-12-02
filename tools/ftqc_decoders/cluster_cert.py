@@ -1043,6 +1043,7 @@ def eval_cluster_orbit_shard(
     subshard_mod: int = 1,
     budget_cap: int = 500_000,
     decode_failures_only: bool = False,
+    max_group_size: int = 512,
 ) -> dict[str, Any]:
     """Enumerate and decode orbit-compressed clusters using exact Burnside multiplicities.
 
@@ -1071,7 +1072,7 @@ def eval_cluster_orbit_shard(
     if subshard_mod < 1 or not (0 <= subshard_idx < subshard_mod):
         raise RefusalError("INVALID-SHARD-CONFIG", f"Invalid subshard {subshard_idx}/{subshard_mod}")
 
-    group = generate_check_automorphism_group(problem, permutations)
+    group = generate_check_automorphism_group(problem, permutations, max_group_size=max_group_size)
     orbits = group["orbits"]
     mech_to_orbit = group["mech_to_orbit"]
     n_orb = len(orbits)
@@ -1565,6 +1566,7 @@ def certify_cluster_peierls(
     decode_failures_only: bool = False,
     permutations: list[list[int]] | None = None,
     use_orbits: bool = False,
+    max_group_size: int = 512,
     digits: int = 30,
 ) -> dict[str, Any]:
     """Single-process certified connected-cluster bound on `problem`."""
@@ -1584,6 +1586,7 @@ def certify_cluster_peierls(
             noise=noise,
             budget_cap=budget_cap,
             decode_failures_only=decode_failures_only,
+            max_group_size=max_group_size,
         )
         return aggregate_cluster_orbit_shards(
             problem,
@@ -1915,8 +1918,14 @@ def build_qldpc_memory_circuit(
         return build_bb_parallel_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
     if sched == "colored":
         return build_css_colored_memory_circuit(code_spec, rounds=rounds, basis=basis)
+    if sched == "group_lp":
+        from .lp_schedules import build_group_lp_memory_circuit
+        return build_group_lp_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
     if sched != "flagged":
-        raise RefusalError("INVALID-SCHEDULE", f"Unknown schedule {schedule!r}; expected flagged, bb_parallel, or colored")
+        raise RefusalError(
+            "INVALID-SCHEDULE",
+            f"Unknown schedule {schedule!r}; expected flagged, bb_parallel, colored, or group_lp",
+        )
     from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
     from ftqc_faults.audit.circuit import Circuit
     from ftqc_faults.audit.library import with_idles

@@ -975,6 +975,18 @@ with cluster bounds within `1.13–1.54×` of Monte Carlo benchmarks.
 
 ---
 
+### Group-LP, Lifted-Surgery, and Mitten qLDPC Pipeline
+
+High-rate group-algebraic codes (Pinnacle GB, Lifted-Surgery Radial/2BGA, Oratomic cyclic LP,
+and Mitten `1x2 x 2x1` group-lifted products) span `ftqc_codes/lp_mitten.py`, hook-free
+7/12/24-layer schedules + DEM automorphism lifting in `ftqc_decoders/lp_schedules.py`,
+canonical square-invertible logical bases and `LP(Rep(d), B)` ports in
+`ftqc_extractors/mitten_ports.py`, O(1)-metacheck surgery cones and <=12/<=14 Mitten
+interfaces in `ftqc_gadgets/lifted_surgery.py`, and in-block / 5-block magic contracts in
+`ftqc_compose/inblock_factory.py`.
+
+---
+
 ## 8. End-to-end theorems and what is machine-checked
 
 The receipts above check finite instances. The statement one ultimately

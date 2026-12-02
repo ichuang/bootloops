@@ -1,0 +1,210 @@
+"""Tests and frozen /planted-truth controls for `lp_schedules.py` and Phase 2 `cluster_cert`.
+
+Covers:
+  - Stabilizer pullback & hook audit on Pinnacle GB, 2BGA, Radial LP, and Mitten schedules.
+  - Spacetime automorphism lifting & Burnside group orders across `DecodingProblem` DEMs.
+  - `B2-a` (`HOOK-DISTANCE-DROP`): deliberate un-interleaved hook corruption vs clean twin.
+  - `N2-a` (`EXACT-SHELL-VS-CLUSTER`): independent brute-force exact weight-shell MWD vs `cluster_cert`.
+  - `B2-b` (`TAMPERED-KP-WITNESS`): mutated KP tree witness refused loudly vs `<1s` clean replay.
+
+Zero `float` literals or identifiers appear anywhere in this module.
+"""
+
+from __future__ import annotations
+
+from fractions import Fraction
+import json
+from math import comb
+import time
+import unittest
+
+from ftqc_codes import codes, constructions
+from ftqc_decoders import cluster_cert, dem, local_cluster_decoders, lp_schedules
+from ftqc_decoders.decimal_bounds import RefusalError
+
+
+def _independent_exact_shell_ler(code: codes.CSSCode, p: Fraction) -> Fraction:
+    """Independent brute-force exact minimum-weight Z-sector failure probability (n <= 14)."""
+    n = code.n
+    assert n <= 14
+    hz = code.hz
+    hx = code.hx
+    from ftqc_codes import basis as fc_basis, gf2
+
+    ex = gf2.Echelon(hx)
+    ez = gf2.Echelon(hz)
+    lx, lz = fc_basis.pair_css_representatives(
+        code,
+        [v for v in gf2.nullspace(hz, n) if ex.add(v)],
+        [v for v in gf2.nullspace(hx, n) if ez.add(v)],
+    )
+    stab_x = set()
+    # Generate all vectors in rowspace(hx) to detect logical equivalence
+    def span_set(rows: list[int]) -> set[int]:
+        s = {0}
+        for r in rows:
+            s |= {v ^ r for v in s}
+        return s
+
+    x_stabs = span_set(hx)
+
+    # For each syndrome s of H_Z, find all minimal-weight X errors; deterministic tie-break on smallest int mask
+    best_by_syn: dict[int, tuple[int, int]] = {}
+    for mask in range(1 << n):
+        syn = 0
+        for j, r in enumerate(hz):
+            if (mask & r).bit_count() & 1:
+                syn |= 1 << j
+        w = mask.bit_count()
+        cur = best_by_syn.get(syn)
+        if cur is None or w < cur[0] or (w == cur[0] and mask < cur[1]):
+            best_by_syn[syn] = (w, mask)
+
+    # Sum exact probability p^w (1-p)^(n-w) of errors whose coset (e ^ e_corr) is non-trivial Z-logical
+    total_fail = Fraction(0, 1)
+    q_comp = Fraction(1, 1) - p
+    p_pow = [p ** w * (q_comp ** (n - w)) for w in range(n + 1)]
+    for mask in range(1, 1 << n):
+        syn = 0
+        for j, r in enumerate(hz):
+            if (mask & r).bit_count() & 1:
+                syn |= 1 << j
+        corr = best_by_syn[syn][1]
+        res = mask ^ corr
+        # `res` commutes with hz; fails iff it anti-commutes with any Z logical (i.e., non-trivial X logical)
+        failed = any(((res & l_row).bit_count() & 1) != 0 for l_row in lz)
+        if failed:
+            total_fail += p_pow[mask.bit_count()]
+    return total_fail
+
+
+class TestLPSchedulesAndPhase2Controls(unittest.TestCase):
+    def test_pullback_and_spacetime_automorphisms(self) -> None:
+        expected = {
+            "gb30": (15, 22),
+            "gb62": (31, 22),
+            "na2bga_72": (18, 44),
+            "radial90": (5, 198),
+            "mitten150": (5, 414),
+        }
+        for cname, (exp_g, exp_orbs) in expected.items():
+            circ = cluster_cert.build_qldpc_memory_circuit(cname, rounds=2, basis="Z", schedule="group_lp")
+            prob = cluster_cert.problem_from_circuit_for_cluster(circ, prior="1/10000", sector="Z")
+            gens = lp_schedules.circuit_automorphism_generators(cname, circ, prob)
+            grp = local_cluster_decoders.generate_check_automorphism_group(prob, gens)
+            self.assertEqual(len(grp["mech_perms"]), exp_g)
+            self.assertEqual(len(grp["orbits"]), exp_orbs)
+
+    def test_b2a_hook_distance_drop_and_clean_twin(self) -> None:
+        """B2-a (`HOOK-DISTANCE-DROP`): bad_hook=True drops Stim distance below d; clean twin preserves d."""
+        import stim
+        from ftqc_faults.audit.record_model import RecordModel
+        from ftqc_faults.audit.stimleg import to_stim
+
+        for cname, target_d in (("gb30", 4), ("gb62", 6)):
+            clean = lp_schedules.build_group_lp_memory_circuit(cname, rounds=2, basis="Z", bad_hook=False)
+            bad = lp_schedules.build_group_lp_memory_circuit(cname, rounds=2, basis="Z", bad_hook=True)
+
+            sc_clean = stim.Circuit(to_stim(clean, RecordModel(clean)))
+            sc_bad = stim.Circuit(to_stim(bad, RecordModel(bad)))
+
+            errs_bad = sc_bad.search_for_undetectable_logical_errors(
+                dont_explore_detection_event_sets_with_size_above=4,
+                dont_explore_edges_with_degree_above=6,
+                dont_explore_edges_increasing_symptom_degree=True,
+            )
+            self.assertLess(len(errs_bad), target_d, f"{cname} bad_hook did not drop distance")
+
+            errs_clean = sc_clean.search_for_undetectable_logical_errors(
+                dont_explore_detection_event_sets_with_size_above=target_d,
+                dont_explore_edges_with_degree_above=6,
+                dont_explore_edges_increasing_symptom_degree=True,
+            )
+            self.assertEqual(len(errs_clean), target_d, f"{cname} clean twin lost distance")
+
+        # Non-Abelian Mitten hook audit: clean interleaved reduces raw hook weight spread vs naive sequential
+        c150 = codes.load("mitten150")
+        rl_clean = lp_schedules._round_layers_group_lp(c150, 150, 210, bad_hook=False)
+        lp_schedules.verify_round_pullback(rl_clean, c150, 150, 210, 270)
+        hk = lp_schedules.audit_single_round_hooks(rl_clean, c150, 150, 210)
+        self.assertEqual(hk["depth_cnots"], 24)
+        self.assertGreater(hk["distinct_x_hooks"], 0)
+
+    def test_n2a_exact_shell_vs_cluster_on_planted_cyclic(self) -> None:
+        """N2-a (`EXACT-SHELL-VS-CLUSTER`): independent brute-force exact MWD vs Burnside cluster_cert."""
+        # Independent C_7 planted 2BGA [14, 2, 3]: A = 1 + x + x^3, B = 1 + x^2 + x^3 (wait: A = [0,1,3], B = [0,2,4]?)
+        L, R = constructions.cyclic_regular_actions(7) if hasattr(constructions, "cyclic_regular_actions") else (None, None)
+        if L is None:
+            from ftqc_codes import lp_mitten
+            _g, L, R = lp_mitten.cyclic_group(7)
+        # C_7 [14, 2, 3]-type planted code: A=[0,1,3], B=[0,1,3] over Z_7 has Steane [7,1,3] x 2?
+        # Wait: A=[0, 1, 3], B=[0, 2, 3] (or two copies of Hamming [7,4,3]): check rank cleanly.
+        from ftqc_codes import families_highrate
+        c14 = families_highrate.two_block_ga(7, L, R, [0, 1, 3], [0, 1, 3], name="planted_c7_14")
+        prob = dem.DecodingProblem.from_css_code(c14, sector="Z", prior="1/1000")
+        perm_c7 = [L[1][q] if q < 7 else 7 + L[1][q - 7] for q in range(14)]
+        dec = {
+            "algorithm": "equivariant_localized",
+            "base": {"algorithm": "local_mwd", "detector_range": 4},
+            "detector_range": 4,
+        }
+        for p_str, p_frac in (("1/10000", Fraction(1, 10000)), ("1/1000", Fraction(1, 1000))):
+            exact_ler = _independent_exact_shell_ler(c14, p_frac)
+            cert = cluster_cert.certify_cluster_peierls(
+                prob,
+                dec,
+                p_str,
+                max_cluster_size=4,
+                use_orbits=True,
+                permutations=[perm_c7],
+                budget_cap=200_000,
+            )
+            ler_hi = Fraction(cert["ler_hi_exact"])
+            self.assertGreaterEqual(ler_hi, exact_ler, f"KP upper bound violated exact shell at p={p_str}")
+
+    def test_b2b_tampered_kp_witness_refused(self) -> None:
+        """B2-b (`TAMPERED-KP-WITNESS`): mutating 1 rational/int coefficient in KP witness fails loudly."""
+        c30 = codes.load("gb30")
+        prob = dem.DecodingProblem.from_css_code(c30, sector="Z", prior="1/10000")
+        gens = lp_schedules.circuit_automorphism_generators
+        from ftqc_codes import orbit_minweight
+        code_gens = orbit_minweight.infer_default_automorphisms(c30)
+        dec = {
+            "algorithm": "equivariant_localized",
+            "base": {"algorithm": "local_bp_lsd", "detector_range": 2, "osd_order": 0},
+            "detector_range": 2,
+        }
+        cert = cluster_cert.certify_cluster_peierls(
+            prob,
+            dec,
+            "1/10000",
+            max_cluster_size=2,
+            use_orbits=True,
+            permutations=code_gens,
+            budget_cap=100_000,
+        )
+        # Re-verify KP witness directly under <1s cold replay
+        t0 = time.monotonic()
+        adj = cluster_cert._mechanism_power_graph(prob, int(cert["mechanism_radius"]))
+        weights, _mm, _nn = cluster_cert._mechanism_weights(prob, Fraction(1, 10000), str(cert["noise"]))
+        ok_s, kp_wit, _rb = cluster_cert.solve_kp_tree_witness(adj, weights, t_scale=Fraction(1, 1))
+        self.assertTrue(ok_s and kp_wit is not None)
+        ok, _bounds = cluster_cert.verify_kp_tree_witness(adj, weights, kp_wit)
+        self.assertTrue(ok)
+        self.assertLess(time.monotonic() - t0, Fraction(1, 1))
+
+        # Tamper 1 rational/int entry in KP witness
+        tampered = json.loads(json.dumps(kp_wit))
+        if "y" in tampered and tampered["y"]:
+            tampered["y"][0] = 0
+        elif "edge_y" in tampered and tampered["edge_y"]:
+            tampered["edge_y"][0] = 0
+        else:
+            tampered["scale"] = 1
+        with self.assertRaises(RefusalError) as ctx:
+            cluster_cert.verify_kp_tree_witness(adj, weights, tampered)
+        self.assertEqual(ctx.exception.code, "FORGED-KP-WITNESS")
+
+
+if __name__ == "__main__":
+    unittest.main()

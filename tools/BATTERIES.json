@@ -1,239 +1,239 @@
 {
- "abacus": {
-  "cmd": "python3 tools/abacus/selftest.py",
-  "cwd": "root"
- },
- "amflow-kit": {
-  "cmd": "python3 selftest.py && python3 -m pytest tests -q -rs -p no:cacheprovider",
-  "cwd": "package"
- },
- "annihilator": {
-  "cmd": "python3 tools/annihilator/annihilator.py --selftest && python3 tools/annihilator/eigenring/s4_eigenring_pilot.py --selftest && python3 tools/annihilator/ore/ore_ops.py && python3 tools/annihilator/ore/ore_rdiv_modp.py && python3 tools/annihilator/nullspace_fast/test_nullspace_fast.py && python3 tools/annihilator/ore/known_factors.py && python3 tools/annihilator/ore/lclm_modp.py",
-  "cwd": "root"
- },
- "ansatzer": {
-  "cmd": "python3 tools/ansatzer/test_ansatzer.py",
-  "cwd": "root"
- },
- "baller": {
-  "cmd": "cd \"$(mktemp -d)\" && python3 \"$OLDPWD\"/tools/baller/battery/battery.py",
-  "cwd": "root"
- },
- "blade": {
-  "cmd": "python3 -m blade.selftest --full",
-  "cwd": "root"
- },
- "clinch": {
-  "cmd": "python3 selftest.py",
-  "cwd": "package"
- },
- "coalescer": {
-  "cmd": "python3 tools/coalescer/coalescer.py --test",
-  "cwd": "root"
- },
- "cosmoflow": {
-  "cmd": "COSMOFLOW_SELFTEST_OUT=\"$(mktemp)\" python3 tools/cosmoflow/selftest.py",
-  "cwd": "root"
- },
- "counterweight": {
-  "cmd": "julia --project=. test/runtests.jl",
-  "cwd": "package"
- },
- "cutbasis": {
-  "cmd": "python3 selftest.py",
-  "cwd": "package"
- },
- "dipstick": {
-  "cmd": "D=\"$(mktemp -d)\" && python3 tools/dipstick/battery.py --receipts \"$D\" --summary-out \"$D/battery_SUMMARY.json\"",
-  "cwd": "root",
-  "serial": true
- },
- "dogtag": {
-  "cmd": "python3 topology_audit.py --selftest",
-  "cwd": "package"
- },
- "eichler": {
-  "cmd": "python3 selftest.py --outdir \"$(mktemp -d)\"",
-  "cwd": "package"
- },
- "ellipticus": {
-  "cmd": "ELLIPTICUS_BATTERY_OUT=\"$(mktemp)\" python3 -m ellipticus.battery",
-  "cwd": "root"
- },
- "emitall": {
-  "cmd": "python3 -m pytest tools/emitall -x -q -p no:cacheprovider",
-  "cwd": "root"
- },
- "eras": {
-  "cmd": "python3 eras.py selftest",
-  "cwd": "package"
- },
- "famhar": {
-  "cmd": "python3 tools/famhar/famhar.py --selftest",
-  "cwd": "root"
- },
- "ffcapital": {
-  "cmd": "python3 selftest.py",
-  "cwd": "package"
- },
- "formglue": {
-  "cmd": "python3 -m pytest tools/formglue -x -q -p no:cacheprovider",
-  "cwd": "root"
- },
- "frobenius-boundary": {
-  "cmd": "python3 asdminer/run_control.py && python3 deform_transport/battery/run_battery_deform.py --stages S0,S1 && python3 -m frobenius_boundary.selftest",
-  "cwd": "package"
- },
- "ftqc": {
-  "cmd": "python3 -m unittest discover -s tools/ftqc -t tools",
-  "cwd": "root"
- },
- "ftqc_codes": {
-  "cmd": "python3 tools/ftqc_codes/selftest.py && python3 -m unittest ftqc_codes.test_discovered_actions ftqc_codes.test_carry_rm ftqc_codes.test_packed_idle ftqc_codes.test_concatenated_idle ftqc_codes.test_bch_address ftqc_codes.test_polynomial_digit",
-  "cwd": "root"
- },
- "ftqc_compose": {
-  "cmd": "python3 -m unittest discover -s tools/ftqc_compose -t tools",
-  "cwd": "root"
- },
- "ftqc_decoders": {
-  "cmd": "python3 tools/ftqc_decoders/selftest.py && python3 -m unittest ftqc_decoders.test_automorphisms ftqc_decoders.test_linked_cluster ftqc_decoders.test_web_series ftqc_decoders.test_carry_bound ftqc_decoders.test_carry_readout ftqc_decoders.test_rail_shift_bound ftqc_decoders.test_transported_golay ftqc_decoders.test_packed_transport_replay ftqc_decoders.test_character_basis ftqc_decoders.test_polynomial_symbols ftqc_decoders.test_polynomial_channel_oracle ftqc_decoders.test_window_margin ftqc_decoders.test_window_margin_oracle",
-  "cwd": "root"
- },
- "ftqc_extractors": {
-  "cmd": "python3 -m unittest ftqc_extractors.test_algebra ftqc_extractors.test_extractor ftqc_extractors.test_receipts ftqc_extractors.test_magic ftqc_extractors.test_audit ftqc_extractors.test_gross ftqc_extractors.test_architecture ftqc_extractors.test_pbc ftqc_extractors.test_injection ftqc_extractors.test_installed_surgery ftqc_extractors.test_surgery_products ftqc_extractors.test_surgery_layout ftqc_extractors.test_magic_delivery ftqc_extractors.test_injection_export ftqc_extractors.test_bicycle ftqc_extractors.test_highrate_qec.HighRateQECTests.test_translated_seed_substitution_on_lp8_4",
-  "cwd": "root"
- },
- "ftqc_faults": {
-  "cmd": "python3 tools/ftqc_faults/audit/selftest.py && python3 tools/ftqc_faults/zx/selftest.py && python3 -m unittest discover -s tools/ftqc_faults -t tools",
-  "cwd": "root"
- },
- "ftqc_gadgets": {
-  "cmd": "python3 tools/ftqc_gadgets/selftest.py && python3 -m unittest ftqc_gadgets.test_carry_tape ftqc_gadgets.test_carry_rails ftqc_gadgets.test_graded_teleport ftqc_gadgets.test_rail_shift_tape ftqc_gadgets.test_folded_rail_shift ftqc_gadgets.test_bch_fetch_tape ftqc_gadgets.test_bch_writeback ftqc_gadgets.test_crt_rotation ftqc_gadgets.test_crt_audit ftqc_gadgets.test_bch_fused ftqc_gadgets.test_packed_fourth ftqc_gadgets.test_cyclic_mesh ftqc_gadgets.test_polynomial_route_audit ftqc_gadgets.test_packed_four_window",
-  "cwd": "root"
- },
- "ftqc_magic": {
-  "cmd": "python3 tools/ftqc_magic/selftest.py && python3 -m unittest ftqc_magic.test_action_program",
-  "cwd": "root"
- },
- "ftqc_uncompute": {
-  "cmd": "python3 tools/ftqc_uncompute/selftest.py && python3 -m unittest ftqc_uncompute.test_carry_workload ftqc_uncompute.test_fourier_add ftqc_uncompute.test_rail_shift ftqc_uncompute.test_clifford_order ftqc_uncompute.test_crt_coset",
-  "cwd": "root"
- },
- "galois": {
-  "cmd": "python3 svmap21.py selftest",
-  "cwd": "package"
- },
- "gatekeeper": {
-  "cmd": "python3 tools/gatekeeper/ctrl_per_order.py --selftest && python3 tools/gatekeeper/test_gatekeeper.py",
-  "cwd": "root"
- },
- "geotriage": {
-  "cmd": "GEOTRIAGE_TEST_OUT=\"$(mktemp)\" python3 tools/geotriage/test_geotriage.py",
-  "cwd": "root"
- },
- "gpl-eval": {
-  "cmd": "python3 selftest.py",
-  "cwd": "package"
- },
- "holonomic": {
-  "cmd": "cd \"$(mktemp -d)\" && python3 \"$OLDPWD\"/tools/holonomic/battery.py",
-  "cwd": "root"
- },
- "kira-stack": {
-  "cmd": "python3 selftest.py",
-  "cwd": "package"
- },
- "landau-alphabet": {
-  "cmd": "python3 selftest.py",
-  "cwd": "package"
- },
- "lockpick": {
-  "cmd": "python3 tools/pslq_gate.py --selftest",
-  "cwd": "root"
- },
- "longhand": {
-  "cmd": "python3 selftest.py",
-  "cwd": "package"
- },
- "maxcut": {
-  "cmd": "python3 -m maxcut.decisive_validate && python3 -m maxcut.de_transport --selftest",
-  "cwd": "root"
- },
- "membound": {
-  "cmd": "python3 selftest.py",
-  "cwd": "package"
- },
- "mixalot": {
-  "cmd": "MIXALOT_BATTERY_OUT=\"$(mktemp -d)\" python3 battery/battery.py",
-  "cwd": "package"
- },
- "nestor": {
-  "cmd": "python3 -m nestor.selftest",
-  "cwd": "root"
- },
- "numkin": {
-  "cmd": "python3 tools/numkin/selftest.py",
-  "cwd": "root"
- },
- "pmflow": {
-  "cmd": "python3 selftest.py",
-  "cwd": "package"
- },
- "popcorn": {
-  "cmd": "python3 tools/popcorn/selftest.py",
-  "cwd": "root"
- },
- "posq": {
-  "cmd": "python3 posq.py --selftest",
-  "cwd": "package"
- },
- "qinvert": {
-  "cmd": "python3 -m pytest tools/qinvert -x -q -p no:cacheprovider",
-  "cwd": "root"
- },
- "rankscreen": {
-  "cmd": "python3 selftest.py",
-  "cwd": "package"
- },
- "ratfit": {
-  "cmd": "python3 -m pytest tools/ratfit -x -q -p no:cacheprovider",
-  "cwd": "root"
- },
- "seedling": {
-  "cmd": "python3 -m pytest tools/seedling -x -q -rs -p no:cacheprovider",
-  "cwd": "root"
- },
- "subtropica": {
-  "cmd": "python3 tools/subtropica/selftest.py",
-  "cwd": "root"
- },
- "surd": {
-  "cmd": "python3 -B tools/surd/tests/run_tests.py",
-  "cwd": "root"
- },
- "terrier": {
-  "cmd": "python3 selftest.py",
-  "cwd": "package"
- },
- "tropical-sampler": {
-  "cmd": "python3 tools/tropical-sampler/tropical_sampler.py --selftest && CEGM_GJ_OUT=\"$(mktemp -d)\" python3 tools/tropical-sampler/cegm_gj/t3_prod.py sanity --procs 4",
-  "cwd": "root"
- },
- "trust": {
-  "cmd": "sh tools/trust/selftest.sh \"$(mktemp -d)\"",
-  "cwd": "root"
- },
- "vopclose": {
-  "cmd": "python3 tools/vopclose/vopclose.py --test",
-  "cwd": "root"
- },
- "wayfinder": {
-  "cmd": "python3 -m pytest tools/wayfinder -x -q -p no:cacheprovider",
-  "cwd": "root"
- },
- "winnow": {
-  "cmd": "sh tools/winnow/tests/run_tests.sh",
-  "cwd": "root"
- }
+  "abacus": {
+    "cmd": "python3 tools/abacus/selftest.py",
+    "cwd": "root"
+  },
+  "amflow-kit": {
+    "cmd": "python3 selftest.py && python3 -m pytest tests -q -rs -p no:cacheprovider",
+    "cwd": "package"
+  },
+  "annihilator": {
+    "cmd": "python3 tools/annihilator/annihilator.py --selftest && python3 tools/annihilator/eigenring/s4_eigenring_pilot.py --selftest && python3 tools/annihilator/ore/ore_ops.py && python3 tools/annihilator/ore/ore_rdiv_modp.py && python3 tools/annihilator/nullspace_fast/test_nullspace_fast.py && python3 tools/annihilator/ore/known_factors.py && python3 tools/annihilator/ore/lclm_modp.py",
+    "cwd": "root"
+  },
+  "ansatzer": {
+    "cmd": "python3 tools/ansatzer/test_ansatzer.py",
+    "cwd": "root"
+  },
+  "baller": {
+    "cmd": "cd \"$(mktemp -d)\" && python3 \"$OLDPWD\"/tools/baller/battery/battery.py",
+    "cwd": "root"
+  },
+  "blade": {
+    "cmd": "python3 -m blade.selftest --full",
+    "cwd": "root"
+  },
+  "clinch": {
+    "cmd": "python3 selftest.py",
+    "cwd": "package"
+  },
+  "coalescer": {
+    "cmd": "python3 tools/coalescer/coalescer.py --test",
+    "cwd": "root"
+  },
+  "cosmoflow": {
+    "cmd": "COSMOFLOW_SELFTEST_OUT=\"$(mktemp)\" python3 tools/cosmoflow/selftest.py",
+    "cwd": "root"
+  },
+  "counterweight": {
+    "cmd": "julia --project=. test/runtests.jl",
+    "cwd": "package"
+  },
+  "cutbasis": {
+    "cmd": "python3 selftest.py",
+    "cwd": "package"
+  },
+  "dipstick": {
+    "cmd": "D=\"$(mktemp -d)\" && python3 tools/dipstick/battery.py --receipts \"$D\" --summary-out \"$D/battery_SUMMARY.json\"",
+    "cwd": "root",
+    "serial": true
+  },
+  "dogtag": {
+    "cmd": "python3 topology_audit.py --selftest",
+    "cwd": "package"
+  },
+  "eichler": {
+    "cmd": "python3 selftest.py --outdir \"$(mktemp -d)\"",
+    "cwd": "package"
+  },
+  "ellipticus": {
+    "cmd": "ELLIPTICUS_BATTERY_OUT=\"$(mktemp)\" python3 -m ellipticus.battery",
+    "cwd": "root"
+  },
+  "emitall": {
+    "cmd": "python3 -m pytest tools/emitall -x -q -p no:cacheprovider",
+    "cwd": "root"
+  },
+  "eras": {
+    "cmd": "python3 eras.py selftest",
+    "cwd": "package"
+  },
+  "famhar": {
+    "cmd": "python3 tools/famhar/famhar.py --selftest",
+    "cwd": "root"
+  },
+  "ffcapital": {
+    "cmd": "python3 selftest.py",
+    "cwd": "package"
+  },
+  "formglue": {
+    "cmd": "python3 -m pytest tools/formglue -x -q -p no:cacheprovider",
+    "cwd": "root"
+  },
+  "frobenius-boundary": {
+    "cmd": "python3 asdminer/run_control.py && python3 deform_transport/battery/run_battery_deform.py --stages S0,S1 && python3 -m frobenius_boundary.selftest",
+    "cwd": "package"
+  },
+  "ftqc": {
+    "cmd": "python3 -m unittest discover -s tools/ftqc -t tools",
+    "cwd": "root"
+  },
+  "ftqc_codes": {
+    "cmd": "python3 tools/ftqc_codes/selftest.py && python3 -m unittest ftqc_codes.test_discovered_actions ftqc_codes.test_carry_rm ftqc_codes.test_packed_idle ftqc_codes.test_concatenated_idle ftqc_codes.test_bch_address ftqc_codes.test_polynomial_digit ftqc_codes.test_lp_mitten",
+    "cwd": "root"
+  },
+  "ftqc_compose": {
+    "cmd": "python3 -m unittest discover -s tools/ftqc_compose -t tools",
+    "cwd": "root"
+  },
+  "ftqc_decoders": {
+    "cmd": "python3 tools/ftqc_decoders/selftest.py && python3 -m unittest ftqc_decoders.test_automorphisms ftqc_decoders.test_linked_cluster ftqc_decoders.test_web_series ftqc_decoders.test_carry_bound ftqc_decoders.test_carry_readout ftqc_decoders.test_rail_shift_bound ftqc_decoders.test_transported_golay ftqc_decoders.test_packed_transport_replay ftqc_decoders.test_character_basis ftqc_decoders.test_polynomial_symbols ftqc_decoders.test_polynomial_channel_oracle ftqc_decoders.test_window_margin ftqc_decoders.test_window_margin_oracle ftqc_decoders.test_lp_schedules",
+    "cwd": "root"
+  },
+  "ftqc_extractors": {
+    "cmd": "python3 -m unittest ftqc_extractors.test_algebra ftqc_extractors.test_extractor ftqc_extractors.test_receipts ftqc_extractors.test_magic ftqc_extractors.test_audit ftqc_extractors.test_gross ftqc_extractors.test_architecture ftqc_extractors.test_pbc ftqc_extractors.test_injection ftqc_extractors.test_installed_surgery ftqc_extractors.test_surgery_products ftqc_extractors.test_surgery_layout ftqc_extractors.test_magic_delivery ftqc_extractors.test_injection_export ftqc_extractors.test_bicycle ftqc_extractors.test_highrate_qec.HighRateQECTests.test_translated_seed_substitution_on_lp8_4 ftqc_extractors.test_mitten_ports",
+    "cwd": "root"
+  },
+  "ftqc_faults": {
+    "cmd": "python3 tools/ftqc_faults/audit/selftest.py && python3 tools/ftqc_faults/zx/selftest.py && python3 -m unittest discover -s tools/ftqc_faults -t tools",
+    "cwd": "root"
+  },
+  "ftqc_gadgets": {
+    "cmd": "python3 tools/ftqc_gadgets/selftest.py && python3 -m unittest ftqc_gadgets.test_carry_tape ftqc_gadgets.test_carry_rails ftqc_gadgets.test_graded_teleport ftqc_gadgets.test_rail_shift_tape ftqc_gadgets.test_folded_rail_shift ftqc_gadgets.test_bch_fetch_tape ftqc_gadgets.test_bch_writeback ftqc_gadgets.test_crt_rotation ftqc_gadgets.test_crt_audit ftqc_gadgets.test_bch_fused ftqc_gadgets.test_packed_fourth ftqc_gadgets.test_cyclic_mesh ftqc_gadgets.test_polynomial_route_audit ftqc_gadgets.test_packed_four_window ftqc_gadgets.test_lifted_surgery",
+    "cwd": "root"
+  },
+  "ftqc_magic": {
+    "cmd": "python3 tools/ftqc_magic/selftest.py && python3 -m unittest ftqc_magic.test_action_program",
+    "cwd": "root"
+  },
+  "ftqc_uncompute": {
+    "cmd": "python3 tools/ftqc_uncompute/selftest.py && python3 -m unittest ftqc_uncompute.test_carry_workload ftqc_uncompute.test_fourier_add ftqc_uncompute.test_rail_shift ftqc_uncompute.test_clifford_order ftqc_uncompute.test_crt_coset",
+    "cwd": "root"
+  },
+  "galois": {
+    "cmd": "python3 svmap21.py selftest",
+    "cwd": "package"
+  },
+  "gatekeeper": {
+    "cmd": "python3 tools/gatekeeper/ctrl_per_order.py --selftest && python3 tools/gatekeeper/test_gatekeeper.py",
+    "cwd": "root"
+  },
+  "geotriage": {
+    "cmd": "GEOTRIAGE_TEST_OUT=\"$(mktemp)\" python3 tools/geotriage/test_geotriage.py",
+    "cwd": "root"
+  },
+  "gpl-eval": {
+    "cmd": "python3 selftest.py",
+    "cwd": "package"
+  },
+  "holonomic": {
+    "cmd": "cd \"$(mktemp -d)\" && python3 \"$OLDPWD\"/tools/holonomic/battery.py",
+    "cwd": "root"
+  },
+  "kira-stack": {
+    "cmd": "python3 selftest.py",
+    "cwd": "package"
+  },
+  "landau-alphabet": {
+    "cmd": "python3 selftest.py",
+    "cwd": "package"
+  },
+  "lockpick": {
+    "cmd": "python3 tools/pslq_gate.py --selftest",
+    "cwd": "root"
+  },
+  "longhand": {
+    "cmd": "python3 selftest.py",
+    "cwd": "package"
+  },
+  "maxcut": {
+    "cmd": "python3 -m maxcut.decisive_validate && python3 -m maxcut.de_transport --selftest",
+    "cwd": "root"
+  },
+  "membound": {
+    "cmd": "python3 selftest.py",
+    "cwd": "package"
+  },
+  "mixalot": {
+    "cmd": "MIXALOT_BATTERY_OUT=\"$(mktemp -d)\" python3 battery/battery.py",
+    "cwd": "package"
+  },
+  "nestor": {
+    "cmd": "python3 -m nestor.selftest",
+    "cwd": "root"
+  },
+  "numkin": {
+    "cmd": "python3 tools/numkin/selftest.py",
+    "cwd": "root"
+  },
+  "pmflow": {
+    "cmd": "python3 selftest.py",
+    "cwd": "package"
+  },
+  "popcorn": {
+    "cmd": "python3 tools/popcorn/selftest.py",
+    "cwd": "root"
+  },
+  "posq": {
+    "cmd": "python3 posq.py --selftest",
+    "cwd": "package"
+  },
+  "qinvert": {
+    "cmd": "python3 -m pytest tools/qinvert -x -q -p no:cacheprovider",
+    "cwd": "root"
+  },
+  "rankscreen": {
+    "cmd": "python3 selftest.py",
+    "cwd": "package"
+  },
+  "ratfit": {
+    "cmd": "python3 -m pytest tools/ratfit -x -q -p no:cacheprovider",
+    "cwd": "root"
+  },
+  "seedling": {
+    "cmd": "python3 -m pytest tools/seedling -x -q -rs -p no:cacheprovider",
+    "cwd": "root"
+  },
+  "subtropica": {
+    "cmd": "python3 tools/subtropica/selftest.py",
+    "cwd": "root"
+  },
+  "surd": {
+    "cmd": "python3 -B tools/surd/tests/run_tests.py",
+    "cwd": "root"
+  },
+  "terrier": {
+    "cmd": "python3 selftest.py",
+    "cwd": "package"
+  },
+  "tropical-sampler": {
+    "cmd": "python3 tools/tropical-sampler/tropical_sampler.py --selftest && CEGM_GJ_OUT=\"$(mktemp -d)\" python3 tools/tropical-sampler/cegm_gj/t3_prod.py sanity --procs 4",
+    "cwd": "root"
+  },
+  "trust": {
+    "cmd": "sh tools/trust/selftest.sh \"$(mktemp -d)\"",
+    "cwd": "root"
+  },
+  "vopclose": {
+    "cmd": "python3 tools/vopclose/vopclose.py --test",
+    "cwd": "root"
+  },
+  "wayfinder": {
+    "cmd": "python3 -m pytest tools/wayfinder -x -q -p no:cacheprovider",
+    "cwd": "root"
+  },
+  "winnow": {
+    "cmd": "sh tools/winnow/tests/run_tests.sh",
+    "cwd": "root"
+  }
 }
