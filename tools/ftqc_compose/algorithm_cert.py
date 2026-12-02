@@ -34,7 +34,18 @@ from .filters import decimal
 from .stochastic import probability
 from .tails import SIG, binomial_tail, cone_bound_result, local_stochastic_tail, sci, up
 
-CERT_SCHEMA = "ftqc_algo_cert-1"
+CERT_SCHEMA = "ftqc_algo_cert-2"
+ENGINE_VERSIONS = {
+    "cone-tail": "cone-tail-1",
+    "composed-cone-stages": "composed-cone-stages-1",
+    "direct-clifford-audit": "direct-clifford-audit-1",
+    "exrec-renorm": "exrec-renorm-1",
+    "verified-envelope": "verified-envelope-1",
+    "windowed-matching-peierls": "windowed-matching-peierls-2",
+    "windowed-cluster-cert": "windowed-cluster-cert-2",
+    "native-runway-adder": "native-runway-adder-1",
+    "native-multi-call-runway-adder": "native-multi-call-runway-adder-1",
+}
 INTERFACES = {"Type-I", "Track-II-S", "Track-II-C"}
 NOISE_MODELS = {"IID-Dep", "LS"}
 HARDWARE_MENUS = {"Clifford+T", "native-CCZ", "2Q-Clifford+T"}
@@ -444,6 +455,10 @@ def _validate_explicit_ticks(sched: dict, interface: str, hardware: str, connect
     if live != set(outputs):
         raise ValueError(f"end of schedule: live qubits {sorted(live)} != declared output_qubits {sorted(outputs)}")
 
+    tick_profile = [
+        {"t": t, "active": len(row), "live": 0}
+        for t, row in enumerate(ticks[:256])
+    ]
     total_locs = sum(counts.values())
     return {
         "mode": "explicit-ticks",
@@ -455,6 +470,24 @@ def _validate_explicit_ticks(sched: dict, interface: str, hardware: str, connect
         "location_counts": dict(counts, total=total_locs),
         "factories": [],
         "retry_exhaustion_upper": Fraction(0),
+        "schedule_layout": {
+            "mode": "explicit-ticks",
+            "aggregated": d_ticks > 256,
+            "Q_peak": q_peak,
+            "D_ticks": d_ticks,
+            "tick_profile_len": len(tick_profile),
+            "boxes": [
+                {
+                    "name": "explicit_schedule",
+                    "kind": "active",
+                    "q_start": 0,
+                    "q_end": q_peak,
+                    "t_start": 0,
+                    "t_end": d_ticks,
+                    "locations": total_locs,
+                }
+            ],
+        },
     }
 
 
@@ -681,6 +714,36 @@ def _validate_macro_boxes(sched: dict, interface: str, hardware: str, connectivi
         default=0,
     )
 
+    if len(parsed_boxes) <= 256:
+        layout_boxes = [
+            {
+                "name": bname,
+                "kind": bk,
+                "q_start": qs,
+                "q_end": qe,
+                "t_start": ts,
+                "t_end": te,
+            }
+            for qs, qe, ts, te, bk, bname in parsed_boxes
+        ]
+        layout_aggregated = False
+    else:
+        # Aggregate into at most 128 phase bands per kind for compact self-depicting receipts
+        step = max(1, (len(parsed_boxes) + 127) // 128)
+        layout_boxes = []
+        for idx in range(0, len(parsed_boxes), step):
+            chunk = parsed_boxes[idx : idx + step]
+            layout_boxes.append({
+                "name": f"band_{idx // step}_{chunk[0][4]}",
+                "kind": chunk[0][4],
+                "q_start": min(c[0] for c in chunk),
+                "q_end": max(c[1] for c in chunk),
+                "t_start": min(c[2] for c in chunk),
+                "t_end": max(c[3] for c in chunk),
+                "count": len(chunk),
+            })
+        layout_aggregated = True
+
     return {
         "mode": "macro-boxes",
         "Q_peak": q_peak,
@@ -693,6 +756,26 @@ def _validate_macro_boxes(sched: dict, interface: str, hardware: str, connectivi
         "location_counts": {"total": total_locs, "idle_boxes": idle_locs},
         "factories": factories_out,
         "retry_exhaustion_upper": retry_exhaustion,
+        "schedule_layout": {
+            "mode": "macro-boxes",
+            "aggregated": layout_aggregated,
+            "total_boxes": len(parsed_boxes),
+            "Q_peak": q_peak,
+            "D_ticks": d_ticks,
+            "boxes": layout_boxes,
+            "live_intervals": [
+                {"q_start": qs, "q_end": qe, "t_start": ts, "t_end": te, "role": role}
+                for qs, qe, ts, te, role in parsed_live[:256]
+            ],
+            "produced": [
+                {"t_ready": tr, "kind": rk, "count": cnt, "batch_correlated": bc}
+                for tr, rk, cnt, bc in produced_events[:128]
+            ],
+            "consumed": [
+                {"t_use": tu, "kind": rk, "count": cnt, "batch_mode": bm}
+                for tu, rk, cnt, bm in consumed_events[:128]
+            ],
+        },
     }
 
 
@@ -1481,6 +1564,23 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
                 },
                 "factories": [],
                 "retry_exhaustion_upper": Fraction(0),
+                "schedule_layout": {
+                    "mode": "native-study",
+                    "study_kind": "runway-adder",
+                    "aggregated": True,
+                    "Q_peak": q_peak,
+                    "D_ticks": d_ticks,
+                    "boxes": [
+                        {
+                            "name": "runway_adder",
+                            "kind": "active",
+                            "q_start": 0,
+                            "q_end": q_peak,
+                            "t_start": 0,
+                            "t_end": d_ticks,
+                        }
+                    ],
+                },
             }
             eps_alg = _nonneg_rat(rres["intrinsic_upper"], "runway.intrinsic_upper")
             intrinsic_info = {"mode": "runway-tent-native", "exact": True}
@@ -1516,6 +1616,23 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
                 },
                 "factories": [],
                 "retry_exhaustion_upper": Fraction(0),
+                "schedule_layout": {
+                    "mode": "native-study",
+                    "study_kind": "multi-call-runway-adder",
+                    "aggregated": True,
+                    "Q_peak": q_peak,
+                    "D_ticks": d_ticks,
+                    "boxes": [
+                        {
+                            "name": f"multi_call_runway_{calls}x",
+                            "kind": "active",
+                            "q_start": 0,
+                            "q_end": q_peak,
+                            "t_start": 0,
+                            "t_end": d_ticks,
+                        }
+                    ],
+                },
             }
             eps_alg = _nonneg_rat(mres["intrinsic_upper"], "multi_call_runway.intrinsic_upper")
             intrinsic_info = {"mode": "runway-tent-multicall", "calls": calls, "exact": True}
@@ -1556,6 +1673,10 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
         raise ValueError(
             f"error budget exceeded: eps_total={sci(eps_total, 8)} not {cmp_sym} target={sci(target_eps, 8)}"
         )
+
+    if "ft_engine_version" not in ft_info:
+        eng_name = ft_info.get("engine", "")
+        ft_info = dict(ft_info, ft_engine_version=ENGINE_VERSIONS.get(eng_name, f"{eng_name}-1"))
 
     provenance = spec.get("provenance", {"origin": "native-cert-first"})
     d_per_call = sched_info["D_ticks"] // calls if sched_info["D_ticks"] % calls == 0 else None
@@ -1619,9 +1740,15 @@ def main(argv: list[str] | None = None) -> int:
         spec_obj = json.loads(args.spec.read_text(), parse_float=_no_float)
         rec = receipt(spec_obj)
         if args.command == "verify":
+            from ftqc.compat import compare_claims, extract_claim
+
             stored = json.loads(args.receipt.read_text(), parse_float=_no_float)
+            if stored.get("input_sha256") != rec.get("input_sha256"):
+                raise ValueError("receipt differs from recomputed evidence (input_sha256 mismatch)")
             if canonical(rec) != canonical(stored):
-                raise ValueError("receipt differs from recomputed evidence")
+                tier, diffs = compare_claims(extract_claim(stored), extract_claim(rec))
+                if tier != "CLAIM-EQUIVALENT":
+                    raise ValueError(f"receipt differs from recomputed evidence ({tier}: {diffs[:3]})")
             print("verified algorithm-cert receipt:", rec["result"]["status"])
             return 0
         out_txt = json.dumps(rec, indent=2, sort_keys=True) + "\n"

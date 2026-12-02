@@ -5,6 +5,7 @@ from fractions import Fraction
 import json
 from pathlib import Path
 
+from ftqc.compat import compare_claims, extract_claim
 from ftqc_codes.codes import rotated_surface
 from ftqc_codes.gf2 import dot
 from .__main__ import canonical, digest, receipt
@@ -35,8 +36,12 @@ def ordered_increment_path(width):
 
 def reverse_screen(spec, archived):
     rebuilt = receipt(spec)
-    if spec.get("kind") != "polynomial-adder" or canonical(rebuilt) != canonical(archived):
+    if spec.get("kind") != "polynomial-adder" or rebuilt.get("input_sha256") != archived.get("input_sha256"):
         raise ValueError("a matching complete polynomial adder receipt is required")
+    if canonical(rebuilt) != canonical(archived):
+        tier, _ = compare_claims(extract_claim(archived), extract_claim(rebuilt))
+        if tier != "CLAIM-EQUIVALENT":
+            raise ValueError("a matching complete polynomial adder receipt is required")
     r = rebuilt["result"]
     if not r["target_achieved"]:
         raise ValueError("challenger must satisfy its full channel target")

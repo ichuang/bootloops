@@ -2,6 +2,7 @@ import json
 import unittest
 from fractions import Fraction
 from pathlib import Path
+from ftqc.compat import compare_claims, extract_claim
 from .__main__ import canonical, receipt
 
 
@@ -10,7 +11,9 @@ class PolynomialAdderTests(unittest.TestCase):
         root = Path(__file__).parent/"examples"
         spec = json.loads((root/"polynomial-adder-512.json").read_text())
         evidence = receipt(spec)
-        self.assertEqual(canonical(evidence),canonical(json.loads((root/"polynomial-adder-512.receipt.json").read_text())))
+        archived = json.loads((root/"polynomial-adder-512.receipt.json").read_text())
+        self.assertEqual(canonical(receipt(spec, schema_version=1)), canonical(archived))
+        self.assertEqual(compare_claims(extract_claim(archived), extract_claim(evidence))[0], "CLAIM-EQUIVALENT")
         r = evidence["result"]
         self.assertEqual((r["physical_qubits"],r["deadline"],r["qubit_ticks"]),(264034,135,35644590))
         self.assertTrue(r["target_achieved"])

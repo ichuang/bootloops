@@ -189,19 +189,26 @@ def evaluate(s, backend, budget, seconds, reverse=False):
 
 
 def receipt(s, backend="exact", budget=2000000, seconds=60):
-    return dict(
+    out = dict(
         version=1,
         input_sha256=digest(s),
         backend=backend,
         budget=budget,
         result=evaluate(s, backend, budget, seconds),
     )
+    try:
+        from ftqc.provenance import bootloops_provenance
+
+        out["bootloops"] = bootloops_provenance("ftqc_extractors", dependencies=("ftqc_codes",))
+    except ImportError:
+        pass
+    return out
 
 
 def verify(s, r):
     validate(s)
     if (
-        set(r) != {"version", "input_sha256", "backend", "budget", "result"}
+        (set(r) - {"bootloops"}) != {"version", "input_sha256", "backend", "budget", "result"}
         or r["version"] != 1
         or r["input_sha256"] != digest(s)
     ):

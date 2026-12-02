@@ -178,6 +178,11 @@ def build(code, targets=None, max_combos=5_000_000, legs=("A",)):
     rec = dict(schema=SCHEMA, code=code.to_json(), facts=facts, evidence=evidence,
                tool=dict(name="ftqc_codes", version=VERSION,
                          python=platform.python_version(), argv=sys.argv[1:]))
+    try:
+        from ftqc.provenance import bootloops_provenance
+        rec["bootloops"] = bootloops_provenance("ftqc_codes")
+    except ImportError:
+        pass
     for q, winfo in (code.meta.get("witnesses") or {}).items():
         if q in ("d_x", "d_z") and isinstance(winfo, dict) and "support" in winfo:
             w = gf2.from_supp(winfo["support"])

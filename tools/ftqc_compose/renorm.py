@@ -451,7 +451,9 @@ def renormalize_result(spec):
                 salt=str(opts.get("salt", "ftqc_uncompute-fs-v1")),
                 run_kraus=bool(opts.get("run_kraus", False)),
             )
-            if json.dumps(rebuilt, sort_keys=True) != json.dumps(urec, sort_keys=True):
+            r_cmp = {k: v for k, v in rebuilt.items() if k != "bootloops"}
+            u_cmp = {k: v for k, v in urec.items() if k != "bootloops"}
+            if json.dumps(r_cmp, sort_keys=True) != json.dumps(u_cmp, sort_keys=True):
                 raise ValueError("workload.uncompute receipt differs from recomputed evidence")
             verified_receipts += 1
             uncomp_info = {

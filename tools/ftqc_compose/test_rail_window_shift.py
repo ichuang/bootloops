@@ -4,6 +4,7 @@ from fractions import Fraction
 from itertools import product
 from pathlib import Path
 
+from ftqc.compat import compare_claims, extract_claim
 from ftqc_decoders.rail_shift_bound import rail_cones
 from ftqc_gadgets.folded_rail_shift import folded_shift_tape
 from ftqc_gadgets.rail_shift_tape import shift_tape
@@ -56,7 +57,8 @@ class WindowComparisonTests(unittest.TestCase):
             spec = json.loads((EXAMPLES/(stem+".json")).read_text())
             report = receipt(spec)
             archived = json.loads((EXAMPLES/(stem+".receipt.json")).read_text())
-            self.assertEqual(canonical(report), canonical(archived))
+            self.assertEqual(canonical(receipt(spec, schema_version=1)), canonical(archived))
+            self.assertEqual(compare_claims(extract_claim(archived), extract_claim(report))[0], "CLAIM-EQUIVALENT")
             r = report["result"]
             self.assertEqual((r["logical_ports"], r["spectator_ports"]), (1022,1014))
             self.assertTrue(r["target_achieved"])

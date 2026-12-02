@@ -135,7 +135,9 @@ and installed-action inputs are described in their own sections and guides.
 
 ## OUTPUTS
 
-Each property is written to a receipt; every failure comes with a replayable input
+Each property is written to a receipt (with deterministic `bootloops` provenance
+on `cones` and `surgery` receipts; `verify` accepts both legacy and tagged
+receipts); every failure comes with a replayable input
 error and fault set.
 
 - **check prep | gate | ec, t**: for all input weight r and s faults with

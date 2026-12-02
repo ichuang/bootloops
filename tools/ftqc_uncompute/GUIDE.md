@@ -103,7 +103,9 @@ pages.
 
 ## OUTPUTS
 
-`ftqc_uncompute-receipt-1` receipts. The symbolic proof, the trajectory
+`ftqc_uncompute-receipt-1` and `ftqc_uncompute-blocks-1` receipts (tagged with
+deterministic `bootloops` provenance; verifiers remain backward-compatible with
+untagged receipts). The symbolic proof, the trajectory
 sampling (a confidence bound, not a proof), and the optional dense Kraus
 check (numerical, 44-digit `Decimal`, widths up to 12) are separate fields.
 Refusals carry a named code and, where one exists, a witness input and

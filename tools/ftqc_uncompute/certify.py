@@ -143,7 +143,7 @@ def build_receipt_for_kmx(
     overall_valid = hmr_res.valid and (sim_res.dirty_resets == 0) and kraus_ok and masks_ok
     verdict = "CERTIFIED" if overall_valid else "REFUSED"
 
-    return {
+    out = {
         "schema": RECEIPT_SCHEMA,
         "target_kind": "kmx_circuit",
         "verification_options": {"shots": shots, "salt": salt, "run_kraus": do_kraus},
@@ -162,6 +162,13 @@ def build_receipt_for_kmx(
         "mask_verifications": mask_reports,
         "suggestions": suggestions,
     }
+    try:
+        from ftqc.provenance import bootloops_provenance
+
+        out["bootloops"] = bootloops_provenance("ftqc_uncompute")
+    except ImportError:
+        pass
+    return out
 
 
 def build_receipt_for_spec_dict(
@@ -318,6 +325,8 @@ def verify_receipt_file(
 
     # Canonical JSON distinguishes booleans from integers and ignores object key order.
     for key in sorted(set(receipt) | set(rebuilt)):
+        if key == "bootloops":
+            continue
         if (key not in receipt or key not in rebuilt or
                 json.dumps(receipt[key], sort_keys=True) != json.dumps(rebuilt[key], sort_keys=True)):
             errors.append(f"EVIDENCE-MISMATCH: {key}")

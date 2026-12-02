@@ -304,7 +304,7 @@ class Instrument:
 
 def receipt(spec, order=1, cap=1000000):
     instrument = Instrument(spec)
-    return dict(
+    out = dict(
         schema="ftqc_gadgets-surgery-1",
         spec=spec,
         order=order,
@@ -314,12 +314,21 @@ def receipt(spec, order=1, cap=1000000):
         public_rank=len(instrument.targets),
         faults=instrument.audit(order, cap),
     )
+    try:
+        from ftqc.provenance import bootloops_provenance
+
+        out["bootloops"] = bootloops_provenance("ftqc_gadgets", dependencies=("ftqc_codes", "ftqc_faults"))
+    except ImportError:
+        pass
+    return out
 
 
 def verify(rec):
     rebuilt = receipt(rec["spec"], rec["order"], rec["cap"])
     import json
 
-    if json.dumps(rebuilt, sort_keys=True) != json.dumps(rec, sort_keys=True):
+    r_cmp = {k: v for k, v in rebuilt.items() if k != "bootloops"}
+    s_cmp = {k: v for k, v in rec.items() if k != "bootloops"}
+    if json.dumps(r_cmp, sort_keys=True) != json.dumps(s_cmp, sort_keys=True):
         raise ValueError("surgery receipt differs from replay")
     return rebuilt

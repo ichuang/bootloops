@@ -169,6 +169,11 @@ def build(circuit, max_weight=4, strict_order=0, legs=("A",), cap=3_000_000, wor
                counts=circuit.counts(), model=model.stats(),
                detectors=model.detectors, results={},
                tool=dict(name="ftqc_faults.audit", version=VERSION, python=platform.python_version()))
+    try:
+        from ftqc.provenance import bootloops_provenance
+        rec["bootloops"] = bootloops_provenance("ftqc_faults", dependencies=("ftqc_codes",))
+    except ImportError:
+        pass
     for kind in ("circuit_distance", "fault_distance"):
         if kind in want:
             rec["results"][kind] = distance(model, kind, max_weight, legs, cap, workdir, sat_timeout)

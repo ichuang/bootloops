@@ -412,7 +412,7 @@ def evaluate_study(study: dict[str, Any], *, base_dir: Path | None = None) -> tu
 def build_receipt(study: dict[str, Any], *, base_dir: Path | None = None) -> dict[str, Any]:
     """Run `study`, verify zero-float invariants, and emit an `ftqc_decoders-receipt-1` dict."""
     problem, result = evaluate_study(study, base_dir=base_dir)
-    receipt = {
+    receipt: dict[str, Any] = {
         "schema": SCHEMA,
         "study_sha256": sha256_json(study),
         "problem_name": problem.name,
@@ -428,6 +428,12 @@ def build_receipt(study: dict[str, Any], *, base_dir: Path | None = None) -> dic
         "study_spec": study,
         "result": result,
     }
+    try:
+        from ftqc.provenance import bootloops_provenance
+
+        receipt["bootloops"] = bootloops_provenance("ftqc_decoders", dependencies=("ftqc_codes",))
+    except ImportError:
+        pass
     _check_no_floats_in_json_tree(receipt, "receipt")
     return receipt
 
@@ -452,7 +458,9 @@ def verify_receipt(
         raise RefusalError("STUDY-CONTENT-MISMATCH", "Target study differs from receipt's embedded study_spec")
 
     regenerated = build_receipt(spec, base_dir=base_dir)
-    if canonical_json(regenerated) != canonical_json(receipt):
+    reg_cmp = {k: v for k, v in regenerated.items() if k != "bootloops"}
+    rec_cmp = {k: v for k, v in receipt.items() if k != "bootloops"}
+    if canonical_json(reg_cmp) != canonical_json(rec_cmp):
         raise RefusalError("RECEIPT-REPLAY-MISMATCH", "Recomputed study receipt differs from saved receipt")
 
     return {

@@ -110,7 +110,7 @@ Inputs are trusted JSON; do not run files from sources you do not trust.
 A receipt bound to the SHA-256 of the canonical input, with the status, the
 lower and upper ends and their evidence (search counts, LRAT proof, structural
 certificate), witnesses as `[location, mode]` pairs, and the stated model and
-boundaries.
+boundaries, plus an optional deterministic `bootloops` provenance block.
 
 ## GATES
 

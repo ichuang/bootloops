@@ -1,0 +1,121 @@
+{
+  "algorithm": "Grover-2-Surface-Pilot",
+  "calls": 1,
+  "closed_box": true,
+  "connectivity": "2D-Grid",
+  "ft_bound": {
+    "buffer_rounds": 3,
+    "clifford_windows": [
+      {
+        "count": 1,
+        "distance": 3,
+        "kind": "patch_pair",
+        "name": "zz_step",
+        "rounds": 3
+      }
+    ],
+    "consumed_resources": {
+      "t_d2": 1
+    },
+    "distance": 3,
+    "engine": "windowed-matching-peierls",
+    "receipt_cache_paths": {
+      "phase3_path": "/nonexistent/host/phase3_sample.json"
+    },
+    "surface_factories": {
+      "t_d2": {
+        "d0": 3,
+        "d1": 5,
+        "d2": 5,
+        "scheme": "surface-rm15",
+        "stages": 1
+      }
+    }
+  },
+  "hardware": "Clifford+T",
+  "interface": "Type-I",
+  "intrinsic": {
+    "marked": 1,
+    "mode": "grover-exact",
+    "n": 2,
+    "r": 1
+  },
+  "kind": "algorithm-cert",
+  "logical_checks": [],
+  "noise_model": "IID-Dep",
+  "p": "1/10000",
+  "premises": [
+    "Phase 1 & 3 matching_peierls exact-rational Peierls bounds"
+  ],
+  "schedule": {
+    "D_ticks": 39,
+    "Q_peak": 5252,
+    "boxes": [
+      {
+        "kind": "factory",
+        "locations": 173316,
+        "name": "rm15_t_factory",
+        "produces": {
+          "accept_prob_lower": "0.958223864461581381649168314794",
+          "account_rejection": true,
+          "batch_correlated": false,
+          "deliveries": 1,
+          "kind": "t_d2",
+          "outputs_per_delivery": 1,
+          "retry_cap": 4,
+          "retry_mode": "parallel",
+          "unit_qubits": 1313,
+          "unit_ticks": 33
+        },
+        "q_end": 5252,
+        "q_start": 0,
+        "t_end": 33,
+        "t_start": 0
+      },
+      {
+        "consumes": [
+          {
+            "batch_mode": "single",
+            "count": 1,
+            "kind": "t_d2"
+          }
+        ],
+        "kind": "active",
+        "locations": 216,
+        "name": "surf_body",
+        "q_end": 36,
+        "q_start": 0,
+        "t_end": 39,
+        "t_start": 33
+      }
+    ],
+    "grid": {
+      "cols": 128,
+      "couplings": [
+        [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ]
+      ],
+      "rows": 128
+    },
+    "live_intervals": [
+      [
+        0,
+        36,
+        33,
+        39,
+        "surf_grover2"
+      ]
+    ],
+    "mode": "macro-boxes"
+  },
+  "strict_less": true,
+  "target_eps": "1/5"
+}

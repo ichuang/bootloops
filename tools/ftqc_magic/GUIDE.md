@@ -117,7 +117,8 @@ active and total qubits, correlation mode, exact and decimal
 `acceptance_lower`, `conditional_infidelity_upper`,
 `unnormalized_failure_upper`, `expected_wire_ticks_per_output_upper`,
 `premises`), `optimality_gap` where a lower bound is known, `exports` for the
-sibling tools, and stage `details`.
+sibling tools, and stage `details`. `python3 -m ftqc verify` and `render`
+also verify and display `ftqc_magic-receipt-1` receipts directly via `source_sha256`.
 
 ## GATES
 
