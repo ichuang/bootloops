@@ -793,6 +793,17 @@ or `ftqc_decoders-cluster-cert-1` receipt; a radius given any other way raises
 from `qldpc_factories`, with scheme `surface-ccz`, `surface-rm15`, or
 `audited-magic-transfer` (whereas `msc3_z_flagged` is refused with `CULTIVATION-ESCAPE-GAP`), and the summary emits `resource_breakdown` (`Q_peak`, `data_qubits`, `surgery_bridge_qubits`, `factory_qubits`, `factory_share_exact`). The effective fault order is the certified cluster radius plus one.
 
+### In-block qLDPC & 5-block CCZ magic accounting (`inblock_factory.py`)
+
+`inblock_factory.py` provides zero-float (`Fraction`/`int`) contracts for Pinnacle cyclic seed-port
+in-block distillation (`pinnacle_magic_engine_contract`) and Oratomic five-block Mitten / cyclic-LP
+transversal CCZ engines (`oratomic_five_block_ccz_contract`). Certified distillation uses exact
+rational polynomials from `ftqc_magic` (`bk_15_1_3_t`, `cube_8_3_2_ccz`), refuses
+`parametric_cultivation` when `strict=True` (`CULTIVATION-ESCAPE-GAP`), and enforces
+single-output vs. batch correlation tags (`BATCH-CORRELATION-MISMATCH`). Passing `strict=False`
+exports non-certified `parametric_cultivation_estimate` figures strictly segregated from
+closed-box certificates.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

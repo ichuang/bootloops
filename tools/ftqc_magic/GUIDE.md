@@ -236,6 +236,11 @@ or on unproved graph expansion. Closed-box `algorithm-cert` therefore refuses
 an `msc3_z_flagged` factory with `CULTIVATION-ESCAPE-GAP`
 (`ftqc_compose.surface_magic_factory.audit_msc3_cultivation_gap`).
 
+For high-rate qLDPC in-block distillation and five-block Mitten / cyclic-LP CCZ
+accounting (with explicit `CULTIVATION-ESCAPE-GAP` and `BATCH-CORRELATION-MISMATCH`
+enforcement without modifying `ftqc_magic` SHA-pinned receipts), see
+[`ftqc_compose/inblock_factory.py`](../ftqc_compose/GUIDE.md#in-block-qldpc--5-block-ccz-magic-accounting-inblock_factorypy).
+
 ## CREDIT
 
 Implemented from the published equations and circuit specifications; no
