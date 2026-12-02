@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from fractions import Fraction
+from functools import lru_cache
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -107,6 +108,27 @@ def _record_hit(hit: dict[str, Any]) -> None:
         _REGISTRY_HITS.append(hit)
 
 
+@lru_cache(maxsize=64)
+def _cached_qldpc_problem(
+    code_name: str,
+    model_scope: str,
+    sector: str,
+    rounds: int,
+    schedule: str,
+    prior: str,
+):
+    from ftqc_decoders.cluster_cert import build_qldpc_memory_circuit, problem_from_circuit_for_cluster
+    from ftqc_decoders.dem import DecodingProblem
+
+    if model_scope == "circuit":
+        circ = build_qldpc_memory_circuit(code_name, basis=sector, rounds=rounds, schedule=schedule)
+        return problem_from_circuit_for_cluster(circ, prior=prior, sector=sector)
+    from ftqc_codes import codes as fcodes
+
+    c_obj = fcodes.load(code_name)
+    return DecodingProblem.from_css_code(c_obj, sector=sector.upper(), prior=prior)
+
+
 def verify_registry_cluster_term(
     term: dict[str, Any],
     *,
@@ -148,28 +170,15 @@ def verify_registry_cluster_term(
         prob = DecodingProblem.from_stim_dem_text(payload["stim_dem_text"])
     elif isinstance(entry.get("qldpc_study"), dict):
         qs = entry["qldpc_study"]
-        if qs.get("model_scope") == "circuit":
-            circ = build_qldpc_memory_circuit(
-                qs["code"],
-                basis=qs.get("sector", qs.get("basis", "Z")),
-                rounds=int(qs.get("rounds", 2)),
-                schedule=qs.get("schedule", qs.get("layout", "flagged")),
-            )
-            prob = problem_from_circuit_for_cluster(
-                circ,
-                prior=str(cert_body.get("physical_p", qs.get("physical_p", "1/10000"))),
-                sector=qs.get("sector", qs.get("basis", "Z")),
-            )
-        else:
-            from ftqc_codes import codes as fcodes
-
-            c_obj = fcodes.load(qs["code"])
-            sec_u = qs.get("sector", qs.get("basis", "Z")).upper()
-            prob = DecodingProblem.from_css_code(
-                c_obj,
-                sector=sec_u,
-                prior=str(cert_body.get("physical_p", "1/10000")),
-            )
+        prior_str = str(cert_body.get("physical_p", qs.get("physical_p", "1/10000")))
+        prob = _cached_qldpc_problem(
+            str(qs["code"]),
+            str(qs.get("model_scope", "static")),
+            str(qs.get("sector", qs.get("basis", "Z"))),
+            int(qs.get("rounds", 2)),
+            str(qs.get("schedule", qs.get("layout", "flagged"))),
+            prior_str,
+        )
 
     if prob is not None:
         evals = evaluate_cluster_polynomial(prob, cert_body, [physical_p], noise=want_noise)
