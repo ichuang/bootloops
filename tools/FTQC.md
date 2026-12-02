@@ -280,12 +280,43 @@ python3 -m ftqc_codes verify "$out/steane.json" --full
 ```
 
 Every tool has the same pattern: `check` (or `certify`, `analyze`) writes a
-receipt, and `verify` replays it. All examples below assume the two `export`
+receipt, and `verify` replays it. All newly generated receipts carry a
+deterministic `bootloops` provenance block (`version`, `git_commit`, `git_dirty`,
+and `package_source_sha256`). Use `python3 -m ftqc` for cross-version verification
+(`EXACT`, `CLAIM-EQUIVALENT`, `SOUND-STRONGER`, `REFUSED`), historical worktree
+replay (`replay-at`), spec migration (`migrate-spec`), and visual inspection
+(`inspect`, `render`, `compare`). See [Receipt versioning, reproducibility and inspection](#receipt-versioning-reproducibility-and-inspection)
+and [`ftqc/GUIDE.md`](ftqc/GUIDE.md). All examples below assume the two `export`
 and `out=` lines above. Optional extras: CaDiCaL on `PATH` (or
 `FTQC_CODES_CADICAL`) for SAT legs, Stim for cross-checks, and a built
 Lean-QEC checkout for Lean distance proofs (see the
 [code guide](ftqc_codes/GUIDE.md)). To run every battery, see
 [Run all FTQC batteries](#run-all-ftqc-batteries).
+
+### Receipt versioning, reproducibility and inspection
+
+![Sample FTQC Certificate Sheet](figures/ftqc-receipt-sheet.svg)
+
+*A self-contained SVG certificate sheet (`python3 -m ftqc render --format svg --verify`)
+showing the Passport Banner and six anti-loophole pills, the 2D space-time box
+layout (`Q × D`), the outward-rounded error-budget waterfall, and the trust DAG.*
+
+`ftqc_compose` emits schema `ftqc_compose-2` (`ftqc_algo_cert-2`), separating the
+mathematically decisive `claim` (`claim_sha256`) and `bootloops` provenance from
+non-normative `diagnostics` (`schedule_summary`, `schedule_layout`,
+`resource_breakdown`, `ft_engine_version`), while remaining backward-compatible
+with legacy `ftqc_compose-1` / `ftqc_algo_cert-1` receipts:
+
+```sh
+python3 -m ftqc verify "$out/cert.json" --spec "$out/spec.json"        # claim-equivalent by default
+python3 -m ftqc verify "$out/cert.json" --spec "$out/spec.json" --mode exact
+python3 -m ftqc verify "$out/cert.json" --spec "$out/spec.json" --mode sound
+python3 -m ftqc replay-at spec.json old_receipt.json --dep-dir deps/
+python3 -m ftqc migrate-spec old_spec.json --dep-dir deps/ -o new_spec.json --recertify new_receipt.json
+python3 -m ftqc inspect "$out/cert.json" --spec "$out/spec.json" --verify
+python3 -m ftqc render "$out/cert.json" --spec "$out/spec.json" --format html -o "$out/inspect.html" --verify
+python3 -m ftqc compare cert_a.json cert_b.json --format html -o "$out/compare.html"
+```
 
 ---
 

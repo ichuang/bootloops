@@ -97,7 +97,8 @@ extractors itself.
 `ftqc_faults-audit-receipt-1`, `ftqc_faults-zx-contract-1`, and the Steane
 bridge receipt `ftqc_faults-steane-1`, which binds both probe circuits and the
 ordered response ledger by digest. `steane --verify` rebuilds the receipt and
-refuses any difference.
+refuses any difference. `ftqc_faults-audit-receipt-1` includes a deterministic
+`bootloops` provenance block (`verify` remains backward-compatible with v1).
 
 ## GATES
 

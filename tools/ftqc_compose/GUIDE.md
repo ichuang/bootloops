@@ -120,12 +120,18 @@ Inputs are trusted JSON; do not run files from sources you do not trust.
 
 ## OUTPUTS
 
-A receipt (schema `ftqc_compose-1`) with the input digest, `status`
-(`proved`, `conditional`, `computed`, `counterexample`, `no bound`; also
-`certified` or `conditional-certified` for `algorithm-cert`, and
-`unreached_within_max_levels` for `renormalize`), the computed values as exact
+A receipt (schema `ftqc_compose-2`, backward-compatible with `ftqc_compose-1`)
+with the input digest, deterministic `bootloops` provenance (`version`,
+`git_commit`, `git_branch`, `git_dirty`, `package_source_sha256`,
+`dependency_source_sha256`, `python_version`), separated normative `claim` /
+`claim_sha256`, and `result` with `status` (`proved`, `conditional`, `computed`,
+`counterexample`, `no bound`; also `certified` or `conditional-certified` for
+`algorithm-cert`, and `unreached_within_max_levels` for `renormalize`), exact
 rationals (with outward-rounded decimals where useful), and the list of
-premises and ideal boundaries the result depends on.
+premises and ideal boundaries the result depends on. `ftqc_compose verify`
+supports tiered verification (`EXACT`, `CLAIM-EQUIVALENT`, `SOUND-STRONGER`,
+`REFUSED`) via [`ftqc`](../ftqc/GUIDE.md) and `--dep-dir` content-addressed
+resolution (`phaseN_id`, `phaseN_sha256`).
 
 ## GATES
 
@@ -538,7 +544,9 @@ An `algorithm-cert` study (`algorithm_cert.py`) answers one question for a
 whole algorithm: what physical space-time volume suffices to run it with
 total error at most `target_eps`, in a form that `verify` can replay? Its
 receipt joins four parts, and its `result` carries
-`cert_schema: "ftqc_algo_cert-1"`.
+`cert_schema: "ftqc_algo_cert-2"` (also verifying legacy `ftqc_algo_cert-1`
+receipts), `ft_engine_version` inside `ft_bound_summary`, and a compact
+`schedule_layout` inside `schedule_summary` so receipts render without `spec.json`.
 
 1. **Algorithmic error** eps_alg of the ideal logical circuit, from
    `intrinsic`: `exact-zero`; `grover-exact`, the exact Chebyshev failure

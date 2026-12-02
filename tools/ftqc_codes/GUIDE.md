@@ -161,7 +161,10 @@ and `upper`, witnesses and evidence per leg), `ftqc_codes-construction-1`,
 `ftqc_codes-basis-1`, and `ftqc_codes-action-1` (`basis`, `steps`, `code_sha256`,
 `basis_sha256`, signed `logical_x` and `logical_z` images). `certify` prints
 one summary line, for example `QR47: n=47 k=1 d=11 (d_x=11, d_z=11) t=5
-wmin_x=12 wmin_z=12 self_dual=True legs=A`.
+wmin_x=12 wmin_z=12 self_dual=True legs=A`. `ftqc_codes-receipt-1` receipts also
+carry a deterministic `bootloops` provenance block (`version`, `git_commit`,
+`git_dirty`, `package_source_sha256`); `verify` ignores `bootloops` so legacy
+and newly minted receipts both verify cleanly.
 
 ## GATES
 

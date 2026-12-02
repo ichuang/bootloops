@@ -149,6 +149,8 @@ bound for comparison. `matching_peierls` adds `d_circ`, `witness_d_circ`,
 `certified_component_radius`, `failing_counts_by_size`, `first_failure`,
 `interaction_degree`, `certified_threshold_p` and
 `asymptotic_subthreshold_at_p`. Both give `ler_hi_exact` as a fraction.
+`ftqc_decoders-receipt-1` receipts carry a deterministic `bootloops` provenance
+block (`verify_receipt` ignores `bootloops` for backward compatibility).
 
 ## GATES
 
