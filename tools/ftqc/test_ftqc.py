@@ -1,0 +1,317 @@
+"""Planted-truth and cross-version compatibility regression battery for `ftqc`."""
+
+from __future__ import annotations
+
+import ast
+import copy
+import hashlib
+import json
+import subprocess
+import sys
+import unittest
+from fractions import Fraction
+from pathlib import Path
+
+from ftqc import (
+    audit_rendered_output,
+    bootloops_provenance,
+    canonical,
+    digest,
+    migrate_spec,
+    render_compare,
+    render_receipt,
+    replay_at_commit,
+    verify_receipt,
+)
+from ftqc_compose.__main__ import receipt as compose_receipt
+from ftqc_compose.test_algorithm_cert import _valid_grover2_macro_spec
+from ftqc_compose.test_surface_magic_factory import _surface_pilot_spec
+
+GOLDEN = Path(__file__).resolve().parent / "golden_receipts"
+TOOLS_ROOT = Path(__file__).resolve().parent.parent
+
+
+class TestFTQCProvenanceAndZeroFloat(unittest.TestCase):
+    def test_zero_float_literals_in_ftqc_package(self):
+        pkg_dir = Path(__file__).resolve().parent
+        for pyf in sorted(pkg_dir.glob("*.py")):
+            if pyf.name.startswith("test_"):
+                continue
+            tree = ast.parse(pyf.read_text(encoding="utf-8"), filename=str(pyf))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, float):
+                    self.fail(f"Forbidden float literal {node.value!r} in {pyf.name}:{node.lineno}")
+
+    def test_provenance_deterministic_and_path_free(self):
+        p1 = bootloops_provenance("ftqc_compose", dependencies=("ftqc_codes",))
+        p2 = bootloops_provenance("ftqc_compose", dependencies=("ftqc_codes",))
+        self.assertEqual(p1, p2)
+        self.assertIn("version", p1)
+        self.assertIn("package_source_sha256", p1)
+        self.assertEqual(len(p1["package_source_sha256"]), 64)
+        self.assertIn("ftqc_codes", p1["dependency_source_sha256"])
+        txt = json.dumps(p1)
+        self.assertNotIn("/Users/", txt)
+        self.assertNotIn("/home/", txt)
+
+
+class TestFTQCTieredVerification(unittest.TestCase):
+    def setUp(self):
+        self.spec = _valid_grover2_macro_spec()
+        self.v2_rec = compose_receipt(self.spec)
+
+    def test_v2_exact_and_claim_hash(self):
+        self.assertEqual(self.v2_rec["schema"], "ftqc_compose-2")
+        self.assertEqual(self.v2_rec["result"]["cert_schema"], "ftqc_algo_cert-2")
+        self.assertIn("bootloops", self.v2_rec)
+        self.assertIn("schedule_layout", self.v2_rec["result"]["schedule_summary"])
+        self.assertIn("ft_engine_version", self.v2_rec["result"]["ft_bound_summary"])
+
+        rep = verify_receipt(self.v2_rec, spec_obj_or_path=self.spec, mode="exact")
+        self.assertTrue(rep["verified"])
+        self.assertEqual(rep["verdict"], "EXACT")
+
+    def test_legacy_v1_claim_equivalent_and_exact_refusal(self):
+        sp = GOLDEN / "legacy_v1_cone_tail.spec.json"
+        rp = GOLDEN / "legacy_v1_cone_tail.receipt.json"
+        rep_claim = verify_receipt(rp, spec_obj_or_path=sp, mode="claim")
+        self.assertTrue(rep_claim["verified"])
+        self.assertEqual(rep_claim["verdict"], "CLAIM-EQUIVALENT")
+        self.assertEqual(rep_claim["claim_diffs"], [])
+        self.assertGreater(len(rep_claim["diagnostics_diffs"]), 0)
+
+        rep_exact = verify_receipt(rp, spec_obj_or_path=sp, mode="exact")
+        self.assertFalse(rep_exact["verified"])
+        self.assertEqual(rep_exact["verdict"], "REFUSED")
+        self.assertEqual(rep_exact["refusal_category"], "EXACT-MISMATCH")
+
+    def test_planted_sound_stronger_and_weakened_refusal(self):
+        # Plant a stored receipt with 2x looser bound -> recomputed is SOUND-STRONGER
+        looser = copy.deepcopy(self.v2_rec)
+        orig_ft = Fraction(looser["claim"]["eps_ft_upper"])
+        looser_ft = str(orig_ft * 2)
+        looser["claim"]["eps_ft_upper"] = looser_ft
+        looser["claim"]["eps_total_upper"] = str(Fraction(looser["claim"]["eps_alg"]) + orig_ft * 2)
+        looser["claim_sha256"] = digest(looser["claim"])
+        looser["result"]["eps_ft_upper"] = looser_ft
+        looser["result"]["eps_total_upper"] = looser["claim"]["eps_total_upper"]
+
+        rep_claim = verify_receipt(looser, spec_obj_or_path=self.spec, mode="claim")
+        self.assertFalse(rep_claim["verified"])
+        self.assertEqual(rep_claim["refusal_category"], "BOUND-TIGHTENED")
+
+        rep_sound = verify_receipt(looser, spec_obj_or_path=self.spec, mode="sound")
+        self.assertTrue(rep_sound["verified"])
+        self.assertEqual(rep_sound["verdict"], "SOUND-STRONGER")
+
+        # Plant a weakened stored bound (stored claims 2x smaller error than recomputed) -> REFUSED even in sound mode
+        weaker = copy.deepcopy(self.v2_rec)
+        weaker_ft = str(orig_ft / 2)
+        weaker["claim"]["eps_ft_upper"] = weaker_ft
+        weaker["claim"]["eps_total_upper"] = str(Fraction(weaker["claim"]["eps_alg"]) + orig_ft / 2)
+        weaker["claim_sha256"] = digest(weaker["claim"])
+        rep_weak = verify_receipt(weaker, spec_obj_or_path=self.spec, mode="sound")
+        self.assertFalse(rep_weak["verified"])
+        self.assertEqual(rep_weak["verdict"], "REFUSED")
+        self.assertEqual(rep_weak["refusal_category"], "CLAIM-MISMATCH")
+
+    def test_planted_negative_controls(self):
+        # 1. Tampered Q_peak (+1)
+        bad_q = copy.deepcopy(self.v2_rec)
+        bad_q["claim"]["Q_peak"] += 1
+        bad_q["claim_sha256"] = digest(bad_q["claim"])
+        rep_q = verify_receipt(bad_q, spec_obj_or_path=self.spec)
+        self.assertFalse(rep_q["verified"])
+        self.assertEqual(rep_q["refusal_category"], "CLAIM-MISMATCH")
+
+        # 2. Tampered input_sha256
+        bad_in = copy.deepcopy(self.v2_rec)
+        bad_in["input_sha256"] = "0" * 64
+        rep_in = verify_receipt(bad_in, spec_obj_or_path=self.spec)
+        self.assertFalse(rep_in["verified"])
+        self.assertEqual(rep_in["refusal_category"], "INPUT-DIGEST-MISMATCH")
+
+        # 3. Tampered claim_sha256
+        bad_ch = copy.deepcopy(self.v2_rec)
+        bad_ch["claim_sha256"] = "f" * 64
+        rep_ch = verify_receipt(bad_ch, spec_obj_or_path=self.spec)
+        self.assertFalse(rep_ch["verified"])
+        self.assertEqual(rep_ch["refusal_category"], "CLAIM-DIGEST-MISMATCH")
+
+        # 4. Injected IEEE-754 float literal in receipt text
+        work = TOOLS_ROOT.parent / "tmp" / "test_ftqc_float"
+        work.mkdir(parents=True, exist_ok=True)
+        try:
+            fp = work / "float_rec.json"
+            fp.write_text('{"schema":"ftqc_compose-2","bad":0.5}', encoding="utf-8")
+            rep_fl = verify_receipt(fp, spec_obj_or_path=self.spec)
+            self.assertFalse(rep_fl["verified"])
+            self.assertEqual(rep_fl["refusal_category"], "FLOAT-LITERAL")
+        finally:
+            for p in work.iterdir():
+                p.unlink()
+            work.rmdir()
+
+        # 5. Unpinned cache path -> SECURITY-UPGRADE
+        rep_sec = verify_receipt(
+            GOLDEN / "legacy_v1_unbound_cache.receipt.json",
+            spec_obj_or_path=GOLDEN / "legacy_v1_unbound_cache.spec.json",
+        )
+        self.assertFalse(rep_sec["verified"])
+        self.assertEqual(rep_sec["refusal_category"], "SECURITY-UPGRADE")
+        self.assertIn("UNBOUND-CACHE-RECEIPT", rep_sec["reason"])
+
+        # 6. Dirty tree refusal under strict_clean
+        dirty_rec = copy.deepcopy(self.v2_rec)
+        dirty_rec["bootloops"] = dict(dirty_rec["bootloops"], git_dirty=True)
+        rep_dirty = verify_receipt(dirty_rec, spec_obj_or_path=self.spec, strict_clean=True)
+        self.assertFalse(rep_dirty["verified"])
+        self.assertEqual(rep_dirty["refusal_category"], "DIRTY-PROVENANCE")
+
+    def test_migrate_spec_and_dep_dir_resolution(self):
+        work = TOOLS_ROOT.parent / "tmp" / "test_ftqc_mig"
+        dep_dir = work / "deps"
+        dep_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            row = {"distance": 3, "physical_p": "1/10000", "noise": "depolarizing", "ler_hi": "1/1000000"}
+            dep_file = dep_dir / "phase3_sample.json"
+            dep_file.write_text(
+                json.dumps({"schema": "phase3_windowed_surgery_certification-1", "patch_pair_sweep": [row]}),
+                encoding="utf-8",
+            )
+            out_sp = work / "migrated.spec.json"
+            out_rc = work / "migrated.receipt.json"
+            res = migrate_spec(
+                GOLDEN / "legacy_v1_unbound_cache.spec.json",
+                dep_dir=dep_dir,
+                out_spec=out_sp,
+                recertify_out=out_rc,
+                old_receipt=GOLDEN / "legacy_v1_unbound_cache.receipt.json",
+            )
+            self.assertEqual(res["recertified_schema"], "ftqc_compose-2")
+            self.assertTrue(len(res["changes"]) == 1)
+            rep = verify_receipt(out_rc, spec_obj_or_path=out_sp, dep_dir=dep_dir, mode="exact")
+            self.assertTrue(rep["verified"])
+            self.assertEqual(rep["verdict"], "EXACT")
+        finally:
+            for p in list(dep_dir.glob("*")) + list(work.glob("*")):
+                if p.is_file():
+                    p.unlink()
+            dep_dir.rmdir()
+            work.rmdir()
+
+
+class TestFTQCVizAndAllTools(unittest.TestCase):
+    def test_render_formats_and_round_trip_audit(self):
+        spec = _valid_grover2_macro_spec()
+        rec = compose_receipt(spec)
+        rep = verify_receipt(rec, spec_obj_or_path=spec)
+
+        svg = render_receipt(rec, spec=spec, fmt="svg", verify_report=rep)
+        html_out = render_receipt(rec, spec=spec, fmt="html", verify_report=rep)
+        md_out = render_receipt(rec, spec=spec, fmt="md", verify_report=rep)
+        txt_out = render_receipt(rec, spec=spec, fmt="text", verify_report=rep)
+
+        self.assertTrue(audit_rendered_output(svg, rec)["ok"])
+        self.assertTrue(audit_rendered_output(html_out, rec)["ok"])
+        self.assertIn("Space-Time Realization", svg)
+        self.assertIn("Error Budget Waterfall", svg)
+        self.assertIn("541,696", md_out)
+        self.assertIn("Anti-Loophole Invariants", txt_out)
+
+        # Negative control for round-trip audit: corrupt Q_peak in SVG
+        bad_svg = svg.replace('data-cert-q-peak="541696"', 'data-cert-q-peak="999999"')
+        with self.assertRaisesRegex(ValueError, "RENDER-AUDIT-MISMATCH"):
+            audit_rendered_output(bad_svg, rec)
+
+        # Compare view across two receipts
+        s2 = _surface_pilot_spec()
+        r2 = compose_receipt(s2)
+        cmp_html = render_compare([("Golay2", rec), ("SurfacePilot", r2)], fmt="html")
+        self.assertIn("Space-Time Tradeoff Comparison", cmp_html)
+        self.assertIn("Golay2", cmp_html)
+        self.assertIn("SurfacePilot", cmp_html)
+
+    def test_cross_tool_provenance_and_verification(self):
+        # Verify provenance & ftqc.verify across the other 7 ftqc_* tools
+        from ftqc_codes.codes import steane
+        from ftqc_codes.certify import build as codes_build
+        from ftqc_decoders.certify import build_receipt as dec_build
+        from ftqc_faults.audit.library import surface as build_surface
+        from ftqc_faults.audit.certify import build as faults_build
+        from ftqc_extractors.__main__ import receipt as ext_receipt
+        from ftqc_gadgets.cones import Program, build as cones_build
+        from ftqc_magic.certify import build_receipt as magic_build
+        from ftqc_uncompute.blocks import receipt as blocks_receipt
+
+        c_rec = codes_build(steane(), legs=("A",))
+        self.assertIn("bootloops", c_rec)
+        self.assertTrue(verify_receipt(c_rec)["verified"])
+        self.assertTrue(audit_rendered_output(render_receipt(c_rec, fmt="svg"), c_rec)["ok"])
+
+        d_study = {"study": "certify_radius", "problem": {"kind": "css_code", "code": "steane", "sector": "Z", "p": "1/1000"}, "decoder": {"algorithm": "bp_osd", "osd_order": 0}, "max_weight": 1}
+        d_rec = dec_build(d_study)
+        self.assertIn("bootloops", d_rec)
+        self.assertTrue(verify_receipt(d_rec)["verified"])
+        self.assertTrue(audit_rendered_output(render_receipt(d_rec, fmt="svg"), d_rec)["ok"])
+
+        circ = build_surface(3, 1, "z", False)
+        f_rec, _ = faults_build(circ, max_weight=2, want=("circuit_distance",))
+        self.assertIn("bootloops", f_rec)
+        self.assertTrue(verify_receipt(f_rec)["verified"])
+
+        ext_spec = json.loads((TOOLS_ROOT / "ftqc_extractors/examples/edge-extractor.json").read_text())
+        e_rec = ext_receipt(ext_spec)
+        self.assertIn("bootloops", e_rec)
+        self.assertTrue(verify_receipt(e_rec, spec_obj_or_path=ext_spec)["verified"])
+
+        prog = Program.from_json({"name": "p", "inputs": ["A"], "outputs": ["A"], "layers": [[["ECa", "A"]], [["ECb", "A"]]]})
+        g_rec = cones_build(prog, samples=2, events=False)
+        self.assertIn("bootloops", g_rec)
+        self.assertTrue(verify_receipt(g_rec)["verified"])
+
+        m_spec = {"kind": "factory", "catalog": "bk_15_1_3_t", "p_phys": "1/1000"}
+        m_rec = magic_build(m_spec)
+        self.assertIn("source_sha256", m_rec)
+        self.assertTrue(verify_receipt(m_rec, spec_obj_or_path=m_spec)["verified"])
+
+        u_spec = {
+            "kind": "block-program",
+            "program": {"inputs": ["a", "b"], "outputs": ["a", "b"], "ops": []},
+            "spec": {"relation": [[1, [{"at": "in", "xor": ["a"]}]], [-1, [{"at": "out", "xor": ["a"]}]]]},
+        }
+        u_rec = blocks_receipt(u_spec)
+        self.assertIn("bootloops", u_rec)
+        self.assertTrue(verify_receipt(u_rec, spec_obj_or_path=u_spec)["verified"])
+
+    def test_replay_at_head_worktree_cleanup(self):
+        # Replay golden v1 receipt at HEAD commit if .git exists; check worktree cleans up
+        repo = TOOLS_ROOT.parent
+        if not (repo / ".git").exists():
+            self.skipTest("not a git checkout")
+        proc = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True, check=True)
+        head = proc.stdout.strip()
+        work = repo / "tmp" / "test_replay_wt"
+        work.mkdir(parents=True, exist_ok=True)
+        try:
+            sp = work / "spec.json"
+            rp = work / "rec.json"
+            spec = _valid_grover2_macro_spec()
+            rec = compose_receipt(spec)
+            sp.write_text(json.dumps(spec), encoding="utf-8")
+            rp.write_text(json.dumps(rec), encoding="utf-8")
+            rep = replay_at_commit(sp, rp, repo_path=repo, commit=head, worktree_base=work)
+            self.assertTrue(rep["verified"])
+            self.assertIn(rep["verdict"], ("EXACT", "CLAIM-EQUIVALENT"))
+            leftover = [p for p in work.iterdir() if p.name.startswith("replay_")]
+            self.assertEqual(leftover, [])
+        finally:
+            for p in work.glob("*"):
+                if p.is_file():
+                    p.unlink()
+            if work.exists():
+                work.rmdir()
+
+
+if __name__ == "__main__":
+    unittest.main()

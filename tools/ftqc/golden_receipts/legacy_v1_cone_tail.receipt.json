@@ -1,0 +1,96 @@
+{
+  "input_sha256": "4068bbe5107906ebcfea6c98d7591a5fb83e2afc1e8f0ef6d14b82da23aec94e",
+  "result": {
+    "D_per_call": 62,
+    "D_ticks": 62,
+    "Q_peak": 541696,
+    "V_QxD": 33585152,
+    "V_QxD_per_call": 33585152,
+    "V_active": 30341324,
+    "algorithm": "Grover-2",
+    "assumed_contracts": [],
+    "calls": 1,
+    "cert_schema": "ftqc_algo_cert-1",
+    "closed_box": true,
+    "competition_eligible": true,
+    "connectivity": "2D-Grid",
+    "eps_alg": "0",
+    "eps_alg_sci": "0",
+    "eps_ft_sci": "1.317389990e-13",
+    "eps_ft_upper": "164673748641887023049576257422010687832766740482179151/1250000000000000000000000000000000000000000000000000000000000000000",
+    "eps_total_decimal": "0.0000000000001317389989135096184397",
+    "eps_total_sci": "1.317389990e-13",
+    "eps_total_upper": "164673748641887023049576257422010687832766740482179151/1250000000000000000000000000000000000000000000000000000000000000000",
+    "ft_bound_summary": {
+      "cone_model": "independent",
+      "cone_total_upper": "463539749064757424576257422010687832766740482179151/1250000000000000000000000000000000000000000000000000000000000000000",
+      "effective_fault_order": 16,
+      "engine": "cone-tail",
+      "extra_factory_junk_upper": "0",
+      "ledger": {
+        "block_ticks": 12,
+        "inner_corrections": 0,
+        "layers": 7,
+        "outer_corrections": 0,
+        "peak_blocks": 2,
+        "resources": {
+          "plus2": 2
+        }
+      },
+      "program_sha256": "ecaa67beba4e9ad1f4a03ffa444d79a6e8ee7afbb1eb62357fa0698bc1945fb7",
+      "retry_exhaustion_upper": "43046721/327680000000000000000"
+    },
+    "hardware": "Clifford+T",
+    "interface": "Type-I",
+    "intrinsic": {
+      "exact": true,
+      "marked": 1,
+      "mode": "grover-exact",
+      "n": 2,
+      "r": 1,
+      "success_probability": "1"
+    },
+    "logical_checks": [],
+    "noise_model": "IID-Dep",
+    "p": "1/10000",
+    "premises": [
+      "Two-level Golay [[23,1,7]] o Golay [[23,1,7]] hierarchical CSS distance (t1=3, t2=3)",
+      "64-leaf inner XZXZXZ and 16-leaf outer XZXZ filter contracts (ftqc_gadgets.factories)",
+      "Transversal fault-cone containment theorem (ftqc_gadgets.cones.THEOREM)"
+    ],
+    "provenance": {
+      "origin": "native-cert-first"
+    },
+    "schedule_summary": {
+      "D_ticks": 62,
+      "Q_peak": 541696,
+      "V_QxD": 33585152,
+      "V_active": 30341324,
+      "box_count": 2,
+      "factories": [
+        {
+          "accept_prob_lower": "17/20",
+          "batch_correlated": false,
+          "name": "golay2_plus2_factory",
+          "resource": "plus2",
+          "retry_cap": 16,
+          "retry_exhaustion_upper": "43046721/327680000000000000000",
+          "retry_mode": "parallel",
+          "total_outputs": 2
+        }
+      ],
+      "location_counts": {
+        "idle_boxes": 0,
+        "total": 30341324
+      },
+      "mode": "macro-boxes",
+      "peak_live_qubits": 541696
+    },
+    "status": "certified",
+    "strict_less": true,
+    "target_eps": "1/10000000000",
+    "target_met": true,
+    "uncosted": []
+  },
+  "schema": "ftqc_compose-1"
+}

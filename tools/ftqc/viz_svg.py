@@ -160,13 +160,13 @@ def render_svg(vm: dict[str, Any]) -> str:
         "idle": ("url(#idleHatch)", "#64748b", "0.9"),
     }
     for box in layout["boxes"]:
-        x1 = px0 + (box["t_start"] * pw) / t_max
-        x2 = px0 + (box["t_end"] * pw) / t_max
+        x1 = Decimal(px0) + (Decimal(box["t_start"]) * Decimal(pw)) / Decimal(t_max)
+        x2 = Decimal(px0) + (Decimal(box["t_end"]) * Decimal(pw)) / Decimal(t_max)
         # Q=0 at bottom, Q=Q_peak at top
-        y_bot = py0 + ph - (box["q_start"] * ph) / q_max
-        y_top = py0 + ph - (box["q_end"] * ph) / q_max
-        bw = max(2.0, x2 - x1)
-        bh = max(2.0, y_bot - y_top)
+        y_bot = Decimal(py0 + ph) - (Decimal(box["q_start"]) * Decimal(ph)) / Decimal(q_max)
+        y_top = Decimal(py0 + ph) - (Decimal(box["q_end"]) * Decimal(ph)) / Decimal(q_max)
+        bw = max(Decimal(2), x2 - x1)
+        bh = max(Decimal(2), y_bot - y_top)
         fill, stroke, op = kind_style.get(box["kind"], ("#64748b", "#334155", "0.75"))
         tip = f"{box['name']} [{box['kind']}] q:[{box['q_start']},{box['q_end']}) t:[{box['t_start']},{box['t_end']})"
         parts.append(
@@ -193,13 +193,13 @@ def render_svg(vm: dict[str, Any]) -> str:
 
     rb = vm["resource_breakdown"]
     parts.append(f'<text x="86" y="596" font-family="monospace" font-size="11" fill="#334155">Peak Qubits: data={rb["data_qubits"]:,} ({_esc(rb["data_pct"])}) · bridge={rb["surgery_bridge_qubits"]:,} ({_esc(rb["bridge_pct"])}) · factory={rb["factory_qubits"]:,} ({_esc(rb["factory_pct"])})</text>')
-    bar_w = 510
-    dw = (rb["data_qubits"] * bar_w) / q_max
-    bw_r = (rb["surgery_bridge_qubits"] * bar_w) / q_max
-    fw = max(0.0, bar_w - dw - bw_r)
+    bar_w = Decimal(510)
+    dw = (Decimal(rb["data_qubits"]) * bar_w) / Decimal(q_max)
+    bw_r = (Decimal(rb["surgery_bridge_qubits"]) * bar_w) / Decimal(q_max)
+    fw = max(Decimal(0), bar_w - dw - bw_r)
     parts.append(f'<rect x="86" y="604" width="{dw:.1f}" height="10" fill="#3b82f6"/>')
-    parts.append(f'<rect x="{86 + dw:.1f}" y="604" width="{bw_r:.1f}" height="10" fill="#14b8a6"/>')
-    parts.append(f'<rect x="{86 + dw + bw_r:.1f}" y="604" width="{fw:.1f}" height="10" fill="#f59e0b"/>')
+    parts.append(f'<rect x="{Decimal(86) + dw:.1f}" y="604" width="{bw_r:.1f}" height="10" fill="#14b8a6"/>')
+    parts.append(f'<rect x="{Decimal(86) + dw + bw_r:.1f}" y="604" width="{fw:.1f}" height="10" fill="#f59e0b"/>')
 
     # --- Panel 3 (Right): Error Budget Waterfall (Log Scale) ---
     parts.append('<rect x="636" y="234" width="544" height="390" rx="10" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.2"/>')

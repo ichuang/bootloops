@@ -1,0 +1,274 @@
+{
+  "algorithm": "Grover-2",
+  "calls": 1,
+  "closed_box": true,
+  "connectivity": "2D-Grid",
+  "ft_bound": {
+    "contracts": {
+      "plus": {
+        "X": {
+          "modes": [
+            [
+              "1.070",
+              "2.04e-4"
+            ],
+            [
+              "2.80e-6",
+              "8.20e-3"
+            ]
+          ],
+          "pi": "3.15e-13"
+        },
+        "Z": {
+          "modes": [
+            [
+              "1.173",
+              "6.09e-4"
+            ],
+            [
+              "1.48e-7",
+              "1.10e-2"
+            ]
+          ],
+          "pi": "1.61e-15"
+        }
+      },
+      "plus2": {
+        "X": {
+          "modes": [
+            [
+              "1.00020",
+              "2.67e-6"
+            ]
+          ],
+          "pi": "1.15e-16"
+        },
+        "Z": {
+          "modes": [
+            [
+              "1.00006",
+              "2.95e-7"
+            ]
+          ],
+          "pi": "6.92e-17"
+        }
+      },
+      "zero": {
+        "X": {
+          "modes": [
+            [
+              "1.173",
+              "6.09e-4"
+            ],
+            [
+              "1.48e-7",
+              "1.10e-2"
+            ]
+          ],
+          "pi": "1.61e-15"
+        },
+        "Z": {
+          "modes": [
+            [
+              "1.070",
+              "2.04e-4"
+            ],
+            [
+              "2.80e-6",
+              "8.20e-3"
+            ]
+          ],
+          "pi": "3.15e-13"
+        }
+      }
+    },
+    "engine": "cone-tail",
+    "inline_verified_ancillas": {
+      "plus": true,
+      "zero": true
+    },
+    "inner": {
+      "builtin": "golay",
+      "n": 23,
+      "t": 3
+    },
+    "outer": {
+      "builtin": "golay",
+      "n": 23,
+      "t": 3
+    },
+    "program": {
+      "inputs": [],
+      "layers": [
+        [
+          [
+            "NEW",
+            "plus2",
+            "q0"
+          ],
+          [
+            "NEW",
+            "plus2",
+            "q1"
+          ]
+        ],
+        [
+          [
+            "CZ",
+            "q0",
+            "q1"
+          ]
+        ],
+        [
+          [
+            "H",
+            "q0"
+          ],
+          [
+            "H",
+            "q1"
+          ]
+        ],
+        [
+          [
+            "Z",
+            "q0"
+          ],
+          [
+            "Z",
+            "q1"
+          ]
+        ],
+        [
+          [
+            "CZ",
+            "q0",
+            "q1"
+          ]
+        ],
+        [
+          [
+            "H",
+            "q0"
+          ],
+          [
+            "H",
+            "q1"
+          ]
+        ],
+        [
+          [
+            "MZ",
+            "q0",
+            "y0"
+          ],
+          [
+            "MZ",
+            "q1",
+            "y1"
+          ]
+        ]
+      ],
+      "name": "grover2_golay2_pilot",
+      "outputs": []
+    }
+  },
+  "hardware": "Clifford+T",
+  "interface": "Type-I",
+  "intrinsic": {
+    "marked": 1,
+    "mode": "grover-exact",
+    "n": 2,
+    "r": 1
+  },
+  "kind": "algorithm-cert",
+  "logical_checks": [],
+  "noise_model": "IID-Dep",
+  "p": "1/10000",
+  "premises": [
+    "Two-level Golay [[23,1,7]] o Golay [[23,1,7]] hierarchical CSS distance (t1=3, t2=3)",
+    "64-leaf inner XZXZXZ and 16-leaf outer XZXZ filter contracts (ftqc_gadgets.factories)",
+    "Transversal fault-cone containment theorem (ftqc_gadgets.cones.THEOREM)"
+  ],
+  "schedule": {
+    "D_ticks": 62,
+    "Q_peak": 541696,
+    "boxes": [
+      {
+        "kind": "factory",
+        "locations": 30334976,
+        "name": "golay2_plus2_factory",
+        "produces": {
+          "accept_prob_lower": "85/100",
+          "account_rejection": true,
+          "batch_correlated": false,
+          "deliveries": 2,
+          "kind": "plus2",
+          "outputs_per_delivery": 1,
+          "retry_cap": 16,
+          "retry_mode": "parallel",
+          "unit_qubits": 16928,
+          "unit_ticks": 56
+        },
+        "q_end": 541696,
+        "q_start": 0,
+        "t_end": 56,
+        "t_start": 0
+      },
+      {
+        "consumes": [
+          {
+            "batch_mode": "single",
+            "count": 2,
+            "kind": "plus2"
+          }
+        ],
+        "kind": "active",
+        "locations": 6348,
+        "name": "grover2_transversal_body",
+        "q_end": 1058,
+        "q_start": 0,
+        "t_end": 62,
+        "t_start": 56
+      }
+    ],
+    "grid": {
+      "cols": 768,
+      "couplings": [
+        [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ]
+        ]
+      ],
+      "rows": 768
+    },
+    "live_intervals": [
+      [
+        0,
+        1058,
+        56,
+        62,
+        "grover2_blocks"
+      ]
+    ],
+    "mode": "macro-boxes"
+  },
+  "strict_less": true,
+  "target_eps": "1/10000000000"
+}

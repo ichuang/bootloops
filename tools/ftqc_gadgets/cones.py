@@ -1233,6 +1233,11 @@ def build(program, samples=8, seed=1, events=True):
     rec = dict(schema=SCHEMA, tool="ftqc_gadgets", program=program.to_json(), two_levels=flow.two,
                stats=summ["stats"], events_sha256=digest, top_level_terms=summ["top_level_terms"],
                algebra=dict(chk, samples=samples, seed=seed), theorem=THEOREM)
+    try:
+        from ftqc.provenance import bootloops_provenance
+        rec["bootloops"] = bootloops_provenance("ftqc_gadgets", dependencies=("ftqc_codes", "ftqc_faults"))
+    except ImportError:
+        pass
     if events:
         rec["inner_events"], rec["outer_events"] = summ["inner_events"], summ["outer_events"]
     return json.loads(json.dumps(rec, default=str))
@@ -1246,6 +1251,8 @@ def verify(receipt):
     a = receipt.get("algebra", {})
     again = build(prog, a.get("samples", 8), a.get("seed", 1), events="inner_events" in receipt)
     for k in again:
+        if k == "bootloops":
+            continue
         if again[k] != receipt.get(k):
             raise ConeError(f"cones: {k} does not recompute")
     if receipt["algebra"]["outside"]:

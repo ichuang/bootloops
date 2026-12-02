@@ -468,12 +468,21 @@ def certify(spec: dict[str, Any]) -> dict[str, Any]:
 
 def receipt(spec: dict[str, Any]) -> dict[str, Any]:
     digest = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    return {"schema": SCHEMA, "input_sha256": digest, "result": certify(spec)}
+    out = {"schema": SCHEMA, "input_sha256": digest, "result": certify(spec)}
+    try:
+        from ftqc.provenance import bootloops_provenance
+
+        out["bootloops"] = bootloops_provenance("ftqc_uncompute")
+    except ImportError:
+        pass
+    return out
 
 
 def verify_receipt(spec: dict[str, Any], stored: dict[str, Any]) -> None:
     again = receipt(spec)
-    if json.dumps(again, sort_keys=True) != json.dumps(stored, sort_keys=True):
+    a_cmp = {k: v for k, v in again.items() if k != "bootloops"}
+    s_cmp = {k: v for k, v in stored.items() if k != "bootloops"}
+    if json.dumps(a_cmp, sort_keys=True) != json.dumps(s_cmp, sort_keys=True):
         raise BlockError("receipt differs from recomputed evidence")
 
 
