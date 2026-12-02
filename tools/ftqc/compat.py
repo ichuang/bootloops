@@ -34,9 +34,16 @@ SCHEMA_REGISTRY: dict[str, dict[str, Any]] = {
     "ftqc_algo_cert-2": {
         "tool": "ftqc_compose",
         "version": 2,
-        "superseded_by": None,
+        "superseded_by": "ftqc_algo_cert-3",
         "description": "Versioned algorithm-level certification payload with ft_engine_version and schedule_layout",
     },
+    "ftqc_algo_cert-3": {
+        "tool": "ftqc_compose",
+        "version": 3,
+        "superseded_by": None,
+        "description": "Competition-hardened algorithm certification with verified lowering, planar grid layout, and bound sub-receipts",
+    },
+    "ftqc_registry-1": {"tool": "ftqc", "version": 1, "superseded_by": None},
     "ftqc_codes-receipt-1": {"tool": "ftqc_codes", "version": 1, "superseded_by": None},
     "ftqc_codes-action-1": {"tool": "ftqc_codes", "version": 1, "superseded_by": None},
     "ftqc_codes-basis-1": {"tool": "ftqc_codes", "version": 1, "superseded_by": None},
@@ -176,7 +183,7 @@ def extract_claim(receipt: dict[str, Any], *, verify_claim_sha: bool = True) -> 
             return extract_algo_claim_from_result(res)
         return {"kind": "compose-study", "study_kind": None, "result": res}
 
-    if schema in ("ftqc_algo_cert-1", "ftqc_algo_cert-2"):
+    if schema in ("ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3"):
         return extract_algo_claim_from_result(receipt)
 
     # Other 7 ftqc_* packages: strip non-normative provenance/tool headers
