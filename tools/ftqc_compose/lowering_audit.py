@@ -198,6 +198,9 @@ def audit_lowering(
         for rkind, rcnt in agg.items():
             mult = int(res_equiv.get(rkind, 1))
             covered_magic_units += int(rcnt) * mult
+    elif ft_eng == "exrec-renorm":
+        wl_counts = ftb.get("renorm_spec", {}).get("workload", {}).get("logical_counts", {})
+        covered_magic_units += int(wl_counts.get("magic", 0))
 
     if strict and needed_magic_units > 0 and covered_magic_units < needed_magic_units:
         raise ValueError(
