@@ -153,3 +153,5 @@ The license changes are listed under Changed above.
   pid seen from inside the worker and also checks that the pool parent is
   alive, so it behaves the same under `fork`, `forkserver` and `spawn`.
   Reported by @drdavidglew-afk (BootLoops-ai/feedback#2).
+
+2026-12-02: added an optional full Golay resource-injection candidate and regression checking all logical outcome phases and the physical resource-Z propagation. It has a distinct recipe and receipt. Parity-bus receipts reproduce byte for byte.

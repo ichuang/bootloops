@@ -128,7 +128,7 @@ class Circuit:
         self.transversal("CX", [a, b])
 
 
-def compile_physical(qasm, task):
+def compile_physical(qasm, task, circuit_type=Circuit):
     if task.get("task") not in ("CQ-Add", "QQ-Add") or task.get("width") != 8:
         raise ValueError("expected a pilot eight-bit carry task")
     circuit, _ = parse_qasm3_with_metadata(qasm)
@@ -137,7 +137,7 @@ def compile_physical(qasm, task):
     logical = verify_arithmetic_channel_qasm3(qasm, task)
     if logical.get("status") != "proved":
         raise ValueError("logical theorem refused")
-    tape = Circuit(circuit.num_qubits)
+    tape = circuit_type(circuit.num_qubits)
     untouched = set(logical["ports"]["inputs"])
     tape.prepare(sorted(set(range(circuit.num_qubits)) - untouched))
     condition = None
@@ -177,6 +177,10 @@ def compile_physical(qasm, task):
 
 def certify_golay_carry(qasm, task):
     tape, logical = compile_physical(qasm, task)
+    return _receipt(tape, logical, RECIPE, "PARITY_BUS_DEPOLARIZATION")
+
+
+def _receipt(tape, logical, recipe, reason):
     histogram = Counter()
     active = 0
     for layer in tape.layers:
@@ -188,11 +192,11 @@ def certify_golay_carry(qasm, task):
     bound = 8 * RATE / 15
     schedule = dict(layers=tape.layers, qubits=tape.qubits, idle="all unused occupied sites",
                     classical_records=tape.classical_records)
-    return dict(schema="ftqc-golay-carry-repair-1", recipe=RECIPE, calls=1, p=str(RATE),
+    return dict(schema="ftqc-golay-carry-repair-1", recipe=recipe, calls=1, p=str(RATE),
                 qasm_sha256=logical["qasm_sha256"], circuit_sha256=logical["circuit_sha256"],
                 problem_spec_sha256=logical["problem_spec_sha256"], ports=logical["ports"],
                 ideal_channel_proved=True, Q_peak=tape.qubits, D_ticks=ticks, V_QxD=volume,
                 V_active=active, idle_site_ticks=volume-active, schedule_sha256=digest(schedule),
                 logical_to_physical=tape.operations, classical_records=tape.classical_records,
                 primitive_histogram=dict(sorted(histogram.items())), contraction_witness=tape.witness,
-                eps_total_lower=str(bound), target_met=False, reason="PARITY_BUS_DEPOLARIZATION")
+                eps_total_lower=str(bound), target_met=False, reason=reason)
