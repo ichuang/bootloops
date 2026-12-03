@@ -6,6 +6,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-02. Added an opt-in rotated surface decode/compute grid baseline with an exact fault floor and primitive tape export.
+
 - 2026-12-02. Documented competition registry trust, v3 lowering scope and versioned carry-profile entry points in the shared FTQC guides.
 
 - 2026-12-02. The new opt-in `ftqc-arithmetic-channel-1` profile checks carry adders and full-width multipliers on arbitrary entangled inputs, including input-dependent phase. The archived `verify_arithmetic_qasm3` API retains its receipt semantics. Cirq and Qualtran exporters now accept explicit named register metadata on circuits without registers. The uncompute battery includes both arithmetic suites.
