@@ -1,0 +1,15 @@
+{
+  "profile": "runway-cq-factors-1",
+  "width": 8,
+  "addend": 173,
+  "chunk_shifts": [
+    [
+      16,
+      -3
+    ],
+    [
+      10
+    ]
+  ],
+  "packing": "compact"
+}

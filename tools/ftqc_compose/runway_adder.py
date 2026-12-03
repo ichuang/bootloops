@@ -104,24 +104,55 @@ _PILOT_P = Fraction(1, 10_000)
 _PILOT_TARGET = Fraction(1, 1_000_000)
 
 
+def _carry_pilot_commands(descriptor):
+    """Validate bounded entrant data before routing, and return shifts in time order."""
+    if type(descriptor) is not dict:
+        raise ValueError("expected a native carry descriptor")
+    name = descriptor.get("profile")
+    if name == "runway-cq-carry-1":
+        fields = {"profile", "width", "addend", "schedule"}
+    elif name == "runway-cq-factors-1":
+        fields = {"profile", "width", "addend", "chunk_shifts", "packing"}
+    else:
+        raise ValueError("unsupported native channel profile")
+    if set(descriptor) != fields:
+        raise ValueError(f"expected exactly {sorted(fields)}")
+    if type(descriptor["width"]) is not int or descriptor["width"] != 8:
+        raise ValueError("the native channel binds eight input bits")
+    if type(descriptor["addend"]) is not int or descriptor["addend"] != 173:
+        raise ValueError("the native channel binds public addend 173")
+
+    parts = (13, 10)  # 173 = 13 + 16*10, with chunk widths (4, 5).
+    if name == "runway-cq-carry-1":
+        if descriptor["schedule"] == "fused":
+            return [[p] for p in parts], "fixed"
+        if descriptor["schedule"] == "split":
+            return [[p % 2, p - p % 2] for p in parts], "fixed"
+        raise ValueError("unknown physical carry schedule")
+
+    packing = descriptor["packing"]
+    if packing not in ("fixed", "compact"):
+        raise ValueError("packing must be fixed or compact")
+    rows = descriptor["chunk_shifts"]
+    if type(rows) is not list or len(rows) != len(parts):
+        raise ValueError("expected shifts for the low and high chunks")
+    for row, part in zip(rows, parts):
+        if type(row) is not list or not 1 <= len(row) <= 4:
+            raise ValueError("each chunk requires one to four stages")
+        if any(type(v) is not int or not -31 <= v <= 31 for v in row):
+            raise ValueError("stage shifts must be integers from -31 through 31")
+        if sum(row) != part:
+            raise ValueError("stage translations do not implement the chunk addend")
+    return rows, packing
+
+
 def compile_carry_pilot(descriptor):
     """Compile the fixed CQ-Add-8 native boundary to disjoint rectangular bit planes.
 
     Each layer in swap_layers takes three NN CX ticks. Every unused site idles.
     Plane j starts at (0, y_offset+j*height) and uses row-major local indices.
     """
-    required = {"profile", "width", "addend", "schedule"}
-    if type(descriptor) is not dict or set(descriptor) != required:
-        raise ValueError("expected exactly profile, width, addend and schedule")
-    if descriptor["profile"] != "runway-cq-carry-1":
-        raise ValueError("unsupported native channel profile")
-    if type(descriptor["width"]) is not int or descriptor["width"] != 8:
-        raise ValueError("runway-cq-carry-1 binds eight input bits")
-    if type(descriptor["addend"]) is not int or descriptor["addend"] != 173:
-        raise ValueError("runway-cq-carry-1 binds public addend 173")
-    if descriptor["schedule"] not in ("fused", "split"):
-        raise ValueError("unknown physical carry schedule")
-
+    commands, packing = _carry_pilot_commands(descriptor)
     command = descriptor["addend"]
     stage_rounds = max(mesh_layout(m)["swap_rounds"] for m, _ in _PILOT_DIGITS)
     regions = []
@@ -129,7 +160,7 @@ def compile_carry_pilot(descriptor):
     for chunk, width in enumerate(_PILOT_WIDTHS):
         part = command % (1 << width)
         command >>= width
-        pieces = (part,) if descriptor["schedule"] == "fused" else (part % 2, part - part % 2)
+        pieces = commands[chunk]
         for prime, code in _PILOT_DIGITS:
             mesh = mesh_layout(prime)
             block = profile(polynomial_digit(prime)["symbol_qubits"], code)
@@ -139,14 +170,21 @@ def compile_carry_pilot(descriptor):
                 route = mesh_route(prime, shift)
                 verify_mesh(prime, shift, route)
                 shifts.append(shift)
-                layers.extend(route)
-                layers.extend([[] for _ in range(stage_rounds - len(route))])
+                if packing == "fixed":
+                    layers.extend(route)
+                    layers.extend([[] for _ in range(stage_rounds - len(route))])
+                else:
+                    layers.extend(layer for layer in route if layer)
             net_shift = sum(shifts) % prime
             verify_translation(prime, part, [(j + net_shift) % prime for j in range(prime)])
             regions.append(dict(chunk=chunk, prime=prime, code=code, planes=block["n"],
                                 width=mesh["width"], height=mesh["height"], y_offset=y,
                                 placement=mesh["placement"], swap_layers=layers))
             y += mesh["height"] * block["n"]
+    deadline = max(len(region["swap_layers"]) for region in regions)
+    for region in regions:
+        layers = region["swap_layers"]
+        layers.extend([[] for _ in range(deadline - len(layers))])
     return dict(schema="runway-square-mesh-1", swap_decomposition="CX(a,b),CX(b,a),CX(a,b)",
                 unused_occupied_sites="idle", regions=regions)
 
@@ -186,7 +224,7 @@ def certify_carry_pilot(descriptor, *, digits=28):
     deficit = 1 - tent_overlap(_PILOT_HEIGHT)**len(_PILOT_WIDTHS)
     intrinsic = deficit + (1 - (1 - deficit)**2) / 2
     upper = min(Fraction(1), intrinsic + fault)
-    return dict(profile="runway-cq-carry-1", input_sha256=digest(descriptor),
+    return dict(profile=descriptor["profile"], input_sha256=digest(descriptor),
                 problem="CQ-Add-8-173-carry", boundary="native-runway-4+5-h10000-v1",
                 noise_model="IID-Dep", p=str(_PILOT_P), calls=1, target_eps=str(_PILOT_TARGET),
                 eps_alg=str(intrinsic), eps_ft_upper=str(min(Fraction(1), fault)),
