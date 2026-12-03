@@ -1268,3 +1268,5 @@ MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
 code written by Claude (Anthropic) under his supervision. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+The [Golay carry installation and obstruction](ftqc_compose/GOLAY_CARRY_REPAIR.md) binds logical ports to a complete all-to-all physical tape and demonstrates a quantitative obstruction from noisy concentrated parity.

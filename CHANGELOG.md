@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-02 — Golay carry installation and contraction witness
+
+Added the optional all-to-all parity-bus research profile. It installs eight-bit CQ/QQ adders and refuses the physical error budget using the joint depolarizing channel. Existing profiles retain their interfaces. See tools/ftqc_compose/GOLAY_CARRY_REPAIR.md.
+
 All notable changes to BootLoops are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) (1.0.x = fixes and tool additions that change nothing existing, 1.x.0 = changes to existing tools).
