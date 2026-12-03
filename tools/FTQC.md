@@ -1,5 +1,7 @@
 # Fault-tolerant quantum computing in BootLoops
 
+**Arithmetic competition.** Use the [quantum channel gate](ftqc_uncompute/GUIDE.md), [native carry example](ftqc_compose/RUNWAY_ADDER.md) and [organizer registry guide](ftqc/GUIDE.md) for the scoped arithmetic pilot. The public entry point and signed rules live in QMITcode/FTQC_Certificates, season1.
+
 Eight packages, `ftqc_codes`, `ftqc_faults`, `ftqc_extractors`,
 `ftqc_gadgets`, `ftqc_decoders`, `ftqc_compose`, `ftqc_magic` and
 `ftqc_uncompute`, turn claims about fault-tolerant quantum computation into
