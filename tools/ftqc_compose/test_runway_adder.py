@@ -106,6 +106,33 @@ class RunwayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"distinct"):
             certify(dict(spec,digits=[[7,"parity"]]*2))
 
+    def test_pilot_carry_contract(self):
+        from .runway_adder import certify_carry_pilot, compile_carry_pilot
+        from .__main__ import digest
+        results = []
+        for schedule in ("fused", "split"):
+            descriptor = {"profile": "runway-cq-carry-1", "width": 8, "addend": 173,
+                          "schedule": schedule}
+            result = certify_carry_pilot(descriptor)
+            tightened = certify_carry_pilot(descriptor, digits=56)
+            self.assertTrue(result["target_met"])
+            self.assertTrue(tightened["target_met"])
+            self.assertEqual(result["schedule_sha256"], digest(compile_carry_pilot(descriptor)))
+            self.assertEqual(result["V_QxD"], result["Q_peak"]*result["D_ticks"])
+            self.assertEqual(result["V_active"], 2*result["compiled_cx"])
+            self.assertEqual(result["V_QxD"], result["V_active"]+result["compiled_idles"])
+            self.assertLessEqual(F(tightened["eps_total_upper"]), F(result["eps_total_upper"]))
+            self.assertEqual(result["eps_alg"], tightened["eps_alg"])
+            results.append(result)
+        self.assertEqual(results[0]["Q_peak"], results[1]["Q_peak"])
+        self.assertEqual(results[0]["eps_alg"], results[1]["eps_alg"])
+        self.assertEqual(2*results[0]["D_ticks"], results[1]["D_ticks"])
+        self.assertNotEqual(results[0]["schedule_sha256"], results[1]["schedule_sha256"])
+        for change in ({"width": 9}, {"addend": 172}, {"width": 8.0}, {"schedule": "other"},
+                       {"p": "0"}, {"profile": "legacy"}):
+            with self.assertRaises(ValueError):
+                certify_carry_pilot(dict(descriptor, **change))
+
     def test_archived_receipt(self):
         folder=Path(__file__).parent/"examples"
         spec=json.loads((folder/"runway-adder-512.json").read_text())

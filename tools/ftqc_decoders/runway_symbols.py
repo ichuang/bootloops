@@ -74,14 +74,14 @@ def route_envelope(modulus):
 
 
 @lru_cache(maxsize=4096)
-def conditional_coefficients(n, threshold, p, depth, shared):
+def conditional_coefficients(n, threshold, p, depth, shared, *, digits=28):
     """Coefficients of E[(E[y^J | shared indicators])^2], with upward bounded tails."""
     if not 0 <= shared <= depth or not 0 <= p <= 1 or not 1 <= threshold < n:
         raise ValueError("invalid line exposures or charge thresholds")
     # Coupling permits larger homogeneous Bernoulli rates. Rounding both
     # probabilities up independently preserves domination coordinate by coordinate.
-    qs = up(1 - (1-p)**shared, 32)
-    qu = up(1 - (1-p)**(depth-shared), 32)
+    qs = up(1 - (1-p)**shared, digits+4)
+    qu = up(1 - (1-p)**(depth-shared), digits+4)
     rows = []
     for k in range(threshold+1):
         weight = comb(n, k) * qs**k * (1-qs)**(n-k)
@@ -92,21 +92,21 @@ def conditional_coefficients(n, threshold, p, depth, shared):
     return tuple(rows)
 
 
-def digit_bound(modulus, depth, p, block, envelope):
+def digit_bound(modulus, depth, p, block, envelope, *, digits=28):
     distance = polynomial_digit(modulus)["distance"]
     if sum(count for _, count in envelope) != modulus:
         raise ValueError("shared-tick histogram misses symbols")
     terms = [(count, conditional_coefficients(block["n"], block["flag_at_marks"],
-                                              p, depth, shared))
+                                              p, depth, shared, digits=digits))
              for shared, count in envelope]
     best, tilt = Fraction(1), Fraction(1)
     # The bound is rational for every witness. The finite grid only chooses a witness.
     for numerator in range(9, 97):
         y = Fraction(numerator, 8)
-        moments = [up(sum(w * (a+b*y+c*y*y)**2 for w, a, b, c in coeff), 28)**count
+        moments = [up(sum(w * (a+b*y+c*y*y)**2 for w, a, b, c in coeff), digits)**count
                    for count, coeff in terms]
         square = prod(moments) / y**(2*distance)
-        scale = 10**36
+        scale = 10**(digits+8)
         root = isqrt(square.numerator*scale*scale // square.denominator)
         upper = Fraction(root + (root*root*square.denominator < square.numerator*scale*scale), scale)
         if upper < best:
