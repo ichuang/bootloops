@@ -6,6 +6,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-03. Added fail-closed `--subshard-depth 3` (`subshard_depth=3` in `cluster_cert.py` and `orbit_cluster_enum.cpp`) with bit-exact C++/Python parity and `SHARD-CONFIG-MISMATCH` enforcement across mixed depths, enabling uniform `(r_a, w, v)` load balancing across large `subshard_mod` values at `w >= 4` circuit and `w >= 6` static.
+
 - 2026-12-02. Added zero-float C++17 orbit accelerators and orbit-compressed KP witnesses (`tools/ftqc_decoders/accel/orbit_cluster_enum.cpp`, `tools/ftqc_codes/accel/orbit_minweight_fast.cpp`, `cluster_cert.py`, `orbit_minweight.py`, `test_cpp_accel.py`): `solve_orbit_kp_tree_witness` compresses KP solving to mechanism orbits (`>480s -> ~64s` on `mitten150_circ_r2`), `aggregate_cluster_shards` / `aggregate_cluster_orbit_shards` bank `kp_witness` and `kp_threshold_witness` with fail-closed `FORGED-KP-WITNESS` replay verification in `evaluate_cluster_polynomial`, and `eval_cluster_orbit_shard_cpp` / `eval_orbit_minweight_cpp` provide sharded zero-float C++17 execution with bit-exact parity (`28–31x` speedup on `bb54`/`gb62`/`na2bga_72`).
 
 - 2026-12-02. Added `ftqc_compose/inblock_factory.py` (`test_inblock_factory.py`): zero-float rational magic-factory contracts (`pinnacle_magic_engine_contract`, `oratomic_five_block_ccz_contract`, `rm15_to_1_exact`, `ccz_batch_8t_exact`) enforcing `CULTIVATION-ESCAPE-GAP` and `BATCH-CORRELATION-MISMATCH` alongside `surface_magic_factory.py`, preserving all `ftqc_magic` SHA-pinned receipts.

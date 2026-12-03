@@ -1212,6 +1212,7 @@ def eval_cluster_orbit_shard(
     orbit_end: int | None = None,
     subshard_idx: int = 0,
     subshard_mod: int = 1,
+    subshard_depth: int = 2,
     budget_cap: int = 500_000,
     decode_failures_only: bool = False,
     max_group_size: int = 512,
@@ -1242,6 +1243,11 @@ def eval_cluster_orbit_shard(
         raise RefusalError("INVALID-CLUSTER-SIZE", "max_cluster_size must be >= 1")
     if subshard_mod < 1 or not (0 <= subshard_idx < subshard_mod):
         raise RefusalError("INVALID-SHARD-CONFIG", f"Invalid subshard {subshard_idx}/{subshard_mod}")
+    if subshard_depth not in (2, 3) or (subshard_depth == 3 and max_cluster_size < 3):
+        raise RefusalError(
+            "INVALID-SUBSHARD-DEPTH",
+            f"subshard_depth must be 2 or 3 (with max_cluster_size >= 3 for depth 3), got {subshard_depth} (w={max_cluster_size})",
+        )
 
     group = generate_check_automorphism_group(problem, permutations, max_group_size=max_group_size)
     orbits = group["orbits"]
@@ -1354,11 +1360,28 @@ def eval_cluster_orbit_shard(
             first_sorted = sorted(u for u in adj[r_a] if u > r_a and mech_to_orbit[u] >= a)
             ext_top = set(first_sorted)
             closed_top = ext_top | {r_a}
-            for branch_idx, w in enumerate(first_sorted):
-                ext_top.remove(w)
-                if branch_idx % subshard_mod == subshard_idx:
-                    new = {u for u in adj[w] if u > r_a and mech_to_orbit[u] >= a and u not in closed_top}
-                    yield from extend((r_a, w), ext_top | new, closed_top | new)
+            if subshard_depth == 2:
+                for branch_idx, w in enumerate(first_sorted):
+                    ext_top.remove(w)
+                    if branch_idx % subshard_mod == subshard_idx:
+                        new = {u for u in adj[w] if u > r_a and mech_to_orbit[u] >= a and u not in closed_top}
+                        yield from extend((r_a, w), ext_top | new, closed_top | new)
+            else:
+                pair_idx = 0
+                for branch_idx, w in enumerate(first_sorted):
+                    ext_top.remove(w)
+                    new_w = {u for u in adj[w] if u > r_a and mech_to_orbit[u] >= a and u not in closed_top}
+                    ext2 = ext_top | new_w
+                    closed2 = closed_top | new_w
+                    if branch_idx % subshard_mod == subshard_idx:
+                        yield (r_a, w)
+                    ext2_cur = set(ext2)
+                    for v in sorted(ext2):
+                        ext2_cur.remove(v)
+                        if pair_idx % subshard_mod == subshard_idx:
+                            new_v = {u for u in adj[v] if u > r_a and mech_to_orbit[u] >= a and u not in closed2}
+                            yield from extend((r_a, w, v), ext2_cur | new_v, closed2 | new_v)
+                        pair_idx += 1
 
     for a in range(o_lo, o_hi):
         orb = orbits[a]
@@ -1427,6 +1450,7 @@ def eval_cluster_orbit_shard(
         "group_order": group["order"],
         "subshard_idx": subshard_idx,
         "subshard_mod": subshard_mod,
+        "subshard_depth": subshard_depth,
         "detector_range": det_range,
         "mechanism_radius": radius,
         "interaction_degree": degree,
@@ -1488,7 +1512,8 @@ def aggregate_cluster_orbit_shards(
         os_, oe_ = int(sh["orbit_start"]), int(sh["orbit_end"])
         sub_i = int(sh.get("subshard_idx", 0))
         sub_m = int(sh.get("subshard_mod", 1))
-        by_range.setdefault((os_, oe_), set()).add((sub_i, sub_m))
+        sub_d = int(sh.get("subshard_depth", 2))
+        by_range.setdefault((os_, oe_), set()).add((sub_i, sub_m, sub_d))
         total_raw += int(sh["raw_clusters_enumerated"])
         for s in range(1, max_s + 1):
             sk = str(s)
@@ -1505,11 +1530,14 @@ def aggregate_cluster_orbit_shards(
         if os_ != cursor:
             raise RefusalError("SHARD-COVERAGE-GAP", f"Expected orbit_start={cursor}, got {os_}")
         subs = by_range[(os_, oe_)]
-        mods = {m for _, m in subs}
+        mods = {m for _, m, _ in subs}
         if len(mods) != 1:
             raise RefusalError("SHARD-CONFIG-MISMATCH", f"Mixed subshard_mod in orbit range [{os_}, {oe_})")
+        depths = {d for _, _, d in subs}
+        if len(depths) != 1:
+            raise RefusalError("SHARD-CONFIG-MISMATCH", f"Mixed subshard_depth in orbit range [{os_}, {oe_})")
         mod_val = next(iter(mods))
-        if {i for i, _ in subs} != set(range(mod_val)):
+        if {i for i, _, _ in subs} != set(range(mod_val)):
             raise RefusalError("SHARD-COVERAGE-GAP", f"Missing subshards in orbit range [{os_}, {oe_})")
         cursor = oe_
     if cursor != n_orb:
@@ -2450,6 +2478,7 @@ def eval_cluster_orbit_shard_cpp(
     orbit_end: int | None = None,
     subshard_idx: int = 0,
     subshard_mod: int = 1,
+    subshard_depth: int = 2,
     budget_cap: int = 500_000_000,
     decode_failures_only: bool = False,
     max_group_size: int = 512,
@@ -2499,6 +2528,7 @@ def eval_cluster_orbit_shard_cpp(
             "--orbit-end", str(-1 if orbit_end is None else orbit_end),
             "--subshard-idx", str(subshard_idx),
             "--subshard-mod", str(subshard_mod),
+            "--subshard-depth", str(subshard_depth),
             "--budget-cap", str(budget_cap),
             "-o", str(op),
         ]

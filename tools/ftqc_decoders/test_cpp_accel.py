@@ -130,6 +130,71 @@ class TestCppAccelerators(unittest.TestCase):
             self.assertEqual(py_res["nodes"], cpp_res["nodes"])
             self.assertEqual(py_res["closed_stabilizer_partials"], cpp_res["closed_stabilizer_partials"])
 
+    def test_subshard_depth3_parity_and_aggregation(self):
+        dec = {
+            "algorithm": "equivariant_localized",
+            "base": {"algorithm": "local_mwd", "max_exact_dim": 14},
+            "detector_range": 2,
+        }
+        circ54 = cc.build_qldpc_memory_circuit("bb54", rounds=2, basis="Z", schedule="bb_parallel")
+        cp54 = cc.problem_from_circuit_for_cluster(circ54, prior="1/10000", sector="Z")
+        g54 = lps.circuit_automorphism_generators("bb54", circ54, cp54, max_group_size=512)
+        ref54 = cc.eval_cluster_orbit_shard_cpp(
+            cp54, dec, g54, "1/10000", max_cluster_size=3,
+            orbit_start=0, orbit_end=2, subshard_idx=0, subshard_mod=1, subshard_depth=2,
+        )
+        d3_54 = [
+            cc.eval_cluster_orbit_shard_cpp(
+                cp54, dec, g54, "1/10000", max_cluster_size=3,
+                orbit_start=0, orbit_end=2, subshard_idx=si, subshard_mod=11, subshard_depth=3,
+            )
+            for si in range(11)
+        ]
+        for si in (0, 77):
+            py_s = cc.eval_cluster_orbit_shard(
+                cp54, dec, g54, "1/10000", max_cluster_size=3,
+                orbit_start=0, orbit_end=2, subshard_idx=si, subshard_mod=199, subshard_depth=3,
+            )
+            cpp_s = cc.eval_cluster_orbit_shard_cpp(
+                cp54, dec, g54, "1/10000", max_cluster_size=3,
+                orbit_start=0, orbit_end=2, subshard_idx=si, subshard_mod=199, subshard_depth=3,
+            )
+            for k in ("raw_clusters_enumerated", "checked_counts", "failing_counts", "checked_weights", "failing_weights", "subshard_depth"):
+                self.assertEqual(py_s[k], cpp_s[k])
+        for fk in ("checked_counts", "failing_counts", "checked_weights", "failing_weights"):
+            for sz in ("1", "2", "3"):
+                self.assertEqual(
+                    cc.Fraction(ref54[fk][sz]),
+                    sum(cc.Fraction(s[fk][sz]) for s in d3_54),
+                )
+
+        c18 = fc.load("bb18")
+        p18 = cc.DecodingProblem.from_css_code(c18, sector="Z", prior="1/10000")
+        g18 = omw.infer_default_automorphisms(c18)
+        ref_agg = cc.aggregate_cluster_orbit_shards(
+            p18, [cc.eval_cluster_orbit_shard_cpp(p18, dec, g18, "1/10000", max_cluster_size=4)], physical_p="1/10000"
+        )
+        d3_all = [
+            cc.eval_cluster_orbit_shard_cpp(
+                p18, dec, g18, "1/10000", max_cluster_size=4,
+                subshard_idx=si, subshard_mod=5, subshard_depth=3,
+            )
+            for si in range(5)
+        ]
+        py_chk = cc.eval_cluster_orbit_shard(
+            p18, dec, g18, "1/10000", max_cluster_size=4, subshard_idx=2, subshard_mod=5, subshard_depth=3
+        )
+        self.assertEqual(py_chk["raw_clusters_enumerated"], d3_all[2]["raw_clusters_enumerated"])
+        self.assertEqual(py_chk["checked_counts"], d3_all[2]["checked_counts"])
+        d3_agg = cc.aggregate_cluster_orbit_shards(p18, d3_all, physical_p="1/10000")
+        for fk in ("checked_counts_by_size", "failing_counts_by_size"):
+            self.assertEqual(ref_agg[fk], d3_agg[fk])
+
+        d2_sh = cc.eval_cluster_orbit_shard_cpp(p18, dec, g18, "1/10000", max_cluster_size=4, subshard_idx=0, subshard_mod=5, subshard_depth=2)
+        with self.assertRaises(RefusalError) as ctx:
+            cc.aggregate_cluster_orbit_shards(p18, [d2_sh] + d3_all[1:], physical_p="1/10000")
+        self.assertIn("SHARD-CONFIG-MISMATCH", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -464,7 +464,8 @@ reproduced their counts exactly.
 - `tools/ftqc_decoders/accel/orbit_cluster_enum.cpp` (`eval_cluster_orbit_shard_cpp` and
   `export_orbit_shard_problem`) implements zero-float bit-exact C++17 cluster enumeration,
   local MWD, serial NMS + OSD-2 fallback, equivariant canonicalization, and 256-bit
-  Burnside multiplicity accumulation (`~28–31x` faster than Python; build via
+  Burnside multiplicity accumulation (`~28–31x` faster than Python; supports `--subshard-depth 3`
+  for `w >= 3` uniform `(r_a, w, v)` depth-3 splitting; build via
   `make -C tools/ftqc_decoders/accel`, tested by `python3 -m unittest ftqc_decoders.test_cpp_accel`).
 
 ## Code automorphisms

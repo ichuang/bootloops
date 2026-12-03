@@ -1041,10 +1041,17 @@ struct OrbitClusterSolver {
         int orbit_end,
         int subshard_idx,
         int subshard_mod,
+        int subshard_depth,
         int64_t budget_cap,
         bool decode_failures_only,
         const std::string& out_path
     ) {
+        if (subshard_mod < 1 || subshard_idx < 0 || subshard_idx >= subshard_mod) {
+            throw std::runtime_error("INVALID-SHARD-CONFIG");
+        }
+        if ((subshard_depth != 2 && subshard_depth != 3) || (subshard_depth == 3 && max_cluster_size < 3)) {
+            throw std::runtime_error("INVALID-SUBSHARD-DEPTH");
+        }
         int o_lo = std::max(0, orbit_start);
         int o_hi = std::min(num_orbits, orbit_end < 0 ? num_orbits : orbit_end);
 
@@ -1190,13 +1197,41 @@ struct OrbitClusterSolver {
                 BitN closed_top = first_mask;
                 closed_top.set(r_a);
                 cluster_buf[0] = r_a;
-                for (size_t bi = 0; bi < first_sorted.size(); ++bi) {
-                    int w = first_sorted[bi];
-                    ext_top.clear(w);
-                    if (static_cast<int>(bi % static_cast<size_t>(subshard_mod)) == subshard_idx) {
-                        BitN new_b = (adj_mask[w] & elig_mask[a]).and_not(closed_top);
+                if (subshard_depth == 2) {
+                    for (size_t bi = 0; bi < first_sorted.size(); ++bi) {
+                        int w = first_sorted[bi];
+                        ext_top.clear(w);
+                        if (static_cast<int>(bi % static_cast<size_t>(subshard_mod)) == subshard_idx) {
+                            BitN new_b = (adj_mask[w] & elig_mask[a]).and_not(closed_top);
+                            cluster_buf[1] = w;
+                            extend(extend, a, orb_size, 2, ext_top | new_b, closed_top | new_b);
+                        }
+                    }
+                } else {
+                    uint64_t pair_idx = 0;
+                    for (size_t bi = 0; bi < first_sorted.size(); ++bi) {
+                        int w = first_sorted[bi];
+                        ext_top.clear(w);
+                        BitN new_w = (adj_mask[w] & elig_mask[a]).and_not(closed_top);
+                        BitN ext2 = ext_top | new_w;
+                        BitN closed2 = closed_top | new_w;
                         cluster_buf[1] = w;
-                        extend(extend, a, orb_size, 2, ext_top | new_b, closed_top | new_b);
+                        if (static_cast<int>(bi % static_cast<size_t>(subshard_mod)) == subshard_idx) {
+                            process_cluster(a, orb_size, 2);
+                        }
+                        BitN ext2_cur = ext2;
+                        BitN tmp2 = ext2;
+                        while (true) {
+                            int v = tmp2.pop_lsb();
+                            if (v < 0) break;
+                            ext2_cur.clear(v);
+                            if (static_cast<int>(pair_idx % static_cast<uint64_t>(subshard_mod)) == subshard_idx) {
+                                BitN new_v = (adj_mask[v] & elig_mask[a]).and_not(closed2);
+                                cluster_buf[2] = v;
+                                extend(extend, a, orb_size, 3, ext2_cur | new_v, closed2 | new_v);
+                            }
+                            ++pair_idx;
+                        }
                     }
                 }
             }
@@ -1214,6 +1249,7 @@ struct OrbitClusterSolver {
         out << "  \"group_order\": " << group_order << ",\n";
         out << "  \"subshard_idx\": " << subshard_idx << ",\n";
         out << "  \"subshard_mod\": " << subshard_mod << ",\n";
+        out << "  \"subshard_depth\": " << subshard_depth << ",\n";
         out << "  \"detector_range\": " << det_range << ",\n";
         out << "  \"mechanism_radius\": " << mech_radius << ",\n";
         out << "  \"interaction_degree\": " << degree << ",\n";
@@ -1267,7 +1303,7 @@ struct OrbitClusterSolver {
 
 int main(int argc, char** argv) {
     std::string spec_path, out_path;
-    int orbit_start = 0, orbit_end = -1, sub_idx = 0, sub_mod = 1;
+    int orbit_start = 0, orbit_end = -1, sub_idx = 0, sub_mod = 1, sub_depth = 2;
     int64_t budget_cap = 500000000LL;
     bool dec_fail_only = false;
 
@@ -1279,6 +1315,7 @@ int main(int argc, char** argv) {
         else if (a == "--orbit-end" && i + 1 < argc) orbit_end = std::stoi(argv[++i]);
         else if (a == "--subshard-idx" && i + 1 < argc) sub_idx = std::stoi(argv[++i]);
         else if (a == "--subshard-mod" && i + 1 < argc) sub_mod = std::stoi(argv[++i]);
+        else if (a == "--subshard-depth" && i + 1 < argc) sub_depth = std::stoi(argv[++i]);
         else if (a == "--budget-cap" && i + 1 < argc) budget_cap = std::stoll(argv[++i]);
         else if (a == "--decode-failures-only") dec_fail_only = true;
         else {
@@ -1309,15 +1346,15 @@ int main(int argc, char** argv) {
         if (m <= 512 && n <= 2048 && k <= 64) {
             OrbitClusterSolver<8, 32, 1> s;
             s.load(j);
-            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, budget_cap, dec_fail_only, out_path);
+            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, sub_depth, budget_cap, dec_fail_only, out_path);
         } else if (m <= 1024 && n <= 5120 && k <= 128) {
             OrbitClusterSolver<16, 80, 2> s;
             s.load(j);
-            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, budget_cap, dec_fail_only, out_path);
+            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, sub_depth, budget_cap, dec_fail_only, out_path);
         } else if (m <= 2048 && n <= 10240 && k <= 256) {
             OrbitClusterSolver<32, 160, 4> s;
             s.load(j);
-            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, budget_cap, dec_fail_only, out_path);
+            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, sub_depth, budget_cap, dec_fail_only, out_path);
         } else {
             std::cerr << "Dimensions exceed maximum supported (M=" << m << ", N=" << n << ", K=" << k << ")\n";
             return 2;
