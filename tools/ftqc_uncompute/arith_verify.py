@@ -1780,3 +1780,128 @@ def verify_arithmetic_qasm3(
         timeout=timeout,
         max_monomials=max_monomials,
     )
+
+
+CHANNEL_PROFILE = "ftqc-arithmetic-channel-1"
+
+
+def _channel_source_lines(text: str) -> list[list[str]]:
+    """Compare executable statements and semantic annotations token for token."""
+    lines = []
+    for line in text.splitlines():
+        code, _, comment = line.partition("//")
+        if code.strip():
+            lines.append(re.findall(r"[\w.]+|[^\w\s]", code))
+        elif comment.strip().startswith("@"):
+            lines.append(["//", *re.findall(r"[\w.]+|[^\w\s]", comment)])
+    return lines
+
+
+def verify_arithmetic_channel_qasm3(qasm_text: str, problem_spec: dict[str, Any]) -> dict[str, Any]:
+    """Prove the exact pilot isometry on arbitrary quantum inputs and references.
+
+    The season caller selects the authoritative task. This entry point accepts
+    the canonical carry-output adder and full-width out-of-place multiplier
+    profiles. Archived arithmetic receipts and solver results have separate
+    semantics and cannot stand in for the cut proof below.
+    """
+    import hashlib
+    import json
+    from .adapters.qiskit_qasm3 import kmx_to_qasm3
+
+    result = {
+        "profile": CHANNEL_PROFILE,
+        "qasm_sha256": hashlib.sha256(qasm_text.encode("utf-8")).hexdigest(),
+        "problem_spec_sha256": hashlib.sha256(json.dumps(
+            problem_spec, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")).hexdigest(),
+    }
+
+    def refusal(status: str, code: str, detail: str) -> dict[str, Any]:
+        return dict(result, status=status, code=code, detail=detail, exact_channel=False)
+
+    task = problem_spec.get("task")
+    if task not in ("CQ-Add", "QQ-Add", "CQ-Mul", "QQ-Mul"):
+        return refusal("unsupported", "TASK-PROFILE", "No exact channel proof registered for this task")
+    width = problem_spec.get("width")
+    classical = task.startswith("CQ-")
+    addition = task.endswith("-Add")
+    if type(width) is not int or width <= 0:
+        return refusal("invalid", "TASK-WIDTH", "Expected a positive integer width")
+    required = {"task", "width", "out_width"}
+    if addition:
+        required.add("carry_out")
+    if classical:
+        required.add("constant")
+    extras = set(problem_spec) - required - {"requires_qasm_arith_binding"}
+    if extras or not required.issubset(problem_spec):
+        return refusal("unsupported", "TASK-PROFILE", "Unrecognized fields or incomplete task contract")
+    if problem_spec.get("requires_qasm_arith_binding", True) is not True:
+        return refusal("unsupported", "TASK-PROFILE", "QASM binding is required")
+    expected_width = width + 1 if addition else 2 * width
+    if type(problem_spec["out_width"]) is not int or problem_spec["out_width"] != expected_width:
+        return refusal("unsupported", "TASK-PROFILE", "Output width differs from the registered profile")
+    if addition and problem_spec["carry_out"] is not True:
+        return refusal("unsupported", "TASK-PROFILE", "Addition requires an overflow port")
+    if classical and (type(problem_spec["constant"]) is not int or
+                      problem_spec["constant"] < 0 or problem_spec["constant"].bit_length() > width):
+        return refusal("invalid", "TASK-CONSTANT", "Classical constant is outside the input word")
+
+    try:
+        circuit, meta = parse_qasm3_with_metadata(qasm_text)
+        roles = meta["roles"]
+        emitted = kmx_to_qasm3(circuit, {**roles, "domains": meta["domains"]})
+        if _channel_source_lines(qasm_text) != _channel_source_lines(emitted):
+            return refusal("unsupported", "QASM-DIALECT", "Input is outside canonical annotated OpenQASM")
+        depth = 0
+        conditional_ops = 0
+        for op in circuit.ops:
+            if op.kind == "PUSH_CONDITION":
+                depth += 1
+            elif op.kind == "POP_CONDITION":
+                depth -= 1
+                if depth < 0:
+                    raise ValueError("Closing brace has no open condition")
+            elif depth and op.kind not in ANNOTATION_OPS:
+                conditional_ops += 1
+        if depth or any(q >= circuit.num_qubits for q in meta["cuts"]):
+            raise ValueError("Invalid condition stack or cut wire")
+        regs = meta["registers"]
+        wire_a = regs.get("a", [])
+        wire_b = regs.get("b", [])
+        carry = regs.get("cout", [])
+        out = regs.get("out", [])
+        if meta["domains"] or len(wire_a) != width or len(wire_b) != (0 if classical else width):
+            raise ValueError("Input ports do not match the unrestricted problem domain")
+        if len(carry) != int(addition) or len(out) != (0 if addition else 2 * width):
+            raise ValueError("Incorrect result register or carry port")
+        inputs = wire_a + wire_b
+        outputs = inputs + carry + out
+        scratch = sorted(set(range(circuit.num_qubits)) - set(outputs))
+        expected_roles = {"inputs": inputs, "outputs": outputs, "scratch": scratch}
+        if any(wires != expected_roles[role] for role, wires in roles.items()):
+            raise ValueError("Declared role disagrees with implied ordered input/output ports")
+        layout = _resolve_layout(circuit, meta, problem_spec)
+    except (ValueError, IndexError, TypeError, ZeroDivisionError) as exc:
+        return refusal("invalid", "CIRCUIT-OR-PORTS", str(exc))
+
+    cut = verify_with_cuts(circuit, inputs=inputs, outputs=outputs,
+                           allow_branch_global_phase=True, require_input_independent_phase=True)
+    if not cut.valid:
+        finding = cut.findings[0]
+        status = "unsupported" if finding.code == "SYMBOLIC-BUDGET-EXCEEDED" else "invalid"
+        return refusal(status, finding.code, finding.message)
+    relation = _try_prove_relation_eq(cut, layout, problem_spec, meta, 8192)
+    if relation is None or not relation["proved"]:
+        detail = (relation or {}).get("detail", {}).get("reason", "no applicable integer relation")
+        if relation is None or detail == "symbolic budget exceeded":
+            return refusal("unsupported", "PROOF-INCOMPLETE", detail)
+        return refusal("invalid", "ARITHMETIC-MISMATCH", detail)
+
+    preserved = inputs if not addition else wire_a if not classical else []
+    counts = _circuit_op_counts(circuit)
+    counts["COND_FIXUP"] = conditional_ops
+    return dict(result, status="proved", code="PROVED", exact_channel=True,
+                proof_method="monomial-cuts/integer-relation", circuit_sha256=circuit.sha256(),
+                ports=dict(expected_roles, sum=layout["sum_wires"], preserved=preserved),
+                op_counts=counts)

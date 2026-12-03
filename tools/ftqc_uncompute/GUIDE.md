@@ -117,7 +117,7 @@ The registered battery runs `python3 tools/ftqc_uncompute/selftest.py` (22
 legs in 2.8 s on a four-core Linux virtual machine; last line
 `SELF-TEST: ALL PASS (rc 0)`) and then the unit tests of the wide-addition
 studies, `test_carry_workload`, `test_fourier_add`, `test_rail_shift`,
-`test_clifford_order` and `test_crt_coset` (22 tests, under a second).
+`test_clifford_order` and `test_crt_coset`, plus the arithmetic and competition-channel suites below.
 
 - `L0` no floats or complex numbers; separate lineage of `kraus_oracle.py`.
 - `L1` GF(2^m) identities, `.kmx` digest invariance, OpenQASM 3 round trip.
@@ -171,6 +171,60 @@ studies, `test_carry_workload`, `test_fourier_add`, `test_rail_shift`,
   decoder latency, staged service budgets).
 - DAG rewriting is verified only where a concrete lowering exists; abstract
   nodes are costed and not proved.
+
+## Competition arithmetic channel
+
+Use `ftqc_uncompute.arith_verify.verify_arithmetic_channel_qasm3(text, problem_spec)`
+with an organizer-supplied problem when the claim is the exact ideal arithmetic
+channel on coherent quantum data. The historical `verify_arithmetic_qasm3`
+interface also serves archival SAT/staged proofs and carries a different
+contract. The competition API accepts canonical annotated OpenQASM 3, all-input
+carry adders (CQ or QQ) and out-of-place full-width products (CQ or QQ).
+Modular, block and native study profiles require separate registered proofs.
+A given season can publish fewer problems than the tool supports.
+
+Name little-endian registers `a`, `b` (QQ), and `cout` (one zero-initialized
+wire for addition) or `out` (zero-initialized product field). CQ addition
+overwrites `a`, QQ addition preserves `a` and overwrites `b`, and products
+preserve both available input registers. Every other wire begins and ends
+at zero. The optional ordered role lists must agree with these obligations.
+The parser re-emits the canonical program and compares source tokens for
+every statement and semantic pragma. Make one statement per line. The exporter
+spells an HMR as H, measurement and reset, and a CCZ as H, CCX and H. Canonical
+positive and negative quarter turns, global phase, classical branches,
+`@cut` and `@probe` are supported. Each statement must have an exact encoding.
+
+The result binds the raw UTF-8 program, normalized circuit, organizer task
+and ordered port lists. `status=proved` means the cuts establish the stated
+integer relation, all preserved inputs, clean reset/scratch and an exact
+channel for every state including arbitrary entanglement with a reference.
+Specifically, for each fixed HMR history, each fresh X-basis measurement
+of a monomial branch contributes a scalar of magnitude one over the square
+root of two. Classical control reads only the random history. The cut proof
+eliminates all input-dependent monomials from the branch phase and verifies
+that every surviving basis output is the specified one. Hence the Kraus
+operator on the promised subspace is an input-independent scalar times the
+ideal isometry. Completeness of the measurement instrument normalizes the
+sum of the squared scalars to one. Outcome-dependent global phases cancel
+in the channel. Counts describe this logical program; a physical theorem
+must separately bind its implementation. `invalid` identifies a malformed
+circuit or contradicted obligation. `unsupported` identifies an unregistered
+proof route, noncanonical dialect or insufficient symbolic budget.
+
+Run these checks from the BootLoops root:
+
+```sh
+PYTHONPATH=tools python3 -m unittest -v ftqc_uncompute.test_arith_channel ftqc_uncompute.test_arith_verify
+```
+
+The release check includes a valid global-phase pair, input-relative phase,
+missing carry, altered preserved input, scratch, HMR and digest controls.
+The standard-library tests accept a generated descriptor. The live SDK tests
+build an actual one-bit coherent increment, export it and check the complete
+result. The tested author environment on bish was CPython 3.12.16,
+Cirq Core 1.7.0, Qiskit 2.6.2 and Qualtran 0.7.0. Those tests certify this
+small interchange example. Other SDK constructs require their own coverage.
+A skipped dependency has no live interoperability evidence at that version.
 
 ## Wide arithmetic: cuts and block programs
 
