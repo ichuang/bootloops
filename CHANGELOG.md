@@ -6,6 +6,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-02. Added an optional physical two-sector correction schedule and CSS-decoded carry readout to the ordinary grid study. Its output retains the measured error exclusion.
+
 - 2026-12-02. Added a standard rotated-patch carry compiler, its exact noisy memory exclusion and regressions. Historical native and arithmetic verifiers retain their published behavior.
 
 - 2026-12-02. Documented competition registry trust, v3 lowering scope and versioned carry-profile entry points in the shared FTQC guides.
