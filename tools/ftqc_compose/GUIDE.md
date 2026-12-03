@@ -826,3 +826,5 @@ The development [entrant-defined shift factorization](RUNWAY_ADDER.md#entrant-de
 For a full physical Golay lowering of fixed CQ/QQ carry entries and an explicit two-site depolarization lower bound, use the [all-to-all parity-bus obstruction](GOLAY_CARRY_REPAIR.md). It returns a costed failure of the candidate even after ideal arithmetic is established.
 
 The [offline Golay CCZ alternative](GOLAY_CARRY_REPAIR.md#alternative-with-an-installed-ccz-source) measures an explicit physical resource implementation where data wires interact with magic only through transversal gates.
+
+For physical syndrome rounds, bypassed rejected ancillas and scheduled CCZ consumption, use [clocked Golay correction and injection](GOLAY_CLOCKED.md).

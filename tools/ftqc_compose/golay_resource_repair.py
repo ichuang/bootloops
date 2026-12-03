@@ -31,6 +31,10 @@ class ResourceCircuit(Circuit):
         self.ccz_core([site(b,support[0]) for b in src])
         for layer in reversed(fan):
             self.tick(layer)
+        self.inject(blocks, src)
+
+    def inject(self, blocks, src):
+        """Consume three prepared CCZ blocks at the clocked transversal interface."""
         self.transversal("H",[blocks[2]])
         self.tick(("CX",(site(b,j),site(s,j)),None)
                   for b,s in zip(blocks,src) for j in range(SITE_COUNT))
