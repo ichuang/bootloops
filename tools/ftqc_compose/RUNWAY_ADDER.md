@@ -67,3 +67,21 @@ An independent paired-copy audit evaluates the one-symbol moments with a 55-digi
 ```sh
 PYTHONPATH=tools python3 -B -m ftqc_compose.runway_audit tools/ftqc_compose/examples/runway-adder-512.receipt.json
 ```
+
+## Eight-bit public addition with an overflow output
+
+Use profile `runway-cq-carry-1` for the declared native-to-native channel on a square grid. The input is the fixed coherent runway encoding of a nine-bit word with its most significant bit initialized to zero. The first eight little-endian bits carry the quantum argument. The fixed mathematical output recovery produces nine logical bits and a flag. A standard CSS input or physical implementation of the recovery requires a separate conversion proof and resource bill.
+
+The executable descriptor fixes `width=8`, `addend=173` and selects the `fused` or `split` tape. The interval of possible sums is [173,428]. Nine-bit modular addition therefore implements addition with carry on this subspace, including an input entangled with a reference. The uniform nine-bit half-diamond bound applies after precomposition with the isometry appending the zero wire. It applies again after relabeling the top output bit as the carry. These maps are channels with diamond norm one.
+
+Both tapes use chunk widths (4,5), height 10000, and primes 23,29,31 with affine16 and 37,41 with parity inner protection. The boundary and decoder are identical. Each digit stores its bit planes in disjoint rectangular strips. The fused tape applies the chunk shift once. The split tape applies its odd part followed by the remaining even part, using the same placement. Integer shifts add exactly in each prime field. Every physical stage charges all its CX and idle ticks. Intermediate states remain encoded. The joint fault bound follows each initial symbol through the entire swap sequence and counts each CX affecting two real tokens as shared. Gates in different planes have disjoint elementary fault indicators. Conditional on the shared indicators the read-two bound in this guide applies to the measured exposure histogram for the whole tape. The sum across digits uses a union bound.
+
+From the BootLoops root run either checked-in descriptor:
+
+```sh
+PYTHONPATH=tools python3 -B -m ftqc_compose.runway_adder tools/ftqc_compose/examples/runway-carry8-fused.json
+PYTHONPATH=tools python3 -B -m ftqc_compose.runway_adder tools/ftqc_compose/examples/runway-carry8-split.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_runway_adder
+```
+
+`compile_carry_pilot` returns the bound physical schedule. A swap layer takes three directed CX ticks. All other sites idle. `certify_carry_pilot` hashes that schedule, reports peak occupied sites and elapsed elementary ticks, and gives `V_active` in active site-ticks (two per CX). Error fields are exact rational upper bounds in worst-case half-diamond distance. `target_met` compares with the inclusive budget of 1/1000000 under the stated native boundary. Organizer-selected `digits` defaults to 28 decimal places for the outward-rounded moments and may be raised. A malformed descriptor raises ValueError. The unit battery checks the interface, integer ledgers, sensitivity to both schedules, historical compatibility and tighter rounding. Award eligibility also requires an independent release gate and the organizer's pinned judge.

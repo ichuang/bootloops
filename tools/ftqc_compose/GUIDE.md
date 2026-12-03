@@ -810,3 +810,5 @@ MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
 code written by Claude (Anthropic) under his supervision. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+The [native CQ-Add-8 profile](RUNWAY_ADDER.md#eight-bit-public-addition-with-an-overflow-output) checks a fixed nine-bit embedding, explicit square-grid tape and unconditional flagged output bound. See its guide for the two executable examples and acceptance criteria.
