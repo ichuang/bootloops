@@ -85,3 +85,15 @@ PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_runway_adder
 ```
 
 `compile_carry_pilot` returns the bound physical schedule. A swap layer takes three directed CX ticks. All other sites idle. `certify_carry_pilot` hashes that schedule, reports peak occupied sites and elapsed elementary ticks, and gives `V_active` in active site-ticks (two per CX). Error fields are exact rational upper bounds in worst-case half-diamond distance. `target_met` compares with the inclusive budget of 1/1000000 under the stated native boundary. Organizer-selected `digits` defaults to 28 decimal places for the outward-rounded moments and may be raised. A malformed descriptor raises ValueError. The unit battery checks the interface, integer ledgers, sensitivity to both schedules, historical compatibility and tighter rounding. Award eligibility also requires an independent release gate and the organizer's pinned judge.
+
+### Entrant-defined shift factorization (development profile)
+
+The proposed `runway-cq-factors-1` grammar admits arbitrary signed translations in each chunk while fixing the original native boundary. Supply `width=8`, `addend=173`, `chunk_shifts` and `packing`. List the shifts of the low chunk first, then the high chunk, in chronological order within each list. Each list may contain one through four integers in [−31,31], with integer sums 13 and 10 respectively. Extra keys, unknown profiles and unsupported values return ValueError. The bounded grammar limits work to at most forty canonical per-prime routes before the digit-bound checks. The organizer selects the precision and runs the checker in its bounded process.
+
+`fixed` packing reserves the common mesh deadline for each stage, then idles any chunk that finishes early. With `compact` packing each region omits its entirely empty swap rounds, begins its next stage immediately, and idles after its last occupied layer through the shared deadline. Each compaction removes identity layers only. Across the occupied stages the translation composes over each prime to the checked chunk addend even when an intermediate shift is negative. No intermediate recovery is applied. Physical exposures are computed on the new continuous tape. The returned exact bound, score, schedule hash and acceptance predicate have the same meanings as for the original native boundary. The organizer can invoke `certify_carry_pilot(descriptor)` or use:
+
+```sh
+PYTHONPATH=tools python3 -B -m ftqc_compose.runway_adder tools/ftqc_compose/examples/runway-carry8-factored.json
+```
+
+The development example implements the low chunk as +16 then −3 and the high chunk as +10. The tests check invalid translation and bounds before routing, reject a faulty nonlocal generated coupling, and compare the unchanged receipts of the original profiles. Season admission requires separate review under a new release pin.

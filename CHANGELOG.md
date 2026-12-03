@@ -6,6 +6,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-02. Added data-only, bounded native carry factorizations and optional empty-layer compaction. Earlier fused/split schedules retain their receipt bytes.
+
 - 2026-12-02. Fixed macro-box floorplan validation to require temporal coverage through the whole active or factory interval. A disconnected set of bands can now return the first uncovered interior tick. Valid touching bands still compose.
 
 - 2026-12-02. Added the native CQ-Add-8 overflow profile and a physical command-fusion ablation to the runway adder. Existing uniform and multicall receipts retain their default outward precision.

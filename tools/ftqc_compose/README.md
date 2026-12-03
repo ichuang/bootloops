@@ -55,7 +55,7 @@ are at independent elementary fault rate 10⁻⁴ unless the page says otherwise
 **Comparisons and whole adders**
 
 - [The 512-bit comparison at a whole-channel tolerance of 10⁻¹⁰](CUCCARO_COMPARISON.md): the summary table of the adders below against the Cuccaro baseline.
-- [Known 512-bit addition in 54 ticks](RUNWAY_ADDER.md): the runway polynomial adder. The [eight-bit carry-output pilot](RUNWAY_ADDER.md#eight-bit-public-addition-with-an-overflow-output) binds two physical tapes to one native encoding.
+- [Known 512-bit addition in 54 ticks](RUNWAY_ADDER.md): the runway polynomial adder. The [eight-bit carry-output pilot](RUNWAY_ADDER.md#eight-bit-public-addition-with-an-overflow-output) binds two physical tapes to one native encoding. The development profile accepts entrant-defined factorizations on the same encoding.
 - [A 264,034-qubit addition of a known 512-bit integer](POLYNOMIAL_ADDER.md): the earlier polynomial-field adder.
 - [Protected addition of a known 512-bit integer](CRT_ADDER.md): the CRT coset adder.
 - [Space–time lower bounds for a surface-code Cuccaro ripple](CUCCARO_SCREEN.md): the lower bounds the comparison uses.

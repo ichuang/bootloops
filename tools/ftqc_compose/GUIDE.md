@@ -814,3 +814,5 @@ root.
 The [native CQ-Add-8 profile](RUNWAY_ADDER.md#eight-bit-public-addition-with-an-overflow-output) checks a fixed nine-bit embedding, explicit square-grid tape and unconditional flagged output bound. See its guide for the two executable examples and acceptance criteria.
 
 For strict macro-box 2D schedules the grid validator covers every tick of each active or factory box with the union of the supplied tick bands. A coverage failure reports the first missing tick. Temporal coverage alone does not assign a physical implementation to an arithmetic operand. Run `python3 -m unittest ftqc_compose.test_grid_layout` with `tools` on the Python path.
+
+The development [entrant-defined shift factorization](RUNWAY_ADDER.md#entrant-defined-shift-factorization-development-profile) accepts bounded per-chunk commands and compiles them into checked physical tapes.
