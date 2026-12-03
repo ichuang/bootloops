@@ -10,6 +10,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-03. Added explicit two-address feedback for scheduled Golay recovery and arbitrary-mask frame transport for CCZ injection.
+
 - 2026-12-03. Added opt-in clocked Golay syndrome correction, parallel preparation, and consumption of scheduled CCZ resources. The existing offline compiler uses the same extraction of its injection layer and retains its wire order and costs.
 
 - 2026-12-02. Documented competition registry trust, v3 lowering scope and versioned carry-profile entry points in the shared FTQC guides.

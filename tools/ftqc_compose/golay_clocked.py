@@ -82,7 +82,7 @@ class Correction(ParallelPreparation, Circuit):
         self.tick(("CX",(a,t),None) for a,t,key in pairs)
         self.tick(("H",(t,),None) for a,t,key in pairs)
 
-    def cycle(self, blocks, first_aux, label, verified, skip_failed=False):
+    def cycle(self, blocks, first_aux, label, verified, skip_failed=False, address_bank=None):
         """One pair of separately decoded Steane extractions; every rejection remains a flag."""
         blocks = tuple(blocks)
         n = len(blocks)
@@ -104,11 +104,25 @@ class Correction(ParallelPreparation, Circuit):
                                         sites=[site(b,j) for j in range(SITE_COUNT)]))
                 if skip_failed:
                     good[k]=self.named(f"{label}.use{k}", "not", inputs=[flags[-1]])
+        if address_bank is not None:
+            if not skip_failed or address_bank<first_aux+4*n:
+                raise ValueError("addressed recovery needs a disjoint two-block-per-wire dummy bank")
+            dummy={d:(address_bank+i,address_bank+n+i) for i,d in enumerate(blocks)}
+        def couple(pairs):
+            if address_bank is None:
+                self.guarded_cx(pairs,good)
+                return
+            layer=[]
+            for a,t,key in pairs:
+                q=a if a//SITE_COUNT in dummy else t
+                u,v=dummy[q//SITE_COUNT];j=q%SITE_COUNT
+                layer.append(("addressed-CX",(a,t,site(u,j),site(v,j)),good[key]))
+            self.tick(layer)
         # Unknown data controls |+_L>; a Z measurement exposes only its X syndrome.
         self.tick(("H",(site(b,j),),None) for b in aux_x for j in range(SITE_COUNT))
         pairs=[(site(d,j),site(b,j),b) for d,b in zip(blocks,aux_x) for j in range(SITE_COUNT)]
         if skip_failed:
-            self.guarded_cx(pairs,good)
+            couple(pairs)
         else:
             self.tick(("CX",(a,t),None) for a,t,_ in pairs)
         self.tick(("MZ",(site(b,j),),None) for b in aux_x for j in range(SITE_COUNT))
@@ -116,7 +130,7 @@ class Correction(ParallelPreparation, Circuit):
         # |0_L> controls the unknown data; X readout exposes only its Z syndrome.
         pairs=[(site(b,j),site(d,j),b) for d,b in zip(blocks,aux_z) for j in range(SITE_COUNT)]
         if skip_failed:
-            self.guarded_cx(pairs,good)
+            couple(pairs)
         else:
             self.tick(("CX",(a,t),None) for a,t,_ in pairs)
         self.tick(("H",(site(b,j),),None) for b in aux_z for j in range(SITE_COUNT))
@@ -132,6 +146,13 @@ class Correction(ParallelPreparation, Circuit):
                     if skip_failed:
                         bits[d,j]=self.named(f"{label}.apply{axis}{d}.{j}", "all-true",
                                               inputs=[bits[d,j],good[b]])
+            if address_bank is not None:
+                # Each branch fires the same physical X, or H-X-H for Z, at one address.
+                # An unselected data site undergoes its ordinary signed idle noise.
+                for gate in (("X",) if axis=="X" else ("H","X","H")):
+                    self.tick(("addressed-"+gate,(site(d,j),site(dummy[d][0],j)),bits[d,j])
+                              for d in blocks for j in range(SITE_COUNT))
+                continue
             if axis=="X":
                 self.tick(("H",(site(d,j),),None) for d in blocks for j in range(SITE_COUNT))
             for g in ("T","T","T_if_1_else_TDG","T_if_1_else_TDG"):
