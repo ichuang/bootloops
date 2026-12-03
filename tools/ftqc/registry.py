@@ -211,9 +211,11 @@ def verify_registry_cluster_term(
         "r_cert": r_cert,
         "ler_hi_exact": f"{ler_exact.numerator}/{ler_exact.denominator}",
     })
+    code_name = str(entry.get("qldpc_study", {}).get("code", "")) if isinstance(entry.get("qldpc_study"), dict) else ""
     return {
         "registry_id": reg_id,
         "sha256": sha,
+        "code": code_name,
         "model_scope": model_scope,
         "r_cert": r_cert,
         "ler_exact": ler_exact,

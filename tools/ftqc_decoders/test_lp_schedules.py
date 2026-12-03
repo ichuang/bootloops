@@ -206,5 +206,64 @@ class TestLPSchedulesAndPhase2Controls(unittest.TestCase):
         self.assertEqual(ctx.exception.code, "FORGED-KP-WITNESS")
 
 
+    def test_lp35_1122_non_square_xz_pullback_and_orbits(self) -> None:
+        """Non-square cyclic LP (3x5, 5x3) satisfies X & Z stabilizer pullback and orbit lifting."""
+        c_lp = codes.load("lp35_1122")
+        for basis in ("X", "Z"):
+            circ = lp_schedules.build_group_lp_memory_circuit(c_lp, rounds=2, basis=basis)
+            self.assertEqual(len(circ.ticks), 46)
+            prob = cluster_cert.problem_from_circuit_for_cluster(circ, prior="1/1000", sector=basis)
+            gens = lp_schedules.circuit_automorphism_generators(c_lp, circ, prob)
+            self.assertEqual(len(gens), 1)
+            orbits = cluster_cert.verify_problem_orbits(prob, gens)
+            self.assertEqual(len(orbits), 454)
+
+    def test_orbit_kp_witness_cached_eval_and_tamper(self) -> None:
+        """Orbit-collapsed KP witness caches cleanly into evaluate_cluster_polynomial and rejects tampering."""
+        p_eval = Fraction(5, 1000000)
+        circ = cluster_cert.build_qldpc_memory_circuit("gb62", basis="Z", rounds=2, schedule="group_lp")
+        prob = cluster_cert.problem_from_circuit_for_cluster(circ, prior=p_eval, sector="Z")
+        adj = cluster_cert._mechanism_power_graph(prob, 3)
+        kp = cluster_cert.compute_kp_threshold_and_tail(prob, adj, p_eval, "depolarizing", s_rem=3)
+        self.assertTrue(kp["kp_witness_verified"])
+        self.assertIsNotNone(kp.get("kp_threshold_witness"))
+        self.assertIsNotNone(kp.get("kp_witness"))
+
+        cert = {
+            "problem_sha256": prob.canonical_sha256(),
+            "physical_p": "5/1000000",
+            "noise": "depolarizing",
+            "mechanism_radius": 3,
+            "interaction_degree": prob.max_interaction_degree(),
+            "certified_component_radius": 2,
+            "decoded_through_size": 2,
+            "remainder_size": 3,
+            "failing_weights_by_size_exact": {"1": "0/1", "2": "0/1"},
+            "checked_weights_by_size_exact": {"1": "1/10000", "2": "1/100000000", "3": "1/1000000000000"},
+            "kp_threshold_p_exact": kp["kp_threshold_p_exact"],
+            "kp_threshold_witness": kp["kp_threshold_witness"],
+            "kp_witness": kp["kp_witness"],
+            "kp_t_scale": f"{kp['kp_t_scale'].numerator}/{kp['kp_t_scale'].denominator}",
+        }
+        rows = cluster_cert.evaluate_cluster_polynomial(prob, cert, ["5/1000000", "1/1000000"])
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(rows[0]["asymptotic_subthreshold_at_p"])
+
+        bad_w = json.loads(json.dumps(cert))
+        if bad_w["kp_witness"]["kind"] == "vertex":
+            bad_w["kp_witness"]["y"][0] = 1
+        else:
+            bad_w["kp_witness"]["y_edge"][0] = 1
+        with self.assertRaises(RefusalError) as ctx_w:
+            cluster_cert.evaluate_cluster_polynomial(prob, bad_w, ["5/1000000"])
+        self.assertEqual(ctx_w.exception.code, "FORGED-KP-WITNESS")
+
+        bad_th = json.loads(json.dumps(cert))
+        bad_th["kp_threshold_p_exact"] = "3/4"
+        with self.assertRaises(RefusalError) as ctx_th:
+            cluster_cert.evaluate_cluster_polynomial(prob, bad_th, ["5/1000000"])
+        self.assertEqual(ctx_th.exception.code, "FORGED-KP-WITNESS")
+
+
 if __name__ == "__main__":
     unittest.main()

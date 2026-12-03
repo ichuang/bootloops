@@ -275,7 +275,7 @@ def _round_layers_cyclic_lp(
         for k in range(k_u):
             tick: list[tuple[str, int, int]] = []
             for i in range(m):
-                u = (i + k) % na
+                u = (i + k) % k_u
                 if u >= na:
                     continue
                 for e in a_exps[i][u]:
@@ -289,7 +289,7 @@ def _round_layers_cyclic_lp(
         for k in range(k_v):
             tick = []
             for j in range(r):
-                v = (j + k) % kb
+                v = (j + k) % k_v
                 if v >= kb:
                     continue
                 for e in b_exps[j][v]:
@@ -302,7 +302,7 @@ def _round_layers_cyclic_lp(
         for k in range(k_v):
             tick = []
             for v in range(kb):
-                j = (v + k) % r
+                j = (v + k) % k_v
                 if j >= r:
                     continue
                 for e in b_exps[j][v]:
@@ -315,7 +315,7 @@ def _round_layers_cyclic_lp(
         for k in range(k_u):
             tick = []
             for u in range(na):
-                i = (u + k) % m
+                i = (u + k) % k_u
                 if i >= m:
                     continue
                 for e in a_exps[i][u]:
