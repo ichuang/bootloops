@@ -113,6 +113,7 @@ kinds are described on the pages indexed in the [README](README.md).
 | `windowed-cluster` | lattice surgery cut into commit-plus-buffer windows, priced by `matching_peierls` (surface) or `cluster_cert` (qLDPC) |
 | `algorithm-cert` | physical qubits, ticks and total error of an algorithm against a target, in closed-box mode by default |
 | `runway-adder`, `multi-call-runway-adder`, `polynomial-adder`, `crt-adder` | whole 512-bit adders of a public addend (case studies) |
+| [Ordinary patch carry grid](GRID_CARRY_REPAIR.md) | compile encoded CQ/QQ arithmetic and diagnose excessive uncorrected storage in the emitted nearest-neighbor tape |
 | `carry-handoff`, `carry-relay`, `carry-comparison`, `rail-window-shift`, `packed-fetch`, `packed-writeback` | protected carries and packed BCH memory (case studies) |
 | `graded-teleport`, `carry-rails`, `clifford-order`, `fourier-add`, `carry-workload` | studies of `ftqc_gadgets` and `ftqc_uncompute` that this command also dispatches |
 
