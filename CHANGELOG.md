@@ -6,6 +6,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-03. Fixed non-square cyclic LP modular indexing in `ftqc_decoders/lp_schedules.py` (`lp35_1122` X/Z pullback & orbit lifting); added exact bitmask `_mechanism_power_graph` in `ftqc_decoders/linked_cluster.py`; added 1-WL orbit-collapsed KP witness solver (`solve_kp_tree_witness_orbit`), cached `kp_witness`/`kp_threshold_witness` exports, and live rescaling in `ftqc_decoders/cluster_cert.py`; added closed-box `certify_inblock_distillation_factory` and `windowed-cluster-cert` / `block_packing` wiring in `ftqc_compose/{inblock_factory,algorithm_cert,lowering_audit}.py`.
+
 - 2026-12-02. Added `ftqc_compose/inblock_factory.py` (`test_inblock_factory.py`): zero-float rational magic-factory contracts (`pinnacle_magic_engine_contract`, `oratomic_five_block_ccz_contract`, `rm15_to_1_exact`, `ccz_batch_8t_exact`) enforcing `CULTIVATION-ESCAPE-GAP` and `BATCH-CORRELATION-MISMATCH` alongside `surface_magic_factory.py`, preserving all `ftqc_magic` SHA-pinned receipts.
 
 - 2026-12-02. Added `ftqc_extractors/mitten_ports.py` (`test_mitten_ports.py`) and `ftqc_gadgets/lifted_surgery.py` (`test_lifted_surgery.py`): canonical square-invertible GF(2)[G] logical basis solver, `LP(Rep(d_rep), B)` magic ports, Pinnacle cyclic seed ports, Mitten `I_B`/`I_H`/`I_F` merged complexes with weight caps (`<=12`/`<=14`), and O(1)-metacheck Lifted-Surgery cones (`M_X H_X == 0`).

@@ -59,29 +59,34 @@ def _detector_neighbors(problem: DecodingProblem) -> list[set[int]]:
 
 def _mechanism_power_graph(problem: DecodingProblem, radius: int) -> list[frozenset[int]]:
     """Adjacency of G^radius: mechanisms at distance 1..radius, adjacent when sharing a detector."""
-    members = [bit_positions(r) for r in problem.check_rows]
-    base: list[set[int]] = []
-    for j in range(problem.num_mechanisms):
-        s: set[int] = set()
-        for c in bit_positions(problem.mech_detectors[j]):
-            s.update(members[c])
-        s.discard(j)
-        base.append(s)
-    out = []
-    for j in range(problem.num_mechanisms):
-        seen = {j}
-        frontier = [j]
-        for _ in range(radius):
-            nxt = []
-            for v in frontier:
-                for w in base[v]:
-                    if w not in seen:
-                        seen.add(w)
-                        nxt.append(w)
-            frontier = nxt
-        seen.discard(j)
-        out.append(frozenset(seen))
-    return out
+    n = problem.num_mechanisms
+    if radius <= 0 or n == 0:
+        return [frozenset() for _ in range(n)]
+    check_rows = problem.check_rows
+    mech_dets = problem.mech_detectors
+    base_masks: list[int] = []
+    for j in range(n):
+        m = 0
+        md = mech_dets[j]
+        while md:
+            lsb = md & -md
+            m |= check_rows[lsb.bit_length() - 1]
+            md ^= lsb
+        base_masks.append(m & ~(1 << j))
+
+    cur = list(base_masks)
+    if radius >= 2:
+        base_nbrs = [bit_positions(m) for m in base_masks]
+        for _ in range(1, radius):
+            nxt = list(cur)
+            for j in range(n):
+                m = cur[j]
+                for v in base_nbrs[j]:
+                    m |= cur[v]
+                nxt[j] = m & ~(1 << j)
+            cur = nxt
+
+    return [frozenset(bit_positions(m)) for m in cur]
 
 
 def syndrome_groups(problem: DecodingProblem, syndrome: int, detector_range: int,

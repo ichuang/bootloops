@@ -133,7 +133,7 @@ laptop):
   surface spec to `{phaseN_id, phaseN_sha256}` makes it portable and verifiable
   under current BootLoops, but `status` becomes `conditional-certified`
   (`competition_eligible: false`) because `verify` trusts the sweep file by
-  SHA-256 rather than recomputing every Peierls bound live.
+  SHA-256 rather than recomputing every Peierls bound live (whereas Organizers' Registry cluster entries checked via `verify_registry_cluster_term` evaluate exact polynomials and KP witnesses live and keep `competition_eligible: true`).
 
 ## KNOWN GAPS
 

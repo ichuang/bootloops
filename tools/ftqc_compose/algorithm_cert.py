@@ -1691,6 +1691,94 @@ def _eval_ft_bound(
                         "unit_ticks": der["unit_ticks"],
                     }
                     magic_err += ncnt * m_unit
+                elif qscheme in ("pinnacle-inblock-distill", "oratomic-5block-ccz"):
+                    from .inblock_factory import certify_inblock_distillation_factory
+                    from ftqc_codes import codes as fcodes, gf2 as fgf2
+
+                    if strict:
+                        from ftqc.registry import verify_registry_cluster_term
+
+                        bcode_req = qf.get("code")
+                        if not isinstance(bcode_req, str) or not bcode_req:
+                            raise ValueError(f"{rkind}: {qscheme} requires qldpc_factories[{rkind!r}].code")
+                        reg_ids: list[tuple[str, str | None]] = []
+                        if qf.get("block_registry_id_z"):
+                            reg_ids.append((str(qf["block_registry_id_z"]), qf.get("block_registry_sha256_z")))
+                        if qf.get("block_registry_id_x"):
+                            reg_ids.append((str(qf["block_registry_id_x"]), qf.get("block_registry_sha256_x")))
+                        if not reg_ids and qf.get("block_registry_id"):
+                            reg_ids.append((str(qf["block_registry_id"]), qf.get("block_registry_sha256")))
+                        if not reg_ids and qf.get("registry_id"):
+                            reg_ids.append((str(qf["registry_id"]), qf.get("registry_sha256")))
+                        if not reg_ids:
+                            raise ValueError(
+                                f"CLUSTER-UNVERIFIED: {qscheme} requires registered block_registry_id(_z/_x)"
+                            )
+                        block_ler = Fraction(0)
+                        for rid, rsha in reg_ids:
+                            vcr = verify_registry_cluster_term(
+                                {"registry_id": rid, "registry_sha256": rsha},
+                                physical_p=p,
+                                noise_model=noise_model,
+                                decoder_cfg=dec_cfg,
+                            )
+                            if vcr.get("code") and vcr["code"] != bcode_req:
+                                raise ValueError(
+                                    f"REGISTRY-PARAM-MISMATCH: factory code {bcode_req!r} != registry {vcr['code']!r}"
+                                )
+                            block_ler += vcr["ler_exact"]
+                    else:
+                        bcode_req = str(qf.get("code", "bb72"))
+                        block_ler = _nonneg_rat(qf.get("block_cluster_ler_upper", "0"), f"{rkind}.block_cluster_ler_upper")
+
+                    c_obj = fcodes.load(bcode_req)
+                    blk_k = c_obj.n - fgf2.rank(c_obj.hx) - fgf2.rank(c_obj.hz)
+                    blk_n_phys = max(2 * c_obj.n, c_obj.n + len(c_obj.hx) + len(c_obj.hz))
+                    blk_ticks = _pos_int(qf.get("block_ticks_per_round", 20), f"{rkind}.block_ticks_per_round")
+
+                    ib_spec = dict(qf)
+                    ib_spec["physical_p"] = f"{p.numerator}/{p.denominator}"
+                    ib_spec["noise"] = dec_noise
+                    der = certify_inblock_distillation_factory(
+                        ib_spec,
+                        block_cluster_ler_exact=block_ler,
+                        block_n=blk_n_phys,
+                        block_k=blk_k,
+                        block_ticks_per_round=blk_ticks,
+                        strict=strict,
+                    )
+                    m_unit = Fraction(der["output_error_exact"])
+                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    for fb in matching_boxes:
+                        if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
+                            raise ValueError(
+                                f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}"
+                            )
+                        if strict:
+                            if (
+                                int(fb["unit_qubits"]) < int(der["unit_qubits"])
+                                or int(fb["unit_ticks"]) < int(der["unit_ticks"])
+                                or int(fb.get("outputs_per_delivery", 1)) > int(der["outputs_per_batch"])
+                            ):
+                                raise ValueError(
+                                    f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} "
+                                    f"({fb['unit_qubits']}x{fb['unit_ticks']}, out={fb.get('outputs_per_delivery', 1)}) "
+                                    f"vs derived ({der['unit_qubits']}x{der['unit_ticks']}, out={der['outputs_per_batch']})"
+                                )
+                    derived_qldpc_facs[rkind] = {
+                        "scheme": qscheme,
+                        "code": bcode_req,
+                        "evidence_kind": der["evidence_kind"],
+                        "output_error_upper": der["output_error_upper"],
+                        "accept_prob_lower": der["accept_prob_lower"],
+                        "unit_qubits": der["unit_qubits"],
+                        "unit_ticks": der["unit_ticks"],
+                        "outputs_per_batch": der["outputs_per_batch"],
+                        "distill_windows": der["distill_windows"],
+                    }
+                    magic_err += ncnt * m_unit
                 elif qscheme == "audited-magic-transfer":
                     if strict:
                         reg_id = qf.get("registry_id")
