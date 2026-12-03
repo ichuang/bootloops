@@ -824,3 +824,4 @@ For the exact 8-bit CQ and QQ tasks, use the [strict channel profile](../ftqc_un
 The development [entrant-defined shift factorization](RUNWAY_ADDER.md#entrant-defined-shift-factorization-development-profile) accepts bounded per-chunk commands and compiles them into checked physical tapes.
 
 [Standard grid decode/compute baseline and rigorous error floor](STANDARD_DECODE_GRID.md).
+For a full physical Golay lowering of fixed CQ/QQ carry entries and an explicit two-site depolarization lower bound, use the [all-to-all parity-bus obstruction](GOLAY_CARRY_REPAIR.md). It returns a costed failure of the candidate even after ideal arithmetic is established.
