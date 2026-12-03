@@ -1209,6 +1209,8 @@ Before quoting a result, keep these gaps in mind.
   `tools/ftqc_codes/accel/orbit_minweight_fast.cpp`) match the Python rational/integer reference
   engines bit-for-bit (`unittest ftqc_decoders.test_cpp_accel`).
 
+Closed-box qLDPC algorithm bundles also support certified in-block distillation (`pinnacle-inblock-distill`, `oratomic-5block-ccz` via `certify_inblock_distillation_factory`) and orbit-collapsed KP witness verification across Pinnacle GB, Oratomic cyclic LP/Mitten, and Lifted-Surgery codes.
+
 ## Run all FTQC batteries
 
 ```sh

@@ -796,7 +796,7 @@ from `qldpc_factories`, with scheme `surface-ccz`, `surface-rm15`, or
 ### In-block qLDPC & 5-block CCZ magic accounting (`inblock_factory.py`)
 
 `inblock_factory.py` provides zero-float (`Fraction`/`int`) contracts for Pinnacle cyclic seed-port
-in-block distillation (`pinnacle_magic_engine_contract`) and Oratomic five-block Mitten / cyclic-LP
+in-block distillation (`certify_inblock_distillation_factory` wired as `pinnacle-inblock-distill` / `oratomic-5block-ccz` under `qldpc_factories` with `lowering_map.block_packing` enforcement, plus `pinnacle_magic_engine_contract`) and Oratomic five-block Mitten / cyclic-LP
 transversal CCZ engines (`oratomic_five_block_ccz_contract`). Certified distillation uses exact
 rational polynomials from `ftqc_magic` (`bk_15_1_3_t`, `cube_8_3_2_ccz`), refuses
 `parametric_cultivation` when `strict=True` (`CULTIVATION-ESCAPE-GAP`), and enforces

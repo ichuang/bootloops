@@ -17,6 +17,7 @@ from fractions import Fraction
 from typing import Any
 
 from ftqc_codes import codes, gf2
+from ftqc_decoders.cluster_cert import fraction_to_outward_strs
 from ftqc_decoders.dem import parse_exact_probability
 from ftqc_magic import get_catalog_factory
 
@@ -235,4 +236,155 @@ def oratomic_five_block_ccz_contract(
         "Q_peak": q_peak,
         "factory_share_exact": _frac_str(fac_share),
         "unit_ticks": eff_rounds,
+    }
+
+
+def _reject_float_tree(obj: Any, path: str = "spec") -> None:
+    if isinstance(obj, (float, complex)):
+        raise InBlockFactoryRefusal("FLOAT-INPUT-FORBIDDEN", f"{path}: IEEE-754 float {obj!r} forbidden")
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _reject_float_tree(v, f"{path}.{k}")
+    elif isinstance(obj, list):
+        for idx, v in enumerate(obj):
+            _reject_float_tree(v, f"{path}[{idx}]")
+
+
+def certify_inblock_distillation_factory(
+    spec: dict[str, Any],
+    *,
+    block_cluster_ler_exact: Fraction | str | int,
+    block_n: int,
+    block_k: int,
+    block_ticks_per_round: int,
+    strict: bool = True,
+) -> dict[str, Any]:
+    """Certify a closed-box in-block qLDPC distillation or Oratomic 5-block CCZ factory.
+
+    Combines live 2D |T> state-injection pricing (`certify_surface_t_injection`),
+    exact rational distillation polynomials (`rm15_to_1_exact` or `ccz_batch_8t_exact`),
+    and per-window qLDPC block memory/Clifford cluster error bounds (`block_cluster_ler_exact`).
+    Strictly refuses `parametric_cultivation` when `strict=True` (`CULTIVATION-ESCAPE-GAP`).
+    """
+    from .surface_magic_factory import certify_surface_t_injection
+
+    _reject_float_tree(spec, "spec")
+    if isinstance(block_cluster_ler_exact, (float, complex)):
+        raise InBlockFactoryRefusal("FLOAT-INPUT-FORBIDDEN", "block_cluster_ler_exact float forbidden")
+    block_ler = parse_exact_probability(
+        block_cluster_ler_exact, allow_zero=True, allow_one=True, max_half=False
+    )
+    if int(block_n) <= 0 or int(block_k) <= 0 or int(block_ticks_per_round) <= 0:
+        raise InBlockFactoryRefusal("INVALID-BLOCK-GEOMETRY", "block_n, block_k, block_ticks_per_round must be > 0")
+    bn = int(block_n)
+    bk = int(block_k)
+    t_round = int(block_ticks_per_round)
+
+    scheme = str(spec.get("scheme", "pinnacle-inblock-distill")).strip()
+    if scheme not in ("pinnacle-inblock-distill", "oratomic-5block-ccz"):
+        raise InBlockFactoryRefusal("UNKNOWN-INBLOCK-SCHEME", f"Unsupported in-block scheme {scheme!r}")
+
+    default_proto = "15_to_1" if scheme == "pinnacle-inblock-distill" else "ccz_batch_8t"
+    proto = str(spec.get("distillation_protocol", default_proto)).strip()
+    if proto not in ("15_to_1", "ccz_batch_8t"):
+        raise InBlockFactoryRefusal("UNKNOWN-PROTOCOL", f"Unsupported distillation_protocol {proto!r}")
+
+    expected_corr = proto == "ccz_batch_8t"
+    batch_corr = spec.get("batch_correlated", expected_corr)
+    magic_src = str(spec.get("magic_source", "certified_distillation")).strip()
+    evidence_kind, certified = _enforce_magic_source_and_correlation(
+        magic_source=magic_src,
+        batch_correlated=batch_corr,
+        expected_batch_correlated=expected_corr,
+        strict=strict,
+    )
+
+    p = _reject_float_input(spec.get("physical_p", "0"), "physical_p")
+    noise = str(spec.get("noise", "depolarizing")).lower()
+    if noise not in ("depolarizing", "local-stochastic"):
+        raise InBlockFactoryRefusal("INVALID-NOISE", f"Unsupported noise {noise!r}")
+
+    stages = int(spec.get("stages", 1))
+    if stages not in (1, 2):
+        raise InBlockFactoryRefusal("INVALID-STAGES", "stages must be 1 or 2")
+
+    d0 = int(spec.get("d0", 7))
+    inj = certify_surface_t_injection(d0, p, noise=noise)
+    r0 = Fraction(inj["injection_error_exact"])
+    inj_q = int(inj["physical_qubits"])
+    inj_ticks = int(inj["ticks"])
+
+    cyc_ticks = inj_ticks + (5 if proto == "15_to_1" else 4) * t_round
+    w_stage = max(1, (cyc_ticks + t_round - 1) // t_round)
+    act_blocks = 3 if scheme == "oratomic-5block-ccz" else 1
+    cliff1 = min(Fraction(1, 1), act_blocks * w_stage * block_ler)
+
+    dist_fn = rm15_to_1_exact if proto == "15_to_1" else ccz_batch_8t_exact
+    if not certified:
+        # Uncertified exploration only (never permitted under strict=True)
+        r_out = Fraction(0, 1) if p == 0 else min(Fraction(1, 1), 16 * (p ** 3) + cliff1)
+        p_acc = Fraction(1, 1) if p == 0 else max(Fraction(1, 10 ** 9), Fraction(1, 1) - 100 * p)
+        unit_t = cyc_ticks
+        distill_windows = act_blocks * w_stage
+        cliff_tot = cliff1
+    else:
+        if r0 >= Fraction(1, 2):
+            raise InBlockFactoryRefusal("ACCEPT-PROB-ZERO", f"Injection error {r0} >= 1/2 cannot distill")
+        p_acc1_raw, r1_dist, _lead = dist_fn(r0)
+        p_acc1 = max(Fraction(0, 1), p_acc1_raw - cliff1)
+        r1 = min(Fraction(1, 1), r1_dist + cliff1)
+        if stages == 1:
+            p_acc = p_acc1
+            r_out = r1
+            unit_t = cyc_ticks
+            distill_windows = act_blocks * w_stage
+            cliff_tot = cliff1
+        else:
+            if r1 >= Fraction(1, 2):
+                raise InBlockFactoryRefusal("ACCEPT-PROB-ZERO", f"Stage-1 error {r1} >= 1/2 cannot distill Stage 2")
+            mult_in = 15 if proto == "15_to_1" else 8
+            p_acc2_raw, r2_dist, _ = dist_fn(r1)
+            cliff2 = cliff1
+            p_acc2 = max(Fraction(0, 1), p_acc2_raw - cliff2)
+            r_out = min(Fraction(1, 1), r2_dist + cliff2)
+            p_acc = (p_acc1 ** mult_in) * p_acc2
+            unit_t = 2 * cyc_ticks
+            distill_windows = (mult_in + 1) * act_blocks * w_stage
+            cliff_tot = min(Fraction(1, 1), mult_in * cliff1 + cliff2)
+
+    if p_acc <= 0:
+        raise InBlockFactoryRefusal("ACCEPT-PROB-ZERO", "In-block distillation acceptance probability <= 0")
+
+    if scheme == "pinnacle-inblock-distill":
+        fac_blocks = 1 if (stages == 1 or bk >= 16) else 2
+        unit_q = fac_blocks * bn + inj_q
+        outputs_per_batch = 1
+    else:
+        bridge_q = max(8, min(32, 2 * bk))
+        unit_q = 3 * bn + inj_q + bridge_q
+        outputs_per_batch = bk
+
+    err_up = fraction_to_outward_strs(r_out, digits=20)[1]
+    acc_dn = fraction_to_outward_strs(p_acc, digits=20)[0]
+    return {
+        "schema": "ftqc_inblock_magic-2",
+        "scheme": scheme,
+        "distillation_protocol": proto,
+        "evidence_kind": evidence_kind,
+        "certified": certified,
+        "batch_correlated": expected_corr,
+        "physical_p": _frac_str(p),
+        "noise": noise,
+        "d0": d0,
+        "stages": stages,
+        "injection": inj,
+        "distill_windows": distill_windows,
+        "clifford_cluster_error_upper": fraction_to_outward_strs(cliff_tot, digits=20)[1],
+        "output_error_exact": _frac_str(r_out),
+        "output_error_upper": err_up,
+        "accept_prob_lower_exact": _frac_str(p_acc),
+        "accept_prob_lower": acc_dn,
+        "unit_qubits": unit_q,
+        "unit_ticks": unit_t,
+        "outputs_per_batch": outputs_per_batch,
     }

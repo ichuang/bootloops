@@ -224,6 +224,24 @@ def audit_lowering(
             raise ValueError(
                 f"LOWERING-MISSING: cluster windows count {total_cluster_wins} < lowered requirement {min_windows}"
             )
+        bp = lmap.get("block_packing")
+        if isinstance(bp, dict):
+            req_k = int(bp["required_logical_qubits"])
+            k_blk = int(bp["k_block"])
+            n_blk = int(bp["n_blocks"])
+            if n_blk <= 0 or k_blk <= 0 or n_blk * k_blk < req_k:
+                raise ValueError(
+                    f"LOWERING-PACKING-INSUFFICIENT: {n_blk} * {k_blk} = {n_blk * k_blk} < required {req_k}"
+                )
+            if total_cluster_wins < n_blk:
+                raise ValueError(
+                    f"LOWERING-MISSING: cluster windows count {total_cluster_wins} < n_blocks {n_blk}"
+                )
+            min_bridge = int(bp.get("min_bridge_qubits", 0))
+            if min_bridge > 0 and int(ftb.get("surgery_bridge_qubits", 0)) < min_bridge:
+                raise ValueError(
+                    f"SURGERY-BRIDGE-UNDERPRICED: surgery_bridge_qubits {ftb.get('surgery_bridge_qubits', 0)} < {min_bridge}"
+                )
 
     return {
         "validated": True,

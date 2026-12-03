@@ -373,7 +373,7 @@ an exact heterogeneous elementary symmetric polynomial bound `het_binom`
 (`e_{s_rem}(q_1, ..., q_n)` computed in exact rational DP, valid under both
 `depolarizing` and `local-stochastic` noise), an unweighted lattice-animal
 bound N (e D)^(s−1) q^s (where D is `interaction_degree`), and an exact-rational
-heterogeneous weighted BFS-tree / Kotecký–Preiss witness (`solve_kp_tree_witness`,
+heterogeneous weighted BFS-tree / Kotecký–Preiss witness (`solve_kp_tree_witness`, `solve_kp_tree_witness_orbit`,
 `verify_kp_tree_witness`, using an O(N) prefix/suffix pass on large complete
 graphs) that charges each mechanism by its actual probability q_m rather than q_max.
 `evaluate_cluster_polynomial` evaluates exact bounds from a single certified

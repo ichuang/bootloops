@@ -133,7 +133,7 @@ laptop):
   surface spec to `{phaseN_id, phaseN_sha256}` makes it portable and verifiable
   under current BootLoops, but `status` becomes `conditional-certified`
   (`competition_eligible: false`) because `verify` trusts the sweep file by
-  SHA-256 rather than recomputing every Peierls bound live.
+  SHA-256 rather than recomputing every Peierls bound live (whereas Organizers' Registry cluster entries checked via `verify_registry_cluster_term` evaluate exact polynomials and KP witnesses live and keep `competition_eligible: true`).
 
 - **Optional C++17 shard accelerators:** `ftqc_decoders.cluster_cert.eval_cluster_orbit_shard_cpp`
   and `ftqc_codes.orbit_minweight.eval_orbit_minweight_cpp` execute strict zero-float C++17

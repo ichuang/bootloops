@@ -120,5 +120,38 @@ class LinkedCluster(unittest.TestCase):
             enclose_linked_cluster(prob, "mwpm", "1/1000", kappa=0)
 
 
+    def test_bitmask_power_graph_matches_naive_bfs(self):
+        from ftqc_codes import codes
+        from ftqc_decoders.cluster_cert import build_qldpc_memory_circuit, problem_from_circuit_for_cluster
+        from ftqc_decoders.dem import bit_positions
+
+        circ = build_qldpc_memory_circuit("gb62", basis="Z", rounds=2, schedule="group_lp")
+        prob = problem_from_circuit_for_cluster(circ, prior=Fraction(1, 10000), sector="Z")
+        members = [bit_positions(r) for r in prob.check_rows]
+        base = []
+        for j in range(prob.num_mechanisms):
+            s = set()
+            for c in bit_positions(prob.mech_detectors[j]):
+                s.update(members[c])
+            s.discard(j)
+            base.append(s)
+        for rad in (0, 1, 2, 3):
+            ref = []
+            for j in range(prob.num_mechanisms):
+                seen = {j}
+                frontier = [j]
+                for _ in range(rad):
+                    nxt = []
+                    for v in frontier:
+                        for w in base[v]:
+                            if w not in seen:
+                                seen.add(w)
+                                nxt.append(w)
+                    frontier = nxt
+                seen.discard(j)
+                ref.append(frozenset(seen))
+            self.assertEqual(_mechanism_power_graph(prob, rad), ref)
+
+
 if __name__ == "__main__":
     unittest.main()
