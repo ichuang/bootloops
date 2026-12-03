@@ -191,14 +191,19 @@ def validate_grid_floorplan(
     # Check tick coverage of all active schedule boxes
     covered_bands.sort()
     for b in sched.get("boxes", []):
-        if b.get("kind") in ("active", "factory"):
-            bts, bte = int(b["t_start"]), int(b["t_end"])
-            # Every tick inside active/factory box must be covered by at least one floorplan band
-            for probe in (bts, bte - 1):
-                if not any(ts <= probe < te for ts, te in covered_bands):
-                    raise ValueError(
-                        f"INVALID-GRID-FLOORPLAN: box {b.get('name', '?')!r} tick {probe} uncovered by grid_floorplan.tick_bands"
-                    )
+        if b.get("kind") not in ("active", "factory"):
+            continue
+        cursor = int(b["t_start"])
+        end = int(b["t_end"])
+        for start, stop in covered_bands:
+            if start > cursor or cursor >= end:
+                break
+            cursor = max(cursor, stop)
+        if cursor < end:
+            raise ValueError(
+                f"INVALID-GRID-FLOORPLAN: box {b.get('name', '?')!r} tick {cursor} "
+                "uncovered by grid_floorplan.tick_bands"
+            )
 
     return {
         "validated": True,
