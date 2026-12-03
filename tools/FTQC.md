@@ -1202,6 +1202,13 @@ Before quoting a result, keep these gaps in mind.
 
 ---
 
+- Stored KP witnesses (`kp_witness`, `kp_threshold_witness`) let `evaluate_cluster_polynomial`
+  verify subthreshold upper bounds without re-solving KP (`FORGED-KP-WITNESS` on tamper),
+  and `solve_orbit_kp_tree_witness` compresses KP threshold search to mechanism orbits.
+  Optional zero-float C++17 orbit-shard accelerators (`tools/ftqc_decoders/accel/orbit_cluster_enum.cpp`,
+  `tools/ftqc_codes/accel/orbit_minweight_fast.cpp`) match the Python rational/integer reference
+  engines bit-for-bit (`unittest ftqc_decoders.test_cpp_accel`).
+
 ## Run all FTQC batteries
 
 ```sh

@@ -451,6 +451,22 @@ no failing weight-two cluster while the unflagged circuit with
 `"bad_hook": true` has 68; and cold replays of shards run on a batch cluster
 reproduced their counts exactly.
 
+### Orbit-Compressed KP Solver & C++17 Accelerator (`orbit_cluster_enum`)
+
+- `solve_orbit_kp_tree_witness` in `cluster_cert.py` lifts Kotecký–Preiss rational
+  threshold/tail fixed points to the quotient graph over vertex orbits before running
+  `verify_kp_tree_witness` on the full mechanism graph, cutting `mitten150_circ_r2`
+  threshold solving from `>480s` to `~64s`.
+- `aggregate_cluster_shards` and `aggregate_cluster_orbit_shards` store `kp_threshold_p_exact`,
+  `kp_threshold_witness`, and `kp_witness`; `evaluate_cluster_polynomial` replays those
+  stored witnesses directly in rational arithmetic and refuses tampered witnesses with
+  `RefusalError("FORGED-KP-WITNESS", ...)`.
+- `tools/ftqc_decoders/accel/orbit_cluster_enum.cpp` (`eval_cluster_orbit_shard_cpp` and
+  `export_orbit_shard_problem`) implements zero-float bit-exact C++17 cluster enumeration,
+  local MWD, serial NMS + OSD-2 fallback, equivariant canonicalization, and 256-bit
+  Burnside multiplicity accumulation (`~28–31x` faster than Python; build via
+  `make -C tools/ftqc_decoders/accel`, tested by `python3 -m unittest ftqc_decoders.test_cpp_accel`).
+
 ## Code automorphisms
 
 Select `{"algorithm":"automorphism_ensemble","base":"bp_osd","permutations":[...]}` in a decoder study or pass it with `decode --decoder-spec FILE`. Permutations push original mechanism indices to new indices. A static CSS study can supply `actions` containing verified code-action receipts in place of `permutations`. Each action must preserve single-qubit errors in the selected sector. For DEMs, provide explicit mechanism maps. The verifier checks priors, weights, check row space and the joint check/observable row space. It inverse-transports each candidate, tests its original syndrome, and selects a valid minimum-soft-weight candidate including the identity member. See [reference results](../FTQC.md#code-automorphisms).

@@ -59,28 +59,39 @@ def _detector_neighbors(problem: DecodingProblem) -> list[set[int]]:
 
 def _mechanism_power_graph(problem: DecodingProblem, radius: int) -> list[frozenset[int]]:
     """Adjacency of G^radius: mechanisms at distance 1..radius, adjacent when sharing a detector."""
-    members = [bit_positions(r) for r in problem.check_rows]
-    base: list[set[int]] = []
-    for j in range(problem.num_mechanisms):
-        s: set[int] = set()
-        for c in bit_positions(problem.mech_detectors[j]):
-            s.update(members[c])
-        s.discard(j)
-        base.append(s)
-    out = []
-    for j in range(problem.num_mechanisms):
-        seen = {j}
-        frontier = [j]
-        for _ in range(radius):
-            nxt = []
-            for v in frontier:
-                for w in base[v]:
-                    if w not in seen:
-                        seen.add(w)
-                        nxt.append(w)
-            frontier = nxt
-        seen.discard(j)
-        out.append(frozenset(seen))
+    n_m = problem.num_mechanisms
+    check_rows = problem.check_rows
+    base_mask: list[int] = []
+    for j in range(n_m):
+        m = 0
+        cur = problem.mech_detectors[j]
+        while cur:
+            lsb = cur & -cur
+            m |= check_rows[lsb.bit_length() - 1]
+            cur ^= lsb
+        m &= ~(1 << j)
+        base_mask.append(m)
+    if radius <= 0:
+        return [frozenset() for _ in range(n_m)]
+    if radius == 1:
+        return [frozenset(bit_positions(m)) for m in base_mask]
+    out: list[frozenset[int]] = []
+    for j in range(n_m):
+        self_bit = 1 << j
+        seen = base_mask[j] | self_bit
+        frontier = base_mask[j]
+        for _ in range(radius - 1):
+            if not frontier:
+                break
+            nxt = 0
+            cur = frontier
+            while cur:
+                lsb = cur & -cur
+                nxt |= base_mask[lsb.bit_length() - 1]
+                cur ^= lsb
+            frontier = nxt & ~seen
+            seen |= frontier
+        out.append(frozenset(bit_positions(seen & ~self_bit)))
     return out
 
 
