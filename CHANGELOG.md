@@ -7,6 +7,8 @@ All notable changes to BootLoops are recorded here. The format follows
 ## Unreleased
 
 - 2026-12-02. The new opt-in `ftqc-arithmetic-channel-1` profile checks carry adders and full-width multipliers on arbitrary entangled inputs, including input-dependent phase. The archived `verify_arithmetic_qasm3` API retains its receipt semantics. Cirq and Qualtran exporters now accept explicit named register metadata on circuits without registers. The uncompute battery includes both arithmetic suites.
+- 2026-12-02. Fixed macro-box floorplan validation to require temporal coverage through the whole active or factory interval. A disconnected set of bands can now return the first uncovered interior tick. Valid touching bands still compose.
+
 - 2026-12-02. Added the native CQ-Add-8 overflow profile and a physical command-fusion ablation to the runway adder. Existing uniform and multicall receipts retain their default outward precision.
 
 - 2026-12-02. Added `ftqc_compose/inblock_factory.py` (`test_inblock_factory.py`): zero-float rational magic-factory contracts (`pinnacle_magic_engine_contract`, `oratomic_five_block_ccz_contract`, `rm15_to_1_exact`, `ccz_batch_8t_exact`) enforcing `CULTIVATION-ESCAPE-GAP` and `BATCH-CORRELATION-MISMATCH` alongside `surface_magic_factory.py`, preserving all `ftqc_magic` SHA-pinned receipts.
