@@ -110,6 +110,8 @@ class TestCppAccelerators(unittest.TestCase):
         agg = cc.aggregate_cluster_orbit_shards(cp54, [sh], physical_p="1/10000")
         ev = cc.evaluate_cluster_polynomial(cp54, agg, ["1/10000"])
         self.assertIsNotNone(ev[0]["ler_hi_exact"])
+        ev_ls = cc.evaluate_cluster_polynomial(cp54, agg, ["1/10000"], noise="local-stochastic")
+        self.assertIsNotNone(ev_ls[0]["ler_hi_exact"])
 
         tamp = copy.deepcopy(agg)
         tamp["kp_witness"]["y"][0] = 0

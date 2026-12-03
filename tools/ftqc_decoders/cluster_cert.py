@@ -1638,12 +1638,14 @@ def evaluate_cluster_polynomial(
         raise RefusalError("MISSING-WEIGHT-POLYNOMIAL", "Certificate lacks failing_weights_by_size_exact")
     cw_raw = cert.get("checked_weights_by_size_exact")
 
+    _, _, cert_noise_norm = _mechanism_weights(problem, p_ref, str(cert["noise"]))
     w_ref, _mm, noise_norm = _mechanism_weights(problem, p_ref, noise_eff)
+    same_noise_as_cert = noise_norm == cert_noise_norm
     adj_full = _mechanism_power_graph(problem, radius)
     mults_ref = [w / p_ref for w in w_ref]
 
-    # Verify stored KP threshold witness directly when present (fails closed with FORGED-KP-WITNESS on tamper)
-    if cert.get("kp_threshold_witness") is not None and cert.get("kp_threshold_p_exact") is not None:
+    # Verify stored KP threshold witness when evaluating under the same noise model as `cert`
+    if same_noise_as_cert and cert.get("kp_threshold_witness") is not None and cert.get("kp_threshold_p_exact") is not None:
         kp_pth_ref = parse_exact_probability(cert["kp_threshold_p_exact"], allow_zero=False, allow_one=False, max_half=True)
         w_pth = [min(Fraction(1, 1), m * kp_pth_ref) for m in mults_ref]
         verify_kp_tree_witness(adj_full, w_pth, cert["kp_threshold_witness"], t_scale=Fraction(1, 1))
@@ -1653,10 +1655,10 @@ def evaluate_cluster_polynomial(
             "kp_witness_kind": cert["kp_threshold_witness"].get("kind", "vertex"),
         }
     else:
-        kp_ref = compute_kp_threshold_and_tail(problem, adj_full, p_ref, noise_norm, s_rem=s_rem)
+        kp_ref = compute_kp_threshold_and_tail(problem, adj_full, p_ref, noise_norm, s_rem=s_rem, orbits=cert.get("orbits"))
         kp_pth_ref = kp_ref["kp_threshold_p"]
 
-    stored_wit_by_p = cert.get("kp_witness_by_p") if isinstance(cert.get("kp_witness_by_p"), dict) else {}
+    stored_wit_by_p = (cert.get("kp_witness_by_p") if same_noise_as_cert and isinstance(cert.get("kp_witness_by_p"), dict) else {})
 
     results: list[dict[str, Any]] = []
     for p_in in physical_p_list:
@@ -1691,7 +1693,7 @@ def evaluate_cluster_polynomial(
         elif p_t < kp_pth_ref:
             p_key = f"{p_t.numerator}/{p_t.denominator}"
             wit_for_p = stored_wit_by_p.get(p_key)
-            if wit_for_p is None and p_t == p_ref and cert.get("kp_witness") is not None:
+            if wit_for_p is None and same_noise_as_cert and p_t == p_ref and cert.get("kp_witness") is not None:
                 wit_for_p = cert.get("kp_witness")
             if wit_for_p is not None:
                 _, rb_t = verify_kp_tree_witness(adj_full, w_t, wit_for_p)
@@ -1720,6 +1722,7 @@ def evaluate_cluster_polynomial(
                     exact_checked_weights=cw_scaled,
                     bisect_steps=6,
                     known_kp_threshold_p=kp_pth_ref,
+                    orbits=cert.get("orbits"),
                 )
                 kp_t["kp_threshold_p"] = kp_pth_ref
                 kp_t["kp_asymptotic_subthreshold_at_p"] = p_t < kp_pth_ref

@@ -29,7 +29,9 @@ PINNACLE_SAFE_TERM_ORDERS: dict[str, dict[str, Any]] = {
     "gb126": {"perm_a": (0, 1, 2), "perm_b": (0, 2, 1), "verified_d_circ": None},
     "gb210": {"perm_a": (0, 1, 2), "perm_b": (0, 2, 1), "verified_d_circ": None},
     "gb254": {"perm_a": (0, 1, 2), "perm_b": (0, 2, 1), "verified_d_circ": None},
-    "na2bga_72": {"perm_a": (1, 0, 2), "perm_b": (0, 1, 2), "verified_d_circ": 5},
+    "na2bga_72": {"perm_a": (1, 0, 2), "perm_b": (2, 1, 0), "verified_d_circ": 5},
+    "na2bga_80": {"perm_a": (0, 1, 2, 3), "perm_b": (2, 1, 0, 3), "verified_d_circ": None},
+    "na2bga_96": {"perm_a": (3, 2, 1, 0), "perm_b": (0, 1, 3, 2), "verified_d_circ": None},
 }
 
 MITTEN_SAFE_LAYER_ELEMENTS: dict[str, dict[str, Any]] = {
