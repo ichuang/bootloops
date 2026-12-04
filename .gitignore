@@ -24,3 +24,5 @@ tools/ellipticus/battery_results.json
 /holonomic_SUMMARY.json
 tools/eichler/mirror6_work/
 /surd_work/
+tools/ftqc_decoders/accel/orbit_cluster_enum
+tools/ftqc_codes/accel/orbit_minweight_fast

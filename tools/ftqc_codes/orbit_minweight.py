@@ -366,3 +366,93 @@ def recheck(code, quantity, ev, *, full=False, max_nodes=2_000_000):
                 f"{quantity}: leg G re-run proves only {res['lower']}, receipt claims {claimed}"
             )
     return claimed
+
+def export_orbit_minweight_spec(code, quantity, aut_generators):
+    """Export a zero-float JSON-serializable problem dict for `orbit_minweight_fast`."""
+    if quantity not in ("d_x", "d_z"):
+        raise codes.SpecError("orbit_min_weight supports d_x and d_z")
+    if not code.commutes():
+        raise certify.Refusal("code checks do not commute")
+    orb_cert = verify_automorphism_orbits(code, aut_generators)
+    checks = code.hz if quantity == "d_x" else code.hx
+    same_stabs = code.hx if quantity == "d_x" else code.hz
+    uniq_checks = list(dict.fromkeys(r for r in checks if r != 0))
+    return {
+        "n": int(code.n),
+        "uniq_checks": [sorted(int(x) for x in gf2.supp(r)) for r in uniq_checks],
+        "same_stabs": [sorted(int(x) for x in gf2.supp(r)) for r in same_stabs],
+        "orbits": [
+            {"root": int(o["root"]), "members": [int(x) for x in o["members"]]}
+            for o in orb_cert["orbits"]
+        ],
+    }, orb_cert
+
+
+def eval_orbit_minweight_cpp(
+    code,
+    quantity,
+    aut_generators,
+    *,
+    w_start=1,
+    target=None,
+    max_nodes=10_000_000_000,
+    shard_idx=0,
+    shard_mod=1,
+    split_depth=3,
+    binary_path=None,
+    workdir=None,
+):
+    """Run the C++17 `orbit_minweight_fast` accelerator with exact bitmask parity."""
+    import json
+    import os
+    import subprocess
+    import tempfile
+
+    spec, orb_cert = export_orbit_minweight_spec(code, quantity, aut_generators)
+    w_goal = (int(target) - 1) if target is not None else int(code.n)
+    if binary_path is None:
+        here = os.path.dirname(os.path.abspath(__file__))
+        binary_path = os.path.join(here, "accel", "orbit_minweight_fast")
+    if not os.path.exists(binary_path):
+        raise FileNotFoundError(f"C++ binary missing: {binary_path}")
+
+    with tempfile.TemporaryDirectory(dir=workdir) as td:
+        spec_p = os.path.join(td, "spec.json")
+        out_p = os.path.join(td, "out.json")
+        with open(spec_p, "w") as f:
+            json.dump(spec, f)
+        cmd = [
+            binary_path,
+            "--spec", spec_p,
+            "-o", out_p,
+            "--w-start", str(int(w_start)),
+            "--w-goal", str(int(w_goal)),
+            "--shard-idx", str(int(shard_idx)),
+            "--shard-mod", str(int(shard_mod)),
+            "--split-depth", str(int(split_depth)),
+            "--max-nodes", str(int(max_nodes)),
+        ]
+        subprocess.run(cmd, check=True)
+        with open(out_p) as f:
+            raw = json.load(f)
+
+    wit_mask = None
+    if raw.get("witness_qubits") is not None:
+        m = 0
+        for q in raw["witness_qubits"]:
+            m |= 1 << int(q)
+        wit_mask = m
+    return {
+        "empty": False,
+        "lower": int(raw["proven_lower"]),
+        "upper": int(raw["witness_weight"]) if raw["witness_weight"] is not None else None,
+        "witness": wit_mask,
+        "exact": bool(raw["exact"]),
+        "nodes": int(raw["nodes"]),
+        "closed_stabilizer_partials": int(raw["closed_stabilizer_partials"]),
+        "budget_hit": bool(raw["budget_hit"]),
+        "shard_idx": int(raw["shard_idx"]),
+        "shard_mod": int(raw["shard_mod"]),
+        "orbits": orb_cert["orbits"],
+        "generators": orb_cert["generators"],
+    }

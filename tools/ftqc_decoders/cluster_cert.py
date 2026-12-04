@@ -653,6 +653,136 @@ def solve_kp_tree_witness(
         return False, None, None
 
 
+def _pow_ceil_scaled(base: int, exp: int, scale: int, cap: int) -> int | None:
+    """Compute integer-scaled upper bound for `(base / scale)^exp * scale` via repeated squaring."""
+    res = scale
+    cur = base
+    e = exp
+    while e > 0:
+        if e & 1:
+            res = _ceil_div(res * cur, scale)
+            if res > cap:
+                return None
+        e >>= 1
+        if e > 0:
+            cur = _ceil_div(cur * cur, scale)
+            if cur > cap:
+                return None
+    return res
+
+
+def solve_orbit_kp_tree_witness(
+    adj: list[frozenset[int]],
+    weights: list[Fraction],
+    orbits: list[dict[str, Any]],
+    *,
+    t_scale: Fraction = Fraction(1, 1),
+    max_iters: int = 80,
+    verify_full: bool = True,
+) -> tuple[bool, dict[str, Any] | None, list[Fraction] | None]:
+    """Orbit-compressed KP fixed-point solver expanded & certified by `verify_kp_tree_witness`.
+
+    Collapses the fixed-point iteration from `N` mechanisms to `len(orbits)` orbit
+    representatives, then expands to a full `"vertex"` witness and checks every vertex
+    strictly with `verify_kp_tree_witness` (falling back to dense `solve_kp_tree_witness`
+    only if `adj` or `weights` break orbit invariance).
+    """
+    n = len(adj)
+    if n == 0:
+        return solve_kp_tree_witness(adj, weights, t_scale=t_scale, max_iters=max_iters)
+    if len(weights) != n or not orbits:
+        return solve_kp_tree_witness(adj, weights, t_scale=t_scale, max_iters=max_iters)
+
+    mech_to_orbit = [-1] * n
+    orb_roots: list[int] = []
+    for orb_idx, orb in enumerate(orbits):
+        members = orb.get("members") or []
+        if not members:
+            return solve_kp_tree_witness(adj, weights, t_scale=t_scale, max_iters=max_iters)
+        r_a = int(orb.get("root", members[0]))
+        w_r = weights[r_a]
+        for u in members:
+            u_i = int(u)
+            if not (0 <= u_i < n) or mech_to_orbit[u_i] != -1 or weights[u_i] != w_r:
+                return solve_kp_tree_witness(adj, weights, t_scale=t_scale, max_iters=max_iters)
+            mech_to_orbit[u_i] = orb_idx
+        orb_roots.append(r_a)
+    if any(x < 0 for x in mech_to_orbit):
+        return solve_kp_tree_witness(adj, weights, t_scale=t_scale, max_iters=max_iters)
+
+    n_orb = len(orbits)
+    orb_adj: list[list[tuple[int, int]]] = []
+    for a, r_a in enumerate(orb_roots):
+        cnts: dict[int, int] = {}
+        for v in adj[r_a]:
+            b = mech_to_orbit[v]
+            cnts[b] = cnts.get(b, 0) + 1
+        orb_adj.append(sorted(cnts.items()))
+
+    scale = _KP_SCALE
+    cap = 10 * scale
+    tol_step = scale // 10 ** 9
+    w_fix_orb = [
+        max(1, _ceil_div((t_scale * weights[r_a]).numerator * scale, (t_scale * weights[r_a]).denominator))
+        for r_a in orb_roots
+    ]
+    Y = [max(1, wf) for wf in w_fix_orb]
+    converged = False
+    max_rel_diff = 0
+    for _ in range(max_iters):
+        nxt = [0] * n_orb
+        max_rel_diff = 0
+        for a in range(n_orb):
+            prod = scale
+            for b, mult in orb_adj[a]:
+                pw = _pow_ceil_scaled(scale + Y[b], mult, scale, cap)
+                if pw is None:
+                    return False, None, None
+                prod = _ceil_div(prod * pw, scale)
+                if prod > cap:
+                    return False, None, None
+            val = _ceil_div(w_fix_orb[a] * prod, scale)
+            if val > cap:
+                return False, None, None
+            nxt[a] = max(1, val)
+            diff = abs(nxt[a] - Y[a])
+            if diff > max_rel_diff:
+                max_rel_diff = diff
+        Y = nxt
+        if max_rel_diff <= tol_step:
+            converged = True
+            break
+
+    if not converged or max_rel_diff > 0:
+        Y = [max(1, _ceil_div(val * 1001, 1000)) for val in Y]
+    # Verify exact orbit inequality for every orbit first (O(|O|^2))
+    for a, r_a in enumerate(orb_roots):
+        prod_a = scale
+        for b, mult in orb_adj[a]:
+            pw = _pow_ceil_scaled(scale + Y[b], mult, scale, 100 * scale)
+            if pw is None:
+                return False, None, None
+            prod_a = _ceil_div(prod_a * pw, scale)
+        lhs = t_scale * weights[r_a] * Fraction(prod_a, scale)
+        rhs = Fraction(Y[a], scale)
+        if lhs > rhs:
+            return False, None, None
+    y_full = [Y[mech_to_orbit[u]] for u in range(n)]
+    wit = {
+        "kind": "vertex",
+        "scale": scale,
+        "t_scale": f"{t_scale.numerator}/{t_scale.denominator}",
+        "y": y_full,
+    }
+    if not verify_full:
+        return True, wit, None
+    try:
+        _, root_bounds = verify_kp_tree_witness(adj, weights, wit, t_scale=t_scale)
+        return True, wit, root_bounds
+    except RefusalError:
+        return solve_kp_tree_witness(adj, weights, t_scale=t_scale, max_iters=max_iters)
+
+
 def compute_kp_threshold_and_tail(
     problem: DecodingProblem,
     adj: list[frozenset[int]],
@@ -662,6 +792,8 @@ def compute_kp_threshold_and_tail(
     s_rem: int,
     exact_checked_weights: dict[int, Fraction] | None = None,
     bisect_steps: int = 10,
+    orbits: list[dict[str, Any]] | None = None,
+    known_kp_threshold_p: Fraction | None = None,
     known_threshold_p: Fraction | None = None,
 ) -> dict[str, Any]:
     """Compute certified heterogeneous KP threshold `p_th_KP` and optimal-t tail bound at `s_rem`."""
@@ -692,16 +824,33 @@ def compute_kp_threshold_and_tail(
             )
         return solve_kp_tree_witness(adj, w_vec, t_scale=ts)
 
+    def _solve_kp(w_vec: list[Fraction], t_val: Fraction, *, verify_full: bool = True) -> tuple[bool, dict[str, Any] | None, list[Fraction] | None]:
+        if orbits is not None:
+            return solve_orbit_kp_tree_witness(adj, w_vec, orbits, t_scale=t_val, verify_full=verify_full)
+        return solve_kp_tree_witness(adj, w_vec, t_scale=t_val)
+
+    def feasible_at_fast(p_cand: Fraction) -> tuple[bool, dict[str, Any] | None]:
+        w_cand = [min(Fraction(1, 1), m * p_cand) for m in mults]
+        ok_f, w_f, _ = _solve_kp(w_cand, Fraction(1, 1), verify_full=False)
+        return ok_f, w_f
+
     def feasible_at(p_cand: Fraction) -> tuple[bool, dict[str, Any] | None, list[Fraction] | None]:
         w_cand = [min(Fraction(1, 1), m * p_cand) for m in mults]
+        if orbits is not None and not use_pre_part:
+            return _solve_kp(w_cand, Fraction(1, 1))
         return _solve_kp_fast(w_cand, Fraction(1, 1))
 
-    ok_cur, wit_cur, rb_cur = feasible_at(physical_p)
+    eff_known_p = known_threshold_p if known_threshold_p is not None else known_kp_threshold_p
     best_p_wit: dict[str, Any] | None = None
-    if known_threshold_p is not None:
-        best_p = known_threshold_p
+    if eff_known_p is not None:
+        best_p = eff_known_p
+        ok_cur = physical_p <= best_p
+        wit_cur = None
+        if ok_cur:
+            ok_cur, wit_cur, _rb_cur = feasible_at(physical_p)
     else:
         # Find bracket [lo, hi] for p_th_KP
+        ok_cur, wit_cur, _rb_cur = feasible_at(physical_p)
         if ok_cur:
             lo = physical_p
             best_p_wit = wit_cur
@@ -756,6 +905,7 @@ def compute_kp_threshold_and_tail(
             "kp_t_scale": None,
             "kp_witness_verified": False,
             "kp_witness_kind": None,
+            "kp_threshold_witness": best_p_wit,
         }
 
     # Optimize rational scaling t >= 1 at `physical_p` to minimize t^(-s_rem) * (sum_u y_u^root(t) - sum_{k<s_rem} t^k W_k)
@@ -764,7 +914,10 @@ def compute_kp_threshold_and_tail(
     best_wit = wit_cur
 
     def eval_t(t_val: Fraction) -> tuple[bool, Fraction | None, dict[str, Any] | None]:
-        ok_t, wit_t, rb_t = _solve_kp_fast(weights_at_p, t_val)
+        if orbits is not None and not use_pre_part:
+            ok_t, wit_t, rb_t = _solve_kp(weights_at_p, t_val)
+        else:
+            ok_t, wit_t, rb_t = _solve_kp_fast(weights_at_p, t_val)
         if not ok_t or rb_t is None:
             return False, None, None
         root_sum = sum(rb_t, Fraction(0, 1))
@@ -829,6 +982,7 @@ def compute_kp_threshold_and_tail(
         "kp_witness_verified": True,
         "kp_witness_kind": best_wit["kind"] if best_wit else None,
         "kp_witness": best_wit,
+        "kp_threshold_witness": best_p_wit,
     }
 
 
@@ -1149,6 +1303,7 @@ def _compute_cluster_tail_summary(
     checked_weights: dict[int, Fraction] | None,
     digits: int,
     kp_info: dict[str, Any] | None = None,
+    orbits: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Compute exact rational fail_sum, scalar/KP thresholds, candidate remainders, and total LER UB."""
     n = problem.num_mechanisms
@@ -1169,6 +1324,7 @@ def _compute_cluster_tail_summary(
             noise_norm,
             s_rem=s_rem,
             exact_checked_weights=checked_weights,
+            orbits=orbits,
         )
     kp_p_th = kp_info["kp_threshold_p"]
     kp_subthreshold = bool(kp_info["kp_asymptotic_subthreshold_at_p"])
@@ -1303,6 +1459,7 @@ def aggregate_cluster_shards(
         failing_weights=failing_weights,
         checked_weights=checked_weights,
         digits=digits,
+        orbits=orbits,
     )
     kp_info = tail["kp_info"]
     s_rem = tail["s_rem"]
@@ -1339,8 +1496,11 @@ def aggregate_cluster_shards(
         "certified_threshold_p": tail["certified_threshold_p"],
         "scalar_threshold_p": tail["scalar_threshold_p"],
         "kp_threshold_p": tail["kp_threshold_p"],
+        "kp_threshold_p_exact": f"{kp_info['kp_threshold_p'].numerator}/{kp_info['kp_threshold_p'].denominator}",
         "kp_witness_verified": bool(kp_info["kp_witness_verified"]),
         "kp_witness_kind": kp_info["kp_witness_kind"],
+        "kp_witness": kp_info.get("kp_witness"),
+        "kp_threshold_witness": kp_info.get("kp_threshold_witness"),
         "kp_t_scale": (
             f"{kp_info['kp_t_scale'].numerator}/{kp_info['kp_t_scale'].denominator}"
             if kp_info["kp_t_scale"] is not None
@@ -1385,6 +1545,7 @@ def eval_cluster_orbit_shard(
     orbit_end: int | None = None,
     subshard_idx: int = 0,
     subshard_mod: int = 1,
+    subshard_depth: int = 2,
     budget_cap: int = 500_000,
     decode_failures_only: bool = False,
     max_group_size: int = 512,
@@ -1415,6 +1576,11 @@ def eval_cluster_orbit_shard(
         raise RefusalError("INVALID-CLUSTER-SIZE", "max_cluster_size must be >= 1")
     if subshard_mod < 1 or not (0 <= subshard_idx < subshard_mod):
         raise RefusalError("INVALID-SHARD-CONFIG", f"Invalid subshard {subshard_idx}/{subshard_mod}")
+    if subshard_depth not in (2, 3) or (subshard_depth == 3 and max_cluster_size < 3):
+        raise RefusalError(
+            "INVALID-SUBSHARD-DEPTH",
+            f"subshard_depth must be 2 or 3 (with max_cluster_size >= 3 for depth 3), got {subshard_depth} (w={max_cluster_size})",
+        )
 
     group = generate_check_automorphism_group(problem, permutations, max_group_size=max_group_size)
     orbits = group["orbits"]
@@ -1524,16 +1690,31 @@ def eval_cluster_orbit_shard(
         if subshard_idx == 0:
             yield (r_a,)
         if max_cluster_size >= 2:
-            first = {u for u in adj[r_a] if u > r_a and mech_to_orbit[u] >= a}
-            ext_top = set(first)
-            closed_top = first | {r_a}
-            branch_idx = 0
-            while ext_top:
-                w = ext_top.pop()
-                if branch_idx % subshard_mod == subshard_idx:
-                    new = {u for u in adj[w] if u > r_a and mech_to_orbit[u] >= a and u not in closed_top}
-                    yield from extend((r_a, w), ext_top | new, closed_top | new)
-                branch_idx += 1
+            first_sorted = sorted(u for u in adj[r_a] if u > r_a and mech_to_orbit[u] >= a)
+            ext_top = set(first_sorted)
+            closed_top = ext_top | {r_a}
+            if subshard_depth == 2:
+                for branch_idx, w in enumerate(first_sorted):
+                    ext_top.remove(w)
+                    if branch_idx % subshard_mod == subshard_idx:
+                        new = {u for u in adj[w] if u > r_a and mech_to_orbit[u] >= a and u not in closed_top}
+                        yield from extend((r_a, w), ext_top | new, closed_top | new)
+            else:
+                pair_idx = 0
+                for branch_idx, w in enumerate(first_sorted):
+                    ext_top.remove(w)
+                    new_w = {u for u in adj[w] if u > r_a and mech_to_orbit[u] >= a and u not in closed_top}
+                    ext2 = ext_top | new_w
+                    closed2 = closed_top | new_w
+                    if branch_idx % subshard_mod == subshard_idx:
+                        yield (r_a, w)
+                    ext2_cur = set(ext2)
+                    for v in sorted(ext2):
+                        ext2_cur.remove(v)
+                        if pair_idx % subshard_mod == subshard_idx:
+                            new_v = {u for u in adj[v] if u > r_a and mech_to_orbit[u] >= a and u not in closed2}
+                            yield from extend((r_a, w, v), ext2_cur | new_v, closed2 | new_v)
+                        pair_idx += 1
 
     for a in range(o_lo, o_hi):
         orb = orbits[a]
@@ -1602,6 +1783,7 @@ def eval_cluster_orbit_shard(
         "group_order": group["order"],
         "subshard_idx": subshard_idx,
         "subshard_mod": subshard_mod,
+        "subshard_depth": subshard_depth,
         "detector_range": det_range,
         "mechanism_radius": radius,
         "interaction_degree": degree,
@@ -1625,6 +1807,7 @@ def aggregate_cluster_orbit_shards(
     physical_p: str | int | Fraction,
     noise: str = "depolarizing",
     digits: int = 30,
+    orbits: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Combine Burnside orbit-compressed shards into a certified `cluster_cert` bound."""
     if not shards:
@@ -1662,7 +1845,8 @@ def aggregate_cluster_orbit_shards(
         os_, oe_ = int(sh["orbit_start"]), int(sh["orbit_end"])
         sub_i = int(sh.get("subshard_idx", 0))
         sub_m = int(sh.get("subshard_mod", 1))
-        by_range.setdefault((os_, oe_), set()).add((sub_i, sub_m))
+        sub_d = int(sh.get("subshard_depth", 2))
+        by_range.setdefault((os_, oe_), set()).add((sub_i, sub_m, sub_d))
         total_raw += int(sh["raw_clusters_enumerated"])
         for s in range(1, max_s + 1):
             sk = str(s)
@@ -1679,11 +1863,14 @@ def aggregate_cluster_orbit_shards(
         if os_ != cursor:
             raise RefusalError("SHARD-COVERAGE-GAP", f"Expected orbit_start={cursor}, got {os_}")
         subs = by_range[(os_, oe_)]
-        mods = {m for _, m in subs}
+        mods = {m for _, m, _ in subs}
         if len(mods) != 1:
             raise RefusalError("SHARD-CONFIG-MISMATCH", f"Mixed subshard_mod in orbit range [{os_}, {oe_})")
+        depths = {d for _, _, d in subs}
+        if len(depths) != 1:
+            raise RefusalError("SHARD-CONFIG-MISMATCH", f"Mixed subshard_depth in orbit range [{os_}, {oe_})")
         mod_val = next(iter(mods))
-        if {i for i, _ in subs} != set(range(mod_val)):
+        if {i for i, _, _ in subs} != set(range(mod_val)):
             raise RefusalError("SHARD-COVERAGE-GAP", f"Missing subshards in orbit range [{os_}, {oe_})")
         cursor = oe_
     if cursor != n_orb:
@@ -1718,6 +1905,7 @@ def aggregate_cluster_orbit_shards(
         failing_weights=failing_weights,
         checked_weights=checked_weights,
         digits=digits,
+        orbits=orbits,
     )
     kp_info = tail["kp_info"]
     s_rem = tail["s_rem"]
@@ -1758,8 +1946,11 @@ def aggregate_cluster_orbit_shards(
         "certified_threshold_p": tail["certified_threshold_p"],
         "scalar_threshold_p": tail["scalar_threshold_p"],
         "kp_threshold_p": tail["kp_threshold_p"],
+        "kp_threshold_p_exact": f"{kp_info['kp_threshold_p'].numerator}/{kp_info['kp_threshold_p'].denominator}",
         "kp_witness_verified": bool(kp_info["kp_witness_verified"]),
         "kp_witness_kind": kp_info["kp_witness_kind"],
+        "kp_witness": kp_info.get("kp_witness"),
+        "kp_threshold_witness": kp_info.get("kp_threshold_witness"),
         "kp_t_scale": (
             f"{kp_info['kp_t_scale'].numerator}/{kp_info['kp_t_scale'].denominator}"
             if kp_info["kp_t_scale"] is not None
@@ -1817,21 +2008,24 @@ def evaluate_cluster_polynomial(
         raise RefusalError("MISSING-WEIGHT-POLYNOMIAL", "Certificate lacks failing_weights_by_size_exact")
     cw_raw = cert.get("checked_weights_by_size_exact")
 
+    _, _, cert_noise_norm = _mechanism_weights(problem, p_ref, str(cert["noise"]))
     w_ref, _mm, noise_norm = _mechanism_weights(problem, p_ref, noise_eff)
+    same_noise_as_cert = noise_norm == cert_noise_norm
     adj_full = _mechanism_power_graph(problem, radius)
     stored_th_wit = cert.get("kp_threshold_witness")
     stored_pth_str = cert.get("kp_threshold_p_exact")
     stored_kp_wit = cert.get("kp_witness")
+    stored_wit_by_p = (cert.get("kp_witness_by_p") if same_noise_as_cert and isinstance(cert.get("kp_witness_by_p"), dict) else {})
 
     kp_ref_wit_ok = False
     kp_ref_t_scale: Fraction | None = None
     rb_ref_cached: list[Fraction] | None = None
-    if stored_kp_wit is not None:
+    if same_noise_as_cert and stored_kp_wit is not None:
         kp_ref_t_scale = Fraction(str(stored_kp_wit.get("t_scale") or cert.get("kp_t_scale") or "1"))
         _, rb_ref_cached = verify_kp_tree_witness(adj_full, w_ref, stored_kp_wit, t_scale=kp_ref_t_scale)
         kp_ref_wit_ok = True
 
-    if stored_th_wit is not None and stored_pth_str is not None:
+    if same_noise_as_cert and stored_th_wit is not None and stored_pth_str is not None:
         kp_pth_ref = Fraction(str(stored_pth_str))
         if kp_pth_ref <= 0 or kp_pth_ref > Fraction(1, 2):
             raise RefusalError("FORGED-KP-WITNESS", f"kp_threshold_p_exact out of range: {kp_pth_ref}")
@@ -1843,7 +2037,7 @@ def evaluate_cluster_polynomial(
             "kp_witness_kind": str(stored_th_wit.get("kind", "vertex")),
         }
     else:
-        kp_ref = compute_kp_threshold_and_tail(problem, adj_full, p_ref, noise_norm, s_rem=s_rem)
+        kp_ref = compute_kp_threshold_and_tail(problem, adj_full, p_ref, noise_norm, s_rem=s_rem, orbits=cert.get("orbits"))
         kp_pth_ref = kp_ref["kp_threshold_p"]
 
     results: list[dict[str, Any]] = []
@@ -1900,18 +2094,39 @@ def evaluate_cluster_polynomial(
                 "kp_witness_kind": str(stored_kp_wit.get("kind", "vertex")),
             }
         elif p_t < kp_pth_ref:
-            kp_t = compute_kp_threshold_and_tail(
-                problem,
-                adj_full,
-                p_t,
-                noise_norm,
-                s_rem=s_rem,
-                exact_checked_weights=cw_scaled,
-                bisect_steps=0,
-                known_threshold_p=kp_pth_ref,
-            )
-            kp_t["kp_threshold_p"] = kp_pth_ref
-            kp_t["kp_asymptotic_subthreshold_at_p"] = p_t < kp_pth_ref
+            p_key = f"{p_t.numerator}/{p_t.denominator}"
+            wit_for_p = stored_wit_by_p.get(p_key)
+            if wit_for_p is not None:
+                t_val = Fraction(str(wit_for_p.get("t_scale", "1")))
+                _, rb_t = verify_kp_tree_witness(adj_full, w_t, wit_for_p, t_scale=t_val)
+                root_sum = sum(rb_t, Fraction(0, 1))
+                if cw_scaled:
+                    sub_sum = sum((t_val ** k) * cw_scaled.get(k, Fraction(0, 1)) for k in range(1, s_rem))
+                    net = max(Fraction(0, 1), root_sum - sub_sum)
+                else:
+                    net = root_sum
+                kp_t = {
+                    "kp_threshold_p": kp_pth_ref,
+                    "kp_asymptotic_subthreshold_at_p": True,
+                    "kp_tail_ub": net / (t_val ** s_rem),
+                    "kp_t_scale": t_val,
+                    "kp_witness_verified": True,
+                    "kp_witness_kind": wit_for_p.get("kind", "vertex"),
+                }
+            else:
+                kp_t = compute_kp_threshold_and_tail(
+                    problem,
+                    adj_full,
+                    p_t,
+                    noise_norm,
+                    s_rem=s_rem,
+                    exact_checked_weights=cw_scaled,
+                    bisect_steps=0,
+                    known_threshold_p=kp_pth_ref,
+                    orbits=cert.get("orbits"),
+                )
+                kp_t["kp_threshold_p"] = kp_pth_ref
+                kp_t["kp_asymptotic_subthreshold_at_p"] = p_t < kp_pth_ref
         else:
             kp_t = {
                 "kp_threshold_p": kp_pth_ref,
@@ -1988,12 +2203,15 @@ def certify_cluster_peierls(
             decode_failures_only=decode_failures_only,
             max_group_size=max_group_size,
         )
+        from .local_cluster_decoders import generate_check_automorphism_group
+        _grp = generate_check_automorphism_group(problem, permutations, max_group_size=max_group_size)
         return aggregate_cluster_orbit_shards(
             problem,
             [sh_orb],
             physical_p=physical_p,
             noise=noise,
             digits=digits,
+            orbits=_grp["orbits"],
         )
     orbits = verify_problem_orbits(problem, permutations) if permutations is not None else None
     shard = eval_cluster_shard(
@@ -2519,3 +2737,181 @@ def problem_from_circuit_for_cluster(
         },
     )
 
+
+
+def export_orbit_shard_problem(
+    problem: DecodingProblem,
+    decoder_spec: dict[str, Any],
+    permutations: list[list[int]],
+    physical_p: str | int | Fraction | None = None,
+    *,
+    max_cluster_size: int = 2,
+    noise: str = "depolarizing",
+    max_group_size: int = 512,
+) -> dict[str, Any]:
+    """Export canonical zero-float problem + verified automorphism group JSON for `orbit_cluster_enum`."""
+    from .dem import bit_positions
+    from .local_cluster_decoders import generate_check_automorphism_group
+
+    if not isinstance(decoder_spec, dict) or str(decoder_spec.get("algorithm", "")).strip() != "equivariant_localized":
+        raise RefusalError(
+            "NON-EQUIVARIANT-DECODER-REFUSED",
+            "Orbit-compressed cluster certification requires 'equivariant_localized' decoder",
+        )
+    det_range = int(decoder_spec.get("detector_range", 2))
+    if det_range < 1:
+        raise RefusalError("INVALID-DETECTOR-RANGE", f"detector_range must be >= 1, got {det_range}")
+    base_dec = decoder_spec.get("base", "local_mwd")
+    if isinstance(base_dec, str):
+        base_cfg: dict[str, Any] = {"algorithm": base_dec}
+    elif isinstance(base_dec, dict):
+        base_cfg = dict(base_dec)
+    else:
+        raise RefusalError("INVALID-DECODER-SPEC", "Unsupported base decoder spec")
+    if str(base_cfg.get("algorithm", "local_mwd")).strip() != "local_mwd":
+        raise RefusalError("CPP-ACCEL-UNSUPPORTED-BASE", "C++ accelerator requires base='local_mwd'")
+    if int(base_cfg.get("hop_pad", 0)) != 0:
+        raise RefusalError("CPP-ACCEL-UNSUPPORTED-HOP", "C++ accelerator requires hop_pad == 0")
+
+    group = generate_check_automorphism_group(problem, permutations, max_group_size=max_group_size)
+    orbits = group["orbits"]
+    radius = det_range + 1
+    adj = _mechanism_power_graph(problem, radius)
+    degree = max((len(a) for a in adj), default=0)
+    weights, _max_mult, noise_norm = _mechanism_weights(problem, physical_p, noise)
+
+    den_lcm = 1
+    for w in weights:
+        den_lcm = lcm(den_lcm, w.denominator)
+    priors_num = [int((w * den_lcm).numerator) for w in weights]
+
+    orb_coset_reps: list[list[int]] = []
+    for orb in orbits:
+        r_a = orb["root"]
+        seen_v: dict[int, int] = {}
+        for g_idx, mp in enumerate(group["mech_perms"]):
+            v = mp[r_a]
+            if v not in seen_v:
+                seen_v[v] = g_idx
+        orb_coset_reps.append([seen_v[v] for v in orb["members"]])
+
+    return {
+        "schema": "ftqc_decoders-orbit-accel-spec-1",
+        "problem_sha256": problem.canonical_sha256(),
+        "num_checks": problem.num_checks,
+        "num_mechanisms": problem.num_mechanisms,
+        "num_observables": problem.num_observables,
+        "detector_range": det_range,
+        "mechanism_radius": radius,
+        "interaction_degree": degree,
+        "max_cluster_size": max_cluster_size,
+        "max_exact_dim": int(base_cfg.get("max_exact_dim", 14)),
+        "osd_order": int(base_cfg.get("osd_order", 2)),
+        "osd_search_depth": int(base_cfg.get("osd_search_depth", 24)),
+        "bp_fallback": bool(base_cfg.get("bp_fallback", True)),
+        "noise": noise_norm,
+        "lcm_den": den_lcm,
+        "weights": [int(x) for x in problem.weights],
+        "priors_num": priors_num,
+        "mech_det_indices": [bit_positions(m) for m in problem.mech_detectors],
+        "mech_obs_indices": [bit_positions(m) for m in problem.mech_observables],
+        "group": {
+            "order": int(group["order"]),
+            "orbits": [{"root": int(o["root"]), "size": int(o["size"])} for o in orbits],
+            "mech_to_orbit": [int(x) for x in group["mech_to_orbit"]],
+            "mech_perms": [list(p) for p in group["mech_perms"]],
+            "mech_invs": [list(p) for p in group["mech_invs"]],
+            "chk_perms": [list(p) for p in group["chk_perms"]],
+        },
+        "orb_coset_reps": orb_coset_reps,
+    }
+
+
+def normalize_cpp_orbit_shard(raw: dict[str, Any]) -> dict[str, Any]:
+    """Reduce exact rational fractions returned by `orbit_cluster_enum` to canonical form."""
+    out = dict(raw)
+    for key in ("checked_counts", "failing_counts", "checked_weights", "failing_weights"):
+        reduced = {}
+        for k, val in out[key].items():
+            fr = Fraction(str(val))
+            reduced[str(k)] = f"{fr.numerator}/{fr.denominator}"
+        out[key] = reduced
+    return out
+
+
+def eval_cluster_orbit_shard_cpp(
+    problem: DecodingProblem,
+    decoder_spec: dict[str, Any],
+    permutations: list[list[int]],
+    physical_p: str | int | Fraction | None = None,
+    *,
+    max_cluster_size: int = 2,
+    noise: str = "depolarizing",
+    orbit_start: int = 0,
+    orbit_end: int | None = None,
+    subshard_idx: int = 0,
+    subshard_mod: int = 1,
+    subshard_depth: int = 2,
+    budget_cap: int = 500_000_000,
+    decode_failures_only: bool = False,
+    max_group_size: int = 512,
+    binary_path: str | None = None,
+    workdir: str | None = None,
+) -> dict[str, Any]:
+    """Run exact-integer C++17 `orbit_cluster_enum` and return canonical Python shard dict."""
+    import json
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+    from pathlib import Path
+
+    exe = binary_path or os.environ.get("FTQC_DECODERS_ORBIT_CPP") or str(
+        Path(__file__).resolve().parent / "accel" / "orbit_cluster_enum"
+    )
+    if not os.path.isfile(exe) or not os.access(exe, os.X_OK):
+        raise RefusalError("CPP-ACCEL-NOT-FOUND", f"C++ binary not executable: {exe}")
+
+    spec = export_orbit_shard_problem(
+        problem,
+        decoder_spec,
+        permutations,
+        physical_p,
+        max_cluster_size=max_cluster_size,
+        noise=noise,
+        max_group_size=max_group_size,
+    )
+    tmp_created = None
+    if workdir is None:
+        base_tmp = Path(__file__).resolve().parents[2] / "tmp"
+        base_tmp.mkdir(parents=True, exist_ok=True)
+        tmp_created = tempfile.mkdtemp(prefix="cpp_orb_", dir=str(base_tmp))
+        wdir = Path(tmp_created)
+    else:
+        wdir = Path(workdir)
+        wdir.mkdir(parents=True, exist_ok=True)
+    try:
+        sp = wdir / "spec.json"
+        op = wdir / "out.json"
+        sp.write_text(json.dumps(spec, separators=(",", ":")), encoding="utf-8")
+        cmd = [
+            exe,
+            "--spec", str(sp),
+            "--orbit-start", str(orbit_start),
+            "--orbit-end", str(-1 if orbit_end is None else orbit_end),
+            "--subshard-idx", str(subshard_idx),
+            "--subshard-mod", str(subshard_mod),
+            "--subshard-depth", str(subshard_depth),
+            "--budget-cap", str(budget_cap),
+            "-o", str(op),
+        ]
+        if decode_failures_only:
+            cmd.append("--decode-failures-only")
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise RefusalError("CPP-ACCEL-FAILED", f"rc={proc.returncode}: {proc.stderr.strip()}")
+        raw = json.loads(op.read_text(encoding="utf-8"))
+        return normalize_cpp_shard(raw) if "normalize_cpp_shard" in globals() else normalize_cpp_orbit_shard(raw)
+    finally:
+        if tmp_created is not None:
+            shutil.rmtree(tmp_created, ignore_errors=True)

@@ -251,6 +251,14 @@ L. Z. Cohen & A. O. Quintavalle (arXiv:2609.11723), J. Y. Lee et al.
 (arXiv:2609.30069), and N. Maskara et al. (arXiv:2610.06749). The optional
 producers drive qLDPC and AutQEC.
 
+### C++17 Sharded Orbit Minimum-Weight Accelerator (`orbit_minweight_fast`)
+
+- `tools/ftqc_codes/accel/orbit_minweight_fast.cpp` (`export_orbit_minweight_spec` and
+  `eval_orbit_minweight_cpp` in `orbit_minweight.py`) provides zero-float bitset
+  branch-and-bound distance exclusion matching `orbit_min_weight` node counts and
+  witnesses bit-for-bit, with exact prefix-tree sharding (`--shard-idx`, `--shard-mod`)
+  for HPC batch runs up to `n <= 2048, m <= 1024`. Build via `make -C tools/ftqc_codes/accel`.
+
 ## Code automorphisms
 
 `action SPEC steps.json -o action.json` certifies an ordered push

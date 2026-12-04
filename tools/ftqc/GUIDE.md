@@ -135,6 +135,11 @@ laptop):
   (`competition_eligible: false`) because `verify` trusts the sweep file by
   SHA-256 rather than recomputing every Peierls bound live (whereas Organizers' Registry cluster entries checked via `verify_registry_cluster_term` evaluate exact polynomials and KP witnesses live and keep `competition_eligible: true`).
 
+- **Optional C++17 shard accelerators:** `ftqc_decoders.cluster_cert.eval_cluster_orbit_shard_cpp`
+  and `ftqc_codes.orbit_minweight.eval_orbit_minweight_cpp` execute strict zero-float C++17
+  binaries checked by `test_cpp_accel.py`, while stored `kp_witness` fast-replay remains
+  tamper-refusing (`FORGED-KP-WITNESS`).
+
 ## KNOWN GAPS
 
 - Visual `schedule_layout` for `explicit-ticks` and legacy v1 receipts without
