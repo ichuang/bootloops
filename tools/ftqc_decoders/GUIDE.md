@@ -379,6 +379,12 @@ graphs) that charges each mechanism by its actual probability q_m rather than q_
 `evaluate_cluster_polynomial` evaluates exact bounds from a single certified
 cluster receipt across a grid of physical error rates whenever mechanism priors
 scale linearly with `p` (`NONLINEAR-PRIOR-SCALING` otherwise).
+For a different noise model with proportional mechanism weights the coefficients
+rescale exactly. With heterogeneous ratios the evaluator bounds each size-s
+failure sum by the stored sum times the maximum weight ratio to power s.
+It omits checked-mass subtraction in that case. The result field
+`failure_weight_method` distinguishes `exact` from `max_mechanism_ratio_upper`.
+Use a native target-model enumeration when exact failure coefficients are needed.
 Because the remainder is truncated at one size, the bound stays finite even
 above the convergence threshold of the animal series; `certified_threshold_p`
 reports `max(scalar_threshold_p, kp_threshold_p)`, with

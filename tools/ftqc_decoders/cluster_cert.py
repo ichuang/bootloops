@@ -2008,9 +2008,22 @@ def evaluate_cluster_polynomial(
         raise RefusalError("MISSING-WEIGHT-POLYNOMIAL", "Certificate lacks failing_weights_by_size_exact")
     cw_raw = cert.get("checked_weights_by_size_exact")
 
-    _, _, cert_noise_norm = _mechanism_weights(problem, p_ref, str(cert["noise"]))
+    cert_weights, _, cert_noise_norm = _mechanism_weights(problem, p_ref, str(cert["noise"]))
     w_ref, _mm, noise_norm = _mechanism_weights(problem, p_ref, noise_eff)
     same_noise_as_cert = noise_norm == cert_noise_norm
+    # A size-s cluster weight is a product of s mechanism weights. A uniform
+    # model ratio rescales its coefficient exactly. Otherwise the largest
+    # ratio gives an upper bound for every failure product. Such an upper
+    # bound cannot be subtracted as checked mass in a KP tree remainder.
+    model_ratio = Fraction(1)
+    exact_weights = True
+    if cert_weights != w_ref:
+        if any(old == 0 and new > 0 for old, new in zip(cert_weights, w_ref)):
+            raise RefusalError("UNSUPPORTED-NOISE-REWEIGHTING",
+                               "Target model assigns mass to a zero-weight source mechanism")
+        ratios = {new / old for old, new in zip(cert_weights, w_ref) if old}
+        model_ratio = max(ratios, default=Fraction(1))
+        exact_weights = len(ratios) <= 1
     adj_full = _mechanism_power_graph(problem, radius)
     stored_th_wit = cert.get("kp_threshold_witness")
     stored_pth_str = cert.get("kp_threshold_p_exact")
@@ -2050,14 +2063,14 @@ def evaluate_cluster_polynomial(
                     "NONLINEAR-PRIOR-SCALING",
                     f"Mechanism {m_idx} probability does not scale linearly from p={p_ref} to p={p_t}",
                 )
-        ratio = p_t / p_ref
+        ratio = model_ratio * p_t / p_ref
         fw_scaled = {
             s: Fraction(fw_raw[str(s)]) * (ratio ** s)
             for s in range(1, decoded_max + 1)
         }
         cw_scaled = (
             {s: Fraction(cw_raw[str(s)]) * (ratio ** s) for s in range(1, max_s + 1)}
-            if isinstance(cw_raw, dict)
+            if exact_weights and isinstance(cw_raw, dict)
             else None
         )
         # Verify rescaled KP witness directly when p_t <= p_ref, or compute fast orbit-collapsed KP tail
@@ -2157,6 +2170,7 @@ def evaluate_cluster_polynomial(
             {
                 "physical_p": f"{p_t.numerator}/{p_t.denominator}",
                 "noise": noise_norm,
+                "failure_weight_method": "exact" if exact_weights else "max_mechanism_ratio_upper",
                 "fail_sum_hi": tail["fail_sum_hi"],
                 "remainder_ub": tail["remainder_ub"],
                 "remainder_source": tail["rem_source"],

@@ -218,6 +218,31 @@ class TestLPSchedulesAndPhase2Controls(unittest.TestCase):
             orbits = cluster_cert.verify_problem_orbits(prob, gens)
             self.assertEqual(len(orbits), 454)
 
+    def test_noise_reweighting_against_native_enumeration(self) -> None:
+        # All three mechanisms have the same syndrome. Only the third flips
+        # the observable. The failing pairs contain the third mechanism.
+        decoder = {"algorithm": "localized", "base": "local_mwd", "detector_range": 1}
+        p = Fraction(1, 10000)
+        for locations, method in (([1, 3, 2], "max_mechanism_ratio_upper"),
+                                  ([2, 2, 2], "exact")):
+            problem = dem.DecodingProblem.from_matrices(
+                [7], [4], 3, source_meta={"location_multiplicities": locations,
+                                          "dep_multiplicities": [1, 1, 1]})
+            dep, native = [
+                cluster_cert.certify_cluster_peierls(problem, decoder, p, max_cluster_size=2, noise=model)
+                for model in ("depolarizing", "local-stochastic")
+            ]
+            for row in cluster_cert.evaluate_cluster_polynomial(
+                    problem, dep, [0, p / 2, p], noise="local-stochastic"):
+                q = Fraction(row["physical_p"])
+                exact_fail = 2 * q + 8 * q**2
+                native_row, = cluster_cert.evaluate_cluster_polynomial(problem, native, [q])
+                self.assertEqual(Fraction(native_row["fail_sum_hi"]), exact_fail)
+                self.assertEqual(row["failure_weight_method"], method)
+                r = max(locations)
+                self.assertEqual(Fraction(row["fail_sum_hi"]), r * q + 2 * (r * q)**2)
+                self.assertGreaterEqual(Fraction(row["ler_hi_exact"]), Fraction(native_row["ler_hi_exact"]))
+
     def test_orbit_kp_witness_cached_eval_and_tamper(self) -> None:
         """Orbit-collapsed KP witness caches cleanly into evaluate_cluster_polynomial and rejects tampering."""
         p_eval = Fraction(5, 1000000)
