@@ -106,6 +106,65 @@ class RunwayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"distinct"):
             certify(dict(spec,digits=[[7,"parity"]]*2))
 
+    def test_pilot_carry_contract(self):
+        from .runway_adder import certify_carry_pilot, compile_carry_pilot
+        from .__main__ import digest
+        results = []
+        for schedule in ("fused", "split"):
+            descriptor = {"profile": "runway-cq-carry-1", "width": 8, "addend": 173,
+                          "schedule": schedule}
+            result = certify_carry_pilot(descriptor)
+            tightened = certify_carry_pilot(descriptor, digits=56)
+            self.assertTrue(result["target_met"])
+            self.assertTrue(tightened["target_met"])
+            self.assertEqual(result["schedule_sha256"], digest(compile_carry_pilot(descriptor)))
+            self.assertEqual(result["V_QxD"], result["Q_peak"]*result["D_ticks"])
+            self.assertEqual(result["V_active"], 2*result["compiled_cx"])
+            self.assertEqual(result["V_QxD"], result["V_active"]+result["compiled_idles"])
+            self.assertLessEqual(F(tightened["eps_total_upper"]), F(result["eps_total_upper"]))
+            self.assertEqual(result["eps_alg"], tightened["eps_alg"])
+            results.append(result)
+        self.assertEqual(results[0]["Q_peak"], results[1]["Q_peak"])
+        self.assertEqual(results[0]["eps_alg"], results[1]["eps_alg"])
+        self.assertEqual(2*results[0]["D_ticks"], results[1]["D_ticks"])
+        self.assertNotEqual(results[0]["schedule_sha256"], results[1]["schedule_sha256"])
+        for change in ({"width": 9}, {"addend": 172}, {"width": 8.0}, {"schedule": "other"},
+                       {"p": "0"}, {"profile": "legacy"}):
+            with self.assertRaises(ValueError):
+                certify_carry_pilot(dict(descriptor, **change))
+
+    def test_factored_pilot_translation_and_geometry(self):
+        from unittest.mock import patch
+        from .runway_adder import certify_carry_pilot, compile_carry_pilot
+        desc = dict(profile="runway-cq-factors-1", width=8, addend=173,
+                    chunk_shifts=[[16, -3], [10]], packing="compact")
+        result = certify_carry_pilot(desc)
+        self.assertTrue(result["target_met"])
+        self.assertEqual(result["Q_peak"], 4944)
+        fixed = certify_carry_pilot(dict(desc, packing="fixed"))
+        self.assertLess(result["D_ticks"], fixed["D_ticks"])
+        self.assertEqual(result["V_active"], fixed["V_active"])
+        self.assertEqual(result["eps_alg"], fixed["eps_alg"])
+        legacy = dict(profile="runway-cq-carry-1", width=8, addend=173,
+                      schedule="split")
+        same = dict(desc, chunk_shifts=[[1, 12], [0, 10]], packing="fixed")
+        self.assertEqual(compile_carry_pilot(same), compile_carry_pilot(legacy))
+
+        # Invalid controls must fail before the first geometry is compiled.
+        with patch("ftqc_compose.runway_adder.mesh_layout", side_effect=AssertionError):
+            for rows in ([[15, -3], [10]], [[0]*5, [10]], [[True, 12], [10]],
+                         [[32, -19], [10]], [[13]]):
+                with self.assertRaises(ValueError):
+                    compile_carry_pilot(dict(desc, chunk_shifts=rows))
+        # Force a defective producer coupling to check defensive geometry validation.
+        def defective_route(m, shift):
+            route = [list(layer) for layer in mesh_route(m, shift)]
+            route[0] = [(0, mesh_layout(m)["physical_sites"] - 1)]
+            return route
+        with patch("ftqc_compose.runway_adder.mesh_route", side_effect=defective_route):
+            with self.assertRaisesRegex(ValueError, "nonlocal mesh edge"):
+                compile_carry_pilot(desc)
+
     def test_archived_receipt(self):
         folder=Path(__file__).parent/"examples"
         spec=json.loads((folder/"runway-adder-512.json").read_text())

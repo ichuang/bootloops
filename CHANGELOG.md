@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-02 — Golay carry installation and contraction witness
+
+Added the optional all-to-all parity-bus research profile. It installs eight-bit CQ/QQ adders and refuses the physical error budget using the joint depolarizing channel. Existing profiles retain their interfaces. See tools/ftqc_compose/GOLAY_CARRY_REPAIR.md.
+
 All notable changes to BootLoops are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/) (1.0.x = fixes and tool additions that change nothing existing, 1.x.0 = changes to existing tools).
@@ -7,6 +11,19 @@ All notable changes to BootLoops are recorded here. The format follows
 ## Unreleased
 
 - 2026-12-03. Fixed non-square cyclic LP modular indexing in `ftqc_decoders/lp_schedules.py` (`lp35_1122` X/Z pullback & orbit lifting); added exact bitmask `_mechanism_power_graph` in `ftqc_decoders/linked_cluster.py`; added 1-WL orbit-collapsed KP witness solver (`solve_kp_tree_witness_orbit`), cached `kp_witness`/`kp_threshold_witness` exports, and live rescaling in `ftqc_decoders/cluster_cert.py`; added closed-box `certify_inblock_distillation_factory` and `windowed-cluster-cert` / `block_packing` wiring in `ftqc_compose/{inblock_factory,algorithm_cert,lowering_audit}.py`.
+
+- 2026-12-02. Added an opt-in rotated surface decode/compute grid baseline with an exact fault floor and primitive tape export.
+- 2026-12-02. Added a standard rotated-patch carry compiler, its exact noisy memory exclusion and regressions. Historical native and arithmetic verifiers retain their published behavior.
+
+- 2026-12-02. Documented competition registry trust, v3 lowering scope and versioned carry-profile entry points in the shared FTQC guides.
+
+- 2026-12-02. The new opt-in `ftqc-arithmetic-channel-1` profile checks carry adders and full-width multipliers on arbitrary entangled inputs, including input-dependent phase. The archived `verify_arithmetic_qasm3` API retains its receipt semantics. Cirq and Qualtran exporters now accept explicit named register metadata on circuits without registers. The uncompute battery includes both arithmetic suites.
+
+- 2026-12-02. Added data-only, bounded native carry factorizations and optional empty-layer compaction. Earlier fused/split schedules retain their receipt bytes.
+
+- 2026-12-02. Fixed macro-box floorplan validation to require temporal coverage through the whole active or factory interval. A disconnected set of bands can now return the first uncovered interior tick. Valid touching bands still compose.
+
+- 2026-12-02. Added the native CQ-Add-8 overflow profile and a physical command-fusion ablation to the runway adder. Existing uniform and multicall receipts retain their default outward precision.
 
 - 2026-12-02. Added `ftqc_compose/inblock_factory.py` (`test_inblock_factory.py`): zero-float rational magic-factory contracts (`pinnacle_magic_engine_contract`, `oratomic_five_block_ccz_contract`, `rm15_to_1_exact`, `ccz_batch_8t_exact`) enforcing `CULTIVATION-ESCAPE-GAP` and `BATCH-CORRELATION-MISMATCH` alongside `surface_magic_factory.py`, preserving all `ftqc_magic` SHA-pinned receipts.
 

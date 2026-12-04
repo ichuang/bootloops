@@ -77,6 +77,11 @@ def kmx_to_qasm3(
         "OPENQASM 3.0;",
         'include "stdgates.inc";',
     ]
+    for entry in (metadata or {}).get("register_specs", ()):
+        if circuit.registers:
+            raise ValueError("register_specs cannot override circuit registers")
+        wires = ",".join(str(w) for w in entry["wires"])
+        lines.append(f"// @register r{entry['reg_id']} {entry.get('kind', 'q')} {entry['name']} {wires}")
     for reg in circuit.registers:
         nm = reg.name if reg.name is not None else f"r{reg.reg_id}"
         w_list = ",".join(str(w.id) for w in reg.wires)

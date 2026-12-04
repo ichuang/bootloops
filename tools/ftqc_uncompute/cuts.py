@@ -211,6 +211,7 @@ def verify_with_cuts(
     zero_public: Iterable[int] = (),
     outputs: Iterable[int] | None = None,
     allow_branch_global_phase: bool = False,
+    require_input_independent_phase: bool = False,
     auto_cut: bool = True,
     cut_degree: int = 2,
     cut_terms: int = 8,
@@ -428,6 +429,10 @@ def verify_with_cuts(
                 message="HMR phase kickback is not cancelled across measurement branches", witness=w))
         unfold_phase(False)
         phase_free = not any(not m & eng.r_mask for m in phase)
+        if require_input_independent_phase and any(m & ~eng.r_mask for m in phase):
+            findings.append(HMRFinding(
+                code="INPUT-DEPENDENT-PHASE",
+                message="The exact residual phase polynomial depends on the quantum input"))
     except _SymbolicOverflow:
         return CutResult(
             valid=False, proof_method="symbolic_budget_exceeded", dirty_reset_free=False, scratch_cleaned=False,
@@ -438,7 +443,7 @@ def verify_with_cuts(
                                  f"A polynomial exceeded {max_monomials} monomials even with cuts"),))
     branch_injective = dirty_reset_free and scratch_cleaned and basis_outcome_independent and phase_cancelled
     return CutResult(
-        valid=branch_injective, proof_method="symbolic_anf_with_cuts", dirty_reset_free=dirty_reset_free,
+        valid=branch_injective and not findings, proof_method="symbolic_anf_with_cuts", dirty_reset_free=dirty_reset_free,
         scratch_cleaned=scratch_cleaned, basis_outcome_independent=basis_outcome_independent,
         phase_cancelled=phase_cancelled, branch_injective=branch_injective, phase_free=phase_free,
         num_inputs=len(input_var), num_hmr=num_hmr, num_cuts=len(eng.defs), unfoldings=eng.unfoldings,
