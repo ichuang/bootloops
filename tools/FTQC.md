@@ -1,5 +1,9 @@
 # Fault-tolerant quantum computing in BootLoops
 
+**Arithmetic competition.** Use the [quantum channel gate](ftqc_uncompute/GUIDE.md), [native carry example](ftqc_compose/RUNWAY_ADDER.md) and [organizer registry guide](ftqc/GUIDE.md) for the scoped arithmetic pilot. The public entry point and signed rules live in QMITcode/FTQC_Certificates, season1.
+
+The [ordinary-patch carry recipe](ftqc_compose/GRID_CARRY_REPAIR.md) compiles standard encoded arithmetic and supplies an independently checkable lower error bound from live storage.
+
 Eight packages, `ftqc_codes`, `ftqc_faults`, `ftqc_extractors`,
 `ftqc_gadgets`, `ftqc_decoders`, `ftqc_compose`, `ftqc_magic` and
 `ftqc_uncompute`, turn claims about fault-tolerant quantum computation into
@@ -1275,3 +1279,5 @@ MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
 code written by Claude (Anthropic) under his supervision. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+The [Golay carry installation and obstruction](ftqc_compose/GOLAY_CARRY_REPAIR.md) binds logical ports to a complete all-to-all physical tape and demonstrates a quantitative obstruction from noisy concentrated parity.

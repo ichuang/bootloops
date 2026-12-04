@@ -113,6 +113,7 @@ kinds are described on the pages indexed in the [README](README.md).
 | `windowed-cluster` | lattice surgery cut into commit-plus-buffer windows, priced by `matching_peierls` (surface) or `cluster_cert` (qLDPC) |
 | `algorithm-cert` | physical qubits, ticks and total error of an algorithm against a target, in closed-box mode by default |
 | `runway-adder`, `multi-call-runway-adder`, `polynomial-adder`, `crt-adder` | whole 512-bit adders of a public addend (case studies) |
+| [Ordinary patch carry grid](GRID_CARRY_REPAIR.md) | compile encoded CQ/QQ arithmetic and diagnose excessive uncorrected storage in the emitted nearest-neighbor tape |
 | `carry-handoff`, `carry-relay`, `carry-comparison`, `rail-window-shift`, `packed-fetch`, `packed-writeback` | protected carries and packed BCH memory (case studies) |
 | `graded-teleport`, `carry-rails`, `clifford-order`, `fourier-add`, `carry-workload` | studies of `ftqc_gadgets` and `ftqc_uncompute` that this command also dispatches |
 
@@ -810,3 +811,22 @@ MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
 code written by Claude (Anthropic) under his supervision. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+The [native CQ-Add-8 profile](RUNWAY_ADDER.md#eight-bit-public-addition-with-an-overflow-output) checks a fixed nine-bit embedding, explicit square-grid tape and unconditional flagged output bound. See its guide for the two executable examples and acceptance criteria.
+
+For strict macro-box 2D schedules the grid validator covers every tick of each active or factory box with the union of the supplied tick bands. A coverage failure reports the first missing tick. Temporal coverage alone does not assign a physical implementation to an arithmetic operand. Run `python3 -m unittest ftqc_compose.test_grid_layout` with `tools` on the Python path.
+
+## Historical competition schemas and the carry pilot
+
+The earlier algorithm-cert description above documents v1/v2 archive replay. `ftqc_algo_cert-3` adds exact arithmetic checks, lowering counts, declared causal timing and planar geometry. Run the old judge on its archived revision to reproduce its own verdict. A v3 resource ledger can certify a property of its program without proving the correspondence of every arithmetic operand to that program. A memory receipt needs a separate installation theorem for use at an active gate. An input-dependent phase changes the logical arithmetic channel even if every basis output is correct.
+
+For the exact 8-bit CQ and QQ tasks, use the [strict channel profile](../ftqc_uncompute/GUIDE.md). For the fixed physical native CQ entry, use the [carry-output profile and checked example](RUNWAY_ADDER.md). The standard circuit route returns a logical theorem and its scope; the native profile returns a physical cost at its supplied encoded boundary. The isolated competition entry point is maintained in QMITcode/FTQC_Certificates under season1. It selects the frozen manifest and submits data to an organizer-owned image. Verify an example twice, compare deterministic inner verdicts, then compare independently reconstructed schedule and bound evidence before accepting a score.
+
+The development [entrant-defined shift factorization](RUNWAY_ADDER.md#entrant-defined-shift-factorization-development-profile) accepts bounded per-chunk commands and compiles them into checked physical tapes.
+
+[Standard grid decode/compute baseline and rigorous error floor](STANDARD_DECODE_GRID.md).
+For a full physical Golay lowering of fixed CQ/QQ carry entries and an explicit two-site depolarization lower bound, use the [all-to-all parity-bus obstruction](GOLAY_CARRY_REPAIR.md). It returns a costed failure of the candidate even after ideal arithmetic is established.
+
+The [offline Golay CCZ alternative](GOLAY_CARRY_REPAIR.md#alternative-with-an-installed-ccz-source) measures an explicit physical resource implementation where data wires interact with magic only through transversal gates.
+
+For physical syndrome rounds, bypassed rejected ancillas and scheduled CCZ consumption, use [clocked Golay correction and injection](GOLAY_CLOCKED.md).

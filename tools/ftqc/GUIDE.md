@@ -3,7 +3,7 @@
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
 
 KIND: package (Python 3.10+ standard library only; zero IEEE-754 floating-point
-literals). Modules: `provenance.py`, `compat.py`, `verify.py`, `replay.py`,
+literals). Modules: `registry.py` (organizer component manifests), `provenance.py`, `compat.py`, `verify.py`, `replay.py`,
 `migrate.py`, `viz_model.py`, `viz_svg.py`, `viz_html.py`, `viz.py`,
 `__main__.py`, `test_ftqc.py`, `golden_receipts/`. Battery class: selftest.
 
@@ -151,3 +151,11 @@ laptop):
 
 Designed for the BootLoops FTQC certification framework and the Division C
 Certified Fault-Tolerant Quantum Algorithms competition.
+
+## Organizer component registry
+
+Use `registry_scope(manifest_path)` from the judge for a frozen offline registry. The manifest remains an organizer input. One scope serves one verification at a time; it stores active state in the process. Each referenced component file is constrained to that registry root and checked by SHA-256. For a qLDPC term the evaluator reconstructs its decoding problem and evaluates the archived failing-weight polynomial and tail at the requested physical rate. Generic registered bounds check the claimed artifact kind and the parameters supplied by the caller. The offline enumeration and its review remain a separately identified trust assumption.
+
+The resulting `ler_exact` is a per-term error upper bound in the recorded model. A static data-noise term, a circuit-memory term and an installed entangling gadget have different subjects. A whole algorithm needs a separate channel, physical placement and composition theorem. Inspect `model_scope`, sector, decoder, rounds, code and receipt identity before reusing a component. Re-time registry loading and bound evaluation separately on the actual machine. A pass on a stored hash is an integrity check.
+
+Known-answer exercise: evaluate one frozen BB54 Z-sector circuit-memory term from FTQC_Certificates at certificate commit 398a975 and confirm both its canonical decoding problem and exact rational bound against the independently reconstructed case. The carry pilot recorded 24248450341/1500000000000000000 for its specified term at p=1/200000. Treat missing components, mismatched digests or scopes, and unverified gate handoffs as separate failure classes. See the [composition guide](../ftqc_compose/GUIDE.md) for the complete certificate boundary.
