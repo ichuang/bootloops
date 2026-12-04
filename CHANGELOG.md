@@ -10,6 +10,12 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-03. Added the opt-in twelve-tick addressed CCZ consumer with fixed primitive costs across measurement outcomes.
+
+- 2026-12-03. Added explicit two-address feedback for scheduled Golay recovery and arbitrary-mask frame transport for CCZ injection.
+
+- 2026-12-03. Added opt-in clocked Golay syndrome correction, parallel preparation, and consumption of scheduled CCZ resources. The existing offline compiler uses the same extraction of its injection layer and retains its wire order and costs.
+
 - 2026-12-03. Fixed non-square cyclic LP modular indexing in `ftqc_decoders/lp_schedules.py` (`lp35_1122` X/Z pullback & orbit lifting); added exact bitmask `_mechanism_power_graph` in `ftqc_decoders/linked_cluster.py`; added 1-WL orbit-collapsed KP witness solver (`solve_kp_tree_witness_orbit`), cached `kp_witness`/`kp_threshold_witness` exports, and live rescaling in `ftqc_decoders/cluster_cert.py`; added closed-box `certify_inblock_distillation_factory` and `windowed-cluster-cert` / `block_packing` wiring in `ftqc_compose/{inblock_factory,algorithm_cert,lowering_audit}.py`.
 
 - 2026-12-02. Added an opt-in rotated surface decode/compute grid baseline with an exact fault floor and primitive tape export.
@@ -158,3 +164,5 @@ The license changes are listed under Changed above.
   pid seen from inside the worker and also checks that the pool parent is
   alive, so it behaves the same under `fork`, `forkserver` and `spawn`.
   Reported by @drdavidglew-afk (BootLoops-ai/feedback#2).
+
+2026-12-02: added an optional full Golay resource-injection candidate and regression checking all logical outcome phases and the physical resource-Z propagation. It has a distinct recipe and receipt. Parity-bus receipts reproduce byte for byte.
