@@ -315,13 +315,22 @@ probabilities for interoperable replay. For example, decode a pair with
   phase correction. The receipt gives the actual patch frame at the last
   physical tick and an all-orders encoded infidelity upper bound. Its
   checker propagates framed stabilizer and magic-axis products through the noisy
-  transfer. It sums the full target projector at distance 3 and bounds its
-  joint probability with three commuting groups at distance 5. It also
-  rechecks a conservative fault-free-branch bound.
+  transfer. At both distances it contracts the complete target projector
+  using an authenticated histogram of noise exponents. It compares the
+  answer against an independent fault-free-branch bound and a bound from
+  smaller commuting groups. The receipt includes the exact fidelity as a
+  hexadecimal rational pair.
   Subsequent storage and gate operations require a matching patch schedule.
   The single-bare-wire delivery interface refuses this encoded port.
 
-All three specifications are checked by rebuilding the selected calculation
+The specifications are checked by rebuilding the selected calculation
 and comparing the complete receipt. A known-answer replay for the reference is
 Wan and Zapirain's standalone d3 grid at p=1/1000. At zero noise the punctured
 branch accepts with probability 1/64 and every accepted output is correct.
+
+For a banked exact distance-five terminal readout, use a specification such
+as `{"kind":"soft-d5-point","p":"1/1000"}`. This standard-library checker
+validates primality witnesses, reconstructs the two joint probabilities under
+the recorded sufficient denominator, and tests the result at held-out primes.
+It requires eight signed characters per prime. A terminal point cannot enter
+a single-qubit delivery port.

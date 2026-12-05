@@ -16,6 +16,28 @@ from .soft_reference import enclose_weights, reference_receipt
 
 
 class ReferenceTests(unittest.TestCase):
+    def test_modular_point_and_held_out_corruption(self):
+        from .soft_point import reconstruct, point_receipt
+
+        # D=3, accepted mass 2/3 and wrong mass 1/3. The eight
+        # ordered characters can all equal the rational point itself.
+        rows = []
+        for q, w in ((5, 2), (17, 3)):
+            inv = pow(3, -1, q)
+            rows.append([q, w, [[2 * inv % q, inv]] * 8])
+        self.assertEqual(reconstruct(rows, 1, 3), (F(2, 3), F(1, 3)))
+        with self.assertRaisesRegex(ValueError, "missing"):
+            reconstruct(rows, 2, 3)
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            reconstruct([rows[0], rows[0]], 1, 3)
+        rows[1][2][0] = [0, 0]
+        with self.assertRaisesRegex(ValueError, "held-out"):
+            reconstruct(rows, 1, 3)
+        known = point_receipt(dict(kind="soft-d5-point", p="1/1000"))
+        self.assertTrue(
+            known["conditional_wrong_interval"][0].startswith("3.328425371418043")
+        )
+
     def test_asymmetric_histories(self):
         n = 5
         # Enumeration uses individual Bernoulli histories. The known prefix

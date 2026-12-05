@@ -1,4 +1,4 @@
-"""A causal d3 color-to-surface preparation with a fault-free-branch fidelity bound."""
+"""A causal d3 color-to-surface preparation with an exact framed projector."""
 
 from collections import Counter
 from fractions import Fraction
@@ -268,11 +268,13 @@ def surface_receipt(spec):
     m = sum(transfer["transfer_channels"].values()) + transfer["seam_locations"]
     fault_free_lower = fin * (1 - p) ** m
     lower, upper, blocks = joint_overlaps(d, moments, p)
-    fidelity = max(fault_free_lower, lower)
-    if fidelity > upper:
+    from .soft_histogram import PINS as HISTOGRAMS, contract_histogram
+
+    fidelity, radical = contract_histogram(d, p, moments, ROOT / "msc_ls")
+    if radical or not max(fault_free_lower, lower) <= fidelity <= upper:
         raise ArithmeticError("independent encoded-overlap bounds disagree")
     return dict(
-        schema="ftqc-soft-surface-1",
+        schema="ftqc-soft-surface-2",
         source_sha256=digest,
         p=str(p),
         physical_model="SOFT and msc-ls independent common-rate circuit channels",
@@ -281,12 +283,18 @@ def surface_receipt(spec):
         acceptance_lower=fraction_to_outward_strs(acc, 40)[0],
         input_encoded_overlap_lower=fraction_to_outward_strs(fin, 40)[0],
         fault_free_overlap_lower=fraction_to_outward_strs(fault_free_lower, 40)[0],
-        encoded_overlap_interval=[
-            fraction_to_outward_strs(fidelity, 40)[0],
+        histogram_sha256=HISTOGRAMS[d][0],
+        encoded_overlap_hex=_ratio(fidelity),
+        block_overlap_interval=[
+            fraction_to_outward_strs(lower, 40)[0],
             fraction_to_outward_strs(upper, 40)[1],
         ],
+        encoded_overlap_interval=[
+            fraction_to_outward_strs(fidelity, 40)[0],
+            fraction_to_outward_strs(fidelity, 40)[1],
+        ],
         projector_blocks=blocks,
-        output_encoded_infidelity_lower=fraction_to_outward_strs(1 - upper, 40)[0],
+        output_encoded_infidelity_lower=fraction_to_outward_strs(1 - fidelity, 40)[0],
         output_encoded_infidelity_upper=fraction_to_outward_strs(1 - fidelity, 40)[1],
         extra_fault_locations=m,
         output=transfer,

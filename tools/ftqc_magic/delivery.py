@@ -21,7 +21,7 @@ def read_delivery(spec, receipt):
     if spec.get("kind") == "soft-d3":
         from .soft_factory import d3_delivery
         return d3_delivery(spec, receipt)
-    if spec.get("kind") == "soft-reference":
+    if spec.get("kind") in ("soft-reference", "soft-d5-point"):
         raise ValueError("SOFT terminal readout has no surviving delivery port")
     if spec.get("kind") == "insitu-rm15":
         from .insitu import output_delivery

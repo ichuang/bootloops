@@ -8,3 +8,10 @@ diagnostic with physical mixed-basis readouts, a native S and an offline
 measurement on the surviving wire. The prefix-only diagnostic measures X7
 solely to trace the state. These three modified circuits were created for
 BootLoops in December 2026.
+
+The gzip files under points retain the sufficient common denominator, the
+modulus and Proth witness, and the eight ordered pairs of residues at each
+prime. For the five paper points those data were selected from the
+unmodified data/exact_points files. Each compact record includes the source
+file's SHA-256 digest. The checker repeats the signed character average, CRT
+height test and unused-prime checks independently of the authors' program.
