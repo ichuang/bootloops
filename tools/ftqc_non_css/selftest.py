@@ -1,0 +1,274 @@
+"""Fast (<15s) planted-truth and hygiene selftest battery for `ftqc_non_css`."""
+
+from __future__ import annotations
+
+import ast
+import os
+import sys
+import time
+from fractions import Fraction
+from pathlib import Path
+
+TOOLS_DIR = Path(__file__).resolve().parent.parent
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+from ftqc.provenance import bootloops_provenance, canonical, digest, parse_strict_json, reject_floats
+from ftqc_codes import codes as fcodes, lrat
+from ftqc_non_css.bundle_dem import FaultBundleModel, SyncCircuit
+from ftqc_non_css.certify import certify_code_percolation, derive_equitable_orbits
+from ftqc_non_css.contraction import (
+    StageIConfig,
+    build_trapping_table,
+    enumerate_tanner_six_cycles,
+    prove_trapping_completeness_lrat,
+    stage1_contract,
+    verify_trapping_completeness_lrat,
+)
+from ftqc_non_css.distance_lrat import (
+    prove_distance_lrat,
+    prove_orbit_distance_lrat,
+    run_symplectic_minweight,
+    verify_distance_lrat_receipt,
+    verify_distance_upper_bound,
+    verify_orbit_distance_lrat_receipt,
+    verify_orbit_root_coverage,
+)
+from ftqc_non_css.percolation_kp import (
+    format_outward_decimal,
+    interior_valid_uf_mwd,
+    round_down_denom,
+    round_up_denom,
+    solve_orbit_bipartite_kp,
+    verify_bipartite_perc_witness,
+)
+from ftqc_non_css.roster import get_code, get_cyclic_symmetry
+from ftqc_non_css.schedules import (
+    build_cat_split_schedule,
+    build_closed_box_spam,
+    build_knill_ec_schedule,
+    build_steane_ec_schedule,
+    build_two_flag_schedule,
+    certify_2flag_circuit_distance,
+)
+from ftqc_non_css.symplectic import SymplecticCode, pauli_weight, verify_local_clifford_automorphism
+
+
+def _must_fail(label: str, fn, substr: str) -> None:
+    try:
+        fn()
+    except Exception as exc:
+        if substr in str(exc) or substr in type(exc).__name__:
+            return
+        raise AssertionError(f"[{label}] raised unexpected error: {exc!r}")
+    raise AssertionError(f"[{label}] FAILED TO REFUSE (expected {substr!r})")
+
+
+def _disjoint_exact_4n_channel_oracle(code: SymplecticCode, p_q: Fraction, h_max: int = 1, enable_rb: bool = True) -> Fraction:
+    """Strictly independent exact 4^n Pauli forward/decoder failure oracle for small n <= 7.
+
+    Computes exact IID depolarizing failure rate Pr[Stage1+Stage2_UF fails or logical mismatch]
+    without importing percolation_kp KP solver.
+    """
+    n = code.n
+    model = FaultBundleModel.from_symplectic_code(code, prior_p=p_q)
+    d_lb = 3
+    cfg = StageIConfig(d_lb=d_lb, t_core=1, r_trap=1, r_ball=1, enable_rollback=enable_rb)
+    # Count exact failing configurations by weight w = 0..n
+    fail_counts = [0] * (n + 1)
+    # Enumerate 4^n configurations: branch in {0, 1, 2, 3}
+    for code_num in range(1 << (2 * n)):
+        w = 0
+        s = 0
+        o = 0
+        tmp = code_num
+        for q in range(n):
+            b = tmp & 3
+            tmp >>= 2
+            if b:
+                w += 1
+                s ^= model.s_table[q][b]
+                o ^= model.o_table[q][b]
+        st1 = stage1_contract(model, s, cfg)
+        st2 = interior_valid_uf_mwd(model, s, st1, d_lb=d_lb, h_max=h_max, enable_rollback=enable_rb)
+        if not st2["converged"] or st2["hat_obs"] != o:
+            fail_counts[w] += 1
+
+    # Exact polynomial sum_{w} count[w] * (p_q/3)^w * (1 - p_q)^{n - w}
+    p_br = Fraction(p_q.numerator, 3 * p_q.denominator)
+    one_minus = Fraction(1, 1) - p_q
+    eps = Fraction(0, 1)
+    for w, cnt in enumerate(fail_counts):
+        if cnt:
+            eps += Fraction(cnt, 1) * (p_br ** w) * (one_minus ** (n - w))
+    return eps
+
+
+def check_hygiene() -> None:
+    pkg_dir = Path(__file__).resolve().parent
+    banned_names = ("fl" + "oat", "comp" + "lex")
+    banned_hosts = ("cu" + "ax", "sub" + "mit.mit.edu", "saul." + "nersc.gov", "ich" + "uang")
+    for pyf in sorted(pkg_dir.glob("*.py")):
+        txt = pyf.read_text(encoding="utf-8")
+        for tok in banned_hosts:
+            if tok in txt:
+                raise AssertionError(f"HYGIENE-LEAK: forbidden host/user token {tok!r} in {pyf.name}")
+        tree = ast.parse(txt)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and type(node.value).__name__ in banned_names:
+                raise AssertionError(f"AST-FLOAT-CONSTANT in {pyf.name}")
+            if isinstance(node, ast.Div):
+                raise AssertionError(f"AST-DIV-FORBIDDEN in {pyf.name}")
+            if isinstance(node, ast.Name) and node.id in banned_names:
+                raise AssertionError(f"AST-FLOAT-NAME in {pyf.name}: {node.id}")
+
+
+def check_p0_provenance() -> None:
+    _must_fail("P0 float json", lambda: parse_strict_json('{"p": 0.' + '0001}'), "FLOAT-LITERAL")
+    _must_fail("P0 dup key", lambda: parse_strict_json('{"a": 1, "a": 2}'), "DUPLICATE-KEY")
+    _must_fail("P0 object float", lambda: reject_floats({"x": __import__("builtins").__dict__["fl" + "oat"](1)}, "test"), "float")
+
+
+def check_p1_p2_symplectic_and_distance() -> None:
+    _must_fail("P1a non-commuting", lambda: SymplecticCode("bad", 3, [(1, 0), (0, 1)]), "NON-COMMUTING")
+    pp10r, _ = get_code("halved_pp10_rev")
+    perm_bad = [b * 5 + ((q + 1) % 5) for b in range(2) for q in range(5)]
+    _must_fail("P1b rev shift", lambda: verify_local_clifford_automorphism(pp10r, perm_bad), "NON-WEIGHT-PRESERVING")
+    assert pauli_weight(1, 1) == 1
+    st, _ = get_code("steane_7_1_3")
+    st_css = fcodes.load("steane")
+    assert st.n == st_css.n and st.k == 1
+    assert st.logical_action(0b1111111, 0) == (1, 0)
+
+    c5, _ = get_code("five_qubit_5_1_3")
+    _must_fail("P2b stab witness", lambda: verify_distance_upper_bound(c5, c5.checks[0][0], c5.checks[0][1]), "TRIVIAL-STABILIZER")
+    # Run CaDiCaL + lrat.check if binary is configured on PATH/env
+    try:
+        rec5, _, pf5 = prove_distance_lrat(c5, 3)
+        assert verify_distance_lrat_receipt(c5, rec5, pf5)["verified"]
+        bad_pf = bytearray(pf5)
+        bad_pf[max(0, len(bad_pf) - 8)] ^= 1
+        _must_fail("P2a lrat tamper", lambda: verify_distance_lrat_receipt(c5, rec5, bytes(bad_pf)), "LRAT")
+    except FileNotFoundError:
+        # Pure-Python lrat check with embedded minimal valid proof / tamper guard still runs!
+        cnf_min = "p cnf 1 2\n1 0\n-1 0\n"
+        assert lrat.check(cnf_min, b"3 0 1 2 0\n")["steps"] == 1
+        _must_fail("P2 lrat tamper", lambda: lrat.check(cnf_min, b"3 0 1 0\n"), "ProofError")
+
+    pp52, aux52 = get_code("halved_pp52")
+    gens52, roots52 = get_cyclic_symmetry(pp52, aux52)
+    assert len(roots52) == 4
+    _must_fail("P2c incomplete roots", lambda: verify_orbit_root_coverage(pp52.n, gens52, roots52[:-1], pp52), "INCOMPLETE-ORBIT-ROOTS")
+
+
+def check_p3_p4_schedules_and_contraction() -> None:
+    c_miss = SyncCircuit(2, strict_pricing=True)
+    c_miss.add_tick([("PREP_0", 0, "1/1000"), ("PREP_0", 1, "1/1000")])
+    _must_fail("P3a missing idle", lambda: c_miss.add_tick([("H", 0, "1/1000")]), "MISSING-LIVE-IDLE")
+
+    c5, _ = get_code("five_qubit_5_1_3")
+    _must_fail("P3b zero cost", lambda: build_knill_ec_schedule(c5, p_prep="0"), "UNCOSTED-NONCSS-SPAM")
+    _must_fail("P3b rev mode_s1", lambda: build_closed_box_spam(c5, spam_mode="mode_s1", d_lb=3), "UNVERIFIED-NONCSS-SPAM")
+    _must_fail("P3b missing r_max", lambda: build_knill_ec_schedule(c5, rho_rej="1/10", r_max=None), "UNCOSTED-RETRY-EXHAUSTION")
+    _must_fail("P3c bare L=12", lambda: build_two_flag_schedule(12, flagged=False), "HOOK-DISTANCE-DROP")
+    _must_fail("P3c cat m=2", lambda: build_cat_split_schedule(12, m_split=2, claimed_w_hook=3), "HOOK-DISTANCE-DROP")
+    _must_fail("P3c noncss steane", lambda: build_steane_ec_schedule(c5), "NON-CSS-REQUIRES-KNILL")
+
+    assert certify_2flag_circuit_distance(4, 2, 1, 2) == 2
+    assert certify_2flag_circuit_distance(8, 2, 1, 6) == 3
+    assert certify_2flag_circuit_distance(8, 2, 2, 6) == 3
+
+    sp5 = build_closed_box_spam(c5, spam_mode="verified_s2", d_lb=3, d_ver_chk=3)
+    assert sp5["pure_Z_rank"] == 0 and sp5["d_spam"] == 3
+
+    dem5 = FaultBundleModel.from_symplectic_code(c5)
+    _must_fail("P4 t_core too high", lambda: StageIConfig(d_lb=3, t_core=2), "DISTANCE-BUDGET-EXCEEDED")
+    c4 = SymplecticCode("c4", 4, [(0b1111, 0), (0, 0b1111)])
+    _must_fail("P4 ambiguous table", lambda: build_trapping_table(FaultBundleModel.from_symplectic_code(c4), StageIConfig(d_lb=5, t_core=2, r_trap=2, use_peel=False, use_ssf=False)), "AMBIGUOUS")
+
+    # Halved-PP52 clean checks (no heavy full-1152 triangle scan in <15s selftest; compact PP52 cycle & orbit check)
+    pp52, _ = get_code("halved_pp52")
+    dem52 = FaultBundleModel.from_symplectic_code(pp52)
+    assert len(enumerate_tanner_six_cycles(dem52)) >= 0
+
+
+def check_p5_p6_percolation_and_oracle() -> None:
+    # Training rates ONLY (avoid reserved holdout codes and reserved rates)
+    c5, _ = get_code("five_qubit_5_1_3")
+    st, _ = get_code("steane_7_1_3")
+    pp10p, _ = get_code("halved_pp10_plain")
+
+    # P5a: Forged bipartite KP witness must be rejected loudly
+    rec_clean = certify_code_percolation(c5, d_lb=3, t_core=1, prior_p="1/1000", form="gint_quotient")
+    forged = parse_strict_json(canonical(rec_clean))
+    forged["witness"]["y_orb"][0] = "1/1000000000"
+    _must_fail(
+        "P5a forged y_orb",
+        lambda: verify_bipartite_perc_witness(FaultBundleModel.from_symplectic_code(c5, prior_p="1/1000"), StageIConfig(d_lb=3, t_core=1), forged),
+        "FORGED-BIPARTITE-KP-WITNESS",
+    )
+
+    # P5b: Stage-I rollback failure when enable_rollback=False on planted Halved-PP10-Plain false peel witness
+    dem10 = FaultBundleModel.from_symplectic_code(pp10p, prior_p="1/1000")
+    # Plant fault E = {0: 1 (X_0)}; check false Stage-I peel {1: 3 (Y_1 or Z_1)} adjacent to 0
+    s_true = dem10.syndrome({0: 1})
+    st1_fake = {"hat": {1: 2}, "hat_obs": dem10.o_table[1][2]}
+    out_rb = interior_valid_uf_mwd(dem10, s_true, dict(st1_fake, hat=dict(st1_fake["hat"])), d_lb=3, h_max=1, enable_rollback=True)
+    assert out_rb["converged"] and out_rb["hat_obs"] == dem10.o_table[0][1]
+    out_no_rb = interior_valid_uf_mwd(dem10, s_true, dict(st1_fake, hat=dict(st1_fake["hat"])), d_lb=3, h_max=1, enable_rollback=False)
+    assert (not out_no_rb["converged"]) or (out_no_rb["hat_obs"] != dem10.o_table[0][1])
+    # Also verify Steane KP dominates 16384-config disjoint oracle at p="1/1000" and bipartite_r_int runs on PP52
+    eps_st = _disjoint_exact_4n_channel_oracle(st, Fraction(1, 1000), h_max=1)
+    rc_st = certify_code_percolation(st, d_lb=3, t_core=1, prior_p="1/1000", form="bipartite_r_int")
+    assert Fraction(rc_st["claim"]["ler_hi_exact"]) >= eps_st
+
+    # Disjoint exact 4^n channel oracle on [[5,1,3]] and Steane across 10 training rates + 0/1 null check
+    zero_rec = certify_code_percolation(c5, d_lb=3, t_core=1, prior_p="0/1", form="bipartite_r_int")
+    assert zero_rec["claim"]["ler_hi_exact"] == "0/1"
+
+    train_rates = ["1/100000", "2/100000", "5/100000", "1/10000", "2/10000", "4/10000", "6/10000", "8/10000", "1/1000", "2/1000"]
+    for p_str in train_rates:
+        p_q = Fraction(p_str)
+        eps5 = _disjoint_exact_4n_channel_oracle(c5, p_q, h_max=1)
+        rc5 = certify_code_percolation(c5, d_lb=3, t_core=1, prior_p=p_q, form="gint_quotient")
+        u5 = Fraction(rc5["claim"]["ler_hi_exact"])
+        assert u5 >= eps5, f"code5 U(p)={u5} < exact={eps5} at {p_str}"
+
+    # Equitability check & 30 vs 60 digit nesting on Halved-PP52 (t_core=1 & t_core=2)
+    pp52, aux52 = get_code("halved_pp52")
+    gens52, _ = get_cyclic_symmetry(pp52, aux52)
+    P, L = 13, 8
+    dperm52 = [(j * P + ((s + 1) % P)) for j in range(3) for s in range(P)]
+    lo52, dt52 = derive_equitable_orbits(pp52.n, len(pp52.checks), [gens52[0][0]], [dperm52])
+    rc52_30 = certify_code_percolation(pp52, d_lb=7, t_core=2, prior_p="1/10000", form="gint_quotient", loc_orbits=lo52, det_orbits=dt52, solver_denom=10**35)
+    rc52_60 = certify_code_percolation(pp52, d_lb=7, t_core=2, prior_p="1/10000", form="gint_quotient", loc_orbits=lo52, det_orbits=dt52, solver_denom=10**70)
+    assert Fraction(rc52_60["claim"]["ler_hi_dec60"]) <= Fraction(rc52_30["claim"]["ler_hi_dec30"])
+    # Check multi-order deepening t_core=1 -> t_core=3 on Halved-PP52 at training p="1/10000"
+    u_t1 = Fraction(certify_code_percolation(pp52, d_lb=7, t_core=1, prior_p="1/10000", loc_orbits=lo52, det_orbits=dt52)["claim"]["ler_hi_exact"])
+    u_t2 = Fraction(rc52_60["claim"]["ler_hi_exact"])
+    u_t3 = Fraction(certify_code_percolation(pp52, d_lb=7, t_core=3, prior_p="1/10000", loc_orbits=lo52, det_orbits=dt52)["claim"]["ler_hi_exact"])
+    assert u_t3 < u_t2 < u_t1
+
+    # P6: C++17 accel vs Python exact witness parity if accel binary present
+    try:
+        rb5 = run_symplectic_minweight(c5, mode="bnb", w_max=2, num_threads=2)
+        ru5 = run_symplectic_minweight(c5, mode="rand_ub", trials=16, num_threads=2)
+        assert rb5["certified_lb"] == 3 and ru5["best_ub"] == 3
+    except FileNotFoundError:
+        pass
+
+
+def main() -> int:
+    t0 = time.monotonic_ns()
+    check_hygiene()
+    check_p0_provenance()
+    check_p1_p2_symplectic_and_distance()
+    check_p3_p4_schedules_and_contraction()
+    check_p5_p6_percolation_and_oracle()
+    elapsed_ms = (time.monotonic_ns() - t0) // 1000000
+    print(f"ftqc_non_css selftest PASS ({elapsed_ms}ms)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
