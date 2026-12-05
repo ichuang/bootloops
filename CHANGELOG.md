@@ -10,6 +10,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-05. Extended `ftqc_codes` for Tier-1 ultra-high-rate CSS codes (`families_highrate.py`, `codes.py`, `orbit_minweight.py`, `packet_basis.py`, `test_packet_basis.py`): added `CPM_CSS_V1` loader (`load_cpm_text`/`load_cpm_file`), compact CSS CPM-PP frontier codes (`pp104`, `pps110a`, `pp160`, `pp180`, `pp232`, `pp248`, `pp276`), Zhao et al. Table A1/E1 APM codes (`apm2304_i1`, `apm2304_i2`, `apm4608_i1`, `apm4608_i2`) with exact CRT maximal-abelian subgroup linearization (`verify_apm_crt_linearization`, `apm_kasai_code`) and automatic APM automorphism inference in `orbit_minweight.infer_default_automorphisms`, plus `packet_basis.py` implementing odd-`P` finite-field & even-`P` primary-packet decomposition, canonical regular-orbit logical bases, and Maskara et al. group-algebra systematic standard form `(S_X, S_Z, L_info)`.
+
 - 2026-12-04. Corrected cross-noise cluster polynomial evaluation for heterogeneous circuit mechanisms. Regenerate LS comparisons derived from depolarizing receipts.
 
 - 2026-12-03. Added fail-closed `--subshard-depth 3` (`subshard_depth=3` in `cluster_cert.py` and `orbit_cluster_enum.cpp`) with bit-exact C++/Python parity and `SHARD-CONFIG-MISMATCH` enforcement across mixed depths, enabling uniform `(r_a, w, v)` load balancing across large `subshard_mod` values at `w >= 4` circuit and `w >= 6` static.

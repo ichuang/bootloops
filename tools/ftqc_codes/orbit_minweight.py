@@ -299,6 +299,18 @@ def infer_default_automorphisms(code):
         lift = code.meta["cpm_pp"]["lift"]
         if lift >= 2:
             return [symmetry.cyclic_cell_shift_perm(code.n, lift, 1, coordinate_order="cell_major")]
+    if "apm" in code.meta:
+        apm_meta = code.meta["apm"]
+        if apm_meta.get("aut_generators"):
+            gens = [list(g) for g in apm_meta["aut_generators"]]
+            for g in gens:
+                symmetry.verify_code_automorphism(code, g)
+            return gens
+        cyc = apm_meta.get("cyclic_lift")
+        if isinstance(cyc, int) and cyc >= 2 and code.n % cyc == 0:
+            g = symmetry.cyclic_cell_shift_perm(code.n, cyc, 1, coordinate_order="cell_major")
+            symmetry.verify_code_automorphism(code, g)
+            return [g]
     if code.meta.get("family") == "bb":
         l, m = code.meta["l"], code.meta["m"]
         N = l * m

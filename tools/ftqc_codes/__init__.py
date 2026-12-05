@@ -42,7 +42,28 @@ from .families_highrate import (  # noqa: F401
     cpm_pair_partition,
     pp184_50,
     pp256_68,
+    load_cpm_text,
+    load_cpm_file,
+    pp104_30,
+    pps110a_8,
+    pp160_68,
+    pp180_42,
+    pp232_62,
+    pp248_66,
+    pp276_98,
     pp576_148,
+    verify_apm_crt_linearization,
+    apm_kasai_code,
     apm1152_580,
+    apm2304_1156_i1,
+    apm2304_1156_i2,
+    apm4608_2308_i1,
+    apm4608_2308_i2,
+)
+from .packet_basis import (  # noqa: F401
+    factor_cyclic_ring,
+    cpm_packet_profile,
+    cpm_packet_canonical_basis,
+    cpm_systematic_standard_form,
 )
 from .orbit_minweight import orbit_min_weight  # noqa: F401

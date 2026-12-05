@@ -979,3 +979,650 @@ def apm1152_580(*, verify_affine_crt=True):
     if not code.commutes():
         raise certify.Refusal("APM1152 matrices do not commute")
     return code
+
+
+def load_cpm_text(
+    text,
+    *,
+    name=None,
+    provenance=None,
+    paper_claims=None,
+    extra_meta=None,
+):
+    """Parse a `CPM_CSS_V1` token stream (Lee et al., `design-principles-data`) into a `CSSCode`."""
+    tokens = str(text).split()
+    if len(tokens) < 6 or tokens[0] != "CPM_CSS_V1":
+        raise codes.SpecError("expected CPM_CSS_V1 header token stream")
+    parsed_name = tokens[1]
+    try:
+        lift, L, jx, jz = (int(tokens[2]), int(tokens[3]), int(tokens[4]), int(tokens[5]))
+    except ValueError as exc:
+        raise codes.SpecError(f"invalid integer header in CPM_CSS_V1: {exc}") from None
+    expected_vals = (jx + jz) * L
+    vals = tokens[6:]
+    if len(vals) != expected_vals:
+        raise codes.SpecError(
+            f"CPM_CSS_V1 expected {expected_vals} shift integers, got {len(vals)}"
+        )
+    try:
+        ints = [int(v) for v in vals]
+    except ValueError as exc:
+        raise codes.SpecError(f"non-integer shift in CPM_CSS_V1: {exc}") from None
+    ex = [ints[i * L : (i + 1) * L] for i in range(jx)]
+    ez = [ints[(jx + i) * L : (jx + i + 1) * L] for i in range(jz)]
+    return cpm_pair_partition(
+        lift,
+        ex,
+        ez,
+        name=name or parsed_name,
+        provenance=provenance,
+        paper_claims=paper_claims,
+        extra_meta=extra_meta,
+    )
+
+
+def load_cpm_file(
+    path,
+    *,
+    name=None,
+    provenance=None,
+    paper_claims=None,
+    extra_meta=None,
+):
+    """Load a `CPM_CSS_V1` `.cpm` file into a verified `CSSCode`."""
+    with open(path, "r", encoding="utf-8") as fh:
+        return load_cpm_text(
+            fh.read(),
+            name=name,
+            provenance=provenance,
+            paper_claims=paper_claims,
+            extra_meta=extra_meta,
+        )
+
+
+def pp104_30():
+    """Lee et al. (`arXiv:2609.30069v1`, `j3l8_p13_00382.cpm`) `[[104, 30, 8]]` CPM-PP CSS code (`P=13`)."""
+    ex = [
+        [0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 6, 2, 8, 11, 1, 7, 10],
+        [0, 11, 6, 4, 12, 8, 9, 5],
+    ]
+    ez = [
+        [0, 9, 1, 10, 10, 1, 9, 0],
+        [0, 12, 10, 9, 12, 9, 0, 10],
+        [0, 8, 7, 2, 0, 8, 7, 2],
+    ]
+    return cpm_pair_partition(
+        13,
+        ex,
+        ez,
+        name="PP104",
+        provenance={
+            "paper": "Lee et al., Design Principles for Ultra-High-Rate Quantum Codes",
+            "version": "arXiv:2609.30069v1",
+            "locator": "design-principles-data/codes/plain_fold/j3l8/parents/j3l8_p13_00382.cpm",
+        },
+        paper_claims={"d": 8, "d_x": 8, "d_z": 8},
+    )
+
+
+def pps110a_8():
+    """Lee et al. (`arXiv:2609.30069v1`, `PPS110A`) `[[110, 8, 12]]` `(5,10)` CPM-PP CSS code (`P=11`)."""
+    ex = [
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 1, 6, 3, 10, 9, 5, 7, 8, 2],
+        [0, 8, 4, 2, 3, 1, 6, 9, 5, 7],
+        [0, 5, 8, 4, 6, 7, 2, 10, 3, 1],
+        [0, 10, 5, 8, 1, 6, 9, 2, 4, 3],
+    ]
+    ez = [
+        [0, 6, 3, 7, 5, 6, 5, 0, 3, 7],
+        [0, 3, 7, 9, 8, 7, 0, 9, 8, 3],
+        [0, 9, 10, 5, 2, 0, 9, 10, 5, 2],
+        [0, 4, 2, 1, 7, 1, 2, 7, 4, 0],
+        [0, 2, 1, 6, 9, 9, 6, 2, 0, 1],
+    ]
+    return cpm_pair_partition(
+        11,
+        ex,
+        ez,
+        name="PPS110A",
+        provenance={
+            "paper": "Lee et al., Design Principles for Ultra-High-Rate Quantum Codes",
+            "version": "arXiv:2609.30069v1",
+            "locator": "Table I and design-principles-data/codes/css/cpm_pp/instances/PPS110A_n110_k8_d12.cpm",
+        },
+        paper_claims={"d": 12, "d_x": 12, "d_z": 12},
+    )
+
+
+def pp160_68():
+    """Lee et al. (`arXiv:2609.30069v1`, `plain_j3l10_main_p16_k68_even.cpm`) `[[160, 68]]` `(3,10)` CPM-PP CSS code (`P=16`)."""
+    ex = [
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 12, 4, 13, 9, 2, 15, 8, 10, 3],
+        [0, 4, 7, 11, 15, 1, 9, 13, 3, 5],
+    ]
+    ez = [
+        [8, 8, 1, 15, 1, 15, 1, 15, 1, 15],
+        [8, 4, 14, 3, 3, 8, 9, 14, 4, 9],
+        [8, 12, 12, 6, 2, 14, 14, 8, 6, 2],
+    ]
+    return cpm_pair_partition(
+        16,
+        ex,
+        ez,
+        name="PP160",
+        provenance={
+            "paper": "Lee et al., Design Principles for Ultra-High-Rate Quantum Codes",
+            "version": "arXiv:2609.30069v1",
+            "locator": "design-principles-data/codes/plain_fold/j3l10/parents/plain_j3l10_main_p16_k68_even.cpm",
+        },
+    )
+
+
+def pp180_42():
+    """Lee et al. (`arXiv:2609.30069v1`, `plain_j4l10_evenfixed_p18_a1_b2.cpm`) `[[180, 42]]` `(4,10)` CPM-PP CSS code (`P=18`)."""
+    ex = [
+        [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 6, 16, 17, 7, 8, 2, 1, 5, 4],
+        [0, 8, 12, 16, 10, 14, 15, 9, 17, 11],
+        [0, 10, 11, 4, 6, 17, 12, 7, 3, 16],
+    ]
+    ez = [
+        [9, 9, 1, 17, 1, 17, 2, 16, 2, 16],
+        [9, 15, 0, 15, 9, 6, 3, 0, 6, 3],
+        [9, 17, 17, 11, 15, 9, 11, 13, 13, 15],
+        [9, 1, 5, 10, 0, 5, 9, 10, 0, 1],
+    ]
+    return cpm_pair_partition(
+        18,
+        ex,
+        ez,
+        name="PP180",
+        provenance={
+            "paper": "Lee et al., Design Principles for Ultra-High-Rate Quantum Codes",
+            "version": "arXiv:2609.30069v1",
+            "locator": "design-principles-data/codes/plain_fold/j4l10/parents/plain_j4l10_evenfixed_p18_a1_b2.cpm",
+        },
+        paper_claims={"d": 12, "d_x": 12, "d_z": 12},
+    )
+
+
+def pp232_62():
+    """Lee et al. (`arXiv:2609.30069v1`, `PPS232`) `[[232, 62, 12]]` girth-6 `(3,8)` CPM-PP CSS code (`P=29`)."""
+    ex = [
+        [0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 5, 4, 18, 2, 1, 8, 16],
+        [0, 10, 24, 15, 3, 23, 11, 12],
+    ]
+    ez = [
+        [0, 16, 3, 19, 3, 0, 19, 16],
+        [0, 1, 2, 12, 0, 1, 2, 12],
+        [0, 27, 23, 2, 2, 23, 27, 0],
+    ]
+    return cpm_pair_partition(
+        29,
+        ex,
+        ez,
+        name="PP232",
+        provenance={
+            "paper": "Lee et al., Design Principles for Ultra-High-Rate Quantum Codes",
+            "version": "arXiv:2609.30069v1",
+            "locator": "Table I and design-principles-data/codes/css/cpm_pp/instances/PPS232_n232_k62_d12.cpm",
+        },
+        paper_claims={"d": 12, "d_x": 12, "d_z": 12, "girth": 6},
+    )
+
+
+def pp248_66():
+    """Lee et al. (`arXiv:2609.30069v1`, `PPS248`) `[[248, 66, 12]]` girth-8 `(3,8)` CPM-PP CSS code (`P=31`)."""
+    ex = [
+        [0, 0, 0, 0, 0, 0, 0, 0],
+        [0, 14, 6, 20, 4, 1, 19, 16],
+        [0, 27, 12, 8, 5, 11, 28, 3],
+    ]
+    ez = [
+        [0, 16, 5, 21, 5, 0, 21, 16],
+        [0, 1, 2, 3, 0, 1, 2, 3],
+        [0, 24, 11, 4, 4, 11, 24, 0],
+    ]
+    return cpm_pair_partition(
+        31,
+        ex,
+        ez,
+        name="PP248",
+        provenance={
+            "paper": "Lee et al., Design Principles for Ultra-High-Rate Quantum Codes",
+            "version": "arXiv:2609.30069v1",
+            "locator": "Table I and design-principles-data/codes/css/cpm_pp/instances/PPS248_n248_k66_d12.cpm",
+        },
+        paper_claims={"d": 12, "d_x": 12, "d_z": 12, "girth": 8},
+    )
+
+
+def pp276_98():
+    """Lee et al. (`arXiv:2609.30069v1`, `qc_276_98_14`) `[[276, 98, 14]]` `(4,12)` CPM-PP CSS code (`P=23`)."""
+    ex = [
+        [9, 3, 11, 13, 14, 19, 5, 22, 10, 15, 2, 21],
+        [16, 20, 11, 9, 18, 12, 18, 17, 19, 4, 7, 4],
+        [19, 20, 18, 11, 4, 18, 17, 8, 11, 21, 2, 14],
+        [5, 18, 1, 13, 12, 13, 13, 5, 1, 14, 9, 3],
+    ]
+    ez = [
+        [20, 2, 17, 7, 15, 8, 16, 21, 16, 9, 3, 10],
+        [2, 8, 11, 5, 3, 22, 5, 2, 15, 4, 18, 13],
+        [22, 21, 7, 4, 8, 20, 19, 12, 4, 10, 3, 17],
+        [12, 14, 13, 14, 6, 19, 20, 1, 13, 15, 3, 9],
+    ]
+    return cpm_pair_partition(
+        23,
+        ex,
+        ez,
+        name="PP276",
+        provenance={
+            "paper": "Lee et al., Design Principles for Ultra-High-Rate Quantum Codes",
+            "version": "arXiv:2609.30069v1",
+            "locator": "Table I and design-principles-data/codes/css/cpm_pp/instances/qc_276_98_14.cpm",
+        },
+        paper_claims={"d": 14, "d_x": 14, "d_z": 14, "girth": 6},
+    )
+
+
+# ---------------------------------------------------------------- APM CRT Linearization & Kasai Codes (Zhao et al. 2604.16209v2)
+def _gcd(a, b):
+    while b:
+        a, b = b, a % b
+    return abs(a)
+
+
+def _compose_aff(m2, m1, mod):
+    return ((m2[0] * m1[0]) % mod, (m2[0] * m1[1] + m2[1]) % mod)
+
+
+def _pow_aff(m, exp, mod):
+    cur = (1, 0)
+    base = (m[0] % mod, m[1] % mod)
+    e = int(exp)
+    while e > 0:
+        if e & 1:
+            cur = _compose_aff(base, cur, mod)
+        base = _compose_aff(base, base, mod)
+        e >>= 1
+    return cur
+
+
+def _order_aff(m, mod):
+    cur = (1, 0)
+    for k in range(1, mod * mod + 1):
+        cur = _compose_aff(m, cur, mod)
+        if cur == (1, 0):
+            return k
+    raise certify.Refusal(f"affine map {m} mod {mod} failed to close")
+
+
+def verify_apm_crt_linearization(
+    P,
+    f_affine,
+    g_affine,
+    *,
+    require_abelian_regular=True,
+    claimed_sigma=None,
+):
+    """Verify Zhao et al. (`arXiv:2604.16209v2` Prop. 2, Lemma 3, Eq. E1, Table E1) CRT linearization.
+
+    Splits `Z_P ~= Z_3 x Z_{P/3}` (when `3 | P` and `gcd(3, P/3) = 1`), reduces the 12 affine
+    maps `f_0..f_5, g_0..g_5` modulo `M = P/3`, verifies pairwise commutation via Eq. (E1),
+    closes the column subgroup `G_col <= Aff(Z_M)`, verifies regularity `|G_col| = M`, decomposes
+    `G_col` into cyclic factors (rank 1 `Z_M` or rank 2 `Z_{M/2} x Z_2`), constructs the exact
+    linearization bijection `sigma`, and checks `m_i(sigma(e)) == sigma(e + s_i)` on every element.
+    """
+    if not isinstance(P, int) or isinstance(P, bool) or P <= 0 or P % 3 != 0:
+        raise codes.SpecError(f"APM CRT linearization requires P divisible by 3, got {P}")
+    M = P // 3
+    if _gcd(3, M) != 1:
+        raise certify.Refusal(f"CRT split Z_{P} ~= Z_3 x Z_{M} requires gcd(3, {M}) == 1")
+    all_maps = [(int(a) % P, int(b) % P) for a, b in list(f_affine) + list(g_affine)]
+    if len(all_maps) != 12:
+        raise codes.SpecError(f"Kasai APM requires 12 affine maps (6 F + 6 G), got {len(all_maps)}")
+    for idx, (a, _b) in enumerate(all_maps):
+        if _gcd(a, P) != 1:
+            raise certify.Refusal(f"APM map {idx} has non-invertible multiplier a={a} mod {P}")
+
+    col_gens = [(a % M, b % M) for a, b in all_maps]
+    # Eq. (E1): (a_i - 1) b_j == (a_j - 1) b_i (mod M)
+    abelian = all(
+        ((a1 - 1) * b2 - (a2 - 1) * b1) % M == 0
+        for (a1, b1) in col_gens
+        for (a2, b2) in col_gens
+    )
+    if not abelian and require_abelian_regular:
+        raise certify.Refusal(f"APM column generators mod {M} violate Eq. (E1) commutation")
+
+    # Close G_col under affine composition
+    grp = {(1, 0)}
+    queue = [(1, 0)]
+    while queue:
+        cur = queue.pop()
+        for g in col_gens:
+            nxt = _compose_aff(g, cur, M)
+            if nxt not in grp:
+                grp.add(nxt)
+                queue.append(nxt)
+                if len(grp) > M and require_abelian_regular:
+                    raise certify.Refusal(f"|G_col| > M={M}: action is not regular of order P/3")
+
+    regular = len(grp) == M and len({b for (_a, b) in grp}) == M
+    if not regular and require_abelian_regular:
+        raise certify.Refusal(
+            f"G_col has order {len(grp)} (orbit of 0 has size {len({b for (_a, b) in grp})}), "
+            f"expected regular order M={M}"
+        )
+
+    # Exact CRT reconstruction Z_3 x Z_M -> Z_P
+    inv3_mod_M = pow(3, -1, M)
+    crt_to_z = [
+        [((3 * (( (cm - r3) * inv3_mod_M ) % M)) + r3) % P for cm in range(M)]
+        for r3 in range(3)
+    ]
+
+    result = {
+        "P": P,
+        "M": M,
+        "abelian": abelian,
+        "regular": regular,
+        "group_order": len(grp),
+        "col_gens": [[a, b] for a, b in col_gens],
+    }
+    if not (abelian and regular):
+        return result
+
+    # Decompose finite Abelian group G_col of order M into 1 or 2 cyclic generators
+    sorted_grp = sorted(grp)
+    orders = {g: _order_aff(g, M) for g in sorted_grp}
+    max_ord = max(orders.values())
+    g1 = next(g for g in sorted_grp if orders[g] == max_ord)
+
+    if max_ord == M:
+        factor_orders = [M]
+        factor_gens = [g1]
+    else:
+        sub1 = set()
+        cur = (1, 0)
+        for _ in range(max_ord):
+            sub1.add(cur)
+            cur = _compose_aff(g1, cur, M)
+        quotient_ord = M // max_ord
+        g2 = None
+        for cand in sorted_grp:
+            if cand in sub1:
+                continue
+            if orders[cand] == quotient_ord:
+                # Check direct sum: <g1> intersect <cand> == {(1, 0)}
+                sub2 = set()
+                c2 = (1, 0)
+                for _ in range(quotient_ord):
+                    sub2.add(c2)
+                    c2 = _compose_aff(cand, c2, M)
+                if sub1 & sub2 == {(1, 0)} and len(sub1) * len(sub2) == M:
+                    g2 = cand
+                    break
+        if g2 is None:
+            raise certify.Refusal(
+                f"unable to decompose Abelian G_col of order {M} (max_ord={max_ord}) into <=2 cyclic factors"
+            )
+        factor_orders = [max_ord, quotient_ord]
+        factor_gens = [g1, g2]
+
+    # Build sigma: Z_{n1} [x Z_{n2}] -> Z_M via sigma(e) = prod g_r^{e_r}(0)
+    sigma = []
+    coord_of_col = {}
+    if len(factor_orders) == 1:
+        n1 = factor_orders[0]
+        cur = (1, 0)
+        for e1 in range(n1):
+            col = cur[1]
+            sigma.append(col)
+            coord_of_col[col] = (e1,)
+            cur = _compose_aff(factor_gens[0], cur, M)
+    else:
+        n1, n2 = factor_orders
+        for e1 in range(n1):
+            m1 = _pow_aff(factor_gens[0], e1, M)
+            for e2 in range(n2):
+                m2 = _pow_aff(factor_gens[1], e2, M)
+                col = _compose_aff(m1, m2, M)[1]
+                sigma.append(col)
+                coord_of_col[col] = (e1, e2)
+
+    if len(coord_of_col) != M:
+        raise certify.Refusal("CRT linearization map sigma is not a bijection on Z_M")
+
+    # If caller supplied a claimed_sigma (e.g. planted-truth corruption test), verify it strictly!
+    if claimed_sigma is not None:
+        if list(claimed_sigma) != sigma:
+            # Allow any shift-valid bijection only if every generator is a rigid translation under claimed_sigma
+            if len(claimed_sigma) != M or len(set(claimed_sigma)) != M:
+                raise certify.Refusal("claimed_sigma is not a bijection on Z_M")
+            inv_claimed = {v: i for i, v in enumerate(claimed_sigma)}
+            for gi, (a, b) in enumerate(col_gens):
+                if len(factor_orders) == 1:
+                    s0 = (inv_claimed[(a * claimed_sigma[0] + b) % M] - 0) % M
+                    for k in range(M):
+                        if inv_claimed[(a * claimed_sigma[k] + b) % M] != (k + s0) % M:
+                            raise certify.Refusal(
+                                f"claimed_sigma fails Lemma 3 rigid-translation check on generator {gi} at k={k}"
+                            )
+                else:
+                    n1, n2 = factor_orders
+                    i0 = inv_claimed[(a * claimed_sigma[0] + b) % M]
+                    s1, s2 = divmod(i0, n2)
+                    for e1 in range(n1):
+                        for e2 in range(n2):
+                            idx = e1 * n2 + e2
+                            got = inv_claimed[(a * claimed_sigma[idx] + b) % M]
+                            exp = ((e1 + s1) % n1) * n2 + ((e2 + s2) % n2)
+                            if got != exp:
+                                raise certify.Refusal(
+                                    f"claimed_sigma fails bivariate rigid-translation check on generator {gi}"
+                                )
+
+    # Verify Lemma 3 rigid translation for every generator under sigma
+    shifts = []
+    for gi, (a, b) in enumerate(col_gens):
+        s_vec = coord_of_col[(a * sigma[0] + b) % M]
+        for idx, col in enumerate(sigma):
+            e_vec = (idx,) if len(factor_orders) == 1 else divmod(idx, factor_orders[1])
+            got = coord_of_col[(a * col + b) % M]
+            exp = tuple((e_vec[r] + s_vec[r]) % factor_orders[r] for r in range(len(factor_orders)))
+            if got != exp:
+                raise certify.Refusal(
+                    f"Lemma 3 rigid-translation check failed for generator {gi} at coord {e_vec}"
+                )
+        shifts.append(list(s_vec))
+
+    # Build exact 12*P-qubit CSSCode automorphism permutations induced by factor_gens
+    aut_generators = []
+    for r_idx, g_aff in enumerate(factor_gens):
+        a_g, b_g = g_aff
+        block_perm = [0] * P
+        for z in range(P):
+            r3 = z % 3
+            cm = z % M
+            cm_new = (a_g * cm + b_g) % M
+            block_perm[z] = crt_to_z[r3][cm_new]
+        full_perm = [cb * P + block_perm[z] for cb in range(12) for z in range(P)]
+        aut_generators.append(full_perm)
+
+    result.update(
+        {
+            "factor_orders": factor_orders,
+            "structure": " x ".join(f"Z_{o}" for o in factor_orders),
+            "factor_generators": [[a, b] for a, b in factor_gens],
+            "sigma": sigma,
+            "generator_shifts": shifts,
+            "aut_generators": aut_generators,
+        }
+    )
+    return result
+
+
+def apm_kasai_code(
+    P,
+    f_affine,
+    g_affine,
+    *,
+    verify_crt=True,
+    claimed_sigma=None,
+    name=None,
+    provenance=None,
+    paper_claims=None,
+):
+    """Build a truncated 3x12 Kasai APM CSS code (Zhao et al., `arXiv:2604.16209v2` Eq. A1-A2).
+
+    `f_affine` and `g_affine` each contain 6 `(a_i, b_i)` pairs defining `x -> a_i x + b_i (mod P)`.
+    Row `r` of block `F_i` has a `1` at column `(a_i * r + b_i) % P`, and `n = 12 * P`.
+    """
+    if len(f_affine) != 6 or len(g_affine) != 6:
+        raise codes.SpecError("apm_kasai_code requires 6 F and 6 G affine pairs")
+    crt_info = None
+    if verify_crt:
+        crt_info = verify_apm_crt_linearization(
+            P, f_affine, g_affine, require_abelian_regular=True, claimed_sigma=claimed_sigma
+        )
+
+    def _apm_cols(a, b):
+        if _gcd(int(a), P) != 1:
+            raise certify.Refusal(f"APM multiplier a={a} is not coprime to P={P}")
+        return [(int(a) * r + int(b)) % P for r in range(P)]
+
+    def _inv_perm(p):
+        out = [0] * len(p)
+        for r, c in enumerate(p):
+            out[c] = r
+        return out
+
+    F = [_apm_cols(a, b) for a, b in f_affine]
+    G = [_apm_cols(a, b) for a, b in g_affine]
+    FT = [_inv_perm(p) for p in F]
+    GT = [_inv_perm(p) for p in G]
+
+    hx = []
+    hz = []
+    for rb in range(3):
+        blocks_x = [F[(j - rb) % 6] for j in range(6)] + [G[(j - rb) % 6] for j in range(6)]
+        blocks_z = [GT[(rb - j) % 6] for j in range(6)] + [FT[(rb - j) % 6] for j in range(6)]
+        for r in range(P):
+            rx = 0
+            rz = 0
+            for cb in range(12):
+                rx |= 1 << (cb * P + blocks_x[cb][r])
+                rz |= 1 << (cb * P + blocks_z[cb][r])
+            hx.append(rx)
+            hz.append(rz)
+
+    apm_meta = {
+        "P": P,
+        "block_shape": [3, 12],
+        "f_affine": [[int(a) % P, int(b) % P] for a, b in f_affine],
+        "g_affine": [[int(a) % P, int(b) % P] for a, b in g_affine],
+        "affine_crt_verified": bool(verify_crt),
+    }
+    if crt_info is not None:
+        apm_meta.update(
+            {
+                "crt_M": crt_info["M"],
+                "crt_structure": crt_info["structure"],
+                "crt_factor_orders": crt_info["factor_orders"],
+                "crt_factor_generators": crt_info["factor_generators"],
+                "crt_generator_shifts": crt_info["generator_shifts"],
+                "aut_generators": crt_info["aut_generators"],
+            }
+        )
+
+    meta = {"family": "apm_pair_partition", "apm": apm_meta}
+    if provenance:
+        meta["provenance"] = dict(provenance)
+    if paper_claims:
+        meta["paper_claims"] = dict(paper_claims)
+
+    code = codes.CSSCode(name or f"APM_{12 * P}", 12 * P, hx, hz, meta)
+    if not code.commutes():
+        raise certify.Refusal(f"{code.name} APM matrices do not commute")
+    return code
+
+
+def apm2304_1156_i1(*, verify_crt=True):
+    """Zhao et al. (`arXiv:2604.16209v2` Table A1, P=192 inst. 1) `[[2304, 1156, <=14]]`, `G_col = Z_32 x Z_2`."""
+    f_aff = [(71, 127), (97, 80), (67, 117), (163, 165), (25, 60), (187, 33)]
+    g_aff = [(163, 165), (55, 183), (167, 79), (139, 41), (109, 78), (31, 27)]
+    return apm_kasai_code(
+        192,
+        f_aff,
+        g_aff,
+        verify_crt=verify_crt,
+        name="APM2304_i1",
+        provenance={
+            "paper": "Zhao et al., Towards Ultra-High-Rate Quantum Error Correction with Reconfigurable Atom Arrays",
+            "version": "arXiv:2604.16209v2",
+            "locator": "Table A1 (P=192, instance 1) and Table E1",
+        },
+        paper_claims={"d_upper": 14, "girth_min": 6, "crt_structure": "Z_32 x Z_2"},
+    )
+
+
+def apm2304_1156_i2(*, verify_crt=True):
+    """Zhao et al. (`arXiv:2604.16209v2` Table A1, P=192 inst. 2) `[[2304, 1156, <=16]]`, `G_col = Z_64`."""
+    f_aff = [(77, 131), (145, 68), (133, 33), (37, 57), (37, 57), (49, 60)]
+    g_aff = [(169, 138), (157, 135), (125, 143), (145, 148), (121, 78), (121, 126)]
+    return apm_kasai_code(
+        192,
+        f_aff,
+        g_aff,
+        verify_crt=verify_crt,
+        name="APM2304_i2",
+        provenance={
+            "paper": "Zhao et al., Towards Ultra-High-Rate Quantum Error Correction with Reconfigurable Atom Arrays",
+            "version": "arXiv:2604.16209v2",
+            "locator": "Table A1 (P=192, instance 2) and Table E1",
+        },
+        paper_claims={"d_upper": 16, "girth_min": 6, "crt_structure": "Z_64"},
+    )
+
+
+def apm4608_2308_i1(*, verify_crt=True):
+    """Zhao et al. (`arXiv:2604.16209v2` Table A1, P=384 inst. 1) `[[4608, 2308, <=20]]`, `G_col = Z_64 x Z_2`."""
+    f_aff = [(23, 321), (205, 178), (217, 324), (223, 237), (301, 66), (67, 3)]
+    g_aff = [(91, 231), (265, 204), (197, 294), (289, 176), (85, 318), (139, 111)]
+    return apm_kasai_code(
+        384,
+        f_aff,
+        g_aff,
+        verify_crt=verify_crt,
+        name="APM4608_i1",
+        provenance={
+            "paper": "Zhao et al., Towards Ultra-High-Rate Quantum Error Correction with Reconfigurable Atom Arrays",
+            "version": "arXiv:2604.16209v2",
+            "locator": "Table A1 (P=384, instance 1) and Table E1",
+        },
+        paper_claims={"d_upper": 20, "girth_min": 6, "crt_structure": "Z_64 x Z_2"},
+    )
+
+
+def apm4608_2308_i2(*, verify_crt=True):
+    """Zhao et al. (`arXiv:2604.16209v2` Table A1, P=384 inst. 2) `[[4608, 2308, <=22]]`, `G_col = Z_128`."""
+    f_aff = [(337, 212), (257, 288), (37, 105), (229, 249), (145, 132), (157, 39)]
+    g_aff = [(37, 201), (1, 96), (181, 13), (5, 33), (277, 261), (361, 282)]
+    return apm_kasai_code(
+        384,
+        f_aff,
+        g_aff,
+        verify_crt=verify_crt,
+        name="APM4608_i2",
+        provenance={
+            "paper": "Zhao et al., Towards Ultra-High-Rate Quantum Error Correction with Reconfigurable Atom Arrays",
+            "version": "arXiv:2604.16209v2",
+            "locator": "Table A1 (P=384, instance 2) and Table E1",
+        },
+        paper_claims={"d_upper": 22, "girth_min": 6, "crt_structure": "Z_128"},
+    )
