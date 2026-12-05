@@ -8,7 +8,7 @@ floating-point literals). Decoders: `bp_osd.py` (BP+OSD and BP+LSD),
 `tanner_local.py`, `sat_mwd.py`. Certificates and bounds:
 `effective_distance.py`, `enclosures.py`, `web_series.py`, `linked_cluster.py`,
 `matching_peierls.py`, `cluster_cert.py`, `local_cluster_decoders.py`,
-`hypergraph_peierls.py`, `lp_schedules.py` (2BGA, cyclic/group LP, CPM-PP, and APM-CRT schedules), `decimal_bounds.py`. Interchange:
+`hypergraph_peierls.py`, `lp_schedules.py` (2BGA, cyclic/group LP, CPM-PP, and APM-CRT schedules), `orbit_pilot.py`, `decimal_bounds.py`. Interchange:
 `dem.py`, `adapters/` (Stim/sinter and external decoders). Bridges to the
 other tools: `bridges.py`, `surface_memory.py`, `surgery_signatures.py`,
 `automorphisms.py`, `staged.py`. `certify.py`, `cli.py`, `selftest.py`,
@@ -470,9 +470,26 @@ reproduced their counts exactly.
 - `tools/ftqc_decoders/accel/orbit_cluster_enum.cpp` (`eval_cluster_orbit_shard_cpp` and
   `export_orbit_shard_problem`) implements zero-float bit-exact C++17 cluster enumeration,
   local MWD, serial NMS + OSD-2 fallback, equivariant canonicalization, and 256-bit
-  Burnside multiplicity accumulation (`~28–31x` faster than Python; supports `--subshard-depth 3`
-  for `w >= 3` uniform `(r_a, w, v)` depth-3 splitting; build via
+  Burnside multiplicity accumulation (`~28–31x` faster than Python; supports `--subshard-depth` in
+  `{2, 3, 4}` for uniform splitting at sizes 2, 3, and 4 when `max_cluster_size >= subshard_depth`,
+  plus optional `--max-witnesses-per-size K` lexicographic failure witness capture; build via
   `make -C tools/ftqc_decoders/accel`, tested by `python3 -m unittest ftqc_decoders.test_cpp_accel`).
+  `aggregate_cluster_orbit_shards` rejects duplicate coordinates (`SHARD-DUPLICATE-COORDINATE`) and
+  mixed `decode_failures_only` flags (`SHARD-CONFIG-MISMATCH`).
+- `orbit_pilot.py` provides stratified coordinate-sampling utilities for complete-graph cluster
+  surveys too large for full enumeration. **What it does:** computes exact zero-decoding rational
+  checked counts and weights per coordinate across depths `{2, 3, 4}` via bivariate orbit-suffix DP
+  (`complete_graph_orbit_coord_masses`), validates sample manifests and returned shards
+  (`validate_pilot_manifest_and_shards`), and summarizes stratified without-replacement draws
+  (`stratified_srswor_summary`, `serfling_upper_margin`). **When to reach for it:** use `orbit_pilot`
+  to price and bound stratified coordinate pilots when full `cluster_cert` enumeration exceeds budget;
+  use full `cluster_cert` / `aggregate_cluster_orbit_shards` whenever complete coverage is affordable.
+  **Output meaning & refusals:** outputs are exact `Fraction` values (`exact`) with outward decimal
+  intervals (`lo`/`hi`) for deterministic bounds `[deterministic_lo, deterministic_hi]`, SRSWOR
+  estimates, and Serfling (1974) bounds; fails loudly on `MANIFEST-COVERAGE-GAP`,
+  `MANIFEST-DUPLICATE-COORDINATE`, `MANIFEST-OVERLAP-ERROR`, `SHARD-DUPLICATE-COORDINATE`, and
+  `DECODE-FAILURES-ONLY-FORBIDDEN`. **Acceptance test:** verified in selftest leg `L13` against
+  brute-force subset enumeration, `eval_cluster_orbit_shard`, and planted negative controls.
 
 ## Code automorphisms
 

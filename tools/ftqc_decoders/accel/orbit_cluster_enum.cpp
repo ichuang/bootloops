@@ -1036,6 +1036,13 @@ struct OrbitClusterSolver {
         out_ambig = ambig;
     }
 
+    struct FailWitness {
+        std::vector<int> mechs;
+        uint64_t obs = 0;
+        bool conv = false;
+        bool ambig = false;
+    };
+
     int run(
         int orbit_start,
         int orbit_end,
@@ -1044,13 +1051,18 @@ struct OrbitClusterSolver {
         int subshard_depth,
         int64_t budget_cap,
         bool decode_failures_only,
+        int max_witnesses_per_size,
         const std::string& out_path
     ) {
         if (subshard_mod < 1 || subshard_idx < 0 || subshard_idx >= subshard_mod) {
             throw std::runtime_error("INVALID-SHARD-CONFIG");
         }
-        if ((subshard_depth != 2 && subshard_depth != 3) || (subshard_depth == 3 && max_cluster_size < 3)) {
+        if ((subshard_depth != 2 && subshard_depth != 3 && subshard_depth != 4) ||
+            (subshard_depth >= 3 && max_cluster_size < subshard_depth)) {
             throw std::runtime_error("INVALID-SUBSHARD-DEPTH");
+        }
+        if (max_witnesses_per_size < 0) {
+            throw std::runtime_error("INVALID-WITNESS-CAP");
         }
         int o_lo = std::max(0, orbit_start);
         int o_hi = std::min(num_orbits, orbit_end < 0 ? num_orbits : orbit_end);
@@ -1066,11 +1078,31 @@ struct OrbitClusterSolver {
         uint64_t ff_obs = 0;
         bool ff_conv = false;
         int64_t total_raw = 0;
+        std::vector<std::vector<FailWitness>> witnesses_by_size(max_cluster_size + 1);
 
         int cluster_buf[32];
 
         auto obs_to_u64 = [&](const BitK& k) -> uint64_t {
             return k.w[0];
+        };
+
+        auto record_witness = [&](int s, const std::vector<int>& sorted_mechs, uint64_t obs, bool conv, bool ambig_flag) {
+            if (max_witnesses_per_size <= 0) return;
+            auto& vec = witnesses_by_size[s];
+            const size_t cap = static_cast<size_t>(max_witnesses_per_size);
+            if (vec.size() >= cap && !(sorted_mechs < vec.back().mechs)) return;
+            for (const auto& existing : vec) {
+                if (existing.mechs == sorted_mechs) return;
+            }
+            FailWitness fw{sorted_mechs, obs, conv, ambig_flag};
+            auto pos = std::lower_bound(
+                vec.begin(),
+                vec.end(),
+                fw,
+                [](const FailWitness& a, const FailWitness& b) { return a.mechs < b.mechs; }
+            );
+            vec.insert(pos, std::move(fw));
+            if (vec.size() > cap) vec.pop_back();
         };
 
         auto process_cluster = [&](int a, int orb_size, int s) {
@@ -1123,12 +1155,18 @@ struct OrbitClusterSolver {
                 if (failed) {
                     failing_counts[s].add(U256::from_u64(mult_scaled));
                     failing_weights[s].add(cw_term);
+                    uint64_t robs = obs_to_u64(res_obs);
                     if (!has_ff || s < ff_size) {
                         has_ff = true;
                         ff_size = s;
                         ff_mechs.assign(cluster_buf, cluster_buf + s);
-                        ff_obs = obs_to_u64(res_obs);
+                        ff_obs = robs;
                         ff_conv = syn_ok;
+                    }
+                    if (max_witnesses_per_size > 0) {
+                        std::vector<int> sme(cluster_buf, cluster_buf + s);
+                        std::sort(sme.begin(), sme.end());
+                        record_witness(s, sme, robs, syn_ok, false);
                     }
                 }
             } else {
@@ -1147,16 +1185,24 @@ struct OrbitClusterSolver {
                     if (!g_ok || !g_obs.is_zero()) {
                         failing_counts[s].add(U256::from_u64(unit_scaled));
                         failing_weights[s].add(u_w);
-                        if (!has_ff || s < ff_size) {
-                            has_ff = true;
-                            ff_size = s;
-                            ff_mechs.clear();
+                        uint64_t gobs = obs_to_u64(g_obs);
+                        if (!has_ff || s < ff_size || max_witnesses_per_size > 0) {
+                            std::vector<int> g_cl;
+                            g_cl.reserve(s);
                             for (int idx = 0; idx < s; ++idx) {
-                                ff_mechs.push_back(mech_perms[g_idx][cluster_buf[idx]]);
+                                g_cl.push_back(mech_perms[g_idx][cluster_buf[idx]]);
                             }
-                            std::sort(ff_mechs.begin(), ff_mechs.end());
-                            ff_obs = obs_to_u64(g_obs);
-                            ff_conv = g_ok;
+                            std::sort(g_cl.begin(), g_cl.end());
+                            if (!has_ff || s < ff_size) {
+                                has_ff = true;
+                                ff_size = s;
+                                ff_mechs = g_cl;
+                                ff_obs = gobs;
+                                ff_conv = g_ok;
+                            }
+                            if (max_witnesses_per_size > 0) {
+                                record_witness(s, g_cl, gobs, g_ok, true);
+                            }
                         }
                     }
                 }
@@ -1207,7 +1253,7 @@ struct OrbitClusterSolver {
                             extend(extend, a, orb_size, 2, ext_top | new_b, closed_top | new_b);
                         }
                     }
-                } else {
+                } else if (subshard_depth == 3) {
                     uint64_t pair_idx = 0;
                     for (size_t bi = 0; bi < first_sorted.size(); ++bi) {
                         int w = first_sorted[bi];
@@ -1231,6 +1277,48 @@ struct OrbitClusterSolver {
                                 extend(extend, a, orb_size, 3, ext2_cur | new_v, closed2 | new_v);
                             }
                             ++pair_idx;
+                        }
+                    }
+                } else {
+                    uint64_t pair_idx = 0;
+                    uint64_t triple_idx = 0;
+                    for (size_t bi = 0; bi < first_sorted.size(); ++bi) {
+                        int w = first_sorted[bi];
+                        ext_top.clear(w);
+                        BitN new_w = (adj_mask[w] & elig_mask[a]).and_not(closed_top);
+                        BitN ext2 = ext_top | new_w;
+                        BitN closed2 = closed_top | new_w;
+                        cluster_buf[1] = w;
+                        if (static_cast<int>(bi % static_cast<size_t>(subshard_mod)) == subshard_idx) {
+                            process_cluster(a, orb_size, 2);
+                        }
+                        BitN ext2_cur = ext2;
+                        BitN tmp2 = ext2;
+                        while (true) {
+                            int v = tmp2.pop_lsb();
+                            if (v < 0) break;
+                            ext2_cur.clear(v);
+                            BitN new_v = (adj_mask[v] & elig_mask[a]).and_not(closed2);
+                            BitN ext3 = ext2_cur | new_v;
+                            BitN closed3 = closed2 | new_v;
+                            cluster_buf[2] = v;
+                            if (static_cast<int>(pair_idx % static_cast<uint64_t>(subshard_mod)) == subshard_idx) {
+                                process_cluster(a, orb_size, 3);
+                            }
+                            ++pair_idx;
+                            BitN ext3_cur = ext3;
+                            BitN tmp3 = ext3;
+                            while (true) {
+                                int u = tmp3.pop_lsb();
+                                if (u < 0) break;
+                                ext3_cur.clear(u);
+                                if (static_cast<int>(triple_idx % static_cast<uint64_t>(subshard_mod)) == subshard_idx) {
+                                    BitN new_u = (adj_mask[u] & elig_mask[a]).and_not(closed3);
+                                    cluster_buf[3] = u;
+                                    extend(extend, a, orb_size, 4, ext3_cur | new_u, closed3 | new_u);
+                                }
+                                ++triple_idx;
+                            }
                         }
                     }
                 }
@@ -1275,14 +1363,37 @@ struct OrbitClusterSolver {
         emit_map("failing_weights", failing_weights, true);
 
         if (!has_ff) {
-            out << "  \"first_failure\": null\n";
+            out << "  \"first_failure\": null";
         } else {
             out << "  \"first_failure\": {\"size\": " << ff_size << ", \"mechanisms\": [";
             for (size_t i = 0; i < ff_mechs.size(); ++i) {
                 if (i > 0) out << ", ";
                 out << ff_mechs[i];
             }
-            out << "], \"residual_observable\": " << ff_obs << ", \"converged\": " << (ff_conv ? "true" : "false") << "}\n";
+            out << "], \"residual_observable\": " << ff_obs << ", \"converged\": " << (ff_conv ? "true" : "false") << "}";
+        }
+        if (max_witnesses_per_size > 0) {
+            out << ",\n  \"failing_witnesses_by_size\": {";
+            for (int s = 1; s <= max_cluster_size; ++s) {
+                if (s > 1) out << ", ";
+                out << "\"" << s << "\": [";
+                const auto& vec = witnesses_by_size[s];
+                for (size_t wi = 0; wi < vec.size(); ++wi) {
+                    if (wi > 0) out << ", ";
+                    out << "{\"mechanisms\": [";
+                    for (size_t mi = 0; mi < vec[wi].mechs.size(); ++mi) {
+                        if (mi > 0) out << ", ";
+                        out << vec[wi].mechs[mi];
+                    }
+                    out << "], \"residual_observable\": " << vec[wi].obs
+                        << ", \"converged\": " << (vec[wi].conv ? "true" : "false")
+                        << ", \"ambiguous_coset\": " << (vec[wi].ambig ? "true" : "false") << "}";
+                }
+                out << "]";
+            }
+            out << "}\n";
+        } else {
+            out << "\n";
         }
         out << "}\n";
 
@@ -1303,7 +1414,7 @@ struct OrbitClusterSolver {
 
 int main(int argc, char** argv) {
     std::string spec_path, out_path;
-    int orbit_start = 0, orbit_end = -1, sub_idx = 0, sub_mod = 1, sub_depth = 2;
+    int orbit_start = 0, orbit_end = -1, sub_idx = 0, sub_mod = 1, sub_depth = 2, max_wits = 0;
     int64_t budget_cap = 500000000LL;
     bool dec_fail_only = false;
 
@@ -1317,6 +1428,7 @@ int main(int argc, char** argv) {
         else if (a == "--subshard-mod" && i + 1 < argc) sub_mod = std::stoi(argv[++i]);
         else if (a == "--subshard-depth" && i + 1 < argc) sub_depth = std::stoi(argv[++i]);
         else if (a == "--budget-cap" && i + 1 < argc) budget_cap = std::stoll(argv[++i]);
+        else if (a == "--max-witnesses-per-size" && i + 1 < argc) max_wits = std::stoi(argv[++i]);
         else if (a == "--decode-failures-only") dec_fail_only = true;
         else {
             std::cerr << "Unknown arg: " << a << "\n";
@@ -1346,15 +1458,15 @@ int main(int argc, char** argv) {
         if (m <= 512 && n <= 2048 && k <= 64) {
             OrbitClusterSolver<8, 32, 1> s;
             s.load(j);
-            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, sub_depth, budget_cap, dec_fail_only, out_path);
+            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, sub_depth, budget_cap, dec_fail_only, max_wits, out_path);
         } else if (m <= 1024 && n <= 5120 && k <= 128) {
             OrbitClusterSolver<16, 80, 2> s;
             s.load(j);
-            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, sub_depth, budget_cap, dec_fail_only, out_path);
+            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, sub_depth, budget_cap, dec_fail_only, max_wits, out_path);
         } else if (m <= 2048 && n <= 10240 && k <= 256) {
             OrbitClusterSolver<32, 160, 4> s;
             s.load(j);
-            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, sub_depth, budget_cap, dec_fail_only, out_path);
+            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, sub_depth, budget_cap, dec_fail_only, max_wits, out_path);
         } else {
             std::cerr << "Dimensions exceed maximum supported (M=" << m << ", N=" << n << ", K=" << k << ")\n";
             return 2;

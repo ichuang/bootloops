@@ -749,6 +749,100 @@ def leg_l12_het_cluster_poly_and_linked_cluster() -> str:
     return "e_k exactness, evaluate_cluster_polynomial multi-p match, and het linked_cluster vs exact_eigenvalue pass"
 
 
+def leg_l13_orbit_depth4_witnesses_and_pilot() -> str:
+    from ftqc_decoders.cluster_cert import aggregate_cluster_orbit_shards, eval_cluster_orbit_shard
+    from ftqc_decoders.local_cluster_decoders import generate_check_automorphism_group
+    from ftqc_decoders.orbit_pilot import (
+        complete_graph_orbit_coord_masses,
+        stratified_srswor_summary,
+        validate_pilot_manifest_and_shards,
+    )
+
+    c0 = sum((1 << j for j in range(4) if j % 2 == 0)) | sum((1 << (4 + j) for j in range(4) if (j + 1) % 2 == 0))
+    c1 = sum((1 << j for j in range(4) if j % 2 == 1)) | sum((1 << (4 + j) for j in range(4) if (j + 1) % 2 == 1))
+    c2 = (1 << 12) - 1
+    obs0 = 0b1111_0000_1111
+    priors = [Fraction(1, 10000)] * 4 + [Fraction(3, 20000)] * 4 + [Fraction(1, 20000)] * 4
+    prob = fd.DecodingProblem.from_matrices([c0, c1, c2], [obs0], 12, name="pilot_selftest_k12", priors=priors)
+    perm = [(j + 1) % 4 for j in range(4)] + [4 + (j + 1) % 4 for j in range(4)] + [8 + (j + 1) % 4 for j in range(4)]
+    dec = {"algorithm": "equivariant_localized", "detector_range": 2, "base": {"algorithm": "local_mwd", "max_exact_dim": 14}}
+    grp = generate_check_automorphism_group(prob, [perm])
+
+    shards = []
+    manifest = []
+    for o in range(len(grp["orbits"])):
+        mod = 4
+        masses = complete_graph_orbit_coord_masses(
+            priors,
+            grp["mech_to_orbit"],
+            grp["orbits"][o]["root"],
+            grp["orbits"][o]["size"],
+            o,
+            subshard_depth=4,
+            subshard_mod=mod,
+            max_cluster_size=5,
+        )
+        for idx in range(mod):
+            sh = eval_cluster_orbit_shard(
+                prob,
+                dec,
+                [perm],
+                None,
+                max_cluster_size=5,
+                orbit_start=o,
+                orbit_end=o + 1,
+                subshard_idx=idx,
+                subshard_mod=mod,
+                subshard_depth=4,
+                max_witnesses_per_size=4,
+            )
+            assert "failing_witnesses_by_size" in sh
+            for s in range(1, 6):
+                assert Fraction(sh["checked_counts"][str(s)]) == masses["checked_counts_by_idx"][idx][s]
+                assert Fraction(sh["checked_weights"][str(s)]) == masses["checked_weights_by_idx"][idx][s]
+            shards.append(sh)
+            manifest.append({"orbit_idx": o, "subshard_depth": 4, "subshard_mod": mod, "subshard_idx": idx})
+
+    agg = aggregate_cluster_orbit_shards(prob, shards, physical_p="1/10000")
+    assert agg["failing_counts_by_size"]["5"] == 392
+
+    # Negative controls: duplicate coordinate and manifest tampering
+    dup_caught = False
+    try:
+        aggregate_cluster_orbit_shards(prob, shards + [shards[0]], physical_p="1/10000")
+    except fd.RefusalError as exc:
+        dup_caught = exc.code == "SHARD-DUPLICATE-COORDINATE"
+    assert dup_caught
+
+    clean_v = validate_pilot_manifest_and_shards(prob, manifest, shards, target_size=5, require_complete=True)
+    assert len(clean_v) == len(shards)
+
+    drop_caught = False
+    try:
+        validate_pilot_manifest_and_shards(prob, manifest, shards[:-1], target_size=5, require_complete=True)
+    except fd.RefusalError as exc:
+        drop_caught = exc.code == "MANIFEST-COVERAGE-GAP"
+    assert drop_caught
+
+    dfo_sh = eval_cluster_orbit_shard(
+        prob, dec, [perm], None, max_cluster_size=5, orbit_start=0, orbit_end=1, subshard_idx=0, subshard_mod=4, subshard_depth=4, decode_failures_only=True
+    )
+    dfo_caught = False
+    try:
+        validate_pilot_manifest_and_shards(prob, manifest[:1], [dfo_sh], target_size=5, require_complete=True)
+    except fd.RefusalError as exc:
+        dfo_caught = exc.code == "DECODE-FAILURES-ONLY-FORBIDDEN"
+    assert dfo_caught
+
+    summary = stratified_srswor_summary(
+        [{"stratum_id": "o0", "N_h": 4, "n_h": 2, "cap_h": Fraction(1, 1000), "checked_masses": [Fraction(1, 2000), Fraction(1, 2000)], "failing_masses": [Fraction(0, 1), Fraction(0, 1)]}],
+        Fraction(1, 500),
+        alpha=Fraction(1, 20),
+    )
+    assert Fraction(summary["serfling_upper_1sided"]["exact"]) > Fraction(0, 1)
+    return "depth-4 subsharding, per-size witnesses, duplicate/drop/dfo refusals, K_N DP, and Serfling CI pass"
+
+
 def leg_surface_memory():
     from ftqc_decoders.surface_memory import benchmark
 
@@ -781,6 +875,7 @@ def run_all(argv: list[str] | None = None) -> int:
         ("L10_hypergraph_mwd_peierls", leg_l10_hypergraph_mwd_peierls),
         ("L11_equivariant_local_decoders_and_orbits", leg_l11_equivariant_local_decoders_and_orbits),
         ("L12_het_cluster_poly_and_linked_cluster", leg_l12_het_cluster_poly_and_linked_cluster),
+        ("L13_orbit_depth4_witnesses_and_pilot", leg_l13_orbit_depth4_witnesses_and_pilot),
         ("N1_N6_sabotage_controls", leg_n1_n6_sabotage_controls),
         ("M1_M4_mutant_kills", leg_m1_m4_mutant_kills),
     ]

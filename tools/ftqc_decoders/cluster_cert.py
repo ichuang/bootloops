@@ -1548,6 +1548,7 @@ def eval_cluster_orbit_shard(
     subshard_depth: int = 2,
     budget_cap: int = 500_000,
     decode_failures_only: bool = False,
+    max_witnesses_per_size: int = 0,
     max_group_size: int = 512,
 ) -> dict[str, Any]:
     """Enumerate and decode orbit-compressed clusters using exact Burnside multiplicities.
@@ -1576,11 +1577,13 @@ def eval_cluster_orbit_shard(
         raise RefusalError("INVALID-CLUSTER-SIZE", "max_cluster_size must be >= 1")
     if subshard_mod < 1 or not (0 <= subshard_idx < subshard_mod):
         raise RefusalError("INVALID-SHARD-CONFIG", f"Invalid subshard {subshard_idx}/{subshard_mod}")
-    if subshard_depth not in (2, 3) or (subshard_depth == 3 and max_cluster_size < 3):
+    if subshard_depth not in (2, 3, 4) or (subshard_depth >= 3 and max_cluster_size < subshard_depth):
         raise RefusalError(
             "INVALID-SUBSHARD-DEPTH",
-            f"subshard_depth must be 2 or 3 (with max_cluster_size >= 3 for depth 3), got {subshard_depth} (w={max_cluster_size})",
+            f"subshard_depth must be 2, 3, or 4 (with max_cluster_size >= subshard_depth for >= 3), got {subshard_depth} (w={max_cluster_size})",
         )
+    if max_witnesses_per_size < 0:
+        raise RefusalError("INVALID-WITNESS-CAP", f"max_witnesses_per_size must be >= 0, got {max_witnesses_per_size}")
 
     group = generate_check_automorphism_group(problem, permutations, max_group_size=max_group_size)
     orbits = group["orbits"]
@@ -1610,7 +1613,28 @@ def eval_cluster_orbit_shard(
     checked_weights = {str(s): Fraction(0, 1) for s in range(1, max_cluster_size + 1)}
     failing_weights = {str(s): Fraction(0, 1) for s in range(1, max_cluster_size + 1)}
     first_failure: dict[str, Any] | None = None
+    witnesses_by_size: dict[int, list[dict[str, Any]]] = {s: [] for s in range(1, max_cluster_size + 1)}
     total_raw = 0
+
+    def _record_witness(size_val: int, sorted_mechs: list[int], res_obs: int, conv: bool, ambig_flag: bool) -> None:
+        if max_witnesses_per_size <= 0:
+            return
+        bucket = witnesses_by_size[size_val]
+        if len(bucket) >= max_witnesses_per_size and sorted_mechs >= bucket[-1]["mechanisms"]:
+            return
+        for item in bucket:
+            if item["mechanisms"] == sorted_mechs:
+                return
+        entry = {
+            "mechanisms": sorted_mechs,
+            "residual_observable": res_obs,
+            "converged": conv,
+            "ambiguous_coset": ambig_flag,
+        }
+        bucket.append(entry)
+        bucket.sort(key=lambda d: d["mechanisms"])
+        if len(bucket) > max_witnesses_per_size:
+            bucket.pop()
 
     chk_perms = group["chk_perms"]
     mech_invs = group["mech_invs"]
@@ -1699,7 +1723,7 @@ def eval_cluster_orbit_shard(
                     if branch_idx % subshard_mod == subshard_idx:
                         new = {u for u in adj[w] if u > r_a and mech_to_orbit[u] >= a and u not in closed_top}
                         yield from extend((r_a, w), ext_top | new, closed_top | new)
-            else:
+            elif subshard_depth == 3:
                 pair_idx = 0
                 for branch_idx, w in enumerate(first_sorted):
                     ext_top.remove(w)
@@ -1715,6 +1739,32 @@ def eval_cluster_orbit_shard(
                             new_v = {u for u in adj[v] if u > r_a and mech_to_orbit[u] >= a and u not in closed2}
                             yield from extend((r_a, w, v), ext2_cur | new_v, closed2 | new_v)
                         pair_idx += 1
+            else:
+                pair_idx = 0
+                triple_idx = 0
+                for branch_idx, w in enumerate(first_sorted):
+                    ext_top.remove(w)
+                    new_w = {u for u in adj[w] if u > r_a and mech_to_orbit[u] >= a and u not in closed_top}
+                    ext2 = ext_top | new_w
+                    closed2 = closed_top | new_w
+                    if branch_idx % subshard_mod == subshard_idx:
+                        yield (r_a, w)
+                    ext2_cur = set(ext2)
+                    for v in sorted(ext2):
+                        ext2_cur.remove(v)
+                        new_v = {u for u in adj[v] if u > r_a and mech_to_orbit[u] >= a and u not in closed2}
+                        ext3 = ext2_cur | new_v
+                        closed3 = closed2 | new_v
+                        if pair_idx % subshard_mod == subshard_idx:
+                            yield (r_a, w, v)
+                        pair_idx += 1
+                        ext3_cur = set(ext3)
+                        for u in sorted(ext3):
+                            ext3_cur.remove(u)
+                            if triple_idx % subshard_mod == subshard_idx:
+                                new_u = {z for z in adj[u] if z > r_a and mech_to_orbit[z] >= a and z not in closed3}
+                                yield from extend((r_a, w, v, u), ext3_cur | new_u, closed3 | new_u)
+                            triple_idx += 1
 
     for a in range(o_lo, o_hi):
         orb = orbits[a]
@@ -1749,32 +1799,39 @@ def eval_cluster_orbit_shard(
                 if failed:
                     failing_counts[s_key] += mult
                     failing_weights[s_key] += mult * w_prod
+                    robs = problem.observable_of(mask ^ e_hat)
                     if first_failure is None or s < first_failure["size"]:
                         first_failure = {
                             "size": s,
                             "mechanisms": list(cluster),
-                            "residual_observable": problem.observable_of(mask ^ e_hat),
+                            "residual_observable": robs,
                             "converged": syn_ok,
                         }
+                    if max_witnesses_per_size > 0:
+                        _record_witness(s, sorted(cluster), robs, syn_ok, False)
             else:
                 unit_mult = Fraction(1, cnt_in_a)
                 for g_idx in orb_coset_reps[a]:
                     g_mask = _apply_perm_mask(mask, mech_perms[g_idx])
                     g_syn = problem.syndrome_of(g_mask)
                     g_ok, g_e, _ = fast_eq_decode(g_syn)
-                    if (not g_ok) or (problem.observable_of(g_mask ^ g_e) != 0):
+                    g_obs = problem.observable_of(g_mask ^ g_e)
+                    if (not g_ok) or (g_obs != 0):
                         failing_counts[s_key] += unit_mult
                         failing_weights[s_key] += unit_mult * w_prod
-                        if first_failure is None or s < first_failure["size"]:
+                        if first_failure is None or s < first_failure["size"] or max_witnesses_per_size > 0:
                             g_cl = sorted(_apply_perm_mask(1 << j, mech_perms[g_idx]).bit_length() - 1 for j in cluster)
-                            first_failure = {
-                                "size": s,
-                                "mechanisms": g_cl,
-                                "residual_observable": problem.observable_of(g_mask ^ g_e),
-                                "converged": g_ok,
-                            }
+                            if first_failure is None or s < first_failure["size"]:
+                                first_failure = {
+                                    "size": s,
+                                    "mechanisms": g_cl,
+                                    "residual_observable": g_obs,
+                                    "converged": g_ok,
+                                }
+                            if max_witnesses_per_size > 0:
+                                _record_witness(s, g_cl, g_obs, g_ok, True)
 
-    return {
+    out_dict: dict[str, Any] = {
         "schema": "ftqc_decoders-cluster-orbit-shard-1",
         "problem_sha256": problem.canonical_sha256(),
         "orbit_start": o_lo,
@@ -1798,6 +1855,9 @@ def eval_cluster_orbit_shard(
         "failing_weights": {k: f"{v.numerator}/{v.denominator}" for k, v in failing_weights.items()},
         "first_failure": first_failure,
     }
+    if max_witnesses_per_size > 0:
+        out_dict["failing_witnesses_by_size"] = {str(s): witnesses_by_size[s] for s in range(1, max_cluster_size + 1)}
+    return out_dict
 
 
 def aggregate_cluster_orbit_shards(
@@ -1829,7 +1889,8 @@ def aggregate_cluster_orbit_shards(
     rem_only_at_max = bool(ordered[0].get("decode_failures_only", False))
 
     # Verify complete coverage of all orbits [0, n_orb) and all subshards [0, mod)
-    by_range: dict[tuple[int, int], set[tuple[int, int]]] = {}
+    by_range: dict[tuple[int, int], list[tuple[int, int, int]]] = {}
+    seen_coords: set[tuple[int, int, int]] = set()
     checked_counts = {s: Fraction(0, 1) for s in range(1, max_s + 1)}
     failing_counts = {s: Fraction(0, 1) for s in range(1, max_s + 1)}
     checked_weights = {s: Fraction(0, 1) for s in range(1, max_s + 1)}
@@ -1840,17 +1901,26 @@ def aggregate_cluster_orbit_shards(
     for sh in ordered:
         if sh.get("problem_sha256") != p_sha:
             raise RefusalError("SHARD-PROBLEM-MISMATCH", "Orbit shard problem_sha256 mismatch")
-        if int(sh["detector_range"]) != det_range or int(sh["max_cluster_size"]) != max_s:
-            raise RefusalError("SHARD-CONFIG-MISMATCH", "Orbit shard detector_range or max_cluster_size mismatch")
+        if (
+            int(sh["detector_range"]) != det_range
+            or int(sh["max_cluster_size"]) != max_s
+            or bool(sh.get("decode_failures_only", False)) != rem_only_at_max
+        ):
+            raise RefusalError(
+                "SHARD-CONFIG-MISMATCH",
+                "Orbit shard detector_range, max_cluster_size, or decode_failures_only mismatch",
+            )
         os_, oe_ = int(sh["orbit_start"]), int(sh["orbit_end"])
         sub_i = int(sh.get("subshard_idx", 0))
         sub_m = int(sh.get("subshard_mod", 1))
         sub_d = int(sh.get("subshard_depth", 2))
-        seen_subs = by_range.setdefault((os_, oe_), set())
-        sub_key = (sub_i, sub_m, sub_d)
-        if sub_key in seen_subs:
-            raise RefusalError("DUPLICATE-SHARD", f"Duplicate orbit subshard {sub_key} in range [{os_}, {oe_})")
-        seen_subs.add(sub_key)
+        if (os_, oe_, sub_i) in seen_coords:
+            raise RefusalError(
+                "SHARD-DUPLICATE-COORDINATE",
+                f"Duplicate orbit shard coordinate ({os_}, {oe_}, sub={sub_i})",
+            )
+        seen_coords.add((os_, oe_, sub_i))
+        by_range.setdefault((os_, oe_), []).append((sub_i, sub_m, sub_d))
         total_raw += int(sh["raw_clusters_enumerated"])
         for s in range(1, max_s + 1):
             sk = str(s)
@@ -2872,6 +2942,7 @@ def eval_cluster_orbit_shard_cpp(
     subshard_depth: int = 2,
     budget_cap: int = 500_000_000,
     decode_failures_only: bool = False,
+    max_witnesses_per_size: int = 0,
     max_group_size: int = 512,
     binary_path: str | None = None,
     workdir: str | None = None,
@@ -2925,6 +2996,8 @@ def eval_cluster_orbit_shard_cpp(
         ]
         if decode_failures_only:
             cmd.append("--decode-failures-only")
+        if max_witnesses_per_size > 0:
+            cmd.extend(["--max-witnesses-per-size", str(max_witnesses_per_size)])
         proc = subprocess.run(cmd, capture_output=True, text=True)
         if proc.returncode != 0:
             raise RefusalError("CPP-ACCEL-FAILED", f"rc={proc.returncode}: {proc.stderr.strip()}")
