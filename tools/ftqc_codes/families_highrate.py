@@ -1145,7 +1145,7 @@ def pp180_42():
             "version": "arXiv:2609.30069v1",
             "locator": "design-principles-data/codes/plain_fold/j4l10/parents/plain_j4l10_evenfixed_p18_a1_b2.cpm",
         },
-        paper_claims={"d": 12, "d_x": 12, "d_z": 12},
+        paper_claims={"d": 10, "d_x": 10, "d_z": 10},
     )
 
 

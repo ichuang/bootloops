@@ -8,7 +8,7 @@ floating-point literals). Decoders: `bp_osd.py` (BP+OSD and BP+LSD),
 `tanner_local.py`, `sat_mwd.py`. Certificates and bounds:
 `effective_distance.py`, `enclosures.py`, `web_series.py`, `linked_cluster.py`,
 `matching_peierls.py`, `cluster_cert.py`, `local_cluster_decoders.py`,
-`hypergraph_peierls.py`, `lp_schedules.py`, `decimal_bounds.py`. Interchange:
+`hypergraph_peierls.py`, `lp_schedules.py` (2BGA, cyclic/group LP, CPM-PP, and APM-CRT schedules), `decimal_bounds.py`. Interchange:
 `dem.py`, `adapters/` (Stim/sinter and external decoders). Bridges to the
 other tools: `bridges.py`, `surface_memory.py`, `surgery_signatures.py`,
 `automorphisms.py`, `staged.py`. `certify.py`, `cli.py`, `selftest.py`,

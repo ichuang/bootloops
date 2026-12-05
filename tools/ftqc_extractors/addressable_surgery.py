@@ -1271,89 +1271,30 @@ def build_pp256_orbit_surgery_study():
     crec = fc_constructions.build_construction_receipt(pp)
     fc_constructions.verify_construction_receipt(crec)
 
+    from ftqc_gadgets import conv_surgery as fg_conv
+
     n, hx, hz = pp.n, pp.hx, pp.hz
-    P = 32
-    # Attachment gamma_1: Z-pivot blocks S_Z={3,4,5} (96 cols) + pair program (6, 7, shift=13) (32 cols) = 128 cols!
-    gamma1 = [1 << (b * P + j) for b in (3, 4, 5) for j in range(P)] + [
-        (1 << (6 * P + j)) | (1 << (7 * P + ((j + 13) % P))) for j in range(P)
-    ]
-    dP_cols = [sum(fc_gf2.dot(hz[r], gamma1[c]) << r for r in range(96)) for c in range(128)]
-
-    # Verify measured 34-logical X subgroup via `restricted_cone` on starter m=1!
-    aux_m1 = [sum(((dP_cols[c] >> a) & 1) << c for c in range(128)) for a in range(96)]
-    cone_m1 = restricted_cone(n, hz, hx, gamma1, aux_m1)
-    measured_x_basis = list(cone_m1["measured"])
-    if len(measured_x_basis) != 34 or cone_m1["logical_qubits"] != 34:
-        raise ValueError("unexpected PP256 measured subgroup dimension")
-
-    # Build exact Table V m=2 spatial-convolved (`f = 1 + x + x^3`, `g = 1`) merged CSS code `[[576, 34]]`!
-    f_exps, g_exps = (0, 1, 3), (0,)
-    mx_rows = list(hx)
-    for c in range(128):
-        blk, pos = divmod(c, P)
-        r1 = gamma1[c] | (dP_cols[c] << 256)
-        for e in f_exps:
-            r1 |= 1 << (448 + blk * P + ((pos + e) % P))
-        mx_rows.append(r1)
-    for c in range(128):
-        blk, pos = divmod(c, P)
-        r2 = dP_cols[c] << 352
-        for e in g_exps:
-            r2 |= 1 << (448 + blk * P + ((pos + e) % P))
-        mx_rows.append(r2)
-
-    mz_rows = [hz[r] | (1 << (256 + r)) for r in range(96)]
-    for r in range(96):
-        blk, pos = divmod(r, P)
-        zr = 0
-        for e in f_exps:
-            zr |= 1 << (256 + blk * P + ((pos - e) % P))
-        for e in g_exps:
-            zr |= 1 << (352 + blk * P + ((pos - e) % P))
-        for c in range(128):
-            if (dP_cols[c] >> r) & 1:
-                zr |= 1 << (448 + c)
-        mz_rows.append(zr)
-
-    merged576 = fc_codes.CSSCode("PP256_Merged576", 576, mx_rows, mz_rows)
-    if not merged576.commutes():
-        raise ValueError("PP256_Merged576 checks do not commute")
-    k_surv = 576 - fc_gf2.rank(mx_rows) - fc_gf2.rank(mz_rows)
-    if k_surv != 34 or len(mx_rows) != 352 or len(mz_rows) != 192:
-        raise ValueError("PP256_Merged576 disagrees with Maskara Table V parameters")
-
-    # Verify algebraically that EVERY measured X-operator in `measured_x_basis` (34 independent logicals!)
-    # becomes an X-stabilizer on data when projected from `rowspace(mx_rows)` with zero ancilla support!
-    # Specifically, vectors in `rowspace(mx_rows)` supported purely on `0..255` modulo `rowspace(hx)` must equal `span(measured_x_basis)`!
-    ech_hx = fc_gf2.Echelon(hx)
-    # In `mx_rows`, rows 96..223 have `z1`, rows 224..351 have `z2`: any combination `(z1, z2)` supported on `0..255`
-    # has `f z1 + g z2 = 0 => z2 = f z1`, `dP z2 = 0`, `dP z1 = 0 => dP z1 = 0` (`ker dP`), producing `gamma1(z1)`!
-    ker_dP = fc_gf2.nullspace([sum(((dP_cols[c] >> r) & 1) << c for c in range(128)) for r in range(96)], 128)
-    m2_data_stabilized = []
-    seen_m2 = fc_gf2.Echelon(hx)
-    for z1_mask in ker_dP:
-        # Build `z2_mask = f * z1_mask` and verify `mx_rows` combination has ZERO ancilla bits on `256..575`!
-        comb = 0
-        for c in fc_gf2.supp(z1_mask):
-            comb ^= mx_rows[96 + c]
-            blk, pos = divmod(c, P)
-            for e in f_exps:
-                c2 = blk * P + ((pos + e) % P)
-                comb ^= mx_rows[224 + c2]
-        if (comb >> 256) != 0:
-            raise ValueError("m=2 starter cycle left nonzero ancilla support")
-        if seen_m2.add(comb):
-            m2_data_stabilized.append(comb)
-    # Verify exact equality of 34-dim measured X-subspace mod `hx`!
-    sub_m1 = fc_gf2.Echelon(hx + measured_x_basis)
-    sub_m2 = fc_gf2.Echelon(hx + m2_data_stabilized)
-    same_subgroup = (
-        len(m2_data_stabilized) == 34
-        and sub_m1.rank == sub_m2.rank
-        and all(v in sub_m1 for v in m2_data_stabilized)
+    starter = fg_conv.build_direct_starter(
+        pp,
+        pair_program=[(0, 1, 13)],
+        sx_blocks=[0, 1, 2],
+        sz_blocks=[3, 4, 5],
+        info_blocks=[6, 7],
     )
-    if not same_subgroup:
-        raise ValueError("m=2 spatial convolution measured a different X-subgroup than m=1")
+    conv_res = fg_conv.spatial_convolve_starter(
+        starter,
+        m=2,
+        f_exps_list=[(0, 1, 3)],
+        g_exps_list=[(0,)],
+        name="PP256_Merged576",
+    )
+    measured_x_basis = list(starter["faithfulness"]["measured_x_basis"])
+    merged576 = conv_res["merged_code"]
+    mx_rows, mz_rows = list(merged576.hx), list(merged576.hz)
+    k_surv = conv_res["k_surviving"]
+    same_subgroup = bool(conv_res["same_subgroup_verified"])
+    if len(measured_x_basis) != 34 or k_surv != 34 or len(mx_rows) != 352 or len(mz_rows) != 192:
+        raise ValueError("PP256_Merged576 disagrees with Maskara Table V parameters")
 
     # Serial baseline measuring the EXACT SAME 34 signed `+X` generators one by one via gauging graphs!
     serial_weights = [w.bit_count() for w in measured_x_basis]

@@ -34,6 +34,39 @@ PINNACLE_SAFE_TERM_ORDERS: dict[str, dict[str, Any]] = {
     "na2bga_96": {"perm_a": (3, 2, 1, 0), "perm_b": (0, 1, 3, 2), "verified_d_circ": None},
 }
 
+CPM_PP_SAFE_BLOCK_ORDERS: dict[str, dict[str, Any]] = {
+    "PP104": {
+        "perm_x": (0, 1, 2, 3, 4, 5, 6, 7),
+        "perm_z": (0, 1, 2, 3, 4, 5, 6, 7),
+        "bad_perm_x": (1, 4, 5, 6, 3, 7, 2, 0),
+        "bad_perm_z": (1, 4, 5, 6, 3, 7, 2, 0),
+    },
+    "PP184": {
+        "perm_x": (0, 1, 2, 3, 4, 5, 6, 7),
+        "perm_z": (0, 1, 2, 3, 4, 5, 6, 7),
+        "bad_perm_x": (1, 4, 5, 6, 3, 7, 2, 0),
+        "bad_perm_z": (1, 4, 5, 6, 3, 7, 2, 0),
+    },
+    "PP232": {
+        "perm_x": (0, 1, 2, 3, 4, 5, 6, 7),
+        "perm_z": (0, 1, 2, 3, 4, 5, 6, 7),
+        "bad_perm_x": (1, 4, 5, 6, 3, 7, 2, 0),
+        "bad_perm_z": (1, 4, 5, 6, 3, 7, 2, 0),
+    },
+    "PP248": {
+        "perm_x": (0, 1, 2, 3, 4, 5, 6, 7),
+        "perm_z": (0, 1, 2, 3, 4, 5, 6, 7),
+        "bad_perm_x": (1, 4, 5, 6, 3, 7, 2, 0),
+        "bad_perm_z": (1, 4, 5, 6, 3, 7, 2, 0),
+    },
+    "PP256": {
+        "perm_x": (0, 1, 7, 3, 2, 5, 6, 4),
+        "perm_z": (3, 6, 2, 4, 1, 0, 7, 5),
+        "bad_perm_x": (4, 6, 5, 0, 3, 7, 2, 1),
+        "bad_perm_z": (1, 2, 7, 0, 3, 6, 4, 5),
+    },
+}
+
 MITTEN_SAFE_LAYER_ELEMENTS: dict[str, dict[str, Any]] = {
     "mitten150": {
         "a0_x": (23, 14, 0),
@@ -483,6 +516,177 @@ def _round_layers_group_lp(
     return layers
 
 
+def _round_layers_cpm_pp(
+    code: Any,
+    x_anc0: int,
+    z_anc0: int,
+    *,
+    bad_hook: bool = False,
+    term_order: tuple[Sequence[int], Sequence[int]] | None = None,
+) -> list[list[tuple[str, int, int]]]:
+    """Collision-free, Z_P-equivariant depth-2L X-then-Z syndrome schedule for CPM-PP CSS codes.
+
+    Each tick couples all J_X (or J_Z) ancilla blocks in parallel to J_X (or J_Z) distinct data
+    blocks via Latin shift `b = perm[(t + row) % L]`. Preserves the full Z_P cyclic automorphism
+    on the spacetime DEM and guarantees zero X-to-Z ancilla kickback for any pair-partition code.
+    """
+    meta = (getattr(code, "meta", {}) or {}).get("cpm_pp")
+    if not isinstance(meta, dict):
+        raise RefusalError("UNSUPPORTED-LP-CODE", f"Code {code.name!r} lacks cpm_pp metadata")
+    P = int(meta["lift"])
+    L = int(meta["L"])
+    ex = [[int(s) % P for s in row] for row in meta["ex_shifts"]]
+    ez = [[int(s) % P for s in row] for row in meta["ez_shifts"]]
+    jx, jz = len(ex), len(ez)
+
+    if term_order is not None:
+        px = [int(b) for b in term_order[0]]
+        pz = [int(b) for b in term_order[1]]
+    elif code.name in CPM_PP_SAFE_BLOCK_ORDERS:
+        spec = CPM_PP_SAFE_BLOCK_ORDERS[code.name]
+        if bad_hook:
+            px = [int(b) for b in spec["bad_perm_x"]]
+            pz = [int(b) for b in spec["bad_perm_z"]]
+        else:
+            px = [int(b) for b in spec["perm_x"]]
+            pz = [int(b) for b in spec["perm_z"]]
+    else:
+        base = list(range(L))
+        if bad_hook:
+            px = [base[(3 * k + 1) % L] for k in range(L)] if L % 3 != 0 else list(reversed(base))
+            pz = list(px)
+        else:
+            px = base
+            pz = list(base)
+
+    if sorted(px) != list(range(L)) or sorted(pz) != list(range(L)):
+        raise RefusalError("INVALID-TERM-ORDER", f"CPM-PP block orderings must be permutations of 0..{L-1}")
+
+    round_layers: list[list[tuple[str, int, int]]] = []
+    # L parallel X-check ticks
+    for t in range(L):
+        tick: list[tuple[str, int, int]] = []
+        used: set[int] = set()
+        for i in range(jx):
+            b = px[(t + i) % L]
+            s = ex[i][b]
+            for r in range(P):
+                aq = x_anc0 + i * P + r
+                dq = b * P + ((r - s) % P)
+                if aq in used or dq in used:
+                    raise RefusalError("PARALLEL-TICK-COLLISION", f"CPM-PP X tick {t} collision")
+                used.add(aq)
+                used.add(dq)
+                tick.append(("CX", aq, dq))
+        round_layers.append(tick)
+
+    # L parallel Z-check ticks
+    for t in range(L):
+        tick = []
+        used = set()
+        for j in range(jz):
+            b = pz[(t + j) % L]
+            s = ez[j][b]
+            for r in range(P):
+                aq = z_anc0 + j * P + r
+                dq = b * P + ((r - s) % P)
+                if aq in used or dq in used:
+                    raise RefusalError("PARALLEL-TICK-COLLISION", f"CPM-PP Z tick {t} collision")
+                used.add(aq)
+                used.add(dq)
+                tick.append(("CX", dq, aq))
+        round_layers.append(tick)
+
+    return round_layers
+
+
+def _round_layers_apm_crt(
+    code: Any,
+    x_anc0: int,
+    z_anc0: int,
+    *,
+    bad_hook: bool = False,
+    term_order: tuple[Sequence[int], Sequence[int]] | None = None,
+) -> list[list[tuple[str, int, int]]]:
+    """Collision-free, CRT-equivariant depth-24 X-then-Z schedule for 3x12 Kasai APM CSS codes.
+
+    Extracts the exact 1-to-1 permutation blocks directly from `code.hx` and `code.hz` (working
+    identically for both CRT-ordered `APM1152` and native-ordered `APM2304`/`APM4608`), so every
+    tick is bijective on each block and preserves the full CRT maximal-abelian subgroup B.
+    """
+    meta = (getattr(code, "meta", {}) or {}).get("apm")
+    if not isinstance(meta, dict):
+        raise RefusalError("UNSUPPORTED-LP-CODE", f"Code {code.name!r} lacks apm metadata")
+    L = 12
+    if code.n % L != 0 or len(code.hx) % 3 != 0 or len(code.hz) % 3 != 0:
+        raise RefusalError("UNSUPPORTED-LP-CODE", f"Expected 3x12 APM block shape for {code.name!r}")
+    P = code.n // L
+    if len(code.hx) != 3 * P or len(code.hz) != 3 * P:
+        raise RefusalError("UNSUPPORTED-LP-CODE", f"Unexpected APM check counts for {code.name!r}")
+
+    if term_order is not None:
+        px = [int(b) for b in term_order[0]]
+        pz = [int(b) for b in term_order[1]]
+    elif bad_hook:
+        px = [0, 6, 1, 7, 2, 8, 3, 9, 4, 10, 5, 11]
+        pz = list(px)
+    else:
+        px = list(range(L))
+        pz = list(range(L))
+
+    if sorted(px) != list(range(L)) or sorted(pz) != list(range(L)):
+        raise RefusalError("INVALID-TERM-ORDER", "APM block orderings must be permutations of 0..11")
+
+    # Decode block-entry lookup: for each check row (rb, r) and block b, find the unique qubit in [b*P, (b+1)*P)
+    bmask = (1 << P) - 1
+    x_target = [[[0] * P for _ in range(L)] for _ in range(3)]
+    z_target = [[[0] * P for _ in range(L)] for _ in range(3)]
+    for rb in range(3):
+        for r in range(P):
+            rx = int(code.hx[rb * P + r])
+            rz = int(code.hz[rb * P + r])
+            for b in range(L):
+                sx = (rx >> (b * P)) & bmask
+                sz = (rz >> (b * P)) & bmask
+                if sx == 0 or (sx & (sx - 1)) != 0 or sz == 0 or (sz & (sz - 1)) != 0:
+                    raise RefusalError("UNSUPPORTED-LP-CODE", f"APM block ({rb},{b}) is not a permutation matrix")
+                x_target[rb][b][r] = b * P + (sx.bit_length() - 1)
+                z_target[rb][b][r] = b * P + (sz.bit_length() - 1)
+
+    round_layers: list[list[tuple[str, int, int]]] = []
+    for t in range(L):
+        tick: list[tuple[str, int, int]] = []
+        used: set[int] = set()
+        for rb in range(3):
+            b = px[(t + rb) % L]
+            for r in range(P):
+                aq = x_anc0 + rb * P + r
+                dq = x_target[rb][b][r]
+                if aq in used or dq in used:
+                    raise RefusalError("PARALLEL-TICK-COLLISION", f"APM X tick {t} collision")
+                used.add(aq)
+                used.add(dq)
+                tick.append(("CX", aq, dq))
+        round_layers.append(tick)
+
+    for t in range(L):
+        tick = []
+        used = set()
+        for rb in range(3):
+            b = pz[(t + rb) % L]
+            for r in range(P):
+                aq = z_anc0 + rb * P + r
+                dq = z_target[rb][b][r]
+                if aq in used or dq in used:
+                    raise RefusalError("PARALLEL-TICK-COLLISION", f"APM Z tick {t} collision")
+                used.add(aq)
+                used.add(dq)
+                tick.append(("CX", dq, aq))
+        round_layers.append(tick)
+
+    return round_layers
+
+
 def build_group_lp_memory_circuit(
     code_spec: Any,
     *,
@@ -523,6 +727,12 @@ def build_group_lp_memory_circuit(
     elif (meta.get("construction") or {}).get("kind") == "group_lifted_product":
         round_layers = _round_layers_group_lp(code, x_anc0, z_anc0, bad_hook=bad_hook)
         sched_tag = "mitten_24"
+    elif "cpm_pp" in meta:
+        round_layers = _round_layers_cpm_pp(code, x_anc0, z_anc0, bad_hook=bad_hook, term_order=term_order)
+        sched_tag = f"cpm_pp_{len(round_layers)}tick"
+    elif "apm" in meta:
+        round_layers = _round_layers_apm_crt(code, x_anc0, z_anc0, bad_hook=bad_hook, term_order=term_order)
+        sched_tag = f"apm_crt_{len(round_layers)}tick"
     else:
         raise RefusalError(
             "UNSUPPORTED-LP-CODE",

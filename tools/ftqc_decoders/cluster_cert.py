@@ -2550,7 +2550,7 @@ def build_qldpc_memory_circuit(
         return build_bb_parallel_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
     if sched == "colored":
         return build_css_colored_memory_circuit(code_spec, rounds=rounds, basis=basis)
-    if sched == "group_lp":
+    if sched in ("group_lp", "cpm_pp", "apm_crt"):
         from .lp_schedules import build_group_lp_memory_circuit
         return build_group_lp_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
     if sched != "flagged":

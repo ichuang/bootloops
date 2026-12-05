@@ -290,5 +290,29 @@ class TestLPSchedulesAndPhase2Controls(unittest.TestCase):
         self.assertEqual(ctx_th.exception.code, "FORGED-KP-WITNESS")
 
 
+    def test_cpm_pp_and_apm_crt_schedules_pullback_and_orbits(self) -> None:
+        """CPM-PP and APM-CRT schedules pass exact pullback, hook audit, and Z_P DEM lifting."""
+        from ftqc_codes import codes as fc_codes
+
+        for spec, exp_orbs, exp_g in (("pp104", 92, 13), ("pp184", 92, 23)):
+            circ = cluster_cert.build_qldpc_memory_circuit(spec, rounds=2, basis="Z", schedule="cpm_pp")
+            prob = cluster_cert.problem_from_circuit_for_cluster(circ, prior="1/10000", sector="Z")
+            gens = lp_schedules.circuit_automorphism_generators(spec, circ, prob, max_group_size=128)
+            orbs = cluster_cert.verify_problem_orbits(prob, gens)
+            self.assertEqual(len(orbs), exp_orbs)
+            orb0_sz = len(orbs[0]) if isinstance(orbs[0], (list, tuple, set)) else len(orbs[0]["members"])
+            self.assertEqual(orb0_sz, exp_g)
+
+            bad = cluster_cert.build_qldpc_memory_circuit(spec, rounds=2, basis="Z", schedule="cpm_pp", bad_hook=True)
+            self.assertNotEqual(circ.ticks, bad.ticks)
+
+        # Verify APM1152 depth-24 pullback
+        c_apm = fc_codes.load("apm1152")
+        nx, nz = len(c_apm.hx), len(c_apm.hz)
+        layers = lp_schedules._round_layers_apm_crt(c_apm, c_apm.n, c_apm.n + nx)
+        self.assertEqual(len(layers), 24)
+        lp_schedules.verify_round_pullback(layers, c_apm, c_apm.n, c_apm.n + nx, c_apm.n + nx + nz)
+
+
 if __name__ == "__main__":
     unittest.main()
