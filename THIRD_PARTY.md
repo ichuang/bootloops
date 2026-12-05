@@ -134,3 +134,5 @@ is GPL-compatible; while they are loaded the running combination is under GPL te
 | gmpy2 | Python import by tools/frobenius-boundary/deform_transport | LGPL-3.0-or-later | not bundled |
 | PentagonFunctions-cpp (Chicherin, Sotnikov, Zoia), FIRE (A. V. Smirnov, Chukharev; Smirnov, Zeng), FIESTA (A. V. Smirnov, Shapurov, Vysotsky), msolve (Berthomieu, Eder, Safey El Din), Singular (Decker, Greuel, Pfister, Schönemann), PARI/GP (the PARI Group), fplll (FPLLL team), mpmath (F. Johansson et al.), sympy, numpy, scipy | external programs / PyPI | GPL-3.0 / GPL-2.0 / GPL / GPL-2.0+ / GPL / GPL-2.0+ / LGPL-2.1+ / BSD / BSD / BSD / BSD | not bundled |
 
+
+The SOFT cultivation circuits and coefficients in tools/ftqc_magic/wan_zapirain and the msc-ls transfer circuits in tools/ftqc_magic/msc_ls have Apache 2.0 licenses, attributions and revision records in those directories. Modified output circuits are identified in wan_zapirain/README.md.

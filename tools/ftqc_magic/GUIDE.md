@@ -274,3 +274,104 @@ MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
 code written by Claude (Anthropic) under his supervision. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+### SOFT ideal terminal readout
+
+Use `check` and `verify` with `examples/soft-reference.json`. The spec selects
+distance 3 or 5, an exact common physical noise probability and a retained order
+from 0 to 10. The tool authenticates Wan and Zapirain's bundled raw subset
+sums, evaluates the known accepted and accepted-wrong masses, and bounds the
+remaining histories by their exact binomial mass. Endpoints round outward
+to 45 significant digits. At a given order the conditional endpoints correspond
+to all omitted histories accepting correctly or all accepting wrongly.
+Distance 3 means the standalone SOFT circuit. These reference receipts describe
+an ideal terminal syndrome and logical measurement. Factory delivery requires
+a surviving physical output, an observable acceptance decision and a costed
+handoff. The reference receipt does not implement the delivery interface.
+
+### Physical SOFT preparations
+
+Run `check` and `verify` on `examples/soft/soft-d3.json` or
+`examples/soft/soft-surface.json` with NumPy installed. The sparse density-matrix
+transfer uses arbitrary-size integer pairs in Q(√2). A rational noise input
+replaces every common-rate noise parameter in the specified circuit. The
+numerator/denominator pairs in hexadecimal preserve the full exact
+probabilities for interoperable replay. For example, decode a pair with
+`Fraction(int(pair[0], 16), int(pair[1], 16))`.
+
+* `soft-d3` with `circuit=reference` evaluates the complete published
+  standalone circuit from the gates and terminal readout. `decode` and
+  `puncture` accept on physical reports and export one bare qubit on wire 7.
+  Their last ideal measurement defines the observable used to characterize
+  that surviving wire. Independent attempts yield the stated mean cost.
+* Append `-twirled` to either physical variant to spend four additional
+  ticks on a random Clifford twirl with local zero-latency feedback. An RX/MZ
+  coin on freed wire 3 chooses I,I or X,S on wire 7. All four slots on the
+  output undergo independent single-qubit depolarization. This variant's
+  `read_delivery` interface supplies an exact accepted Z-error distribution.
+  The raw variants supply a trace-distance bound for a general consumer.
+* `soft-surface` attaches the SOFT color patch to a distance-3 or distance-5
+  rotated surface patch with four nearest-neighbor SWAPs and a transversal
+  phase correction. The receipt gives the actual patch frame at the last
+  physical tick and an all-orders encoded infidelity upper bound. Its
+  checker propagates framed stabilizer and magic-axis products through the noisy
+  transfer. At both distances it contracts the complete target projector
+  using an authenticated histogram of noise exponents. It compares the
+  answer against an independent fault-free-branch bound and a bound from
+  smaller commuting groups. The receipt includes the exact fidelity as a
+  hexadecimal rational pair.
+  Subsequent storage and gate operations require a matching patch schedule.
+  The single-bare-wire delivery interface refuses this encoded port.
+
+The specifications are checked by rebuilding the selected calculation
+and comparing the complete receipt. A known-answer replay for the reference is
+Wan and Zapirain's standalone d3 grid at p=1/1000. At zero noise the punctured
+branch accepts with probability 1/64 and every accepted output is correct.
+
+For a banked exact distance-five terminal readout, use a specification such
+as `{"kind":"soft-d5-point","p":"1/1000"}`. This standard-library checker
+validates primality witnesses, reconstructs the two joint probabilities under
+the recorded sufficient denominator, and tests the result at held-out primes.
+It requires eight signed characters per prime. A terminal point cannot enter
+a single-qubit delivery port.
+
+An addressable LP(6,2) consumer can swap the physically twirled output into
+its occupied resource slot. In each attempt transcript, wires[q] maps the
+factory's site q to the physical wire. Reserve the full 87 ticks for a
+decoded twirled preparation, or 44 for a punctured twirled preparation.
+The raw output is the mapped site 7. The checker verifies disjoint active
+reservations, charges buffered output ticks at transfer_p, and protects
+the selected wire through the swap. The logical gate consumes a specified
+arrived state. Memory protection of data waiting for a factory and a
+complete arithmetic schedule require their own error account.
+
+### Produce a fresh closed distance-five point
+
+The optional producer lives in ftqc_magic.producers. It uses the upstream
+Wan–Zapirain checkout at 332bc0481843ebc9718e152e92f5ee10f8f0b148, its
+Python dependencies and a C++17 compiler. Run these commands with the
+BootLoops tools directory on PYTHONPATH. Use an empty working directory for
+a new rate. The first-stage tomography must admit a nonnegative
+syndrome-resolved mixture. The native producer supports 0 ≤ p < 1/2.
+
+    release=/path/to/exact_ler_for_msc
+    work=/path/to/new-point
+    rate=1/10000
+    mkdir -p "$work"
+    python -m ftqc_magic.producers.first_stage "$release" --generate-p "$rate" > "$work/first-stage.json"
+    python -m ftqc_magic.producers.wan_zapirain prepare "$release" "$work" --p "$rate"
+    python -m ftqc_magic.producers.wan_zapirain build "$release" "$work"
+    python -m ftqc_magic.producers.wan_zapirain pilot "$release" "$work"
+
+The plan contains the complete prime list and its reconstruction height.
+For each zero-based prime index run component with --index i for each
+combination of --central 0 or 1 and --component 0 or 1. Run growth with
+the same --index after all four sectors complete. Finally run verify with
+the release and work arguments. The output point.json contains the three
+exact fractions, all modular characters and their physical provenance.
+Run this producer with normal Python assertions enabled. Each plan binds
+its precise producer version. The campaign archive also preserves the sealed
+worker that issued the adder-rate point. The offline soft-d5-point checker
+reconstructs a completed bank without compiling or running native code.
+
+At the adder rate p=1/10000 the installed bank includes a fresh closed distance-five calculation with 480 reconstruction primes and one held-out check. The terminal acceptance is 0.8236226565321639 and the conditional wrong-state probability is 1.6568377386824504e-12. The research archive supplies the native component hashes and inputs.

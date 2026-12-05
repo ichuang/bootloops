@@ -1,0 +1,415 @@
+{
+  "lattice-surgery-error-detection-3-to-3.stim": {
+    "source_sha256": "a53254f35270523d0db55ad7a67336d3c9e319fa5cbfcaf0de4c7df45385999c",
+    "cut_after_line": 1169,
+    "signed_deterministic_visible_checks": 53,
+    "physical_ticks": 30,
+    "visible_measurements": 64,
+    "stim": "1.16.0",
+    "logical_seed_exposed_at_line": 548,
+    "flows": {
+      "X": {
+        "output_qubits": [
+          228,
+          229,
+          230
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          38,
+          43,
+          44
+        ]
+      },
+      "Z": {
+        "output_qubits": [
+          228,
+          243,
+          258
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          53,
+          54
+        ]
+      },
+      "X18": {
+        "output_qubits": [
+          228,
+          243
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          63
+        ]
+      },
+      "X20": {
+        "output_qubits": [
+          229,
+          230,
+          244,
+          245
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "X34": {
+        "output_qubits": [
+          243,
+          244,
+          258,
+          259
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "X36": {
+        "output_qubits": [
+          245,
+          260
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "Z5": {
+        "output_qubits": [
+          229,
+          230
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          60
+        ]
+      },
+      "Z19": {
+        "output_qubits": [
+          228,
+          229,
+          243,
+          244
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          58
+        ]
+      },
+      "Z35": {
+        "output_qubits": [
+          244,
+          245,
+          259,
+          260
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          62
+        ]
+      },
+      "Z49": {
+        "output_qubits": [
+          258,
+          259
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          56
+        ]
+      }
+    },
+    "reset_mutation_caught": true
+  },
+  "lattice-surgery-error-detection-3-to-5.stim": {
+    "source_sha256": "5aa8b00d0d8cd70d95c03f735aed7355eeaf394c7eb132def98fd83b297c19ad",
+    "cut_after_line": 2151,
+    "signed_deterministic_visible_checks": 123,
+    "physical_ticks": 30,
+    "visible_measurements": 144,
+    "stim": "1.16.0",
+    "logical_seed_exposed_at_line": 729,
+    "flows": {
+      "X": {
+        "output_qubits": [
+          228,
+          229,
+          230,
+          231,
+          232
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          86,
+          93,
+          94
+        ]
+      },
+      "Z": {
+        "output_qubits": [
+          228,
+          243,
+          258,
+          273,
+          288
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          116,
+          117,
+          118
+        ]
+      },
+      "X18": {
+        "output_qubits": [
+          228,
+          243
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          142
+        ]
+      },
+      "X20": {
+        "output_qubits": [
+          229,
+          230,
+          244,
+          245
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "X22": {
+        "output_qubits": [
+          231,
+          232,
+          246,
+          247
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "X34": {
+        "output_qubits": [
+          243,
+          244,
+          258,
+          259
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "X36": {
+        "output_qubits": [
+          245,
+          246,
+          260,
+          261
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "X38": {
+        "output_qubits": [
+          247,
+          262
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "X48": {
+        "output_qubits": [
+          258,
+          273
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          143
+        ]
+      },
+      "X50": {
+        "output_qubits": [
+          259,
+          260,
+          274,
+          275
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "X52": {
+        "output_qubits": [
+          261,
+          262,
+          276,
+          277
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "X64": {
+        "output_qubits": [
+          273,
+          274,
+          288,
+          289
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "X66": {
+        "output_qubits": [
+          275,
+          276,
+          290,
+          291
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "X68": {
+        "output_qubits": [
+          277,
+          292
+        ],
+        "invert": false,
+        "visible_rec_zero_based": []
+      },
+      "Z5": {
+        "output_qubits": [
+          229,
+          230
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          128
+        ]
+      },
+      "Z7": {
+        "output_qubits": [
+          231,
+          232
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          137
+        ]
+      },
+      "Z19": {
+        "output_qubits": [
+          228,
+          229,
+          243,
+          244
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          124
+        ]
+      },
+      "Z21": {
+        "output_qubits": [
+          230,
+          231,
+          245,
+          246
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          133
+        ]
+      },
+      "Z35": {
+        "output_qubits": [
+          244,
+          245,
+          259,
+          260
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          130
+        ]
+      },
+      "Z37": {
+        "output_qubits": [
+          246,
+          247,
+          261,
+          262
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          139
+        ]
+      },
+      "Z49": {
+        "output_qubits": [
+          258,
+          259,
+          273,
+          274
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          126
+        ]
+      },
+      "Z51": {
+        "output_qubits": [
+          260,
+          261,
+          275,
+          276
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          109
+        ]
+      },
+      "Z65": {
+        "output_qubits": [
+          274,
+          275,
+          289,
+          290
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          106
+        ]
+      },
+      "Z67": {
+        "output_qubits": [
+          276,
+          277,
+          291,
+          292
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          115
+        ]
+      },
+      "Z79": {
+        "output_qubits": [
+          288,
+          289
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          120
+        ]
+      },
+      "Z81": {
+        "output_qubits": [
+          290,
+          291
+        ],
+        "invert": false,
+        "visible_rec_zero_based": [
+          121
+        ]
+      }
+    },
+    "reset_mutation_caught": true
+  }
+}

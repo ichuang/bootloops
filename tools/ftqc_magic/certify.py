@@ -175,6 +175,18 @@ def evaluate_source(
 
 
 def build_receipt(spec: Mapping[str, Any], *, crosscheck_external: bool = False) -> dict[str, Any]:
+    if spec.get("kind") == "soft-d5-point":
+        from .soft_point import point_receipt
+        return point_receipt(spec)
+    if spec.get("kind") == "soft-reference":
+        from .soft_reference import reference_receipt
+        return reference_receipt(spec)
+    if spec.get("kind") == "soft-d3":
+        from .soft_factory import d3_receipt
+        return d3_receipt(spec)
+    if spec.get("kind") == "soft-surface":
+        from .soft_escape import surface_receipt
+        return surface_receipt(spec)
     kind, contract, details, optimality_gap = evaluate_source(spec, crosscheck_external=crosscheck_external)
     return {
         "schema": SCHEMA,
@@ -195,6 +207,12 @@ def verify_receipt(
     strict_source_sha: bool = True,
 ) -> dict[str, Any]:
     """Independently replay `spec` from scratch and certify exact agreement with `receipt`!"""
+    if spec.get("kind") in ("soft-reference", "soft-d3", "soft-surface", "soft-d5-point"):
+        replayed = build_receipt(spec)
+        if canonical_json_sha256(replayed) != canonical_json_sha256(receipt):
+            raise MagicRefusalError("RECEIPT-VERIFICATION-MISMATCH", "SOFT receipt differs from replay")
+        return dict(verified=True, schema=replayed["schema"], spec_sha256=canonical_json_sha256(spec),
+                    source_sha256=compute_package_source_sha256(), receipt_sha256=canonical_json_sha256(receipt))
     if receipt.get("schema") != SCHEMA:
         raise MagicRefusalError(
             "RECEIPT-SCHEMA-MISMATCH",

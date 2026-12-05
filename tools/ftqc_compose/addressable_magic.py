@@ -99,6 +99,7 @@ def consume_addressable_lp_t(spec):
     attempt_map = {}
     factory_wire_ticks_realized = 0
     earliest_start = None
+    physical_port = source.get("physical_port")
     for att in attempts:
         fields(att, "id", "start", "end", "wires", "raw", "accepted")
         aid = att["id"]
@@ -117,6 +118,16 @@ def consume_addressable_lp_t(spec):
             or type(att["accepted"]) is not bool
         ):
             raise ValueError("invalid factory attempt specification")
+        if physical_port is not None:
+            # For a physical factory wires[q] is the embedding of local site q.
+            if att["end"] - att["start"] != physical_port["attempt_ticks"]:
+                raise ValueError("attempt duration differs from the physical factory")
+            if att["raw"] != att["wires"][physical_port["physical_wire"]]:
+                raise ValueError("raw wire differs from the physical output")
+            for other in attempt_map.values():
+                if (other["start"] < att["end"] and att["start"] < other["end"]
+                        and not set(other["wires"]).isdisjoint(att["wires"])):
+                    raise ValueError("overlapping physical factory reservations")
         if not att["accepted"] and source["acceptance_lower"] == "1":
             raise ValueError("impossible rejected attempt for deterministic correcting factory")
         attempt_map[aid] = att
@@ -201,7 +212,14 @@ def consume_addressable_lp_t(spec):
 
     frame_ops_cnt = 2 if frame == "Z" else 0
     swap_ops_cnt = len(swap_proof["operations"]) + frame_ops_cnt
-    transfer_tail = min(Fraction(1), swap_ops_cnt * p_trans)
+    buffer_ticks = arrival_tick - chosen_att["end"] if physical_port is not None else 0
+    if physical_port is not None:
+        # The selected raw wire remains occupied through its final SWAP.
+        for other in attempts:
+            if (other["id"] != chosen_att["id"] and chosen_att["raw"] in other["wires"]
+                    and other["end"] > chosen_att["end"] and other["start"] < arrival_tick + swap_ops_cnt):
+                raise ValueError("physical factory reuses the retained output wire")
+    transfer_tail = min(Fraction(1), (swap_ops_cnt + buffer_ticks) * p_trans)
 
     locs_zz = sum(1 for _ in Instrument(zz_spec).c.locations())
     locs_xr = sum(1 for _ in Instrument(xr_spec).c.locations())
@@ -258,6 +276,8 @@ def consume_addressable_lp_t(spec):
             "frame": frame,
             "correction": correction,
             "swap_operations": swap_ops_cnt,
+            **({"physical_input_wire": chosen_att["raw"], "charged_buffer_ticks": buffer_ticks}
+               if physical_port is not None else {}),
             "arrival_tick": arrival_tick,
             "consume_start_tick": consume_start,
         },

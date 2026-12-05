@@ -1,0 +1,27 @@
+{
+  "acceptance_interval": [
+    "0.823622656532163945470188972095033219052948908",
+    "0.823622656532164352518214869183579044052911692"
+  ],
+  "closed_box_eligible": false,
+  "conditional_wrong_interval": [
+    "1.65683773868244889546677620937551982406570587E-12",
+    "1.65733195532725435849794175340446769448520714E-12"
+  ],
+  "distance": 5,
+  "endpoint": "accepted SOFT ideal terminal checks and logical readout",
+  "noise": "independent common-rate source locations with released label laws",
+  "omitted_mass_interval": [
+    "4.07048025897088545824999962783363837734196882E-16",
+    "4.07048025897088545824999962783363837734196883E-16"
+  ],
+  "order": 10,
+  "p": "1/10000",
+  "raw_locations": 3564,
+  "reference_circuit_sha256": "859d925c74712efaae8bab1d944f9e5be4e042e226eeafcc6d7bef9d6fbfbae5",
+  "retained_locations": 1996,
+  "schema": "ftqc-soft-reference-1",
+  "scope": "conditional on the released circuit-to-weight calculation",
+  "series_sha256": "6d2063aad96d8921575dda96fa0df74e49b5ef56182efe2dbc94900017974411",
+  "upstream_commit": "332bc0481843ebc9718e152e92f5ee10f8f0b148"
+}

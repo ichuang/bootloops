@@ -1281,3 +1281,5 @@ licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
 
 The [Golay carry installation and obstruction](ftqc_compose/GOLAY_CARRY_REPAIR.md) binds logical ports to a complete all-to-all physical tape and demonstrates a quantitative obstruction from noisy concentrated parity.
+
+The [SOFT physical checker](ftqc_magic/GUIDE.md#physical-soft-preparations) also replays standalone d3 noisy cultivation, produces a bare T law and computes the exact full encoded overlap at two physical surface handoffs. Its distance-five terminal checker reconstructs banked rational points from modular characters.
