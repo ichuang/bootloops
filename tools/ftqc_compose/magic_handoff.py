@@ -74,6 +74,13 @@ def consume_t(spec):
         ),
         locations=len(transfer["operations"]),
     )
+    if source.get("physical_port") is not None:
+        r["factory_p"] = spec["factory_receipt"]["physical_p"]
+        r["scope"] = (
+            "Exact physically heralded and twirled bare source independent of clean encoded data, "
+            "reference and subsequent noise. The native detector test includes ideal terminal "
+            "syndromes. Storage before handoff requires a separate memory account."
+        )
     acceptance = Fraction(source["acceptance_lower"])
     for case in r["cases"].values():
         case["attempt_joint_accepted_failure_upper"] = str(
