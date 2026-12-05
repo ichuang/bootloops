@@ -267,3 +267,32 @@ MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
 code written by Claude (Anthropic) under his supervision. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+## Ideal arithmetic census
+
+Run `python3 -m ftqc_uncompute ideal-census circuit.qasm` with `PYTHONPATH=tools`
+to price a previously verified arithmetic program in the BootLoops QASM dialect.
+Use this when a physical implementation needs a matched noiseless denominator.
+Use the arithmetic channel verifier separately to establish what the program computes.
+
+The result assumes all declared qubits remain allocated, lossless all-to-all
+connections, unit-duration operations and zero classical reaction time. It expands
+CCX into 6 CX, 7 T or T-dagger and 2 H gates, CSWAP by a CCX bracketed by two CX,
+SWAP into three CX, and Hadamard-measure-reset into three scheduled operations.
+CZ and CX each occupy two sites for one tick. The scheduler preserves wire order
+and classical dependencies. A conditional operation reserves its slot for either
+outcome. Global phase and annotations cost zero.
+
+`Q0`, `D0`, `G0`, `L0`, and `V0` are allocated qubits, scheduled ticks,
+unitary gates, locations including measurements, resets and live idles, and
+reserved qubit-ticks. `active` counts occupied operand sites per operation,
+`idle` counts waiting site-ticks, `CCX` counts operations requiring a Toffoli
+core, and `counts` gives the expanded histogram. Unsynthesized phase rotations,
+standalone classical arithmetic and unsupported dialect operations raise a refusal.
+The importer is for the emitted arithmetic subset; the census is an accounting
+routine for valid input.
+
+Run `python3 -m unittest ftqc_uncompute.test_ideal_census` with the same module
+path. A lone CX on three reserved qubits gives one gate, two active sites,
+one idle and two fault locations. The CQ-Add-8 public-173 carry example gives
+166 gates and 94 ticks across 17 wires.

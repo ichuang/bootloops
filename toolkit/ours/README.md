@@ -54,7 +54,7 @@ The registered packages, grouped as the index groups them:
   encoded operations, locality, and concatenated levels. `ftqc_extractors` checks logical
   measurements, `ftqc_compose` joins distillation, residual frames, and local-stochastic
   error bounds across operations, and `ftqc_uncompute` certifies and simplifies logical
-  reversible arithmetic using Hadamard-Measure-Reset (`HMR`), spooky pebbling, and
+  reversible arithmetic and [prices its ideal reference](../../tools/ftqc_uncompute/GUIDE.md#ideal-arithmetic-census) using a declared gate basis. Arithmetic rewrites use Hadamard-Measure-Reset (`HMR`), spooky pebbling, and
   superposition masking; `ftqc_decoders` certifies operational syndrome decoding and
   trapping-set bounds, and `ftqc_magic` verifies magic-state distillation factories,
   check-qubit recycling, Clifford-hook cultivation, Caliper escape postselection, and

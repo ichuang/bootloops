@@ -245,6 +245,17 @@ def _cmd_blocks(ns: argparse.Namespace) -> int:
     return 0 if rec["result"]["status"] == "proved" else 1
 
 
+def _cmd_ideal_census(ns: argparse.Namespace) -> int:
+    from .ideal_census import ideal_census
+    try:
+        result = ideal_census(Path(ns.input).read_text(encoding="utf-8"))
+        _write_or_print(json.dumps(result, indent=2, sort_keys=True), ns.output)
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def _cmd_selftest(_ns: argparse.Namespace) -> int:
     from .selftest import run_selftest
 
@@ -315,6 +326,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_msk.add_argument("--steps", type=int, default=None)
     p_msk.add_argument("-o", "--output", default=None)
     p_msk.set_defaults(func=_cmd_mask)
+
+    p_cost = sub.add_parser("ideal-census", help="Count elementary gates and schedule ideal arithmetic QASM")
+    p_cost.add_argument("input")
+    p_cost.add_argument("-o", "--output", default=None)
+    p_cost.set_defaults(func=_cmd_ideal_census)
 
     p_cnv = sub.add_parser("convert", help="Convert between .kmx, .qasm (OpenQASM 3), and ArithDAG .json")
     p_cnv.add_argument("input")
