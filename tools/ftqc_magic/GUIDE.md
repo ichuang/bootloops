@@ -373,3 +373,5 @@ Run this producer with normal Python assertions enabled. Each plan binds
 its precise producer version. The campaign archive also preserves the sealed
 worker that issued the adder-rate point. The offline soft-d5-point checker
 reconstructs a completed bank without compiling or running native code.
+
+At the adder rate p=1/10000 the installed bank includes a fresh closed distance-five calculation with 480 reconstruction primes and one held-out check. The terminal acceptance is 0.8236226565321639 and the conditional wrong-state probability is 1.6568377386824504e-12. The research archive supplies the native component hashes and inputs.

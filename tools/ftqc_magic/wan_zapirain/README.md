@@ -15,3 +15,5 @@ prime. For the five paper points those data were selected from the
 unmodified data/exact_points files. Each compact record includes the source
 file's SHA-256 digest. The checker repeats the signed character average, CRT
 height test and unused-prime checks independently of the authors' program.
+
+The sixth point, at p=1/10000, was produced for the eight-bit adder from the pinned physical source. Its 480 reconstruction primes and an additional held-out prime bind all eight signed characters to the exact result. The internal source hash identifies the complete campaign point.json.

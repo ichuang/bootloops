@@ -14,6 +14,10 @@ from ftqc_decoders.decimal_bounds import (
 from .soft_reference import PINS
 
 POINTS = {
+    "1/10000": (
+        "p0001",
+        "ac45a515ee2354c74756c819376693a2851d7dcd19014c9e304af6473df8dde1",
+    ),
     "1/2000": (
         "p0005",
         "a29d13e29d8739c32a7c1caaac33f7dd1fe25f1a3c48f726ead3e0bc6b4cf4e8",
