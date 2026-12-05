@@ -73,6 +73,12 @@ from .matching_peierls import (
     verify_collatz_wielandt_witness,
 )
 from .mwpm import MWPMResult, decode_mwpm
+from .orbit_pilot import (
+    complete_graph_orbit_coord_masses,
+    serfling_upper_margin,
+    stratified_srswor_summary,
+    validate_pilot_manifest_and_shards,
+)
 from .web_series import exact_eigenvalue, per_round_series
 from .relay_bp import decode_relay_bp
 from .sat_mwd import (
@@ -107,6 +113,10 @@ __all__ = [
     "bb72_problem",
     "bb144_gross_problem",
     "bit_positions",
+    "complete_graph_orbit_coord_masses",
+    "serfling_upper_margin",
+    "stratified_srswor_summary",
+    "validate_pilot_manifest_and_shards",
     "build_check_matrix_for_external",
     "build_receipt",
     "build_weight0_lrat_proof",

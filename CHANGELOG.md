@@ -10,6 +10,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-04. Extended `cluster_cert.py` and `accel/orbit_cluster_enum.cpp` with `--subshard-depth 4` (`max_cluster_size >= 4`), optional deterministic `--max-witnesses-per-size K` (`failing_witnesses_by_size`) in both C++ and Python, and fail-closed `SHARD-DUPLICATE-COORDINATE` / `decode_failures_only` consistency checks in `aggregate_cluster_orbit_shards`. Added `tools/ftqc_decoders/orbit_pilot.py` (`complete_graph_orbit_coord_masses`, `validate_pilot_manifest_and_shards`, `stratified_srswor_summary`, `serfling_upper_margin`) and selftest leg `L13_orbit_depth4_witnesses_and_pilot`. Existing callers and default shard outputs are unchanged.
+
 - 2026-12-04. Corrected cross-noise cluster polynomial evaluation for heterogeneous circuit mechanisms. Regenerate LS comparisons derived from depolarizing receipts.
 
 - 2026-12-03. Added fail-closed `--subshard-depth 3` (`subshard_depth=3` in `cluster_cert.py` and `orbit_cluster_enum.cpp`) with bit-exact C++/Python parity and `SHARD-CONFIG-MISMATCH` enforcement across mixed depths, enabling uniform `(r_a, w, v)` load balancing across large `subshard_mod` values at `w >= 4` circuit and `w >= 6` static.
