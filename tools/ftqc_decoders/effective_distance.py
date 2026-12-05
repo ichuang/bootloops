@@ -107,6 +107,7 @@ def run_decoder(
             max_exact_dim=int(cfg.get("max_exact_dim", 14)),
             osd_order=int(cfg.get("osd_order", 2)),
             osd_search_depth=int(cfg.get("osd_search_depth", 24)),
+            bp_fallback=bool(cfg.get("bp_fallback", True)),
         )
     if alg == "cluster_grow":
         from .local_cluster_decoders import decode_cluster_grow

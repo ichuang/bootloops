@@ -4,7 +4,7 @@ Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
 
 KIND: package (Python, standard library for the default tier). Construction
 and GF(2) algebra: `gf2.py`, `codes.py`, `interchange.py`, `constructions.py`,
-`families_highrate.py`. Logical bases, symmetries and actions: `basis.py`,
+`families_highrate.py`, `packet_basis.py`. Logical bases, symmetries and actions: `basis.py`,
 `symmetry.py`, `automorphisms.py`, `action_domain.py`. Distance legs:
 `minweight.py` (A), `cnf.py` + `sat.py` + `lrat.py` (B), `leangen.py` (C),
 `bch.py` (D), `cuts.py` (E), `concat.py` (F), `orbit_minweight.py` (G).
@@ -29,7 +29,7 @@ other FTQC tools take as inputs.
 - **Constructions** (`ftqc_codes-construction-1`): hypergraph products,
   cyclic and finite-group lifted products, two-block group algebra codes,
   balanced products, quantum Tanner codes, radial codes and pair-partition
-  codes (`pp184`, `pp256`, `pp576`, `apm1152`), and imports of sparse JSON and
+  codes (`pp104`, `pps110a`, `pp160`, `pp180`, `pp184`, `pp232`, `pp248`, `pp256`, `pp276`, `pp576`, `apm1152`, `apm2304_i1`, `apm2304_i2`, `apm4608_i1`, `apm4608_i2`), CRT maximal-abelian subgroup linearization, and packet-guided / systematic standard-form logical bases (`packet_basis.py`), and imports of sparse JSON and
   MatrixMarket matrices with explicit coordinate maps (`ftqc_codes-import-1`).
   Published claims, upper witnesses, proved lower bounds and simulation
   estimates are kept in separate fields.

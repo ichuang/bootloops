@@ -1846,7 +1846,11 @@ def aggregate_cluster_orbit_shards(
         sub_i = int(sh.get("subshard_idx", 0))
         sub_m = int(sh.get("subshard_mod", 1))
         sub_d = int(sh.get("subshard_depth", 2))
-        by_range.setdefault((os_, oe_), set()).add((sub_i, sub_m, sub_d))
+        seen_subs = by_range.setdefault((os_, oe_), set())
+        sub_key = (sub_i, sub_m, sub_d)
+        if sub_key in seen_subs:
+            raise RefusalError("DUPLICATE-SHARD", f"Duplicate orbit subshard {sub_key} in range [{os_}, {oe_})")
+        seen_subs.add(sub_key)
         total_raw += int(sh["raw_clusters_enumerated"])
         for s in range(1, max_s + 1):
             sk = str(s)
@@ -2550,7 +2554,7 @@ def build_qldpc_memory_circuit(
         return build_bb_parallel_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
     if sched == "colored":
         return build_css_colored_memory_circuit(code_spec, rounds=rounds, basis=basis)
-    if sched == "group_lp":
+    if sched in ("group_lp", "cpm_pp", "apm_crt"):
         from .lp_schedules import build_group_lp_memory_circuit
         return build_group_lp_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
     if sched != "flagged":

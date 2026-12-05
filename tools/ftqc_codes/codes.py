@@ -287,6 +287,61 @@ def _apm1152():
     return families_highrate.apm1152_580()
 
 
+def _pp104():
+    from . import families_highrate
+    return families_highrate.pp104_30()
+
+
+def _pps110a():
+    from . import families_highrate
+    return families_highrate.pps110a_8()
+
+
+def _pp160():
+    from . import families_highrate
+    return families_highrate.pp160_68()
+
+
+def _pp180():
+    from . import families_highrate
+    return families_highrate.pp180_42()
+
+
+def _pp232():
+    from . import families_highrate
+    return families_highrate.pp232_62()
+
+
+def _pp248():
+    from . import families_highrate
+    return families_highrate.pp248_66()
+
+
+def _pp276():
+    from . import families_highrate
+    return families_highrate.pp276_98()
+
+
+def _apm2304_i1():
+    from . import families_highrate
+    return families_highrate.apm2304_1156_i1()
+
+
+def _apm2304_i2():
+    from . import families_highrate
+    return families_highrate.apm2304_1156_i2()
+
+
+def _apm4608_i1():
+    from . import families_highrate
+    return families_highrate.apm4608_2308_i1()
+
+
+def _apm4608_i2():
+    from . import families_highrate
+    return families_highrate.apm4608_2308_i2()
+
+
 def _qt_d8_36():
     from . import families_highrate
     return families_highrate.quantum_expanders_d8_36_8_3()
@@ -323,10 +378,21 @@ NAMED = {
     "bb144": lambda: bb(12, 6, ["x3", "y1", "y2"], ["y3", "x1", "x2"], "BB144"),
     "radial90": _radial90,
     "lp6_2": _lp6_2,
+    "pp104": _pp104,
+    "pps110a": _pps110a,
+    "pp160": _pp160,
+    "pp180": _pp180,
     "pp184": _pp184,
+    "pp232": _pp232,
+    "pp248": _pp248,
     "pp256": _pp256,
+    "pp276": _pp276,
     "pp576": _pp576,
     "apm1152": _apm1152,
+    "apm2304_i1": _apm2304_i1,
+    "apm2304_i2": _apm2304_i2,
+    "apm4608_i1": _apm4608_i1,
+    "apm4608_i2": _apm4608_i2,
     "qt_d8_36": _qt_d8_36,
     "qt_s3_288": _qt_s3_288,
 }

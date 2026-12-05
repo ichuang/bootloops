@@ -6,7 +6,7 @@ KIND: package (Python standard library; imports `ftqc_faults` (audit engine)
 and `ftqc_codes`). Core: `gadget.py`, `effects.py`, `props.py`, `library.py`,
 `certify.py`. Large codes and levels: `levels.py`, `factories.py`,
 `cones.py`, `roles.py`, `columns.py`. Surgery instruments: `surgery*.py`,
-`surface_surgery.py`, `parsimonious.py`, `bicycle_ports.py` (see
+`surface_surgery.py`, `parsimonious.py`, `bicycle_ports.py`, `conv_surgery.py` (chain-map convolution surgery) (see
 [SURGERY.md](SURGERY.md)). Transfers and installed routes:
 `magic_transfer.py`, `occupied_transfer.py`, `installed_action.py`. Staged
 non-Clifford gates: `staged*.py` (see [STAGED.md](STAGED.md)). `selftest.py`,
