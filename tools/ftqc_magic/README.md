@@ -54,3 +54,11 @@ python3 -m ftqc_magic suggest --target T --p 1/1000 --infidelity 1/10000000000
 | Litinski asymmetric sizing, Gidney–Fowler `C2T` catalysis, & pipeline composer | `pipeline.py`, `bridges/` | [Gidney & Fowler 2019](https://arxiv.org/abs/1812.01238) · [Litinski 2019](https://arxiv.org/abs/1905.06903) |
 
 See [GUIDE.md](GUIDE.md) for subcommands, the receipt schema, the correlation and catalysis hazards, the known gaps (including the heuristic surface-code error and the cultivation escape gap) and the bibliography, and [../FTQC.md](../FTQC.md) for how `ftqc_magic` connects to `ftqc_codes`, `ftqc_faults`, `ftqc_decoders`, `ftqc_extractors`, `ftqc_compose`, and `ftqc_uncompute`.
+
+The [SOFT reference checker](GUIDE.md#soft-ideal-terminal-readout) encloses the
+accepted wrong-logical probability from Wan and Zapirain's pinned fault-weight
+sums. Run `check` on `tools/ftqc_magic/examples/soft-reference.json` and replay
+the resulting receipt with `verify`.
+The [physical SOFT preparations](GUIDE.md#physical-soft-preparations) replay
+the d3 circuit at arbitrary rational noise with NumPy and emit exact bare-T
+preparations or a bounded, framed handoff onto a surface patch.

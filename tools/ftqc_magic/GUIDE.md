@@ -274,3 +274,51 @@ MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
 code written by Claude (Anthropic) under his supervision. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+### SOFT ideal terminal readout
+
+Use `check` and `verify` with `examples/soft-reference.json`. The spec selects
+distance 3 or 5, an exact common physical noise probability and a retained order
+from 0 to 10. The tool authenticates Wan and Zapirain's bundled raw subset
+sums, evaluates the known accepted and accepted-wrong masses, and bounds the
+remaining histories by their exact binomial mass. Endpoints round outward
+to 45 significant digits. At a given order the conditional endpoints correspond
+to all omitted histories accepting correctly or all accepting wrongly.
+Distance 3 means the standalone SOFT circuit. These reference receipts describe
+an ideal terminal syndrome and logical measurement. Factory delivery requires
+a surviving physical output, an observable acceptance decision and a costed
+handoff. The reference receipt does not implement the delivery interface.
+
+### Physical SOFT preparations
+
+Run `check` and `verify` on `examples/soft/soft-d3.json` or
+`examples/soft/soft-surface.json` with NumPy installed. The sparse density-matrix
+transfer uses arbitrary-size integer pairs in Q(√2). A rational noise input
+replaces every common-rate noise parameter in the specified circuit. The
+numerator/denominator pairs in hexadecimal preserve the full exact
+probabilities for interoperable replay. For example, decode a pair with
+`Fraction(int(pair[0], 16), int(pair[1], 16))`.
+
+* `soft-d3` with `circuit=reference` evaluates the complete published
+  standalone circuit from the gates and terminal readout. `decode` and
+  `puncture` accept on physical reports and export one bare qubit on wire 7.
+  Their last ideal measurement defines the observable used to characterize
+  that surviving wire. Independent attempts yield the stated mean cost.
+* Append `-twirled` to either physical variant to spend four additional
+  ticks on a random Clifford twirl with local zero-latency feedback. An RX/MZ
+  coin on freed wire 3 chooses I,I or X,S on wire 7. All four slots on the
+  output undergo independent single-qubit depolarization. This variant's
+  `read_delivery` interface supplies an exact accepted Z-error distribution.
+  The raw variants supply a trace-distance bound for a general consumer.
+* `soft-surface` attaches the SOFT color patch to a distance-3 or distance-5
+  rotated surface patch with four nearest-neighbor SWAPs and a transversal
+  phase correction. The receipt gives the actual patch frame at the last
+  physical tick and an all-orders encoded infidelity upper bound. Its
+  conservative proof charges every possible fault in the transfer to failure.
+  Subsequent storage and gate operations require a matching patch schedule.
+  The single-bare-wire delivery interface refuses this encoded port.
+
+All three specifications are checked by rebuilding the selected calculation
+and comparing the complete receipt. A known-answer replay for the reference is
+Wan and Zapirain's standalone d3 grid at p=1/1000. At zero noise the punctured
+branch accepts with probability 1/64 and every accepted output is correct.

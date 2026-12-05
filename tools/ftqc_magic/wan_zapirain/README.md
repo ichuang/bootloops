@@ -1,0 +1,10 @@
+The unchanged files d3.json and d5.json come from data/series in Kwok Ho Wan and Ainhoa Zapirain's companion release for *Exact logical error rates for magic state cultivation*, commit 332bc0481843ebc9718e152e92f5ee10f8f0b148. Their Apache 2.0 license is included. [Pinned release](https://github.com/kh428/exact_ler_for_msc/tree/332bc0481843ebc9718e152e92f5ee10f8f0b148)
+
+The standalone d3 circuit clifft_d3_p001.stim is unchanged from the same
+release's data/inputs directory, where the SOFT origin and Apache 2.0 notice
+are recorded at the head of the file. The other three circuit files adapt its
+39-tick noisy prefix. decoded-d3 and punctured-d3 replace the terminal
+diagnostic with physical mixed-basis readouts, a native S and an offline
+measurement on the surviving wire. The prefix-only diagnostic measures X7
+solely to trace the state. These three modified circuits were created for
+BootLoops in December 2026.
