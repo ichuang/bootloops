@@ -137,6 +137,6 @@
     "tight_known": true
   },
   "schema": "ftqc_magic-receipt-1",
-  "source_sha256": "cafc724be4f6f27e1fc6007cf3b9b89319358a98fee0137b153962c12df83cff",
+  "source_sha256": "d53ec44a43519010a1616fee8b51ebd894cf78c2254472247ce97d30475929ee",
   "spec_sha256": "86c69a8adaf8e0088015bcdf6913a6593070e407fd22c40476a0c73f0ba8f7bb"
 }

@@ -193,6 +193,6 @@
   "kind": "qldpc",
   "optimality_gap": null,
   "schema": "ftqc_magic-receipt-1",
-  "source_sha256": "cafc724be4f6f27e1fc6007cf3b9b89319358a98fee0137b153962c12df83cff",
+  "source_sha256": "d53ec44a43519010a1616fee8b51ebd894cf78c2254472247ce97d30475929ee",
   "spec_sha256": "86ab2314824591378e2f75f4e867372efba340ec6ec926675ddcdafd9675cf05"
 }

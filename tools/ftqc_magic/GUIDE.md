@@ -344,3 +344,32 @@ reservations, charges buffered output ticks at transfer_p, and protects
 the selected wire through the swap. The logical gate consumes a specified
 arrived state. Memory protection of data waiting for a factory and a
 complete arithmetic schedule require their own error account.
+
+### Produce a fresh closed distance-five point
+
+The optional producer lives in ftqc_magic.producers. It uses the upstream
+Wan–Zapirain checkout at 332bc0481843ebc9718e152e92f5ee10f8f0b148, its
+Python dependencies and a C++17 compiler. Run these commands with the
+BootLoops tools directory on PYTHONPATH. Use an empty working directory for
+a new rate. The first-stage tomography must admit a nonnegative
+syndrome-resolved mixture. The native producer supports 0 ≤ p < 1/2.
+
+    release=/path/to/exact_ler_for_msc
+    work=/path/to/new-point
+    rate=1/10000
+    mkdir -p "$work"
+    python -m ftqc_magic.producers.first_stage "$release" --generate-p "$rate" > "$work/first-stage.json"
+    python -m ftqc_magic.producers.wan_zapirain prepare "$release" "$work" --p "$rate"
+    python -m ftqc_magic.producers.wan_zapirain build "$release" "$work"
+    python -m ftqc_magic.producers.wan_zapirain pilot "$release" "$work"
+
+The plan contains the complete prime list and its reconstruction height.
+For each zero-based prime index run component with --index i for each
+combination of --central 0 or 1 and --component 0 or 1. Run growth with
+the same --index after all four sectors complete. Finally run verify with
+the release and work arguments. The output point.json contains the three
+exact fractions, all modular characters and their physical provenance.
+Run this producer with normal Python assertions enabled. Each plan binds
+its precise producer version. The campaign archive also preserves the sealed
+worker that issued the adder-rate point. The offline soft-d5-point checker
+reconstructs a completed bank without compiling or running native code.
