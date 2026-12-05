@@ -61,4 +61,4 @@ sums. Run `check` on `tools/ftqc_magic/examples/soft-reference.json` and replay
 the resulting receipt with `verify`.
 The [physical SOFT preparations](GUIDE.md#physical-soft-preparations) replay
 the d3 circuit at arbitrary rational noise with NumPy and emit exact bare-T
-preparations or a bounded, framed handoff onto a surface patch.
+preparations or the exact encoded fidelity of a framed handoff onto a distance-three or distance-five surface patch. The standard-library distance-five point checker verifies stored modular characters against a held-out prime.

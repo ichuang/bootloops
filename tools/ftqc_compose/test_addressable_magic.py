@@ -1,6 +1,7 @@
 """Unit tests for Milestone 5 addressable `LP(6,2)` logical-T handoff and negative controls."""
 
 import copy
+import importlib.util
 from fractions import Fraction
 import unittest
 
@@ -71,6 +72,30 @@ class AddressableMagicHandoffTests(unittest.TestCase):
         s_z["frame"] = "Z"
         s_z["correction"] = "Z"
         self.assertEqual(consume_addressable_lp_t(s_z)["transfer"]["swap_operations"], 9)
+
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "physical transfer needs NumPy")
+    def test_cultivated_t_uses_its_physical_schedule_and_output(self):
+        spec = _make_lp6_t_spec()
+        factory = dict(kind="soft-d3", circuit="puncture-twirled", p=0)
+        spec.update(factory=factory, factory_receipt=build_magic_receipt(factory))
+        attempt = spec["attempts"][0]
+        attempt.update(end=44, wires=list(range(6, 21)), raw=13)
+        spec["delivery_request"]["arrival_tick"] = 46
+        result = consume_addressable_lp_t(spec)
+        self.assertEqual(result["transfer"]["physical_input_wire"], 13)
+        self.assertEqual(result["transfer"]["charged_buffer_ticks"], 2)
+        self.assertEqual(Fraction(result["error_propagation"]["transfer_fault_upper"]),
+                         9 * Fraction(spec["transfer_p"]))
+        for change, message in (({"end": 43}, "duration"), ({"raw": 6}, "raw wire")):
+            bad = copy.deepcopy(spec)
+            bad["attempts"][0].update(change)
+            with self.assertRaisesRegex(ValueError, message):
+                consume_addressable_lp_t(bad)
+        for start, message in ((20, "overlapping"), (44, "retained output")):
+            bad = copy.deepcopy(spec)
+            bad["attempts"].append(dict(attempt, id="other", start=start, end=start + 44))
+            with self.assertRaisesRegex(ValueError, message):
+                consume_addressable_lp_t(bad)
 
     def test_negative_controls_ccz_reversed_frame_and_correlated_batch(self):
         base = _make_lp6_t_spec("correcting")

@@ -334,3 +334,13 @@ validates primality witnesses, reconstructs the two joint probabilities under
 the recorded sufficient denominator, and tests the result at held-out primes.
 It requires eight signed characters per prime. A terminal point cannot enter
 a single-qubit delivery port.
+
+An addressable LP(6,2) consumer can swap the physically twirled output into
+its occupied resource slot. In each attempt transcript, wires[q] maps the
+factory's site q to the physical wire. Reserve the full 87 ticks for a
+decoded twirled preparation, or 44 for a punctured twirled preparation.
+The raw output is the mapped site 7. The checker verifies disjoint active
+reservations, charges buffered output ticks at transfer_p, and protects
+the selected wire through the swap. The logical gate consumes a specified
+arrived state. Memory protection of data waiting for a factory and a
+complete arithmetic schedule require their own error account.

@@ -10,7 +10,7 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
-- 2026-12-05. Added SOFT reference enclosures, exact d3 physical replay and causal bare and surface T outputs in `ftqc_magic check/verify`. See the ftqc_magic guide.
+- 2026-12-05. Added SOFT reference enclosures, authenticated distance-five modular points, exact d3 physical replay, bare-T ports and exact framed surface fidelities in `ftqc_magic check/verify`. See the ftqc_magic guide.
 
 - 2026-12-05. Added the opt-in `ftqc_uncompute ideal-census` command for the elementary gate, live-location and qubit-time cost of a verified arithmetic QASM program.
 
