@@ -97,7 +97,10 @@ class TestLPSchedulesAndPhase2Controls(unittest.TestCase):
 
     def test_b2a_hook_distance_drop_and_clean_twin(self) -> None:
         """B2-a (`HOOK-DISTANCE-DROP`): bad_hook=True drops Stim distance below d; clean twin preserves d."""
-        import stim
+        try:
+            import stim
+        except ImportError:
+            self.skipTest("stim not installed in stdlib-only environment")
         from ftqc_faults.audit.record_model import RecordModel
         from ftqc_faults.audit.stimleg import to_stim
 
