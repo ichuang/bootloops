@@ -10,6 +10,8 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-05. Added the opt-in `ftqc_uncompute ideal-census` command for the elementary gate, live-location and qubit-time cost of a verified arithmetic QASM program.
+
 - 2026-12-05. Hardened `ftqc_decoders/cluster_cert.py` (`SHARD-DUPLICATE-COORDINATE` refusal on overlapping orbit subshards) and `ftqc_decoders/effective_distance.py` (forward `bp_fallback` in `run_decoder` for `local_mwd` bit-exact C++/Python parity); added `C27`–`C30` ultra-high-rate CSS adversarial controls in `ftqc_compose/test_competition_exploits.py` (all rejected with `0` leaked).
 
 - 2026-12-05. Added CPM-PP and APM-CRT syndrome-extraction schedules (`ftqc_decoders/lp_schedules.py`, `cluster_cert.py`, `test_lp_schedules.py`) with banked hook-safe `CPM_PP_SAFE_BLOCK_ORDERS`, exact Heisenberg pullback verification, and full Z_P/CRT spacetime DEM automorphism lifting; added `ftqc_gadgets/conv_surgery.py` (`test_conv_surgery.py`) implementing Maskara et al. direct starters with Definition 2 logical-faithfulness checks, spatial chain-map convolution with fail-closed unit checks & Prop. 3 witnesses, homological-product temporal fault complexes, subgroup H<=G programmability tradeoffs, and certified parallel magic-state loading (`CULTIVATION-ESCAPE-GAP` enforced), refactoring `ftqc_extractors/addressable_surgery.py::build_pp256_orbit_surgery_study` to delegate to `conv_surgery.py` with bit-exact `PP256_Merged576` SHA parity.
