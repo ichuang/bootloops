@@ -89,6 +89,25 @@ def _span(rows):
     return result
 
 
+def seam_schedule(source_coords, moves, phase="S_DAG"):
+    """Price the orientation and every operation on the transported data."""
+    phase_exponent = {"S": 2, "S_DAG": 6}[phase]
+    words = _span(mask(face) for face in FACES)
+    for word in words:
+        # U maps |w> and |complement w> with relative phase +i.
+        if (phase_exponent * (7 - 2 * word.bit_count())) % 8 != 2:
+            raise ValueError("seam phase would deliver a different magic state")
+    carriers = [source_coords[q] for q in SITES]
+    stationary = [q for q in carriers if all(q != a for a, b in moves)]
+    layers = [[[phase, site] for site in carriers]]
+    for reverse in (False, True, False):
+        layers.append(
+            [["CX", b, a] if reverse else ["CX", a, b] for a, b in moves]
+            + [["I", site] for site in stationary]
+        )
+    return layers
+
+
 def transfer_witness(distance, source):
     filename = f"lattice-surgery-error-detection-3-to-{distance}.stim"
     raw = pinned(ROOT / "msc_ls" / filename, ESCAPE_PINS[distance])
@@ -181,6 +200,7 @@ def transfer_witness(distance, source):
         or any(sum(abs(u - v) for u, v in zip(a, b)) != 1 for a, b in moves)
     ):
         raise ValueError("invalid parallel transfer SWAPs")
+    seam = seam_schedule(source_coords, moves)
     frames = witness["flows"]
     for key, row in frames.items():
         pullback(ops, row, key[0], 241 if key in ("X", "Z") else None)
@@ -217,7 +237,9 @@ def transfer_witness(distance, source):
         rectangle_sites=(1 + box[0][1] - box[0][0]) * (1 + box[1][1] - box[1][0]),
         source_to_surface_swaps=moves,
         transfer_channels=dict(charged),
-        seam_locations=28,
+        seam_layers=seam,
+        seam_locations=sum(len(layer) for layer in seam),
+        target_frame="Pauli correction signs relative to each output stabilizer and X/Z logical in flow_table",
         attempt_ticks=39 + 1 + 3 + ticks,
     )
 
@@ -229,7 +251,8 @@ def surface_receipt(spec):
     if type(d) is not int or d not in ESCAPE_PINS:
         raise ValueError("surface transfer distance must be 3 or 5")
     try:
-        from .soft_pauli import evaluate, exact_point
+        from .soft_pauli import exact_point
+        from .soft_moments import prefix as physical_prefix, joint_overlaps
     except ModuleNotFoundError as exc:
         raise ValueError("physical SOFT replay requires NumPy") from exc
     p = parse_exact_probability(spec["p"])
@@ -237,16 +260,17 @@ def surface_receipt(spec):
     path = ROOT / "wan_zapirain" / fname
     source = pinned(path, digest)
     transfer = transfer_witness(d, source)
-    prefix = ROOT / "wan_zapirain/d3-prefix-with-diagnostic.stim"
-    pinned(prefix, PREFIX_SHA)
-    data = evaluate(prefix, 0, 1000000007, p, exact=True, return_fractions=True)
-    acc, irr = data["sqrt2_pair"]["A"]
+    moments, acc, _ = physical_prefix(p)
     code, wrong = exact_point(path, p)
-    if irr or not 0 < acc <= 1 or not 0 <= wrong <= code <= acc:
+    if not 0 < acc <= 1 or not 0 <= wrong <= code <= acc:
         raise ValueError("invalid causal conditioning")
     fin = (code - wrong) / acc
     m = sum(transfer["transfer_channels"].values()) + transfer["seam_locations"]
-    fidelity = fin * (1 - p) ** m
+    fault_free_lower = fin * (1 - p) ** m
+    lower, upper, blocks = joint_overlaps(d, moments, p)
+    fidelity = max(fault_free_lower, lower)
+    if fidelity > upper:
+        raise ArithmeticError("independent encoded-overlap bounds disagree")
     return dict(
         schema="ftqc-soft-surface-1",
         source_sha256=digest,
@@ -256,6 +280,13 @@ def surface_receipt(spec):
         acceptance_hex=_ratio(acc),
         acceptance_lower=fraction_to_outward_strs(acc, 40)[0],
         input_encoded_overlap_lower=fraction_to_outward_strs(fin, 40)[0],
+        fault_free_overlap_lower=fraction_to_outward_strs(fault_free_lower, 40)[0],
+        encoded_overlap_interval=[
+            fraction_to_outward_strs(fidelity, 40)[0],
+            fraction_to_outward_strs(upper, 40)[1],
+        ],
+        projector_blocks=blocks,
+        output_encoded_infidelity_lower=fraction_to_outward_strs(1 - upper, 40)[0],
         output_encoded_infidelity_upper=fraction_to_outward_strs(1 - fidelity, 40)[1],
         extra_fault_locations=m,
         output=transfer,

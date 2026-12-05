@@ -113,7 +113,7 @@
     "cwd": "root"
   },
   "ftqc_magic": {
-    "cmd": "python3 tools/ftqc_magic/selftest.py && python3 -m unittest ftqc_magic.test_action_program",
+    "cmd": "python3 tools/ftqc_magic/selftest.py && python3 -m unittest ftqc_magic.test_action_program ftqc_magic.test_soft_reference ftqc_magic.test_soft_factory",
     "cwd": "root"
   },
   "ftqc_uncompute": {

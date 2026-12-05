@@ -153,6 +153,6 @@
   "kind": "pipeline",
   "optimality_gap": null,
   "schema": "ftqc_magic-receipt-1",
-  "source_sha256": "da0aa0c64edab975ae80dccd79df05b68cf1717280b78e1839d718ab510ec7b5",
+  "source_sha256": "da89c4d0e9fe878dd9a59ca24de85b850adc6a7aec9f164b1a6d0651dac36a24",
   "spec_sha256": "6f461d4677867d8868e840a72fa6c5ee161c6b9309ae2c7f0cae583dffb25f89"
 }

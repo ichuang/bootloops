@@ -314,7 +314,10 @@ probabilities for interoperable replay. For example, decode a pair with
   rotated surface patch with four nearest-neighbor SWAPs and a transversal
   phase correction. The receipt gives the actual patch frame at the last
   physical tick and an all-orders encoded infidelity upper bound. Its
-  conservative proof charges every possible fault in the transfer to failure.
+  checker propagates framed stabilizer and magic-axis products through the noisy
+  transfer. It sums the full target projector at distance 3 and bounds its
+  joint probability with three commuting groups at distance 5. It also
+  rechecks a conservative fault-free-branch bound.
   Subsequent storage and gate operations require a matching patch schedule.
   The single-bare-wire delivery interface refuses this encoded port.
 

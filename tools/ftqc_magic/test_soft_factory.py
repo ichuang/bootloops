@@ -5,7 +5,7 @@ import unittest
 
 from .certify import build_receipt
 from .delivery import read_delivery
-from .soft_escape import pullback, transfer_witness, ROOT
+from .soft_escape import pullback, transfer_witness, seam_schedule, ROOT
 
 
 class SurfaceFlowTests(unittest.TestCase):
@@ -15,6 +15,10 @@ class SurfaceFlowTests(unittest.TestCase):
             port = transfer_witness(d, source)
             self.assertEqual(sum(port["transfer_channels"].values()), m)
             self.assertEqual(port["attempt_ticks"], 73)
+            self.assertEqual(list(map(len, port["seam_layers"])), [7, 7, 7, 7])
+            self.assertEqual(port["seam_layers"][0][0][0], "S_DAG")
+        with self.assertRaisesRegex(ValueError, "different magic state"):
+            seam_schedule({}, [], "S")
         ops = [("CX", [0, 1], None)]
         row = {"output_qubits": [0, 1], "visible_rec_zero_based": [], "invert": False}
         pullback(ops, row, "X", 0)
@@ -25,6 +29,16 @@ class SurfaceFlowTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 pullback(ops, changed, "X", 0)
+
+    @unittest.skipUnless(
+        importlib.util.find_spec("numpy"), "physical transfer needs NumPy"
+    )
+    def test_surface_blocks_fix_noiseless_target(self):
+        for distance, groups in ((3, 1), (5, 3)):
+            result = build_receipt(dict(kind="soft-surface", distance=distance, p=0))
+            self.assertEqual(result["encoded_overlap_interval"], ["1", "1"])
+            self.assertEqual(len(result["projector_blocks"]), groups)
+            self.assertEqual(result["output_encoded_infidelity_upper"], "0")
 
     @unittest.skipUnless(
         importlib.util.find_spec("numpy"), "physical transfer needs NumPy"
