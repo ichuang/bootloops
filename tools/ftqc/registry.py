@@ -350,6 +350,7 @@ def _reconstruct_non_css_model_cached(
         build_knill_ec_schedule,
         build_steane_ec_schedule,
         build_two_flag_schedule,
+        build_two_round_percolation_schedule,
     )
 
     code, _ = get_code(code_name)
@@ -392,6 +393,8 @@ def _reconstruct_non_css_model_cached(
         r_max_val = int(af_map.get("r_max", 30))
         deliv_anc_q = int(af_map.get("delivered_ancilla_qubits", 2 * code.n))
         d_ver_val = int(af_map.get("d_ver", d_lb_in))
+        rgran_val = str(af_map.get("retry_granularity", "whole_block"))
+        exh_mult_val = len(code.checks) if rgran_val == "per_cat" else 1
         fn = build_knill_ec_schedule if model_scope == "knill_ec" else build_steane_ec_schedule
         sched = fn(
             code,
@@ -404,6 +407,7 @@ def _reconstruct_non_css_model_cached(
             d_ver=d_ver_val,
             rho_rej=rho_str,
             r_max=r_max_val,
+            exhaust_mult=exh_mult_val,
             include_observables=include_observables,
         )
         exh = sched["exhaustion_penalty"]
@@ -413,6 +417,25 @@ def _reconstruct_non_css_model_cached(
             "exhaustion_penalty": f"{exh.numerator}/{exh.denominator}",
             "rho_rej": rho_str,
             "r_max": r_max_val,
+            "noise_rates": nr_strs,
+        }
+    if model_scope == "two_round":
+        sched = build_two_round_percolation_schedule(
+            code,
+            p_1q=p1q,
+            p_2q=p2q,
+            p_prep=ppr,
+            p_meas=pms,
+            p_idle=pid,
+            d_lb=d_lb_in,
+            rounds=2,
+            flagged=True,
+            include_observables=include_observables,
+        )
+        return code, sched["dem"], int(sched["d_circ"]), {
+            "physical_qubits_per_block": int(sched["physical_qubits_per_block"]),
+            "circuit_ticks": int(sched["circuit_ticks"]),
+            "exhaustion_penalty": "0/1",
             "noise_rates": nr_strs,
         }
     if model_scope in ("two_flag_12", "two_flag_16"):
@@ -445,7 +468,7 @@ def reconstruct_non_css_model(
         nr_items = tuple(sorted((str(k), str(Fraction(str(noise_rates[k])))) for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")))
     af_items = None
     if ancilla_factory_params is not None:
-        af_items = tuple(sorted((str(k), str(v)) for k, v in ancilla_factory_params.items() if k in ("rho_rej", "r_max", "delivered_ancilla_qubits", "d_ver")))
+        af_items = tuple(sorted((str(k), str(v)) for k, v in ancilla_factory_params.items() if k in ("rho_rej", "r_max", "delivered_ancilla_qubits", "d_ver", "schedule_mode", "retry_granularity")))
     return _reconstruct_non_css_model_cached(
         str(code_name),
         str(model_scope),
@@ -555,7 +578,7 @@ def verify_registry_percolation_term(
 ) -> dict[str, Any]:
     """Verify a registered `ftqc_non_css-percolation-1/-2` term with Stage-I, noise, & KP replay."""
     from ftqc_non_css.certify import derive_equitable_orbits
-    from ftqc_non_css.contraction import StageIConfig, verify_trapping_completeness_lrat
+    from ftqc_non_css.contraction import StageIConfig, verify_stage1_d2_completeness, verify_trapping_completeness_lrat
     from ftqc_non_css.percolation_kp import verify_bipartite_perc_witness
     from ftqc_non_css.symplectic import _apply_local_clifford, verify_local_clifford_automorphism
 
@@ -727,7 +750,15 @@ def verify_registry_percolation_term(
             raise ValueError(f"UNCOSTED-ANCILLA-RETRY: {reg_id!r} ancilla_retry mismatch vs schedule")
 
     t_core = int(claim["t_core"])
-    cfg = StageIConfig(d_lb=d_eff, t_core=t_core, r_trap=max(1, t_core), r_ball=max(1, (t_core + 1) // 2))
+    has_d2_cert = isinstance(claim.get("stage1_d2_cert"), dict)
+    claims_s1_d2 = has_d2_cert or (bool(diag.get("stage1_lrat_verified")) and diag.get("stage1_completeness_mode") == "local_mwd_cert")
+    rb_cl = claim.get("r_ball")
+    if claims_s1_d2:
+        eff_rb = int(rb_cl) if rb_cl is not None else max(1, t_core)
+        cfg = StageIConfig(d_lb=d_eff, t_core=t_core, r_trap=max(1, t_core), r_ball=eff_rb, require_complete_ball=True)
+    else:
+        eff_rb = int(rb_cl) if rb_cl is not None else max(1, (t_core + 1) // 2)
+        cfg = StageIConfig(d_lb=d_eff, t_core=t_core, r_trap=max(1, t_core), r_ball=eff_rb)
 
     st1_from_diag = isinstance(diag.get("stage1_trapping"), dict)
     st1 = diag.get("stage1_trapping") if st1_from_diag else term.get("stage1_trapping")
@@ -735,9 +766,20 @@ def verify_registry_percolation_term(
     s1_verified = False
     claim_s1_sha = str(claim.get("stage1_sha256", ""))
 
-    if require_stage1_lrat and not isinstance(st1, dict):
+    if has_d2_cert and not isinstance(st1, dict):
+        if not bool(diag.get("stage1_lrat_verified", False)) or not claim_s1_sha:
+            raise ValueError(
+                f"UNVERIFIED-STAGE1-COMPLETENESS: {reg_id!r} D2 receipt lacks stage1_lrat_verified/stage1_sha256"
+            )
+        d2c = claim["stage1_d2_cert"]
+        verify_stage1_d2_completeness(model, cfg, d2c)
+        if claim_s1_sha != digest(d2c["claim"]):
+            raise ValueError(f"UNVERIFIED-STAGE1-COMPLETENESS: {reg_id!r} stage1_d2_cert sha256 mismatch")
+        s1_rec = d2c
+        s1_verified = True
+    elif require_stage1_lrat and not isinstance(st1, dict):
         raise ValueError(
-            f"UNVERIFIED-STAGE1-COMPLETENESS: {reg_id!r} (t_core={t_core}) lacks Stage-I LRAT trapping proof"
+            f"UNVERIFIED-STAGE1-COMPLETENESS: {reg_id!r} (t_core={t_core}) lacks Stage-I LRAT or D2 completeness proof"
         )
     if isinstance(st1, dict):
         if st1_from_diag:

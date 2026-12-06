@@ -345,6 +345,28 @@ struct OrbitClusterSolver {
     std::vector<std::vector<int>> orb_coset_reps;
     std::vector<BitN> elig_mask;
 
+    // Precomputed static helpers & reusable scratch workspace (exact zero-alloc inner loop)
+    bool all_soft_w_nonneg = true;
+    std::vector<int> soft_w_order;
+    std::vector<BitM> det_ball_mask;
+    std::vector<int> chk_off;
+    std::vector<int> chk_edge_var;
+    std::vector<int> var_off;
+    std::vector<int> var_edge_id;
+    std::vector<int> var_edge_chk;
+
+    mutable std::vector<int64_t> bp_v2c;
+    mutable std::vector<int64_t> bp_post;
+    mutable std::vector<int> bp_chk_par;
+    mutable std::vector<int64_t> bp_chk_min1;
+    mutable std::vector<int64_t> bp_chk_min2;
+    mutable std::vector<int> bp_chk_min1_idx;
+    mutable std::vector<int> bp_syn_bits;
+    mutable std::vector<int> ord_buf;
+    mutable std::vector<BitM> piv_bv;
+    mutable std::vector<BitN> piv_bm;
+    mutable std::vector<BitN> free_kernels_buf;
+
     std::unordered_map<BitM, std::pair<bool, BitN>, BitSetHash<MW>> star_cache;
 
     void load(const JsonVal& j) {
@@ -376,7 +398,17 @@ struct OrbitClusterSolver {
 
         const auto& sw = j.at("weights").arr;
         soft_w.resize(num_mechs);
-        for (int i = 0; i < num_mechs; ++i) soft_w[i] = sw[i].ival;
+        all_soft_w_nonneg = true;
+        for (int i = 0; i < num_mechs; ++i) {
+            soft_w[i] = sw[i].ival;
+            if (soft_w[i] < 0) all_soft_w_nonneg = false;
+        }
+        soft_w_order.resize(num_mechs);
+        for (int i = 0; i < num_mechs; ++i) soft_w_order[i] = i;
+        std::sort(soft_w_order.begin(), soft_w_order.end(), [&](int a, int b) {
+            if (soft_w[a] != soft_w[b]) return soft_w[a] < soft_w[b];
+            return a < b;
+        });
 
         const auto& pn = j.at("priors_num").arr;
         p_num.resize(num_mechs);
@@ -401,6 +433,57 @@ struct OrbitClusterSolver {
             std::sort(check_vars[c].begin(), check_vars[c].end());
         }
 
+        // Build flat static CSR for BP
+        chk_off.assign(num_checks + 1, 0);
+        int total_edges = 0;
+        for (int c = 0; c < num_checks; ++c) {
+            chk_off[c] = total_edges;
+            total_edges += static_cast<int>(check_vars[c].size());
+        }
+        chk_off[num_checks] = total_edges;
+        chk_edge_var.resize(total_edges);
+        std::vector<int> pos_lookup_flat(num_checks * num_mechs, -1);
+        for (int c = 0; c < num_checks; ++c) {
+            int off = chk_off[c];
+            const auto& vs = check_vars[c];
+            for (size_t k = 0; k < vs.size(); ++k) {
+                int e = off + static_cast<int>(k);
+                chk_edge_var[e] = vs[k];
+                pos_lookup_flat[c * num_mechs + vs[k]] = e;
+            }
+        }
+        var_off.assign(num_mechs + 1, 0);
+        int v_edges = 0;
+        for (int v = 0; v < num_mechs; ++v) {
+            var_off[v] = v_edges;
+            v_edges += static_cast<int>(mech_checks[v].size());
+        }
+        var_off[num_mechs] = v_edges;
+        var_edge_id.resize(v_edges);
+        var_edge_chk.resize(v_edges);
+        for (int v = 0; v < num_mechs; ++v) {
+            int off = var_off[v];
+            const auto& cs = mech_checks[v];
+            for (size_t k = 0; k < cs.size(); ++k) {
+                int c = cs[k];
+                var_edge_chk[off + static_cast<int>(k)] = c;
+                var_edge_id[off + static_cast<int>(k)] = pos_lookup_flat[c * num_mechs + v];
+            }
+        }
+
+        // Pre-allocate scratch buffers
+        bp_v2c.assign(total_edges, 0);
+        bp_post.assign(num_mechs, 0);
+        bp_chk_par.assign(num_checks, 0);
+        bp_chk_min1.assign(num_checks, 0);
+        bp_chk_min2.assign(num_checks, 0);
+        bp_chk_min1_idx.assign(num_checks, -1);
+        bp_syn_bits.assign(num_checks, 0);
+        ord_buf.assign(num_mechs, 0);
+        piv_bv.resize(num_checks);
+        piv_bm.resize(num_checks);
+        free_kernels_buf.reserve(num_mechs);
+
         mech_obs.assign(num_mechs, BitK{});
         const auto& mo_arr = j.at("mech_obs_indices").arr;
         for (int m = 0; m < num_mechs; ++m) {
@@ -419,12 +502,37 @@ struct OrbitClusterSolver {
             }
         }
         for (int c = 0; c < num_checks; ++c) {
-            BitM tmp = det_nbr_mask[c];
-            while (true) {
-                int b = tmp.pop_lsb();
-                if (b < 0) break;
-                det_nbrs[c].push_back(b);
+            for (int wi = 0; wi < MW; ++wi) {
+                uint64_t x = det_nbr_mask[c].w[wi];
+                while (x) {
+                    int b = (wi << 6) + __builtin_ctzll(x);
+                    x &= (x - 1);
+                    det_nbrs[c].push_back(b);
+                }
             }
+        }
+
+        // Precompute static det_range BFS ball for each detector
+        det_ball_mask.assign(num_checks, BitM{});
+        for (int d = 0; d < num_checks; ++d) {
+            BitM ball;
+            ball.set(d);
+            BitM frontier;
+            frontier.set(d);
+            for (int r = 0; r < det_range; ++r) {
+                BitM nxt;
+                for (int wi = 0; wi < MW; ++wi) {
+                    uint64_t x = frontier.w[wi];
+                    while (x) {
+                        int v = (wi << 6) + __builtin_ctzll(x);
+                        x &= (x - 1);
+                        nxt.or_with(det_nbr_mask[v]);
+                    }
+                }
+                frontier = nxt.and_not(ball);
+                ball.or_with(frontier);
+            }
+            det_ball_mask[d] = ball;
         }
 
         // Build adjacency of G^mech_radius using bitsets
@@ -443,11 +551,13 @@ struct OrbitClusterSolver {
             for (int step = 1; step < mech_radius; ++step) {
                 if (frontier.is_zero()) break;
                 BitN nxt;
-                BitN cur = frontier;
-                while (true) {
-                    int w = cur.pop_lsb();
-                    if (w < 0) break;
-                    nxt.or_with(base_mask[w]);
+                for (int wi = 0; wi < NW; ++wi) {
+                    uint64_t x = frontier.w[wi];
+                    while (x) {
+                        int w = (wi << 6) + __builtin_ctzll(x);
+                        x &= (x - 1);
+                        nxt.or_with(base_mask[w]);
+                    }
                 }
                 frontier = nxt.and_not(seen);
                 seen.or_with(frontier);
@@ -496,35 +606,41 @@ struct OrbitClusterSolver {
         }
     }
 
-    int64_t soft_weight_of(const BitN& e) const {
+    inline int64_t soft_weight_of(const BitN& e) const {
         int64_t s = 0;
-        BitN cur = e;
-        while (true) {
-            int b = cur.pop_lsb();
-            if (b < 0) break;
-            s += soft_w[b];
+        for (int wi = 0; wi < NW; ++wi) {
+            uint64_t x = e.w[wi];
+            while (x) {
+                int b = (wi << 6) + __builtin_ctzll(x);
+                x &= (x - 1);
+                s += soft_w[b];
+            }
         }
         return s;
     }
 
-    BitM syndrome_of(const BitN& e) const {
+    inline BitM syndrome_of(const BitN& e) const {
         BitM syn;
-        BitN cur = e;
-        while (true) {
-            int b = cur.pop_lsb();
-            if (b < 0) break;
-            syn.xor_with(mech_det[b]);
+        for (int wi = 0; wi < NW; ++wi) {
+            uint64_t x = e.w[wi];
+            while (x) {
+                int b = (wi << 6) + __builtin_ctzll(x);
+                x &= (x - 1);
+                syn.xor_with(mech_det[b]);
+            }
         }
         return syn;
     }
 
-    BitK observable_of(const BitN& e) const {
+    inline BitK observable_of(const BitN& e) const {
         BitK obs;
-        BitN cur = e;
-        while (true) {
-            int b = cur.pop_lsb();
-            if (b < 0) break;
-            obs.xor_with(mech_obs[b]);
+        for (int wi = 0; wi < NW; ++wi) {
+            uint64_t x = e.w[wi];
+            while (x) {
+                int b = (wi << 6) + __builtin_ctzll(x);
+                x &= (x - 1);
+                obs.xor_with(mech_obs[b]);
+            }
         }
         return obs;
     }
@@ -540,14 +656,45 @@ struct OrbitClusterSolver {
         }
     };
 
-    ErrKey make_key(const BitN& e) const {
-        return {soft_weight_of(e), e.popcount(), e};
+    inline ErrKey make_key(const BitN& e) const {
+        int64_t sw = 0;
+        int hw = 0;
+        for (int wi = 0; wi < NW; ++wi) {
+            uint64_t x = e.w[wi];
+            hw += __builtin_popcountll(x);
+            while (x) {
+                int b = (wi << 6) + __builtin_ctzll(x);
+                x &= (x - 1);
+                sw += soft_w[b];
+            }
+        }
+        return {sw, hw, e};
     }
 
-    // Exact match of `local_cluster_decoders._exact_local_mwd_on_cols`
+    inline bool is_better_bounded(const BitN& e, const ErrKey& best_key) const {
+        if (!all_soft_w_nonneg) return make_key(e) < best_key;
+        int64_t sw = 0;
+        int hw = 0;
+        for (int wi = 0; wi < NW; ++wi) {
+            uint64_t x = e.w[wi];
+            if (!x) continue;
+            hw += __builtin_popcountll(x);
+            while (x) {
+                int b = (wi << 6) + __builtin_ctzll(x);
+                x &= (x - 1);
+                sw += soft_w[b];
+            }
+            if (sw > best_key.sw) return false;
+        }
+        if (sw != best_key.sw) return sw < best_key.sw;
+        if (hw != best_key.hw) return hw < best_key.hw;
+        return e < best_key.mask;
+    }
+
+    // Exact match of `local_cluster_decoders._exact_local_mwd_on_cols` using upper-triangular REF + early-exit
     bool exact_local_mwd_on_cols(
         const BitM& target_syn,
-        const std::vector<int>& cols_in,
+        const BitN& col_mask,
         BitN& out_e,
         int& out_dim_k
     ) const {
@@ -556,54 +703,81 @@ struct OrbitClusterSolver {
             out_dim_k = 0;
             return true;
         }
-        std::vector<int> ordered = cols_in;
-        std::sort(ordered.begin(), ordered.end(), [&](int a, int b) {
-            if (soft_w[a] != soft_w[b]) return soft_w[a] < soft_w[b];
-            return a < b;
-        });
+        BitM has_piv;
+        free_kernels_buf.clear();
+        const int fk_need = std::max({max_exact_dim + 1, osd_search_depth * 2, 60});
+        BitM rem = target_syn;
+        BitN e0;
+        int trace[256];
 
-        std::vector<int> piv_order;
-        piv_order.reserve(num_checks);
-        std::vector<BitM> piv_bv(num_checks);
-        std::vector<BitN> piv_bm(num_checks);
-        std::vector<BitN> free_kernels;
-
-        for (int col_j : ordered) {
+        for (int col_j : soft_w_order) {
+            if (!col_mask.test(col_j)) continue;
             BitM v = mech_det[col_j];
-            BitN comb;
-            comb.set(col_j);
-            for (int pb : piv_order) {
-                if (v.test(pb)) {
+            if (static_cast<int>(free_kernels_buf.size()) < fk_need) {
+                BitN comb;
+                comb.set(col_j);
+                while (!v.is_zero()) {
+                    int pb = v.highest_bit();
+                    if (!has_piv.test(pb)) break;
                     v.xor_with(piv_bv[pb]);
                     comb.xor_with(piv_bm[pb]);
                 }
-            }
-            if (v.is_zero()) {
-                free_kernels.push_back(comb);
-            } else {
-                int new_piv = v.highest_bit();
-                for (int pb : piv_order) {
-                    if (piv_bv[pb].test(new_piv)) {
-                        piv_bv[pb].xor_with(v);
-                        piv_bm[pb].xor_with(comb);
+                if (v.is_zero()) {
+                    free_kernels_buf.push_back(comb);
+                    if (static_cast<int>(free_kernels_buf.size()) >= fk_need && rem.is_zero()) {
+                        break;
+                    }
+                } else {
+                    int new_piv = v.highest_bit();
+                    piv_bv[new_piv] = v;
+                    piv_bm[new_piv] = comb;
+                    has_piv.set(new_piv);
+                    if (rem.test(new_piv)) {
+                        rem.xor_with(v);
+                        e0.xor_with(comb);
+                        BitM rp = rem & has_piv;
+                        while (!rp.is_zero()) {
+                            int pb = rp.highest_bit();
+                            rem.xor_with(piv_bv[pb]);
+                            e0.xor_with(piv_bm[pb]);
+                            rp = rem & has_piv;
+                        }
                     }
                 }
-                piv_bv[new_piv] = v;
-                piv_bm[new_piv] = comb;
-                auto it = std::lower_bound(piv_order.begin(), piv_order.end(), new_piv, std::greater<int>());
-                piv_order.insert(it, new_piv);
+            } else {
+                // Already collected fk_need free kernels; reduce only BitM v unless new pivot needed
+                int nt = 0;
+                while (!v.is_zero()) {
+                    int pb = v.highest_bit();
+                    if (!has_piv.test(pb)) break;
+                    v.xor_with(piv_bv[pb]);
+                    trace[nt++] = pb;
+                }
+                if (!v.is_zero()) {
+                    BitN comb;
+                    comb.set(col_j);
+                    for (int t = 0; t < nt; ++t) comb.xor_with(piv_bm[trace[t]]);
+                    int new_piv = v.highest_bit();
+                    piv_bv[new_piv] = v;
+                    piv_bm[new_piv] = comb;
+                    has_piv.set(new_piv);
+                    if (rem.test(new_piv)) {
+                        rem.xor_with(v);
+                        e0.xor_with(comb);
+                        BitM rp = rem & has_piv;
+                        while (!rp.is_zero()) {
+                            int pb = rp.highest_bit();
+                            rem.xor_with(piv_bv[pb]);
+                            e0.xor_with(piv_bm[pb]);
+                            rp = rem & has_piv;
+                        }
+                    }
+                    if (rem.is_zero()) break;
+                }
             }
         }
 
-        BitM rem = target_syn;
-        BitN e0;
-        for (int pb : piv_order) {
-            if (rem.test(pb)) {
-                rem.xor_with(piv_bv[pb]);
-                e0.xor_with(piv_bm[pb]);
-            }
-        }
-        out_dim_k = static_cast<int>(free_kernels.size());
+        out_dim_k = static_cast<int>(free_kernels_buf.size());
         if (!rem.is_zero()) {
             out_e.zero();
             return false;
@@ -623,11 +797,10 @@ struct OrbitClusterSolver {
                 uint64_t g = i ^ (i >> 1);
                 uint64_t diff = g ^ prev_g;
                 int bit = __builtin_ctzll(diff);
-                cur.xor_with(free_kernels[bit]);
+                cur.xor_with(free_kernels_buf[bit]);
                 prev_g = g;
-                ErrKey ck = make_key(cur);
-                if (ck < best_key) {
-                    best_key = ck;
+                if (is_better_bounded(cur, best_key)) {
+                    best_key = make_key(cur);
                     best_e = cur;
                 }
             }
@@ -639,21 +812,26 @@ struct OrbitClusterSolver {
         int w1_lim = std::min(out_dim_k, std::max(osd_search_depth * 2, 60));
         for (int i = 0; i < w1_lim; ++i) {
             BitN cand = e0;
-            cand.xor_with(free_kernels[i]);
-            ErrKey ck = make_key(cand);
-            if (ck < best_key) { best_key = ck; best_e = cand; }
+            cand.xor_with(free_kernels_buf[i]);
+            if (is_better_bounded(cand, best_key)) {
+                best_key = make_key(cand);
+                best_e = cand;
+            }
         }
         int depth = std::min(out_dim_k, osd_search_depth);
         for (int w = 2; w <= osd_order; ++w) {
             if (w > depth) break;
             if (w == 2) {
                 for (int i = 0; i < depth; ++i) {
+                    BitN cand_i = e0;
+                    cand_i.xor_with(free_kernels_buf[i]);
                     for (int j = i + 1; j < depth; ++j) {
-                        BitN cand = e0;
-                        cand.xor_with(free_kernels[i]);
-                        cand.xor_with(free_kernels[j]);
-                        ErrKey ck = make_key(cand);
-                        if (ck < best_key) { best_key = ck; best_e = cand; }
+                        BitN cand = cand_i;
+                        cand.xor_with(free_kernels_buf[j]);
+                        if (is_better_bounded(cand, best_key)) {
+                            best_key = make_key(cand);
+                            best_e = cand;
+                        }
                     }
                 }
             } else {
@@ -661,9 +839,11 @@ struct OrbitClusterSolver {
                 auto rec = [&](auto& self, int pos, int start) -> void {
                     if (pos == w) {
                         BitN cand = e0;
-                        for (int idx : idxs) cand.xor_with(free_kernels[idx]);
-                        ErrKey ck = make_key(cand);
-                        if (ck < best_key) { best_key = ck; best_e = cand; }
+                        for (int idx : idxs) cand.xor_with(free_kernels_buf[idx]);
+                        if (is_better_bounded(cand, best_key)) {
+                            best_key = make_key(cand);
+                            best_e = cand;
+                        }
                         return;
                     }
                     for (int x = start; x <= depth - (w - pos); ++x) {
@@ -686,80 +866,126 @@ struct OrbitClusterSolver {
         if (max_l0 == 0) max_l0 = 1024;
         int64_t cap_msg = max_l0 * 32;
 
-        std::vector<std::vector<int>> pos_in_check(num_checks);
-        std::vector<std::vector<int64_t>> msg_v2c(num_checks);
-        std::vector<std::vector<int64_t>> msg_c2v(num_checks);
-        for (int c = 0; c < num_checks; ++c) {
-            const auto& vs = check_vars[c];
-            msg_v2c[c].resize(vs.size());
-            msg_c2v[c].assign(vs.size(), 0);
-            pos_in_check[c].assign(num_mechs, -1);
-            for (size_t k = 0; k < vs.size(); ++k) {
-                pos_in_check[c][vs[k]] = static_cast<int>(k);
-                msg_v2c[c][k] = soft_w[vs[k]];
-            }
-        }
-        std::vector<int64_t> posterior = soft_w;
-        std::vector<int> syn_bits(num_checks);
-        for (int c = 0; c < num_checks; ++c) syn_bits[c] = syn.test(c) ? 1 : 0;
+        const int total_edges = chk_off[num_checks];
+        for (int e = 0; e < total_edges; ++e) bp_v2c[e] = soft_w[chk_edge_var[e]];
+        for (int v = 0; v < num_mechs; ++v) bp_post[v] = soft_w[v];
+        for (int c = 0; c < num_checks; ++c) bp_syn_bits[c] = syn.test(c) ? 1 : 0;
 
-        auto update_check = [&](int c, int64_t a_num, int64_t a_den) {
-            size_t deg = check_vars[c].size();
-            if (deg == 0) return;
-            auto& v2c_row = msg_v2c[c];
-            auto& c2v_row = msg_c2v[c];
-            int parity = syn_bits[c];
+        auto recompute_check_stats = [&](int c) {
+            int beg = chk_off[c], end = chk_off[c + 1];
+            if (beg == end) return;
+            int parity = bp_syn_bits[c];
             int64_t min1 = cap_msg + 1, min2 = cap_msg + 1;
-            int min1_idx = -1;
-            for (size_t k = 0; k < deg; ++k) {
-                int64_t val = v2c_row[k];
+            int min1_e = -1;
+            for (int e = beg; e < end; ++e) {
+                int64_t val = bp_v2c[e];
                 int64_t mag = val;
                 if (val < 0) { parity ^= 1; mag = -val; }
-                if (mag < min1) { min2 = min1; min1 = mag; min1_idx = static_cast<int>(k); }
+                if (mag < min1) { min2 = min1; min1 = mag; min1_e = e; }
                 else if (mag < min2) { min2 = mag; }
             }
-            for (size_t k = 0; k < deg; ++k) {
-                int64_t val = v2c_row[k];
-                int other_par = parity ^ (val < 0 ? 1 : 0);
-                int64_t best_mag = (static_cast<int>(k) == min1_idx) ? min2 : min1;
-                int64_t scaled = (a_num * best_mag) / a_den;
-                if (scaled > cap_msg) scaled = cap_msg;
-                c2v_row[k] = other_par ? -scaled : scaled;
-            }
+            bp_chk_par[c] = parity;
+            bp_chk_min1[c] = min1;
+            bp_chk_min2[c] = min2;
+            bp_chk_min1_idx[c] = min1_e;
         };
+
+        for (int c = 0; c < num_checks; ++c) recompute_check_stats(c);
 
         BitN e_bp;
         bool conv_bp = false;
+        int64_t c2v_local[128];
         for (int it = 1; it <= bp_max_iters; ++it) {
             int it_cap = std::min(it, 10);
             int64_t d_num = (int64_t(1) << it_cap) - 1;
             int64_t d_den = (int64_t(1) << it_cap);
-            // min(alpha, dyn) where alpha = bp_alpha_num / bp_alpha_den
             int64_t a_num = bp_alpha_num, a_den = bp_alpha_den;
             if (d_num * a_den < a_num * d_den) { a_num = d_num; a_den = d_den; }
+            const bool is_pow2 = (a_den & (a_den - 1)) == 0;
+            const int a_shift = is_pow2 ? __builtin_ctzll(static_cast<uint64_t>(a_den)) : 0;
 
-            for (int c = 0; c < num_checks; ++c) update_check(c, a_num, a_den);
+            auto c2v_of = [&](int c, int e) -> int64_t {
+                int64_t val = bp_v2c[e];
+                int other_par = bp_chk_par[c] ^ (val < 0 ? 1 : 0);
+                int64_t best_mag = (e == bp_chk_min1_idx[c]) ? bp_chk_min2[c] : bp_chk_min1[c];
+                int64_t scaled = is_pow2 ? ((a_num * best_mag) >> a_shift) : ((a_num * best_mag) / a_den);
+                if (scaled > cap_msg) scaled = cap_msg;
+                return other_par ? -scaled : scaled;
+            };
+
             for (int v = 0; v < num_mechs; ++v) {
+                int vbeg = var_off[v], vend = var_off[v + 1];
+                int ninc = vend - vbeg;
                 int64_t tot = soft_w[v];
-                for (int c : mech_checks[v]) tot += msg_c2v[c][pos_in_check[c][v]];
-                posterior[v] = tot;
-                for (int c : mech_checks[v]) {
-                    int idx_cv = pos_in_check[c][v];
-                    int64_t raw_out = tot - msg_c2v[c][idx_cv];
-                    if (raw_out > cap_msg) raw_out = cap_msg;
-                    else if (raw_out < -cap_msg) raw_out = -cap_msg;
-                    msg_v2c[c][idx_cv] = raw_out;
-                    update_check(c, a_num, a_den);
+                if (ninc <= 128) {
+                    for (int idx = vbeg; idx < vend; ++idx) {
+                        int64_t m = c2v_of(var_edge_chk[idx], var_edge_id[idx]);
+                        c2v_local[idx - vbeg] = m;
+                        tot += m;
+                    }
+                    bp_post[v] = tot;
+                    for (int idx = vbeg; idx < vend; ++idx) {
+                        int e = var_edge_id[idx], c = var_edge_chk[idx];
+                        int64_t raw_out = tot - c2v_local[idx - vbeg];
+                        if (raw_out > cap_msg) raw_out = cap_msg;
+                        else if (raw_out < -cap_msg) raw_out = -cap_msg;
+                        int64_t old_val = bp_v2c[e];
+                        if (raw_out == old_val) continue;
+                        bp_v2c[e] = raw_out;
+                        bool old_neg = (old_val < 0), new_neg = (raw_out < 0);
+                        if (old_neg != new_neg) bp_chk_par[c] ^= 1;
+                        int64_t old_mag = old_neg ? -old_val : old_val;
+                        int64_t new_mag = new_neg ? -raw_out : raw_out;
+                        int64_t m1 = bp_chk_min1[c], m2 = bp_chk_min2[c];
+                        int m1_e = bp_chk_min1_idx[c];
+                        if (e == m1_e) {
+                            if (new_mag < m2) bp_chk_min1[c] = new_mag;
+                            else recompute_check_stats(c);
+                        } else {
+                            if (new_mag < m1) {
+                                bp_chk_min2[c] = m1;
+                                bp_chk_min1[c] = new_mag;
+                                bp_chk_min1_idx[c] = e;
+                            } else if (new_mag == m1) {
+                                if (e < m1_e || old_mag == m2) recompute_check_stats(c);
+                                else bp_chk_min2[c] = new_mag;
+                            } else if (new_mag < m2) {
+                                bp_chk_min2[c] = new_mag;
+                            } else if (old_mag <= m2) {
+                                recompute_check_stats(c);
+                            }
+                        }
+                    }
+                } else {
+                    for (int idx = vbeg; idx < vend; ++idx) {
+                        tot += c2v_of(var_edge_chk[idx], var_edge_id[idx]);
+                    }
+                    bp_post[v] = tot;
+                    for (int idx = vbeg; idx < vend; ++idx) {
+                        int e = var_edge_id[idx], c = var_edge_chk[idx];
+                        int64_t raw_out = tot - c2v_of(c, e);
+                        if (raw_out > cap_msg) raw_out = cap_msg;
+                        else if (raw_out < -cap_msg) raw_out = -cap_msg;
+                        bp_v2c[e] = raw_out;
+                        recompute_check_stats(c);
+                    }
                 }
             }
             e_bp.zero();
+            BitM syn_bp;
             for (int v = 0; v < num_mechs; ++v) {
+                int vbeg = var_off[v], vend = var_off[v + 1];
                 int64_t tot = soft_w[v];
-                for (int c : mech_checks[v]) tot += msg_c2v[c][pos_in_check[c][v]];
-                posterior[v] = tot;
-                if (tot < 0) e_bp.set(v);
+                for (int idx = vbeg; idx < vend; ++idx) {
+                    tot += c2v_of(var_edge_chk[idx], var_edge_id[idx]);
+                }
+                bp_post[v] = tot;
+                if (tot < 0) {
+                    e_bp.set(v);
+                    syn_bp.xor_with(mech_det[v]);
+                }
             }
-            if (syndrome_of(e_bp) == syn) {
+            if (syn_bp == syn) {
                 conv_bp = true;
                 break;
             }
@@ -769,79 +995,122 @@ struct OrbitClusterSolver {
             return true;
         }
 
-        // _osd_postprocess(syn, posterior, osd_order, osd_search_depth)
-        std::vector<int> ordered(num_mechs);
-        for (int i = 0; i < num_mechs; ++i) ordered[i] = i;
-        std::sort(ordered.begin(), ordered.end(), [&](int a, int b) {
-            if (posterior[a] != posterior[b]) return posterior[a] < posterior[b];
+        // _osd_postprocess(syn, bp_post, osd_order, osd_search_depth) via upper-triangular REF + exact early-exit
+        for (int i = 0; i < num_mechs; ++i) ord_buf[i] = i;
+        auto cmp_post = [&](int a, int b) {
+            if (bp_post[a] != bp_post[b]) return bp_post[a] < bp_post[b];
             return a < b;
-        });
+        };
+        const int part_k = std::min(num_mechs, 256);
+        std::partial_sort(ord_buf.begin(), ord_buf.begin() + part_k, ord_buf.end(), cmp_post);
+        bool rest_sorted = (part_k == num_mechs);
 
-        std::vector<int> piv_order;
-        piv_order.reserve(num_checks);
-        std::vector<BitM> piv_bv(num_checks);
-        std::vector<BitN> piv_bm(num_checks);
-        std::vector<BitN> free_kernels;
+        BitM has_piv;
+        free_kernels_buf.clear();
+        const int fk_need = std::max(osd_search_depth * 2, 60);
+        BitM rem = syn;
+        BitN e_osd0;
+        int trace[256];
 
-        for (int col_j : ordered) {
+        for (int oi = 0; oi < num_mechs; ++oi) {
+            if (oi == part_k && !rest_sorted) {
+                std::sort(ord_buf.begin() + part_k, ord_buf.end(), cmp_post);
+                rest_sorted = true;
+            }
+            int col_j = ord_buf[oi];
             BitM v = mech_det[col_j];
-            BitN comb;
-            comb.set(col_j);
-            for (int pb : piv_order) {
-                if (v.test(pb)) {
+            if (static_cast<int>(free_kernels_buf.size()) < fk_need) {
+                BitN comb;
+                comb.set(col_j);
+                while (!v.is_zero()) {
+                    int pb = v.highest_bit();
+                    if (!has_piv.test(pb)) break;
                     v.xor_with(piv_bv[pb]);
                     comb.xor_with(piv_bm[pb]);
                 }
-            }
-            if (v.is_zero()) {
-                free_kernels.push_back(comb);
-            } else {
-                int new_piv = v.highest_bit();
-                for (int pb : piv_order) {
-                    if (piv_bv[pb].test(new_piv)) {
-                        piv_bv[pb].xor_with(v);
-                        piv_bm[pb].xor_with(comb);
+                if (v.is_zero()) {
+                    free_kernels_buf.push_back(comb);
+                    if (static_cast<int>(free_kernels_buf.size()) >= fk_need && rem.is_zero()) {
+                        break;
+                    }
+                } else {
+                    int new_piv = v.highest_bit();
+                    piv_bv[new_piv] = v;
+                    piv_bm[new_piv] = comb;
+                    has_piv.set(new_piv);
+                    if (rem.test(new_piv)) {
+                        rem.xor_with(v);
+                        e_osd0.xor_with(comb);
+                        BitM rp = rem & has_piv;
+                        while (!rp.is_zero()) {
+                            int pb = rp.highest_bit();
+                            rem.xor_with(piv_bv[pb]);
+                            e_osd0.xor_with(piv_bm[pb]);
+                            rp = rem & has_piv;
+                        }
                     }
                 }
-                piv_bv[new_piv] = v;
-                piv_bm[new_piv] = comb;
-                auto it = std::lower_bound(piv_order.begin(), piv_order.end(), new_piv, std::greater<int>());
-                piv_order.insert(it, new_piv);
+            } else {
+                int nt = 0;
+                while (!v.is_zero()) {
+                    int pb = v.highest_bit();
+                    if (!has_piv.test(pb)) break;
+                    v.xor_with(piv_bv[pb]);
+                    trace[nt++] = pb;
+                }
+                if (!v.is_zero()) {
+                    BitN comb;
+                    comb.set(col_j);
+                    for (int t = 0; t < nt; ++t) comb.xor_with(piv_bm[trace[t]]);
+                    int new_piv = v.highest_bit();
+                    piv_bv[new_piv] = v;
+                    piv_bm[new_piv] = comb;
+                    has_piv.set(new_piv);
+                    if (rem.test(new_piv)) {
+                        rem.xor_with(v);
+                        e_osd0.xor_with(comb);
+                        BitM rp = rem & has_piv;
+                        while (!rp.is_zero()) {
+                            int pb = rp.highest_bit();
+                            rem.xor_with(piv_bv[pb]);
+                            e_osd0.xor_with(piv_bm[pb]);
+                            rp = rem & has_piv;
+                        }
+                    }
+                    if (rem.is_zero()) break;
+                }
             }
         }
 
-        BitM rem = syn;
-        BitN e_osd0;
-        for (int pb : piv_order) {
-            if (rem.test(pb)) {
-                rem.xor_with(piv_bv[pb]);
-                e_osd0.xor_with(piv_bm[pb]);
-            }
-        }
         bool conv_post = rem.is_zero();
         BitN best_e = e_osd0;
         if (conv_post) {
             ErrKey best_key = make_key(e_osd0);
-            int fk_n = static_cast<int>(free_kernels.size());
+            int fk_n = static_cast<int>(free_kernels_buf.size());
             if (osd_order >= 1 && fk_n > 0) {
                 int w1_lim = std::min(fk_n, std::max(osd_search_depth * 2, 60));
                 for (int i = 0; i < w1_lim; ++i) {
                     BitN cand = e_osd0;
-                    cand.xor_with(free_kernels[i]);
-                    ErrKey ck = make_key(cand);
-                    if (ck < best_key) { best_key = ck; best_e = cand; }
+                    cand.xor_with(free_kernels_buf[i]);
+                    if (is_better_bounded(cand, best_key)) {
+                        best_key = make_key(cand);
+                        best_e = cand;
+                    }
                 }
                 int depth = std::min(fk_n, osd_search_depth);
                 for (int w = 2; w <= osd_order; ++w) {
                     if (w > depth) break;
                     if (w == 2) {
                         for (int i = 0; i < depth; ++i) {
+                            BitN cand_i = e_osd0;
+                            cand_i.xor_with(free_kernels_buf[i]);
                             for (int j = i + 1; j < depth; ++j) {
-                                BitN cand = e_osd0;
-                                cand.xor_with(free_kernels[i]);
-                                cand.xor_with(free_kernels[j]);
-                                ErrKey ck = make_key(cand);
-                                if (ck < best_key) { best_key = ck; best_e = cand; }
+                                BitN cand = cand_i;
+                                cand.xor_with(free_kernels_buf[j]);
+                                if (is_better_bounded(cand, best_key)) {
+                                    best_key = make_key(cand);
+                                    best_e = cand;
+                                }
                             }
                         }
                     }
@@ -860,41 +1129,39 @@ struct OrbitClusterSolver {
     std::pair<bool, BitN> decode_local_mwd(const BitM& syn) const {
         if (syn.is_zero()) return {true, BitN{}};
 
-        auto cols_at_hop = [&](int hops) {
+        auto col_mask_at_hop = [&](int hops) {
             BitM chk_set = syn;
             BitM frontier = syn;
             for (int h = 0; h < hops; ++h) {
                 BitM nxt;
-                BitM fcur = frontier;
-                while (true) {
-                    int c = fcur.pop_lsb();
-                    if (c < 0) break;
-                    nxt.or_with(det_nbr_mask[c]);
+                for (int wi = 0; wi < MW; ++wi) {
+                    uint64_t x = frontier.w[wi];
+                    while (x) {
+                        int c = (wi << 6) + __builtin_ctzll(x);
+                        x &= (x - 1);
+                        nxt.or_with(det_nbr_mask[c]);
+                    }
                 }
                 frontier = nxt.and_not(chk_set);
                 chk_set.or_with(frontier);
             }
             BitN col_mask;
-            BitM ccur = chk_set;
-            while (true) {
-                int c = ccur.pop_lsb();
-                if (c < 0) break;
-                col_mask.or_with(check_vars_mask[c]);
+            for (int wi = 0; wi < MW; ++wi) {
+                uint64_t x = chk_set.w[wi];
+                while (x) {
+                    int c = (wi << 6) + __builtin_ctzll(x);
+                    x &= (x - 1);
+                    col_mask.or_with(check_vars_mask[c]);
+                }
             }
-            std::vector<int> cols;
-            while (true) {
-                int j = col_mask.pop_lsb();
-                if (j < 0) break;
-                cols.push_back(j);
-            }
-            return cols;
+            return col_mask;
         };
 
         BitN e_hat;
         int dim_k = 0;
-        bool conv = exact_local_mwd_on_cols(syn, cols_at_hop(0), e_hat, dim_k);
+        bool conv = exact_local_mwd_on_cols(syn, col_mask_at_hop(0), e_hat, dim_k);
         if (!conv) {
-            conv = exact_local_mwd_on_cols(syn, cols_at_hop(1), e_hat, dim_k);
+            conv = exact_local_mwd_on_cols(syn, col_mask_at_hop(1), e_hat, dim_k);
         }
         if (bp_fallback && (!conv || dim_k > max_exact_dim)) {
             BitN bp_e;
@@ -911,8 +1178,8 @@ struct OrbitClusterSolver {
     std::vector<BitM> syndrome_groups(const BitM& syn) const {
         std::vector<BitM> groups;
         BitM fired = syn;
+        int todo_stack[512];
         while (!fired.is_zero()) {
-            // min(fired) = lowest set bit
             int root = -1;
             for (int w = 0; w < MW; ++w) {
                 if (fired.w[w]) { root = (w << 6) + __builtin_ctzll(fired.w[w]); break; }
@@ -920,32 +1187,20 @@ struct OrbitClusterSolver {
             fired.clear(root);
             BitM grp;
             grp.set(root);
-            std::vector<int> todo = {root};
-            while (!todo.empty()) {
-                int d = todo.back();
-                todo.pop_back();
-                BitM ball;
-                ball.set(d);
-                BitM frontier;
-                frontier.set(d);
-                for (int r = 0; r < det_range; ++r) {
-                    BitM nxt;
-                    BitM fcur = frontier;
-                    while (true) {
-                        int v = fcur.pop_lsb();
-                        if (v < 0) break;
-                        nxt.or_with(det_nbr_mask[v]);
+            int sp = 0;
+            todo_stack[sp++] = root;
+            while (sp > 0) {
+                int d = todo_stack[--sp];
+                BitM hit = det_ball_mask[d] & fired;
+                for (int wi = 0; wi < MW; ++wi) {
+                    uint64_t x = hit.w[wi];
+                    while (x) {
+                        int w = (wi << 6) + __builtin_ctzll(x);
+                        x &= (x - 1);
+                        fired.clear(w);
+                        grp.set(w);
+                        if (sp < 512) todo_stack[sp++] = w;
                     }
-                    frontier = nxt.and_not(ball);
-                    ball.or_with(frontier);
-                }
-                BitM hit = ball & fired;
-                while (true) {
-                    int w = hit.pop_lsb();
-                    if (w < 0) break;
-                    fired.clear(w);
-                    grp.set(w);
-                    todo.push_back(w);
                 }
             }
             groups.push_back(grp);
@@ -953,25 +1208,29 @@ struct OrbitClusterSolver {
         return groups;
     }
 
-    BitM apply_chk_perm(const BitM& g, int h_idx) const {
+    inline BitM apply_chk_perm(const BitM& g, int h_idx) const {
         BitM out;
         const auto& cp = chk_perms[h_idx];
-        BitM cur = g;
-        while (true) {
-            int b = cur.pop_lsb();
-            if (b < 0) break;
-            out.set(cp[b]);
+        for (int wi = 0; wi < MW; ++wi) {
+            uint64_t x = g.w[wi];
+            while (x) {
+                int b = (wi << 6) + __builtin_ctzll(x);
+                x &= (x - 1);
+                out.set(cp[b]);
+            }
         }
         return out;
     }
 
-    BitN apply_mech_perm(const BitN& e, const std::vector<int>& mp) const {
+    inline BitN apply_mech_perm(const BitN& e, const std::vector<int>& mp) const {
         BitN out;
-        BitN cur = e;
-        while (true) {
-            int b = cur.pop_lsb();
-            if (b < 0) break;
-            out.set(mp[b]);
+        for (int wi = 0; wi < NW; ++wi) {
+            uint64_t x = e.w[wi];
+            while (x) {
+                int b = (wi << 6) + __builtin_ctzll(x);
+                x &= (x - 1);
+                out.set(mp[b]);
+            }
         }
         return out;
     }
@@ -1455,7 +1714,11 @@ int main(int argc, char** argv) {
         int m = static_cast<int>(j.at("num_checks").ival);
         int n = static_cast<int>(j.at("num_mechanisms").ival);
         int k = static_cast<int>(j.at("num_observables").ival);
-        if (m <= 512 && n <= 2048 && k <= 64) {
+        if (m <= 128 && n <= 1280 && k <= 64) {
+            OrbitClusterSolver<2, 20, 1> s;
+            s.load(j);
+            return s.run(orbit_start, orbit_end, sub_idx, sub_mod, sub_depth, budget_cap, dec_fail_only, max_wits, out_path);
+        } else if (m <= 512 && n <= 2048 && k <= 64) {
             OrbitClusterSolver<8, 32, 1> s;
             s.load(j);
             return s.run(orbit_start, orbit_end, sub_idx, sub_mod, sub_depth, budget_cap, dec_fail_only, max_wits, out_path);

@@ -67,6 +67,24 @@ CPM_PP_SAFE_BLOCK_ORDERS: dict[str, dict[str, Any]] = {
     },
 }
 
+UHR_STRENGTHENED_TERM_ORDERS: dict[str, dict[str, Any]] = {
+    "PP104": {
+        "perm_x": (5, 7, 0, 4, 1, 3, 2, 6),
+        "perm_z": (5, 4, 0, 3, 1, 6, 2, 7),
+        "verified_f1": 0,
+        "verified_f2": 0,
+        "trial": 47,
+    },
+    "na2bga_60": {
+        "perm_a": (0, 3, 2, 1),
+        "perm_b": (3, 0, 1, 2),
+        "verified_f1": 0,
+        "verified_f2_x": 0,
+        "verified_f2_z": 15,
+        "trial": 138,
+    },
+}
+
 MITTEN_SAFE_LAYER_ELEMENTS: dict[str, dict[str, Any]] = {
     "mitten150": {
         "a0_x": (23, 14, 0),

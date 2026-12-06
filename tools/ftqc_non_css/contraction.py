@@ -39,6 +39,7 @@ class StageIConfig:
     allow_single_branches: bool = True
     enable_rollback: bool = True
     w_ssf: int = 2
+    require_complete_ball: bool = False
 
     def __post_init__(self) -> None:
         if int(self.d_lb) < 1:
@@ -51,7 +52,10 @@ class StageIConfig:
                 f"DISTANCE-BUDGET-EXCEEDED: t_core={self.t_core} exceeds floor((d_lb-1)/2) for d_lb={self.d_lb}"
             )
         rt = max(1, t_c) if int(self.r_trap) == 0 else int(self.r_trap)
-        rb = max(1, (t_c + 1) // 2) if int(self.r_ball) == 0 else int(self.r_ball)
+        if int(self.r_ball) == 0:
+            rb = max(1, t_c) if self.require_complete_ball else max(1, (t_c + 1) // 2)
+        else:
+            rb = int(self.r_ball)
         object.__setattr__(self, "r_trap", rt)
         object.__setattr__(self, "r_ball", rb)
         if rt < 1 or rb < 1:
@@ -59,6 +63,10 @@ class StageIConfig:
         if t_c >= 2 and rt < t_c:
             raise ValueError(
                 f"INSUFFICIENT-TRAPPING-RADIUS: T-1 Erratum 2 requires r_trap >= t_core for t_core >= 2 (got r_trap={rt}, t_core={t_c})"
+            )
+        if self.require_complete_ball and t_c >= 1 and rb < t_c:
+            raise ValueError(
+                f"STAGE1-INCOMPLETE-BALL-REFUSED: Theorem D2 requires r_ball >= t_core (got r_ball={rb}, t_core={t_c})"
             )
         if self.use_ssf and int(self.r_trap) == 1 and not self.allow_single_branches:
             raise ValueError(
@@ -898,3 +906,145 @@ def enumerate_tanner_six_cycles(model: FaultBundleModel) -> list[tuple[int, int,
                                 tr = tuple(sorted((q12, q23, q13)))
                                 triples.add(tr)
     return sorted(triples)
+
+
+SCHEMA_STAGE1_D2 = "ftqc_non_css-stage1-d2-1"
+
+
+def local_mwd_stage1_solve(
+    model: FaultBundleModel,
+    comp_det_mask: int,
+    cfg: StageIConfig,
+    *,
+    target_syn: int | None = None,
+) -> dict[int, int] | None:
+    """Theorem D2 unbounded-footprint Stage-I local MWD over candidate_pool(r_ball)."""
+    t_lim = int(cfg.t_core)
+    want = int(comp_det_mask if target_syn is None else target_syn)
+    if want == 0:
+        return {}
+    if t_lim <= 0:
+        return None
+    pool = candidate_pool(model, comp_det_mask, int(cfg.r_ball))
+    m = len(pool)
+    for w_lim in range(1, t_lim + 1):
+        found: list[dict[int, int]] = []
+
+        def dfs(idx: int, rem_w: int, cur_s: int, assign: dict[int, int]) -> bool:
+            if cur_s == want:
+                found.append(dict(assign))
+                return True
+            if rem_w == 0 or idx >= m:
+                return False
+            for j in range(idx, m):
+                loc = pool[j]
+                for br in range(1, 1 << model.m_bits[loc]):
+                    sb = model.s_table[loc][br]
+                    assign[loc] = br
+                    if dfs(j + 1, rem_w - 1, cur_s ^ sb, assign):
+                        return True
+                    del assign[loc]
+            return False
+
+        if dfs(0, w_lim, 0, {}):
+            return found[0]
+    return None
+
+
+def certify_stage1_local_mwd_completeness(
+    model: FaultBundleModel,
+    cfg: StageIConfig,
+    *,
+    zero_spill_commit: bool = True,
+) -> dict[str, Any]:
+    """Certify Theorem D2 unconditional Stage-I completeness for exact local MWD."""
+    t_c = int(cfg.t_core)
+    d_lb = int(cfg.d_lb)
+    r_trap = int(cfg.r_trap)
+    r_ball = int(cfg.r_ball)
+    r_comp = int(cfg.r_comp)
+    r_int = int(cfg.r_int)
+    if d_lb < 2 * t_c + 1:
+        raise ValueError(
+            f"DISTANCE-BUDGET-EXCEEDED: Theorem D2 requires d_lb >= 2*t_core+1 (got d_lb={d_lb}, t_core={t_c})"
+        )
+    if t_c >= 1 and r_ball < t_c:
+        raise ValueError(
+            f"STAGE1-INCOMPLETE-BALL-REFUSED: Theorem D2 requires r_ball >= t_core (got r_ball={r_ball}, t_core={t_c})"
+        )
+    if r_comp < max(r_trap, 2 * r_ball - 1):
+        raise ValueError(
+            f"STAGE1-INCOMPLETE-BALL-REFUSED: Theorem D2 requires r_comp >= max(r_trap, 2*r_ball-1) (got {r_comp})"
+        )
+    if not bool(zero_spill_commit):
+        raise ValueError(
+            "STAGE1-SPILL-UNPROTECTED: Theorem D2 requires zero_spill_commit=True"
+        )
+    if not (cfg.enable_rollback or not cfg.use_peel):
+        raise ValueError(
+            "UNVERIFIED-STAGE1-COMPLETENESS: Theorem D2 requires exact fallback/rollback (w_min_surv == t_core+1)"
+        )
+    w_surv = int(cfg.w_min_surv(model))
+    if w_surv != t_c + 1:
+        raise ValueError(
+            f"UNVERIFIED-STAGE1-COMPLETENESS: w_min_surv={w_surv} != t_core+1={t_c + 1}"
+        )
+    return {
+        "schema": SCHEMA_STAGE1_D2,
+        "claim": {
+            "model": model.name,
+            "completeness_mode": "local_mwd_cert",
+            "d_lb": d_lb,
+            "t_core": t_c,
+            "r_trap": r_trap,
+            "r_ball": r_ball,
+            "r_comp": r_comp,
+            "r_int": r_int,
+            "w_min_surv": w_surv,
+            "zero_spill_commit": True,
+            "verified": True,
+        },
+    }
+
+
+def verify_stage1_d2_completeness(
+    model: FaultBundleModel,
+    cfg: StageIConfig,
+    receipt: dict[str, Any],
+) -> dict[str, Any]:
+    """Fail-closed verifier for Theorem D2 Stage-I completeness certificates."""
+    from ftqc.provenance import reject_floats
+
+    if not isinstance(receipt, dict):
+        raise ValueError("UNVERIFIED-STAGE1-COMPLETENESS: D2 receipt must be a JSON object")
+    reject_floats(receipt, "stage1_d2_receipt")
+    if receipt.get("schema") != SCHEMA_STAGE1_D2:
+        raise ValueError(f"UNVERIFIED-STAGE1-COMPLETENESS: expected schema {SCHEMA_STAGE1_D2!r}")
+    cl = receipt.get("claim")
+    if not isinstance(cl, dict):
+        raise ValueError("UNVERIFIED-STAGE1-COMPLETENESS: missing D2 claim")
+    if cl.get("model") != model.name:
+        raise ValueError(f"UNVERIFIED-STAGE1-COMPLETENESS: model {cl.get('model')!r} != {model.name!r}")
+    if cl.get("completeness_mode") != "local_mwd_cert" or cl.get("verified") is not True:
+        raise ValueError("UNVERIFIED-STAGE1-COMPLETENESS: completeness_mode/verified check failed")
+    if cl.get("zero_spill_commit") is not True:
+        raise ValueError("STAGE1-SPILL-UNPROTECTED: D2 receipt lacks zero_spill_commit=True")
+    for k in ("d_lb", "t_core", "r_trap", "r_ball", "r_comp", "r_int", "w_min_surv"):
+        if type(cl.get(k)) is not int:
+            raise ValueError(f"UNVERIFIED-STAGE1-COMPLETENESS: {k} must be an exact int")
+    t_c = int(cfg.t_core)
+    if cl["t_core"] != t_c or cl["d_lb"] != int(cfg.d_lb) or cl["r_trap"] != int(cfg.r_trap):
+        raise ValueError("UNVERIFIED-STAGE1-COMPLETENESS: Stage-I parameter mismatch vs cfg")
+    if not bool(getattr(cfg, "require_complete_ball", False)):
+        raise ValueError("STAGE1-INCOMPLETE-BALL-REFUSED: D2 requires cfg.require_complete_ball=True")
+    if int(cl["d_lb"]) < 2 * t_c + 1:
+        raise ValueError("DISTANCE-BUDGET-EXCEEDED: D2 receipt d_lb < 2*t_core+1")
+    if t_c >= 1 and (int(cl["r_ball"]) < t_c or int(cfg.r_ball) < t_c):
+        raise ValueError("STAGE1-INCOMPLETE-BALL-REFUSED: D2 requires r_ball >= t_core")
+    if cl["r_ball"] != int(cfg.r_ball) or cl["r_comp"] != int(cfg.r_comp) or cl["r_int"] != int(cfg.r_int):
+        raise ValueError("UNVERIFIED-STAGE1-COMPLETENESS: D2 radius mismatch vs cfg")
+    if cl["r_comp"] < max(int(cfg.r_trap), 2 * int(cfg.r_ball) - 1):
+        raise ValueError("STAGE1-INCOMPLETE-BALL-REFUSED: D2 r_comp too small")
+    if cl["w_min_surv"] != int(cfg.w_min_surv(model)) or cl["w_min_surv"] != t_c + 1:
+        raise ValueError("UNVERIFIED-STAGE1-COMPLETENESS: w_min_surv mismatch")
+    return {"verified": True, "mode": "local_mwd_cert", "t_core": t_c, "r_ball": int(cfg.r_ball)}

@@ -23,6 +23,9 @@ from ftqc_non_css.certify import certify_code_percolation, derive_equitable_orbi
 from ftqc_non_css.contraction import (
     StageIConfig,
     build_trapping_table,
+    certify_stage1_local_mwd_completeness,
+    local_mwd_stage1_solve,
+    verify_stage1_d2_completeness,
     enumerate_tanner_six_cycles,
     iter_gint_connected_faults,
     prove_trapping_completeness_lrat,
@@ -57,6 +60,8 @@ from ftqc_non_css.ancilla_factory import (
     compile_knill_ancilla_factory,
     compile_steane_ancilla_factory,
     verify_ancilla_factory_receipt,
+    check_e3c_precondition,
+    verify_cat_cutset_spread,
 )
 from ftqc_non_css.roster import get_code, get_cyclic_symmetry
 from ftqc_non_css.schedules import (
@@ -573,6 +578,100 @@ def check_p8_ancilla_factory_and_stage1_fixtures() -> None:
     assert sym_pair in supps_hi, f"missing symmetric pair {sym_pair} for root_loc={sym_pair[1]}"
 
 
+
+
+def check_p8_uhr_d2_e3() -> None:
+    """Theorem D2 (unbounded candidate_pool r_ball >= t_core) & Theorem E3 (parallel cut-set + two_round)."""
+    from ftqc_non_css.roster import get_code
+    from ftqc_non_css.schedules import build_two_round_percolation_schedule
+
+    c_pp, _ = get_code("halved_pp52")
+    st, _ = get_code("steane_7_1_3")
+    m_st = FaultBundleModel.from_symplectic_code(st, prior_p="1/200000", include_observables=True)
+    # D2 preconditions & Stage-I unbounded candidate_pool MWD solve
+    _must_fail(
+        "P8 D2 r_ball < t_core",
+        lambda: StageIConfig(d_lb=5, t_core=2, r_trap=2, r_ball=1, require_complete_ball=True),
+        "STAGE1-INCOMPLETE-BALL-REFUSED",
+    )
+    cfg1 = StageIConfig(d_lb=3, t_core=1, r_trap=1, r_ball=1, require_complete_ball=True)
+    d2_rec = certify_stage1_local_mwd_completeness(m_st, cfg1, zero_spill_commit=True)
+    assert verify_stage1_d2_completeness(m_st, cfg1, d2_rec)["verified"]
+    _must_fail(
+        "P8 D2 spill unprotected",
+        lambda: certify_stage1_local_mwd_completeness(m_st, cfg1, zero_spill_commit=False),
+        "STAGE1-SPILL-UNPROTECTED",
+    )
+    # Every weight-1 fault on steane_7_1_3 solved cleanly via local_mwd_stage1_solve
+    for l_idx in range(m_st.n_locs):
+        sol = local_mwd_stage1_solve(m_st, m_st.s_table[l_idx][1], cfg1)
+        assert sol is not None and len(sol) == 1
+
+    # E3-C non-overlap guard & cutset single/pair spread
+    _must_fail("P8 E3-C qa_0 in {w-2,w-1}", lambda: check_e3c_precondition(8, [(6, 7)]), "ANCILLA-HOOK-OVERLAP")
+    _must_fail("P8 E3-C qb_{r-1}==qa_r", lambda: check_e3c_precondition(8, [(0, 3), (3, 7)]), "ANCILLA-HOOK-OVERLAP")
+    p_map = {k: Fraction(1, 200000) for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")}
+    aud8 = verify_cat_cutset_spread(8, ((0, 3), (2, 5), (4, 7), (1, 6), (0, 7)), rates=p_map)
+    assert aud8["bad_single"] == 0 and aud8["max_w2"] <= 2
+
+    # Parallel E3 Steane & Knill factories + two_round zero-factory schedule
+    af_e3 = compile_knill_ancilla_factory(c_pp, noise_rates=p_map, d_lb=7, d_ver=7, r_max=6, schedule_mode="parallel_e3", retry_granularity="per_cat")
+    assert verify_ancilla_factory_receipt(c_pp, af_e3)["verified"]
+    assert Fraction(af_e3["claim"]["exhaustion_penalty_exact"]) == len(c_pp.checks) * (Fraction(af_e3["claim"]["rho_rej_upper_exact"]) ** 6)
+    af_st_e3 = compile_steane_ancilla_factory(st, noise_rates=p_map, d_lb=3, d_ver=3, r_max=6, schedule_mode="parallel_e3", retry_granularity="per_cat")
+    assert verify_ancilla_factory_receipt(st, af_st_e3)["verified"]
+    assert Fraction(af_st_e3["claim"]["exhaustion_penalty_exact"]) == len(st.checks) * (Fraction(af_st_e3["claim"]["rho_rej_upper_exact"]) ** 6)
+    tr = build_two_round_percolation_schedule(st, p_1q="1/200000", p_2q="1/200000", p_prep="1/200000", p_meas="1/200000", p_idle="1/200000", d_lb=3, rounds=2)
+    assert tr["exhaustion_penalty"] == Fraction(0, 1) and tr["d_circ"] == 3
+
+    # Direct P9 boundary checks on certify_stage1_local_mwd_completeness, _local_mwd_solve, and KP-D2 binding
+    from types import SimpleNamespace
+    from ftqc_non_css.percolation_kp import _local_mwd_solve, solve_orbit_bipartite_kp, verify_bipartite_perc_witness
+    # Identity orbits for steane_7_1_3 KP + embedded D2 hash tampering check
+
+    bad_b = SimpleNamespace(d_lb=4, t_core=2, r_trap=2, r_ball=2, r_comp=3, r_int=4, enable_rollback=True, use_peel=True, w_min_surv=lambda _m: 3)
+    _must_fail("P9 D2 budget guard", lambda: certify_stage1_local_mwd_completeness(m_st, bad_b), "DISTANCE-BUDGET-EXCEEDED")
+    bad_rb = SimpleNamespace(d_lb=5, t_core=2, r_trap=2, r_ball=1, r_comp=3, r_int=4, enable_rollback=True, use_peel=True, w_min_surv=lambda _m: 3)
+    _must_fail("P9 D2 r_ball guard", lambda: certify_stage1_local_mwd_completeness(m_st, bad_rb), "STAGE1-INCOMPLETE-BALL-REFUSED")
+    bad_rc = SimpleNamespace(d_lb=5, t_core=2, r_trap=2, r_ball=2, r_comp=2, r_int=3, enable_rollback=True, use_peel=True, w_min_surv=lambda _m: 3)
+    _must_fail("P9 D2 r_comp guard", lambda: certify_stage1_local_mwd_completeness(m_st, bad_rc), "STAGE1-INCOMPLETE-BALL-REFUSED")
+
+    # Unbounded footprint toggle check in _local_mwd_solve
+    assert m_st.footprints[0] != 1
+    assert _local_mwd_solve(m_st, [0], 1, m_st.s_table[0][1], 1, require_footprint_subset=True) is None
+    assert _local_mwd_solve(m_st, [0], 1, m_st.s_table[0][1], 1, require_footprint_subset=False) == {0: 1}
+
+    # E3 weaker cut-set d_ver_actual check must be refused even when d_ver >= d_lb (M07)
+    _must_fail(
+        "P9 E3 weak d_ver_actual",
+        lambda: compile_steane_ancilla_factory(SymplecticCode.from_css(name="w12_css_test", n=12, hx=[0xFFF], hz=[0xFFF]), noise_rates=p_map, d_lb=6, d_ver=6, r_max=6, schedule_mode="parallel_e3", retry_granularity="per_cat"),
+        "ANCILLA-VERIFICATION-TOO-WEAK",
+    )
+    # Idle location accounting check in cutset audit (M10)
+    assert aud8["counts"]["idle"] > 0
+    # two_round zero idle rate refused (M11)
+    _must_fail(
+        "P9 two_round zero idle",
+        lambda: build_two_round_percolation_schedule(st, p_1q="1/200000", p_2q="1/200000", p_prep="1/200000", p_meas="1/200000", p_idle="0/1", d_lb=3, rounds=2),
+        "UNCOSTED-NOISE",
+    )
+    # Unbound distance receipt refused even under local_mwd_cert (M12)
+    af_st = compile_steane_ancilla_factory(st, noise_rates=p_map, d_lb=3, d_ver=3, r_max=6, schedule_mode="parallel_e3", retry_granularity="per_cat")["claim"]
+    af_st_p = {"rho_rej": af_st["rho_rej_upper_exact"], "r_max": 6, "delivered_ancilla_qubits": af_st["delivered_ancilla_qubits"], "d_ver": 3, "schedule_mode": "parallel_e3", "retry_granularity": "per_cat"}
+    _must_fail(
+        "P9 cert unbound",
+        lambda: certify_code_percolation("steane_7_1_3", d_lb=3, t_core=1, r_ball=1, prior_p="1/200000", noise_model="local-stochastic", model_scope="steane_ec", noise_rates=p_map, ancilla_factory_params=af_st_p, stage1_completeness_mode="local_mwd_cert", trust_d_lb=True),
+        "UNVERIFIED-STAGE1-COMPLETENESS",
+    )
+
+    # Embedded D2 sha256 mismatch check in verify_bipartite_perc_witness
+    lo_s, dt_s = derive_equitable_orbits(m_st.n_locs, m_st.n_det, [list(range(m_st.n_locs))], [list(range(m_st.n_det))])
+    kp_rec = solve_orbit_bipartite_kp(m_st, cfg1, loc_orbits=lo_s, det_orbits=dt_s, stage1_receipt=d2_rec)
+    import json
+    kp_bad = json.loads(json.dumps(kp_rec))
+    kp_bad["claim"]["stage1_sha256"] = "0" * 64
+    _must_fail("P9 KP embedded D2 sha", lambda: verify_bipartite_perc_witness(m_st, cfg1, kp_bad), "STAGE1-KP-BINDING-MISMATCH")
+
 def main() -> int:
     t0 = time.monotonic_ns()
     check_hygiene()
@@ -582,6 +681,7 @@ def main() -> int:
     check_p5_p6_percolation_and_oracle()
     check_p7_distance_binding()
     check_p8_ancilla_factory_and_stage1_fixtures()
+    check_p8_uhr_d2_e3()
     elapsed_ms = (time.monotonic_ns() - t0) // 1000000
     note = f", {len(SKIPS)} named skips" if SKIPS else ""
     print(f"ftqc_non_css selftest PASS ({elapsed_ms}ms{note})")

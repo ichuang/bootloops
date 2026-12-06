@@ -317,5 +317,14 @@ class TestLPSchedulesAndPhase2Controls(unittest.TestCase):
         lp_schedules.verify_round_pullback(layers, c_apm, c_apm.n, c_apm.n + nx, c_apm.n + nx + nz)
 
 
+    def test_pullback_refuses_non_commuting_schedule(self) -> None:
+        """P9 M17: verify_round_pullback must refuse a corrupted non-commuting schedule."""
+        c_gb = codes.load("gb30")
+        layers = lp_schedules._round_layers_2bga(c_gb, c_gb.n, c_gb.n + len(c_gb.hx))
+        bad_layers = [list(r) for r in layers]
+        bad_layers[0] = []  # drop first tick of CNOTs -> pullback no longer preserves checks
+        with self.assertRaisesRegex(RefusalError, "LP-CYCLE-COMMUTATION-FAILED"):
+            lp_schedules.verify_round_pullback(bad_layers, c_gb, c_gb.n, c_gb.n + len(c_gb.hx), c_gb.n + len(c_gb.hx) + len(c_gb.hz))
+
 if __name__ == "__main__":
     unittest.main()
