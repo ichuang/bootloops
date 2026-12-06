@@ -427,8 +427,11 @@ def verify_registry_percolation_term(
     entry, payload, sha = _verify_entry_digest(reg_id, term.get("registry_sha256"))
     if entry.get("kind") != "percolation_cert":
         raise ValueError(f"REGISTRY-PARAM-MISMATCH: {reg_id!r} has kind {entry.get('kind')!r}, expected 'percolation_cert'")
-    if payload.get("schema") != "ftqc_non_css-percolation-1":
-        raise ValueError(f"CLUSTER-UNVERIFIED: {reg_id!r} schema {payload.get('schema')!r} != 'ftqc_non_css-percolation-1'")
+    rec_schema = payload.get("schema")
+    if rec_schema not in ("ftqc_non_css-percolation-1", "ftqc_non_css-percolation-2"):
+        raise ValueError(
+            f"CLUSTER-UNVERIFIED: {reg_id!r} schema {rec_schema!r} not in ('ftqc_non_css-percolation-1', 'ftqc_non_css-percolation-2')"
+        )
     if _has_forbidden_registry_key(payload, ("paper_claims",)):
         raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} contains forbidden paper_claims")
 
@@ -437,7 +440,10 @@ def verify_registry_percolation_term(
     code_name = str(diag["code"])
     smeta = diag["scope_meta"]
     scope = str(smeta["scope"])
-    d_lb_in = int(smeta["d_lb_input"])
+    d_lb_raw = smeta["d_lb_input"]
+    if type(d_lb_raw) is not int or d_lb_raw < 1:
+        raise ValueError(f"DISTANCE-UNVERIFIED: {reg_id!r} d_lb_input must be a positive exact int")
+    d_lb_in = d_lb_raw
     p_meta = entry.get("percolation_study", {})
     prior_str = str(p_meta.get("physical_p", entry.get("physical_p", "")))
     if not prior_str:
@@ -459,37 +465,74 @@ def verify_registry_percolation_term(
     if str(claim.get("code_sha256", "")) != code.canonical_sha256():
         raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} code_sha256 mismatch")
 
-    if d_lb_in > 3 or code.n > 150:
+    verified_dist_recs: list[dict[str, Any]] = []
+    require_dist = (rec_schema == "ftqc_non_css-percolation-2") or (d_lb_in > 3 or code.n > 150)
+    if require_dist:
         dref_x = term.get("distance_registry_id_x") or entry.get("distance_registry_id_x")
         dref_z = term.get("distance_registry_id_z") or entry.get("distance_registry_id_z")
         dref = term.get("distance_registry_id") or entry.get("distance_registry_id")
         if code.is_css and dref_x and dref_z:
-            verify_registry_distance_entry(
+            vx = verify_registry_distance_entry(
                 str(dref_x),
                 term.get("distance_registry_sha256_x") or entry.get("distance_registry_sha256_x"),
                 code_name=code_name,
                 min_d_lb=d_lb_in,
                 css_sector="X",
             )
-            verify_registry_distance_entry(
+            vz = verify_registry_distance_entry(
                 str(dref_z),
                 term.get("distance_registry_sha256_z") or entry.get("distance_registry_sha256_z"),
                 code_name=code_name,
                 min_d_lb=d_lb_in,
                 css_sector="Z",
             )
+            verified_dist_recs.extend([vx, vz])
         elif dref:
-            verify_registry_distance_entry(
+            vd = verify_registry_distance_entry(
                 str(dref),
                 term.get("distance_registry_sha256") or entry.get("distance_registry_sha256"),
                 code_name=code_name,
                 min_d_lb=d_lb_in,
                 css_sector=None,
             )
+            verified_dist_recs.append(vd)
         else:
             raise ValueError(
                 f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} with d_lb={d_lb_in}, n={code.n} requires registered distance proof"
             )
+
+    verified_dist_shas = [str(r["sha256"]) for r in verified_dist_recs]
+    if rec_schema == "ftqc_non_css-percolation-2":
+        binding = claim.get("distance_binding")
+        if not isinstance(binding, dict) or not isinstance(binding.get("receipts"), list) or not binding["receipts"]:
+            raise ValueError(f"DISTANCE-UNBOUND: {reg_id!r} (-2) lacks claim.distance_binding")
+        proved_lb = binding.get("d_lb_proved")
+        if type(proved_lb) is not int or proved_lb < d_lb_in:
+            raise ValueError(f"DISTANCE-BUDGET-EXCEEDED: {reg_id!r} proved d_lb={proved_lb!r} < {d_lb_in}")
+        cited_shas: list[str] = []
+        cited_lbs: list[int] = []
+        for r_item in binding["receipts"]:
+            if not isinstance(r_item, dict):
+                raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} invalid distance_binding entry")
+            r_sha = str(r_item.get("sha256", "")).lower()
+            cited_shas.append(r_sha)
+            r_lb = r_item.get("d_lb")
+            if type(r_lb) is not int:
+                raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} distance_binding d_lb must be exact int")
+            cited_lbs.append(r_lb)
+        if len(set(cited_shas)) != len(cited_shas):
+            raise ValueError(f"REGISTRY-DIGEST-MISMATCH: {reg_id!r} duplicate distance digests in distance_binding")
+        if len(cited_shas) != len(verified_dist_shas) or sorted(cited_shas) != sorted(verified_dist_shas):
+            raise ValueError(
+                f"REGISTRY-DIGEST-MISMATCH: {reg_id!r} distance_binding digests {cited_shas} != manifest distance digests {verified_dist_shas}"
+            )
+        if proved_lb != min(cited_lbs):
+            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} distance_binding d_lb_proved mismatch")
+        by_sha = {str(r["sha256"]): r for r in verified_dist_recs}
+        for r_item in binding["receipts"]:
+            ref = by_sha[str(r_item["sha256"]).lower()]
+            if r_item.get("css_sector") != ref["css_sector"] or r_item.get("d_lb") != ref["d_lb"] or r_item.get("proof_method") != ref["proof_method"]:
+                raise ValueError(f"REGISTRY-DIGEST-MISMATCH: {reg_id!r} distance_binding metadata disagrees with verified entry")
 
     exh_pen = Fraction(sched_meta["exhaustion_penalty"])
     if scope in ("knill_ec", "steane_ec"):
@@ -545,4 +588,6 @@ def verify_registry_percolation_term(
         "exhaustion_penalty": exh_pen,
         "physical_qubits_per_block": int(sched_meta["physical_qubits_per_block"]),
         "circuit_ticks": int(sched_meta["circuit_ticks"]),
+        "distance_sha256s": verified_dist_shas,
+        "stage1_sha256": str(claim.get("stage1_sha256", "")),
     }
