@@ -44,6 +44,7 @@ ENGINE_VERSIONS = {
     "verified-envelope": "verified-envelope-1",
     "windowed-matching-peierls": "windowed-matching-peierls-2",
     "windowed-cluster-cert": "windowed-cluster-cert-2",
+    "windowed-percolation-cert": "windowed-percolation-cert-1",
     "native-runway-adder": "native-runway-adder-1",
     "native-multi-call-runway-adder": "native-multi-call-runway-adder-1",
 }
@@ -1835,6 +1836,298 @@ def _eval_ft_bound(
             "retry_exhaustion_upper": str(retry_tail),
             "effective_fault_order": min_order if min_order is not None else 2,
         }
+
+    if eng == "windowed-percolation-cert":
+        def _has_forbidden_key_p(obj, banned_keys):
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    if k in banned_keys or _has_forbidden_key_p(v, banned_keys):
+                        return True
+                return False
+            if isinstance(obj, list):
+                return any(_has_forbidden_key_p(v, banned_keys) for v in obj)
+            return False
+
+        if _has_forbidden_key_p(ft_spec, ("verified_component_radius",)):
+            raise ValueError("UNVERIFIED-RADIUS-FORBIDDEN: percolation bounds require live-replayed witnesses")
+        if _has_forbidden_key_p(ft_spec, ("paper_claims",)):
+            raise ValueError("CODE-RECEIPT-UNVERIFIED: paper_claims smuggled into windowed-percolation-cert")
+
+        dec_cfg = ft_spec.get("decoder")
+        if not isinstance(dec_cfg, dict) or dec_cfg.get("algorithm") not in (
+            "safe_contraction_percolation",
+            "equivariant_localized",
+            "localized",
+        ):
+            raise ValueError("NON-LOCAL-DECODER-REFUSED: windowed-percolation-cert requires a local decoder")
+        if dec_cfg.get("algorithm") == "safe_contraction_percolation":
+            if int(dec_cfg.get("t_core", 0)) < 1:
+                raise ValueError("NON-LOCAL-DECODER-REFUSED: safe_contraction_percolation requires t_core >= 1")
+        else:
+            from ftqc_decoders.cluster_cert import RefusalError as ClusterRefusal, require_local_decoder
+
+            try:
+                require_local_decoder(dec_cfg)
+            except ClusterRefusal as exc:
+                raise ValueError(f"{exc.code}: {exc}") from exc
+
+        terms = ft_spec.get("certified_percolation_terms", [])
+        if not isinstance(terms, list) or not terms:
+            raise ValueError("CLUSTER-UNVERIFIED: windowed-percolation-cert requires certified_percolation_terms")
+
+        cluster_err = Fraction(0)
+        magic_err = Fraction(0)
+        min_order = None
+        block_summaries = []
+        verified_codes: list[str] = []
+        min_d_eff: int | None = None
+        max_phys_per_block = 0
+        total_perc_wins = 0
+
+        from ftqc_non_css.roster import get_code as non_css_get_code
+        from ftqc_non_css.schedules import build_closed_box_spam, pure_z_stabilizer_rank
+
+        has_non_css_block = False
+        for idx, pt in enumerate(terms):
+            mult = _pos_int(pt.get("count", 1), f"certified_percolation_terms[{idx}].count")
+            if not strict:
+                raise ValueError("windowed-percolation-cert requires strict v3 competition verification")
+            from ftqc.registry import verify_registry_percolation_term
+
+            vpr = verify_registry_percolation_term(
+                pt,
+                physical_p=p,
+                noise_model=noise_model,
+            )
+            c_obj, _ = non_css_get_code(vpr["code"])
+            pz_rank = pure_z_stabilizer_rank(c_obj)
+            if (not c_obj.is_css) or (pz_rank < c_obj.n - c_obj.k):
+                has_non_css_block = True
+            verified_codes.append(vpr["code"])
+            d_eff_here = int(vpr["d_eff"])
+            min_d_eff = d_eff_here if min_d_eff is None else min(min_d_eff, d_eff_here)
+            max_phys_per_block = max(max_phys_per_block, int(vpr["physical_qubits_per_block"]))
+            total_perc_wins += mult
+            t_cl = int(vpr["t_core"])
+            c_ler = vpr["ler_exact"]
+            cluster_err += mult * c_ler
+            ord_here = t_cl + 1
+            min_order = ord_here if min_order is None else min(min_order, ord_here)
+            block_summaries.append({
+                "source": "registry_percolation_cert",
+                "registry_id": vpr["registry_id"],
+                "registry_sha256": vpr["sha256"],
+                "code": vpr["code"],
+                "model_scope": vpr["model_scope"],
+                "label": pt.get("label", vpr["registry_id"]),
+                "r_cert": t_cl,
+                "count": mult,
+                "unit_ler_hi": str(up(c_ler, SIG)),
+                "physical_qubits_per_block": vpr["physical_qubits_per_block"],
+            })
+
+        # C32: Closed-box Verified Mode S2 non-CSS SPAM check
+        spam_summary = None
+        if closed_box and has_non_css_block:
+            scfg = ft_spec.get("non_css_spam")
+            if not isinstance(scfg, dict) or scfg.get("spam_mode") != "verified_s2":
+                raise ValueError("UNCOSTED-NONCSS-SPAM: non-CSS / mixed-SPAM block requires non_css_spam.spam_mode == 'verified_s2'")
+            ref_code, _ = non_css_get_code(verified_codes[0])
+            d_req = int(min_d_eff or 3)
+            spam_res = build_closed_box_spam(
+                ref_code,
+                spam_mode="verified_s2",
+                d_lb=d_req,
+                d_ver_chk=_pos_int(scfg.get("d_ver_chk", 0), "non_css_spam.d_ver_chk"),
+                p_prep=p,
+                p_meas=p,
+                p_gate=p,
+                p_idle=p * Fraction(1, 10),
+                enc_depth=_pos_int(scfg.get("enc_depth", max(4, max(ref_code.check_weights()))), "non_css_spam.enc_depth"),
+            )
+            rho_sp = probability(scfg.get("rho_rej", "1/20"))
+            if rho_sp <= 0:
+                raise ValueError("UNCOSTED-NONCSS-SPAM: SPAM verification requires finite positive rho_rej retry model")
+            r_max_sp = _pos_int(scfg.get("r_max", 30), "non_css_spam.r_max")
+            n_blk_spam = _pos_int(scfg.get("blocks", 1), "non_css_spam.blocks")
+            spam_exh = n_blk_spam * (rho_sp ** r_max_sp)
+            cluster_err += spam_exh
+            spam_summary = {
+                "spam_mode": "verified_s2",
+                "d_spam": int(spam_res["d_spam"]),
+                "d_ver_chk": int(spam_res["d_ver_chk"]),
+                "blocks": n_blk_spam,
+                "spam_retry_exhaustion_upper": f"{spam_exh.numerator}/{spam_exh.denominator}",
+            }
+
+        # Magic resource accounting (`surface-ccz`, `surface-rm15`, `pinnacle-inblock-distill`, `oratomic-5block-ccz`, `audited-magic-transfer`)
+        from .inblock_factory import certify_inblock_distillation_factory
+        from .surface_magic_factory import (
+            audit_msc3_cultivation_gap,
+            certify_surface_ccz_factory,
+            certify_surface_rm15_factory,
+            load_bound_cache_receipts,
+        )
+        from ftqc.registry import verify_registry_bound, verify_registry_percolation_term as _vpr_fac
+
+        dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
+        consumed_res = ft_spec.get("consumed_resources", {})
+        qldpc_facs = ft_spec.get("qldpc_factories", {})
+        derived_qldpc_facs = {}
+        for rkind, need_cnt in consumed_res.items():
+            ncnt = _nonneg_int(need_cnt, f"consumed_resources.{rkind}")
+            if ncnt == 0:
+                continue
+            if closed_box and rkind not in qldpc_facs:
+                raise ValueError(
+                    f"closed-box violation: qLDPC consumes {rkind!r} without a verified qldpc_factories entry"
+                )
+            if rkind in qldpc_facs:
+                qf = qldpc_facs[rkind]
+                qscheme = qf.get("scheme")
+                if qscheme == "msc3_z_flagged":
+                    msc = audit_msc3_cultivation_gap()
+                    raise ValueError(f"{msc['refusal_code']}: {msc['gap_reason']}")
+                if qscheme in ("surface-ccz", "surface-rm15"):
+                    if qf.get("receipt_cache_paths") is not None:
+                        _CACHE_RECORDS.extend(load_bound_cache_receipts(qf["receipt_cache_paths"]))
+                    if qscheme == "surface-rm15":
+                        der = certify_surface_rm15_factory({
+                            "physical_p": str(p),
+                            "noise": dec_noise,
+                            "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
+                            "d1": _pos_int(qf.get("d1", 13), f"{rkind}.d1"),
+                            "d2": _pos_int(qf.get("d2", 17), f"{rkind}.d2"),
+                            "stages": _pos_int(qf.get("stages", 2), f"{rkind}.stages"),
+                        })
+                    else:
+                        der = certify_surface_ccz_factory({
+                            "physical_p": str(p),
+                            "noise": dec_noise,
+                            "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
+                            "d1": _pos_int(qf.get("d1", 15), f"{rkind}.d1"),
+                            "d2": _pos_int(qf.get("d2", 19), f"{rkind}.d2"),
+                            "output_kind": rkind,
+                        })
+                    m_unit = Fraction(der["output_error_exact"])
+                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    for fb in matching_boxes:
+                        if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
+                            raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
+                        if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
+                            raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} < derived")
+                    derived_qldpc_facs[rkind] = {
+                        "scheme": qscheme,
+                        "output_error_upper": der["output_error_upper"],
+                        "accept_prob_lower": der["accept_prob_lower"],
+                        "unit_qubits": der["unit_qubits"],
+                        "unit_ticks": der["unit_ticks"],
+                    }
+                    magic_err += ncnt * m_unit
+                elif qscheme in ("pinnacle-inblock-distill", "oratomic-5block-ccz"):
+                    bcode_req = qf.get("code")
+                    if not isinstance(bcode_req, str) or not bcode_req:
+                        raise ValueError(f"{rkind}: {qscheme} requires qldpc_factories[{rkind!r}].code")
+                    rid = qf.get("block_registry_id") or qf.get("registry_id")
+                    if not isinstance(rid, str) or not rid:
+                        raise ValueError(f"CLUSTER-UNVERIFIED: {qscheme} requires registered percolation block_registry_id")
+                    vcr = _vpr_fac(
+                        {"registry_id": rid, "registry_sha256": qf.get("block_registry_sha256") or qf.get("registry_sha256"), "distance_registry_id": qf.get("distance_registry_id"), "distance_registry_id_x": qf.get("distance_registry_id_x"), "distance_registry_id_z": qf.get("distance_registry_id_z"), "ancilla_retry": qf.get("ancilla_retry")},
+                        physical_p=p,
+                        noise_model=noise_model,
+                    )
+                    if vcr["code"] != bcode_req:
+                        raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode_req!r} != {vcr['code']!r}")
+                    fc_obj, _ = non_css_get_code(bcode_req)
+                    if qscheme == "oratomic-5block-ccz" and (not fc_obj.is_css) and not qf.get("transversal_ccz_receipt_sha256"):
+                        raise ValueError("NON-CSS-REQUIRES-KNILL: oratomic-5block-ccz requires CSS or proved transversal CCZ")
+                    ib_spec = dict(qf)
+                    ib_spec["physical_p"] = f"{p.numerator}/{p.denominator}"
+                    ib_spec["noise"] = dec_noise
+                    der = certify_inblock_distillation_factory(
+                        ib_spec,
+                        block_cluster_ler_exact=vcr["ler_exact"],
+                        block_n=int(vcr["physical_qubits_per_block"]),
+                        block_k=fc_obj.k,
+                        block_ticks_per_round=_pos_int(qf.get("block_ticks_per_round", 20), f"{rkind}.block_ticks_per_round"),
+                        strict=True,
+                    )
+                    m_unit = Fraction(der["output_error_exact"])
+                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    for fb in matching_boxes:
+                        if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
+                            raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
+                        if int(fb.get("outputs_per_delivery", 1)) != int(der["outputs_per_batch"]) or int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
+                            raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} vs derived")
+                    derived_qldpc_facs[rkind] = {
+                        "scheme": qscheme,
+                        "code": bcode_req,
+                        "evidence_kind": der["evidence_kind"],
+                        "output_error_upper": der["output_error_upper"],
+                        "accept_prob_lower": der["accept_prob_lower"],
+                        "unit_qubits": der["unit_qubits"],
+                        "unit_ticks": der["unit_ticks"],
+                        "outputs_per_batch": der["outputs_per_batch"],
+                        "distill_windows": der["distill_windows"],
+                    }
+                    magic_err += ncnt * m_unit
+                elif qscheme == "audited-magic-transfer":
+                    reg_id = qf.get("registry_id")
+                    if not isinstance(reg_id, str) or not reg_id:
+                        raise ValueError(f"ENVELOPE-UNVERIFIED: {rkind}: requires registered registry_id")
+                    _e, reg_payload, _sha = verify_registry_bound(
+                        kind="magic_factory",
+                        reg_id=reg_id,
+                        expected_sha256=qf.get("registry_sha256") or qf.get("source_sha256"),
+                    )
+                    reg_res = reg_payload.get("result", reg_payload)
+                    verified_err = _nonneg_rat(reg_res.get("output_error_exact", reg_res.get("output_error_upper", "1")), f"registry[{reg_id}].output_error_upper")
+                    m_unit = max(verified_err, _nonneg_rat(qf["unit_error_upper"], f"{rkind}.unit_error_upper"))
+                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    magic_err += ncnt * m_unit
+                else:
+                    raise ValueError(f"unknown qldpc_factories scheme {qscheme!r}")
+
+        q_peak = int(sched_info.get("Q_peak", 0))
+        fac_q = int(sched_info.get("peak_factory_qubits", 0))
+        if not fac_q:
+            fac_q = sum(int(fb.get("q_span", 0)) for fb in sched_info.get("factories", []))
+        bridge_q = _nonneg_int(ft_spec.get("surgery_bridge_qubits", 0), "ft_bound.surgery_bridge_qubits")
+        data_q = max(0, q_peak - fac_q - bridge_q)
+        n_blocks_decl = _pos_int(ft_spec.get("n_blocks", 1), "ft_bound.n_blocks") if "n_blocks" in ft_spec else 1
+        # C36: Active + bridge region must cover all physical qubits (including Knill/Steane 3n ancillas)
+        if strict and (q_peak - fac_q) < n_blocks_decl * max_phys_per_block:
+            raise ValueError(
+                f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {q_peak - fac_q} < {n_blocks_decl} * {max_phys_per_block}"
+            )
+        fac_share = Fraction(fac_q, max(1, q_peak))
+        total_ft = min(Fraction(1), cluster_err + magic_err + retry_tail)
+        res_ft = {
+            "engine": "windowed-percolation-cert",
+            "decoder": dec_cfg,
+            "blocks": block_summaries,
+            "qldpc_factories": derived_qldpc_facs,
+            "resource_breakdown": {
+                "Q_peak": q_peak,
+                "data_qubits": data_q,
+                "surgery_bridge_qubits": bridge_q,
+                "factory_qubits": fac_q,
+                "factory_share_exact": f"{fac_share.numerator}/{fac_share.denominator}",
+            },
+            "cluster_error_upper": str(up(cluster_err, SIG)),
+            "magic_error_upper": str(up(magic_err, SIG)),
+            "retry_exhaustion_upper": str(retry_tail),
+            "effective_fault_order": min_order if min_order is not None else 2,
+        }
+        if spam_summary is not None:
+            res_ft["non_css_spam"] = spam_summary
+        return total_ft, res_ft
 
     raise ValueError(f"unknown ft_bound engine {eng!r}")
 

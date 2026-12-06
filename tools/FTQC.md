@@ -218,6 +218,7 @@ receipt, 2 malformed input. `ftqc_extractors` and the surgery commands of
 | [`ftqc_compose`](ftqc_compose/GUIDE.md) | Does one operation's output meet the next one's input requirements, and what failure probability and space-time cost follow? | typed joins, level reduction, renormalization and threshold lower bounds, tail bounds over fault cones, windowed surgery (`windowed-cluster`), surface magic factories, closed-box algorithm certificates (`algorithm-cert`) |
 | [`ftqc_magic`](ftqc_magic/GUIDE.md) | What output quality, acceptance and size does a magic-state factory or cultivation pipeline have, and may its outputs be used as independent? | exact distillation algebra, recycled schedules, cultivation distances, correlation rules |
 | [`ftqc_uncompute`](ftqc_uncompute/GUIDE.md) | Does measurement-based cleanup in a logical reversible circuit preserve its action? Is a pebbling schedule valid? | symbolic checks of Hadamard-measure-reset (HMR) cleanup, block proofs for wide arithmetic, pebbling and mask validators |
+| [`ftqc_non_css`](ftqc_non_css/GUIDE.md) | What is the distance lower bound and analytical percolation failure bound of a non-CSS or $n \ge 1000$ rate-$1/2$ qLDPC block? | symplectic halving, LRAT/`SBNB1` distance proofs, Stage-I trapping completeness, equitable-orbit bipartite KP witnesses (`windowed-percolation-cert`) |
 
 `ftqc_faults` holds two engines with their own guides:
 [`ftqc_faults.audit`](ftqc_faults/audit/GUIDE.md) (location faults in one
@@ -1219,7 +1220,7 @@ Closed-box qLDPC algorithm bundles also support certified in-block distillation 
 
 ```sh
 export PYTHONPATH="$PWD/tools"
-python3 run_selftests.py ftqc_codes ftqc_faults ftqc_extractors ftqc_decoders ftqc_gadgets ftqc_compose ftqc_uncompute ftqc_magic
+python3 run_selftests.py ftqc ftqc_codes ftqc_faults ftqc_extractors ftqc_decoders ftqc_gadgets ftqc_compose ftqc_uncompute ftqc_magic ftqc_non_css
 ```
 
 There is one battery per tool; the `ftqc_faults` entry runs both engines and

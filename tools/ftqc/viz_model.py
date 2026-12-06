@@ -198,7 +198,11 @@ def _build_trust_dag(res: dict[str, Any], schema: str) -> dict[str, Any]:
         nodes.append({"id": "decoders", "label": "ftqc_decoders", "sub": dec_sub, "trust": dec_trust})
         edges.append(("codes", "decoders"))
         edges.append(("decoders", "compose"))
-    if eng in ("windowed-matching-peierls", "windowed-cluster-cert", "exrec-renorm") or res.get("schedule_summary", {}).get("factories"):
+    if eng == "windowed-percolation-cert":
+        nodes.append({"id": "non_css", "label": "ftqc_non_css", "sub": "symplectic / percolation KP", "trust": "replayed-live"})
+        edges.append(("codes", "non_css"))
+        edges.append(("non_css", "compose"))
+    if eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "exrec-renorm") or res.get("schedule_summary", {}).get("factories"):
         fac_trust = "premise-assumed" if has_uncosted else "replayed-live"
         nodes.append({"id": "magic", "label": "Magic / Ancillas", "sub": "closed-box factory" if closed_box else "conditional", "trust": fac_trust})
         edges.append(("magic", "compose"))

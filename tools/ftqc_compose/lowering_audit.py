@@ -177,7 +177,7 @@ def audit_lowering(
     )
 
     covered_magic_units = 0
-    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert"):
+    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert"):
         cons_res = ftb.get("consumed_resources", {})
         res_equiv = lmap.get("resource_to_magic_units", {})
         for rkind, rcnt in cons_res.items():
@@ -215,6 +215,38 @@ def audit_lowering(
             raise ValueError(
                 f"LOWERING-MISSING: clifford_windows total count {total_windows} < lowered requirement {min_windows}"
             )
+    elif strict and ft_eng == "windowed-percolation-cert":
+        total_perc_wins = sum(int(c.get("count", 1)) for c in ftb.get("certified_percolation_terms", []))
+        min_windows = int(lmap.get("min_percolation_windows", lmap.get("min_cluster_windows", 1)))
+        if total_perc_wins < min_windows:
+            raise ValueError(
+                f"LOWERING-MISSING: percolation windows count {total_perc_wins} < lowered requirement {min_windows}"
+            )
+        bp = lmap.get("block_packing")
+        if isinstance(bp, dict):
+            req_k = int(bp["required_logical_qubits"])
+            k_blk = int(bp["k_block"])
+            n_blk = int(bp["n_blocks"])
+            if n_blk <= 0 or k_blk <= 0 or n_blk * k_blk < req_k:
+                raise ValueError(
+                    f"LOWERING-PACKING-INSUFFICIENT: {n_blk} * {k_blk} = {n_blk * k_blk} < required {req_k}"
+                )
+            if total_perc_wins < n_blk:
+                raise ValueError(
+                    f"LOWERING-MISSING: percolation windows count {total_perc_wins} < n_blocks {n_blk}"
+                )
+            min_bridge = int(bp.get("min_bridge_qubits", 0))
+            if min_bridge > 0 and int(ftb.get("surgery_bridge_qubits", 0)) < min_bridge:
+                raise ValueError(
+                    f"SURGERY-BRIDGE-UNDERPRICED: surgery_bridge_qubits {ftb.get('surgery_bridge_qubits', 0)} < {min_bridge}"
+                )
+            req_phys_blk = max((int(blk.get("physical_qubits_per_block", 0)) for blk in ft_info.get("blocks", [])), default=0)
+            rb = ft_info.get("resource_breakdown", {})
+            non_fac_q = int(rb.get("Q_peak", 0)) - int(rb.get("factory_qubits", 0))
+            if req_phys_blk > 0 and non_fac_q < n_blk * req_phys_blk:
+                raise ValueError(
+                    f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < n_blocks({n_blk}) * physical_qubits_per_block({req_phys_blk})"
+                )
     elif strict and ft_eng == "windowed-cluster-cert":
         total_cluster_wins = sum(int(c.get("count", 1)) for c in ftb.get("certified_cluster_terms", []))
         if "qldpc_study" in ftb:

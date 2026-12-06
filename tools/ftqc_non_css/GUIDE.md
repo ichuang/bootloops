@@ -17,3 +17,6 @@
 
 4. **Belief-Test Gates:**  
    Run `python3 tools/ftqc_non_css/selftest.py` (or `python3 -m ftqc_non_css selftest`). This executes AST zero-float/zero-div/zero-hostname checks, `P0`-`P6` deliberate-corruption refusal tests, unmodified `ftqc_codes.lrat.check` proofs, disjoint $4^n$ exact channel oracle comparisons across 10 training rates, 30- vs 60-digit outward interval nesting, and zero-error `U(0/1) == 0/1` verification in under 15 seconds.
+
+5. **Competition & Registry Integration:**  
+   Registered distance (`kind: non_css_distance`, `ftqc_non_css-distance-1`) and percolation (`kind: percolation_cert`, `ftqc_non_css-percolation-1`) entries are replayed live by `ftqc.registry` / `ftqc.verify` and composed into `ftqc_algo_cert-3` (`engine: windowed-percolation-cert`) with closed-box `non_css_spam` (`verified_s2`), proved ancilla retry accounting, and full physical register sizing (`3n` for Knill/Steane EC).

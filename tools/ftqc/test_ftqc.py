@@ -313,5 +313,43 @@ class TestFTQCVizAndAllTools(unittest.TestCase):
                 work.rmdir()
 
 
+    def test_non_css_receipt_verification_and_tamper_refusal(self):
+        from ftqc_non_css.contraction import StageIConfig
+        from ftqc_non_css.percolation_kp import solve_orbit_bipartite_kp
+        from ftqc_non_css.roster import get_code, get_cyclic_symmetry
+        from ftqc_non_css.schedules import build_knill_ec_schedule
+        from ftqc_non_css.symplectic import _apply_local_clifford
+        from ftqc_non_css.certify import derive_equitable_orbits
+
+        pp52, aux52 = get_code("halved_pp52")
+        sched = build_knill_ec_schedule(
+            pp52, p_1q="1/100000", p_2q="1/10000", p_prep="1/10000", p_meas="1/10000", p_idle="1/100000",
+            d_lb=7, d_ver=7, rho_rej="1/20", r_max=30, include_observables=False,
+        )
+        gens52, _ = get_cyclic_symmetry(pp52, aux52)
+        chk_idx = {c: i for i, c in enumerate(pp52.checks)}
+        vlp, vdp = [], []
+        for p, cl_raw in gens52:
+            cl = cl_raw if cl_raw is not None else ["I"] * pp52.n
+            vlp.append([2 * p[i // 2] + (i & 1) for i in range(2 * pp52.n)])
+            vdp.append([chk_idx[_apply_local_clifford(ax, az, p, cl, pp52.n)] for ax, az in pp52.checks])
+        lo52, dt52 = derive_equitable_orbits(2 * pp52.n, len(pp52.checks), vlp, vdp)
+        cfg = StageIConfig(d_lb=int(sched["d_circ"]), t_core=2, r_trap=2, r_ball=1)
+        rec = solve_orbit_bipartite_kp(
+            sched["dem"], cfg, noise_model="local-stochastic", form="gint_quotient",
+            loc_orbits=lo52, det_orbits=dt52, sub_order=2, solver_denom=10**25,
+        )
+        spec_info = {"code": "halved_pp52", "scope": "knill_ec", "prior_p": "1/10000", "d_lb": 7}
+        rep = verify_receipt(rec, spec_obj_or_path=spec_info)
+        self.assertTrue(rep["verified"])
+        self.assertEqual(rep["schema"], "ftqc_non_css-percolation-1")
+
+        bad = copy.deepcopy(rec)
+        bad["claim"]["ler_hi_exact"] = "0/1"
+        rep_bad = verify_receipt(bad, spec_obj_or_path=spec_info)
+        self.assertFalse(rep_bad["verified"])
+        self.assertEqual(rep_bad["refusal_category"], "SECURITY-UPGRADE")
+        self.assertIn("FORGED-BIPARTITE-KP-WITNESS", rep_bad["reason"])
+
 if __name__ == "__main__":
     unittest.main()

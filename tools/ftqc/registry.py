@@ -11,6 +11,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from fractions import Fraction
 from functools import lru_cache
+import base64
+import gzip
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -252,3 +254,307 @@ def verify_registry_bound(
         "parameters": dict(eparams),
     })
     return entry, payload, sha
+
+
+_DIST_VERIFIED_CACHE: dict[tuple[str, str, int, str | None], dict[str, Any]] = {}
+
+
+def _has_forbidden_registry_key(obj: Any, banned: tuple[str, ...]) -> bool:
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in banned or _has_forbidden_registry_key(v, banned):
+                return True
+        return False
+    if isinstance(obj, list):
+        return any(_has_forbidden_registry_key(v, banned) for v in obj)
+    return False
+
+
+@lru_cache(maxsize=64)
+def reconstruct_non_css_model(
+    code_name: str,
+    model_scope: str,
+    prior_p_str: str,
+    d_lb_input: int,
+) -> tuple[Any, Any, int, dict[str, Any]]:
+    """Deterministically reconstruct `(code, FaultBundleModel, d_eff, sched_meta)` cleanly."""
+    from ftqc_non_css.bundle_dem import FaultBundleModel
+    from ftqc_non_css.roster import get_code
+    from ftqc_non_css.schedules import (
+        build_knill_ec_schedule,
+        build_steane_ec_schedule,
+        build_two_flag_schedule,
+    )
+
+    code, _ = get_code(code_name)
+    p = Fraction(prior_p_str)
+    p1q = p * Fraction(1, 10)
+    d_lb_in = int(d_lb_input)
+    if model_scope == "static":
+        return code, FaultBundleModel.from_symplectic_code(code, prior_p=p, include_observables=False), d_lb_in, {
+            "physical_qubits_per_block": code.n,
+            "circuit_ticks": 1,
+            "exhaustion_penalty": "0/1",
+        }
+    if model_scope in ("knill_ec", "steane_ec"):
+        fn = build_knill_ec_schedule if model_scope == "knill_ec" else build_steane_ec_schedule
+        sched = fn(
+            code,
+            p_1q=p1q,
+            p_2q=p,
+            p_prep=p,
+            p_meas=p,
+            p_idle=p1q,
+            d_lb=d_lb_in,
+            d_ver=d_lb_in,
+            rho_rej="1/20",
+            r_max=30,
+            include_observables=False,
+        )
+        exh = sched["exhaustion_penalty"]
+        return code, sched["dem"], int(sched["d_circ"]), {
+            "physical_qubits_per_block": 3 * code.n,
+            "circuit_ticks": int(sched["circuit_ticks"]),
+            "exhaustion_penalty": f"{exh.numerator}/{exh.denominator}",
+            "rho_rej": "1/20",
+            "r_max": 30,
+        }
+    if model_scope in ("two_flag_12", "two_flag_16"):
+        L = 12 if model_scope == "two_flag_12" else 16
+        tf = build_two_flag_schedule(L, flagged=True, d_loc=d_lb_in, p_gate=p)
+        max_deg = max(code.qubit_degrees(), default=1)
+        p_eff = min(Fraction(1, 2), p * Fraction(3 * max_deg + 1, 1) + p1q * Fraction(max_deg, 1))
+        return code, FaultBundleModel.from_symplectic_code(code, prior_p=p_eff, include_observables=False), int(tf["d_circ"]), {
+            "physical_qubits_per_block": code.n + 3 * len(code.checks),
+            "circuit_ticks": max(1, L + 4),
+            "exhaustion_penalty": "0/1",
+        }
+    raise ValueError(f"REGISTRY-PARAM-MISMATCH: unknown ftqc_non_css model_scope {model_scope!r}")
+
+
+def _decode_gz_b64_map(mapping: Any) -> dict[int, bytes]:
+    if not isinstance(mapping, dict) or not mapping:
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: missing compressed shard proofs")
+    out: dict[int, bytes] = {}
+    for k, v in mapping.items():
+        out[int(k)] = gzip.decompress(base64.b64decode(str(v).encode("ascii")))
+    return out
+
+
+def verify_registry_distance_entry(
+    reg_id: str,
+    expected_sha256: str | None = None,
+    *,
+    code_name: str,
+    min_d_lb: int,
+    css_sector: str | None = None,
+) -> dict[str, Any]:
+    """Verify a registered `ftqc_non_css-distance-1` entry via pure-Python LRAT or SBNB1 replay."""
+    from ftqc_non_css.distance_lrat import (
+        verify_distance_lrat_receipt,
+        verify_orbit_distance_bnb_receipt,
+        verify_orbit_distance_lrat_receipt,
+    )
+    from ftqc_non_css.roster import get_code
+
+    entry, payload, sha = _verify_entry_digest(reg_id, expected_sha256)
+    if entry.get("kind") != "non_css_distance":
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: {reg_id!r} has kind {entry.get('kind')!r}, expected 'non_css_distance'")
+    if payload.get("schema") != "ftqc_non_css-distance-1":
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} schema {payload.get('schema')!r} != 'ftqc_non_css-distance-1'")
+    if _has_forbidden_registry_key(payload, ("paper_claims",)):
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} contains forbidden unproved paper_claims")
+
+    claim = payload.get("claim", {})
+    if str(claim.get("code", "")) != code_name:
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: distance receipt code {claim.get('code')!r} != {code_name!r}")
+    code, _ = get_code(code_name)
+    if str(claim.get("code_sha256", "")) != code.canonical_sha256():
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} code_sha256 mismatch")
+
+    rec_sec = claim.get("css_sector")
+    if css_sector is not None and rec_sec != css_sector:
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: {reg_id!r} css_sector {rec_sec!r} != {css_sector!r}")
+
+    d_lb = int(claim.get("d_lb", 0))
+    if d_lb < int(min_d_lb):
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} certified d_lb={d_lb} < required {min_d_lb}")
+
+    cache_key = (sha, code_name, int(min_d_lb), css_sector)
+    if cache_key not in _DIST_VERIFIED_CACHE:
+        diag = payload.get("diagnostics", {})
+        pm = str(claim.get("proof_method", ""))
+        if "bnb" in pm:
+            sp = _decode_gz_b64_map(diag.get("shard_proofs_b64_gz"))
+            v = verify_orbit_distance_bnb_receipt(code, payload, sp)
+        elif "orbit" in pm and "lrat" in pm:
+            sp = _decode_gz_b64_map(diag.get("shard_lrat_b64_gz"))
+            v = verify_orbit_distance_lrat_receipt(code, payload, sp)
+        elif "lrat" in pm:
+            raw_b = diag.get("lrat_b64_gz")
+            if not raw_b:
+                raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} lacks lrat_b64_gz proof")
+            v = verify_distance_lrat_receipt(code, payload, gzip.decompress(base64.b64decode(str(raw_b).encode("ascii"))))
+        else:
+            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} unknown proof_method {pm!r}")
+        if not v.get("verified") or int(v.get("d_lb", 0)) < int(min_d_lb):
+            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} replay failed")
+        _DIST_VERIFIED_CACHE[cache_key] = {
+            "registry_id": reg_id,
+            "sha256": sha,
+            "code": code_name,
+            "d_lb": int(v["d_lb"]),
+            "css_sector": rec_sec,
+            "proof_method": pm,
+        }
+
+    res = dict(_DIST_VERIFIED_CACHE[cache_key])
+    _record_hit({
+        "registry_id": reg_id,
+        "kind": "non_css_distance",
+        "sha256": sha,
+        "code": code_name,
+        "d_lb": res["d_lb"],
+        "css_sector": res["css_sector"],
+    })
+    return res
+
+
+def verify_registry_percolation_term(
+    term: dict[str, Any],
+    *,
+    physical_p: Fraction,
+    noise_model: str,
+) -> dict[str, Any]:
+    """Verify a registered `ftqc_non_css-percolation-1` term with proved distance & live KP replay."""
+    from ftqc_non_css.contraction import StageIConfig, verify_trapping_completeness_lrat
+    from ftqc_non_css.percolation_kp import verify_bipartite_perc_witness
+
+    if _has_forbidden_registry_key(term, ("paper_claims", "verified_component_radius")):
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: paper_claims or bare radius forbidden in percolation terms")
+
+    reg_id = term.get("registry_id")
+    if not isinstance(reg_id, str) or not reg_id:
+        raise ValueError("CLUSTER-UNVERIFIED: certified_percolation_terms requires registered 'registry_id'")
+    entry, payload, sha = _verify_entry_digest(reg_id, term.get("registry_sha256"))
+    if entry.get("kind") != "percolation_cert":
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: {reg_id!r} has kind {entry.get('kind')!r}, expected 'percolation_cert'")
+    if payload.get("schema") != "ftqc_non_css-percolation-1":
+        raise ValueError(f"CLUSTER-UNVERIFIED: {reg_id!r} schema {payload.get('schema')!r} != 'ftqc_non_css-percolation-1'")
+    if _has_forbidden_registry_key(payload, ("paper_claims",)):
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} contains forbidden paper_claims")
+
+    claim = payload["claim"]
+    diag = payload["diagnostics"]
+    code_name = str(diag["code"])
+    smeta = diag["scope_meta"]
+    scope = str(smeta["scope"])
+    d_lb_in = int(smeta["d_lb_input"])
+    p_meta = entry.get("percolation_study", {})
+    prior_str = str(p_meta.get("physical_p", entry.get("physical_p", "")))
+    if not prior_str:
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: {reg_id!r} manifest lacks physical_p")
+    if Fraction(prior_str) < physical_p:
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: {reg_id!r} certified p={prior_str} < problem p={physical_p}")
+
+    rec_nm = str(claim["noise_model"])
+    if noise_model == "LS":
+        if rec_nm != "local-stochastic":
+            raise ValueError(f"REGISTRY-PARAM-MISMATCH: LS requires local-stochastic receipt, got {rec_nm!r}")
+    elif noise_model == "IID-Dep":
+        if rec_nm not in ("iid-dep", "local-stochastic"):
+            raise ValueError(f"REGISTRY-PARAM-MISMATCH: IID-Dep incompatible with {rec_nm!r}")
+    else:
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: unsupported noise_model {noise_model!r}")
+
+    code, model, d_eff, sched_meta = reconstruct_non_css_model(code_name, scope, prior_str, d_lb_in)
+    if str(claim.get("code_sha256", "")) != code.canonical_sha256():
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} code_sha256 mismatch")
+
+    if d_lb_in > 3 or code.n > 150:
+        dref_x = term.get("distance_registry_id_x") or entry.get("distance_registry_id_x")
+        dref_z = term.get("distance_registry_id_z") or entry.get("distance_registry_id_z")
+        dref = term.get("distance_registry_id") or entry.get("distance_registry_id")
+        if code.is_css and dref_x and dref_z:
+            verify_registry_distance_entry(
+                str(dref_x),
+                term.get("distance_registry_sha256_x") or entry.get("distance_registry_sha256_x"),
+                code_name=code_name,
+                min_d_lb=d_lb_in,
+                css_sector="X",
+            )
+            verify_registry_distance_entry(
+                str(dref_z),
+                term.get("distance_registry_sha256_z") or entry.get("distance_registry_sha256_z"),
+                code_name=code_name,
+                min_d_lb=d_lb_in,
+                css_sector="Z",
+            )
+        elif dref:
+            verify_registry_distance_entry(
+                str(dref),
+                term.get("distance_registry_sha256") or entry.get("distance_registry_sha256"),
+                code_name=code_name,
+                min_d_lb=d_lb_in,
+                css_sector=None,
+            )
+        else:
+            raise ValueError(
+                f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} with d_lb={d_lb_in}, n={code.n} requires registered distance proof"
+            )
+
+    exh_pen = Fraction(sched_meta["exhaustion_penalty"])
+    if scope in ("knill_ec", "steane_ec"):
+        retry_decl = term.get("ancilla_retry", entry.get("ancilla_retry"))
+        if not isinstance(retry_decl, dict):
+            raise ValueError(f"UNCOSTED-ANCILLA-RETRY: {reg_id!r} ({scope}) requires explicit ancilla_retry contract")
+        if str(retry_decl.get("rho_rej")) != sched_meta["rho_rej"] or int(retry_decl.get("r_max", 0)) != int(sched_meta["r_max"]):
+            raise ValueError(f"UNCOSTED-ANCILLA-RETRY: {reg_id!r} ancilla_retry mismatch vs schedule")
+
+    t_core = int(claim["t_core"])
+    cfg = StageIConfig(d_lb=d_eff, t_core=t_core, r_trap=max(1, t_core), r_ball=max(1, (t_core + 1) // 2))
+
+    s1_rec = None
+    if isinstance(term.get("stage1_trapping"), dict):
+        st1 = term["stage1_trapping"]
+        s1_rec = st1["receipt"]
+        pf = gzip.decompress(base64.b64decode(str(st1["lrat_b64_gz"]).encode("ascii")))
+        verify_trapping_completeness_lrat(model, cfg, st1["trap_table"], s1_rec, pf)
+
+    v = verify_bipartite_perc_witness(model, cfg, payload, stage1_receipt=s1_rec)
+    if not v.get("verified"):
+        raise ValueError(f"FORGED-BIPARTITE-KP-WITNESS: {reg_id!r} failed live replay")
+
+    ler_exact = Fraction(claim["ler_hi_exact"]) + exh_pen
+    claimed_t = term.get("t_core")
+    if claimed_t is not None and int(claimed_t) > t_core:
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: claimed t_core={claimed_t} > verified {t_core}")
+    claimed_ler = term.get("ler_hi")
+    if claimed_ler is not None and Fraction(str(claimed_ler)) < ler_exact:
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: claimed ler_hi={claimed_ler} < live-verified {ler_exact}")
+
+    _record_hit({
+        "registry_id": reg_id,
+        "kind": "percolation_cert",
+        "sha256": sha,
+        "code": code_name,
+        "model_scope": scope,
+        "t_core": t_core,
+        "ler_hi_exact": f"{ler_exact.numerator}/{ler_exact.denominator}",
+    })
+    return {
+        "registry_id": reg_id,
+        "sha256": sha,
+        "code": code_name,
+        "n": code.n,
+        "k": code.k,
+        "is_css": code.is_css,
+        "model_scope": scope,
+        "d_lb_input": d_lb_in,
+        "d_eff": d_eff,
+        "t_core": t_core,
+        "ler_exact": ler_exact,
+        "exhaustion_penalty": exh_pen,
+        "physical_qubits_per_block": int(sched_meta["physical_qubits_per_block"]),
+        "circuit_ticks": int(sched_meta["circuit_ticks"]),
+    }

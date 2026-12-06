@@ -116,6 +116,10 @@
     "cmd": "python3 tools/ftqc_magic/selftest.py && python3 -m unittest ftqc_magic.test_action_program ftqc_magic.test_soft_reference ftqc_magic.test_soft_factory",
     "cwd": "root"
   },
+  "ftqc_non_css": {
+    "cmd": "python3 tools/ftqc_non_css/selftest.py && python3 -m unittest discover -s tools/ftqc_non_css -t tools",
+    "cwd": "root"
+  },
   "ftqc_uncompute": {
     "cmd": "python3 tools/ftqc_uncompute/selftest.py && python3 -m unittest ftqc_uncompute.test_carry_workload ftqc_uncompute.test_fourier_add ftqc_uncompute.test_rail_shift ftqc_uncompute.test_clifford_order ftqc_uncompute.test_crt_coset ftqc_uncompute.test_arith_verify ftqc_uncompute.test_arith_channel",
     "cwd": "root"
