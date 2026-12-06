@@ -41,13 +41,20 @@ def round_down_denom(q: Fraction, denom: int) -> Fraction:
 
 
 def format_outward_decimal(q: Fraction, digits: int = 30) -> str:
-    """Format non-negative Fraction rounded UP at 10^-digits as exact fixed decimal string."""
+    """Format non-negative Fraction rounded UP with >= digits significant and fractional digits (zero float)."""
     if q < 0:
         raise ValueError("format_outward_decimal requires non-negative Fraction")
-    scale = 10 ** int(digits)
+    d = int(digits)
+    if q.numerator == 0 or q.numerator >= q.denominator:
+        eff_digits = d
+    else:
+        k = len(str(q.denominator // q.numerator)) - 1
+        shift = k + 1 if q.numerator * (10 ** k) < q.denominator else k
+        eff_digits = d + max(0, shift - 1)
+    scale = 10 ** eff_digits
     num_scaled = (q.numerator * scale + q.denominator - 1) // q.denominator
     whole, frac = divmod(num_scaled, scale)
-    return f"{whole}.{frac:0{digits}d}"
+    return f"{whole}.{frac:0{eff_digits}d}"
 
 
 def _delta_bridge(J: int, L: int, h_max: int) -> int:
@@ -351,6 +358,7 @@ def _connected_gint_subweights(
     r_int: int,
     theta: Fraction,
     w_max_sub: int,
+    d_int_row: Sequence[int] | None = None,
 ) -> Fraction:
     """Compute exact (all orders 1..w_max_sub) rooted G_int-connected subset weight at rep_loc.
 
@@ -365,6 +373,28 @@ def _connected_gint_subweights(
     total = theta * q0
     if w_max_sub == 1:
         return total
+    if w_max_sub == 2:
+        s2 = Fraction(0, 1)
+        if d_int_row is not None:
+            for oi, cnt in enumerate(d_int_row):
+                if cnt:
+                    qi = q_orb[oi]
+                    if qi:
+                        s2 += Fraction(cnt * qi.numerator, qi.denominator)
+            return total + total * theta * s2
+        nb = model.g1_ball(1 << rep_loc, int(r_int)) & ~(1 << rep_loc)
+        orb_cnts: dict[int, int] = {}
+        u = nb
+        while u:
+            lsb = u & -u
+            oi = loc_to_orb[lsb.bit_length() - 1]
+            orb_cnts[oi] = orb_cnts.get(oi, 0) + 1
+            u ^= lsb
+        for oi, cnt in orb_cnts.items():
+            qi = q_orb[oi]
+            if qi:
+                s2 += Fraction(cnt * qi.numerator, qi.denominator)
+        return total + total * theta * s2
 
     # Build local ball inside r_int * (w_max_sub - 1) hops to enumerate connected subsets <= w_max_sub containing rep_loc
     ball_mask = model.g1_ball(1 << rep_loc, int(r_int) * (w_max_sub - 1))
@@ -413,18 +443,260 @@ def _gint_orbit_degrees(
 ) -> list[list[int]]:
     """Compute r_int-neighborhood orbit transition counts d^{int}_{i -> i'} from orbit reps."""
     m_orb = len(loc_orbits)
+    orb_masks: list[int] | None = None
     d_int: list[list[int]] = [[0] * m_orb for _ in range(m_orb)]
     for oi, grp in enumerate(loc_orbits):
         rep = grp[0]
         ball = model.g1_ball(1 << rep, r_int) & ~(1 << rep)
-        hist = [0] * m_orb
-        u = ball
-        while u:
-            lsb = u & -u
-            hist[loc_to_orb[lsb.bit_length() - 1]] += 1
-            u ^= lsb
-        d_int[oi] = hist
+        if ball.bit_count() >= 2 * m_orb:
+            if orb_masks is None:
+                orb_masks = []
+                for g in loc_orbits:
+                    mk = 0
+                    for l in g:
+                        mk |= 1 << l
+                    orb_masks.append(mk)
+            d_int[oi] = [(ball & om).bit_count() for om in orb_masks]
+        else:
+            hist = [0] * m_orb
+            u = ball
+            while u:
+                lsb = u & -u
+                hist[loc_to_orb[lsb.bit_length() - 1]] += 1
+                u ^= lsb
+            d_int[oi] = hist
     return d_int
+
+
+def _balanced_rat_prod(pairs: list[tuple[int, int]]) -> tuple[int, int]:
+    """Balanced binary-tree rational product of unreduced `(num, den)` pairs."""
+    if not pairs:
+        return 1, 1
+    cur = pairs
+    while len(cur) > 1:
+        nxt: list[tuple[int, int]] = []
+        n_len = len(cur)
+        for idx in range(0, n_len - 1, 2):
+            a_n, a_d = cur[idx]
+            b_n, b_d = cur[idx + 1]
+            nxt.append((a_n * b_n, a_d * b_d))
+        if n_len & 1:
+            nxt.append(cur[-1])
+        cur = nxt
+    return cur[0]
+
+
+def _prod_one_plus_int(
+    vals: Sequence[Fraction],
+    counts: Sequence[int],
+    pow_cache: dict[tuple[int, int], tuple[int, int]] | None = None,
+) -> tuple[int, int]:
+    """Return exact unreduced (num, den) of prod_k (1 + vals[k]) ** counts[k] with zero intermediate gcd."""
+    pairs: list[tuple[int, int]] = []
+    for k, (v, cnt) in enumerate(zip(vals, counts)):
+        if cnt:
+            if pow_cache is not None:
+                pk = (k, cnt)
+                hit = pow_cache.get(pk)
+                if hit is None:
+                    d = v.denominator
+                    s = d + v.numerator
+                    hit = (s, d) if cnt == 1 else (s ** cnt, d ** cnt)
+                    pow_cache[pk] = hit
+                pairs.append(hit)
+            else:
+                d = v.denominator
+                s = d + v.numerator
+                pairs.append((s, d) if cnt == 1 else (s ** cnt, d ** cnt))
+    return _balanced_rat_prod(pairs)
+
+
+def _prod_one_plus_pairs_idx(
+    nz_list: Sequence[tuple[int, int]],
+    vals: Sequence[Fraction],
+    pow_cache: dict[tuple[int, int], tuple[int, int]],
+) -> tuple[int, int]:
+    pairs: list[tuple[int, int]] = []
+    for j, cnt in nz_list:
+        pk = (j, cnt)
+        hit = pow_cache.get(pk)
+        if hit is None:
+            vj = vals[j]
+            d = vj.denominator
+            s = d + vj.numerator
+            hit = (s, d) if cnt == 1 else (s ** cnt, d ** cnt)
+            pow_cache[pk] = hit
+        pairs.append(hit)
+    return _balanced_rat_prod(pairs)
+
+
+def _ceil_rat_denom(num: int, den: int, solver_denom: int) -> Fraction:
+    return Fraction((num * solver_denom + den - 1) // den, solver_denom)
+
+
+def _balanced_int_prod(nums: list[int]) -> int:
+    """Balanced binary-tree integer product."""
+    if not nums:
+        return 1
+    cur = nums
+    while len(cur) > 1:
+        nxt: list[int] = []
+        n_len = len(cur)
+        for idx in range(0, n_len - 1, 2):
+            nxt.append(cur[idx] * cur[idx + 1])
+        if n_len & 1:
+            nxt.append(cur[-1])
+        cur = nxt
+    return cur[0]
+
+
+def _compile_row_plans(
+    mat: Sequence[Sequence[int]],
+) -> list[tuple[int, int, list[tuple[int, int]], list[tuple[int, int]]]]:
+    """Compile (row_sum, ones_mask, extra_cols, nz_cols) plans from integer degree matrix."""
+    plans: list[tuple[int, int, list[tuple[int, int]], list[tuple[int, int]]]] = []
+    for row in mat:
+        om = 0
+        ex: list[tuple[int, int]] = []
+        nz: list[tuple[int, int]] = []
+        rs = 0
+        for j, c in enumerate(row):
+            if c:
+                rs += c
+                om |= 1 << j
+                nz.append((j, c))
+                if c > 1:
+                    ex.append((j, c - 1))
+        plans.append((rs, om, ex, nz))
+    return plans
+
+
+def _row_counts_auto(
+    om: int,
+    ex: Sequence[tuple[int, int]],
+    nz: Sequence[tuple[int, int]],
+    grp_masks: Sequence[int],
+    val_id: Sequence[int],
+) -> dict[int, int]:
+    """Compute per-group exponent counts via sparse nz loop or bitmask intersection."""
+    if len(nz) * 2 < len(grp_masks):
+        by_g: dict[int, int] = {}
+        for j, c in nz:
+            g = val_id[j]
+            by_g[g] = by_g.get(g, 0) + c
+        return by_g
+    counts = [(om & gm).bit_count() for gm in grp_masks]
+    for j, ec in ex:
+        counts[val_id[j]] += ec
+    return {g: c for g, c in enumerate(counts) if c}
+
+
+def _common_base_map(rc_list: Sequence[dict[int, int]]) -> dict[int, int]:
+    """Return row-wise minimum positive group counts across all rows."""
+    if len(rc_list) <= 1:
+        return {}
+    base_map = dict(rc_list[0])
+    for rc in rc_list[1:]:
+        if not base_map:
+            break
+        for g in list(base_map):
+            c = rc.get(g, 0)
+            if c == 0:
+                del base_map[g]
+            elif c < base_map[g]:
+                base_map[g] = c
+    return base_map
+
+
+def _eval_row_products(
+    vals: Sequence[Fraction],
+    mat: Sequence[Sequence[int]],
+    plans: Sequence[tuple[int, int, list[tuple[int, int]], list[tuple[int, int]]]] | None = None,
+) -> list[tuple[int, int]]:
+    """Exact rational prod_j (1 + vals[j]) ** mat[i][j] via sparse/bitmask grouping and common-base factoring."""
+    m = len(vals)
+    if m == 0:
+        return [(1, 1) for _ in mat]
+    pl = _compile_row_plans(mat) if plans is None else plans
+    if not pl:
+        return []
+    sd_pairs = [(v.denominator + v.numerator, v.denominator) for v in vals]
+    uniq_v: list[tuple[int, int]] = []
+    v_map: dict[tuple[int, int], int] = {}
+    val_id = [0] * m
+    grp_masks: list[int] = []
+    for j, key in enumerate(sd_pairs):
+        gid = v_map.get(key)
+        if gid is None:
+            gid = len(uniq_v)
+            v_map[key] = gid
+            uniq_v.append(key)
+            grp_masks.append(0)
+        val_id[j] = gid
+        grp_masks[gid] |= 1 << j
+    rc_list = [_row_counts_auto(om, ex, nz, grp_masks, val_id) for _rs, om, ex, nz in pl]
+    base_map = _common_base_map(rc_list)
+    pow_cache: dict[tuple[int, int], tuple[int, int]] = {}
+
+    def get_pow(g: int, c: int) -> tuple[int, int]:
+        pk = (g, c)
+        ph = pow_cache.get(pk)
+        if ph is None:
+            s, d = uniq_v[g]
+            ph = (s, d) if c == 1 else (s ** c, d ** c)
+            pow_cache[pk] = ph
+        return ph
+
+    if len(rc_list) >= 16:
+        cmax_map: dict[int, int] = {}
+        for rc in rc_list:
+            for g, c in rc.items():
+                if c > cmax_map.get(g, 0):
+                    cmax_map[g] = c
+        direct_work = sum(sum(c - base_map.get(g, 0) for g, c in rc.items() if c > base_map.get(g, 0)) for rc in rc_list)
+        cmax_items = list(cmax_map.items())
+        comp_work = sum(sum(cm - rc[g] if g in rc else cm for g, cm in cmax_items) for rc in rc_list)
+        if comp_work * 2 < direct_work:
+            s_all, d_all = _balanced_rat_prod([get_pow(g, cm) for g, cm in cmax_map.items()])
+            inv_cache: dict[tuple[int, int], tuple[int, int]] = {}
+
+            def get_inv(g: int, df: int) -> tuple[int, int]:
+                pk = (g, df)
+                ph = inv_cache.get(pk)
+                if ph is None:
+                    sn, dn = get_pow(g, df)
+                    ph = (dn, sn)
+                    inv_cache[pk] = ph
+                return ph
+
+            row_cache_c: dict[tuple[tuple[int, int], ...], tuple[int, int]] = {}
+            out_c: list[tuple[int, int]] = []
+            for rc in rc_list:
+                def_sig = tuple((g, cm - rc[g]) if g in rc else (g, cm) for g, cm in cmax_items if rc.get(g, 0) < cm)
+                hit = row_cache_c.get(def_sig)
+                if hit is None:
+                    rn, rd = _balanced_rat_prod([get_inv(g, df) for g, df in def_sig]) if def_sig else (1, 1)
+                    hit = (s_all * rn, d_all * rd)
+                    row_cache_c[def_sig] = hit
+                out_c.append(hit)
+            return out_c
+
+    bn, bd = _balanced_rat_prod([get_pow(g, b) for g, b in base_map.items()]) if base_map else (1, 1)
+    row_cache: dict[tuple[tuple[int, int], ...], tuple[int, int]] = {}
+    out: list[tuple[int, int]] = []
+    for rc in rc_list:
+        sig = (
+            tuple(sorted((g, c - base_map[g]) if g in base_map else (g, c) for g, c in rc.items() if c > base_map.get(g, 0)))
+            if base_map
+            else tuple(sorted(rc.items()))
+        )
+        hit = row_cache.get(sig)
+        if hit is None:
+            rn, rd = _balanced_rat_prod([get_pow(g, dc) for g, dc in sig]) if sig else (1, 1)
+            hit = (bn * rn, bd * rd)
+            row_cache[sig] = hit
+        out.append(hit)
+    return out
 
 
 def _eval_kp_for_theta(
@@ -437,6 +709,8 @@ def _eval_kp_for_theta(
     form: str,
     solver_denom: int,
     max_iters: int = 200,
+    init_y: Sequence[Fraction] | None = None,
+    plans: Sequence[tuple[int, int, list[tuple[int, int]], list[tuple[int, int]]]] | None = None,
 ) -> tuple[bool, list[Fraction], list[list[Fraction]] | None]:
     """Solve rounded fixed-point KP system for fixed `theta` and verify exact inequalities."""
     m_loc = len(q_orb)
@@ -444,184 +718,244 @@ def _eval_kp_for_theta(
     if all(q == 0 for q in q_orb):
         return True, [Fraction(0, 1)] * m_loc, None
 
+    tq_nums = [(theta * q).numerator for q in q_orb]
+    tq_dens = [(theta * q).denominator for q in q_orb]
+
     if form == "gint_quotient":
         assert d_int is not None
-        y = [round_up_denom(theta * q_orb[i], solver_denom) for i in range(m_loc)]
+        denom_int = int(solver_denom)
+        plans = _compile_row_plans(d_int) if plans is None else plans
+        pow_d: dict[int, int] = {}
+        row_dens: list[int] = []
+        for i in range(m_loc):
+            rs = plans[i][0]
+            pd = pow_d.get(rs)
+            if pd is None:
+                pd = denom_int ** rs
+                pow_d[rs] = pd
+            row_dens.append(tq_dens[i] * pd)
+        if init_y is not None:
+            a = [(yi.numerator * denom_int + yi.denominator - 1) // yi.denominator for yi in init_y]
+        else:
+            a = [(tq_nums[i] * denom_int + tq_dens[i] - 1) // tq_dens[i] for i in range(m_loc)]
+        hist: list[list[int]] = []
         for it in range(max_iters):
-            nxt: list[Fraction] = []
-            max_diff = Fraction(0, 1)
-            for i in range(m_loc):
-                prod = Fraction(1, 1)
-                for j in range(m_loc):
-                    cnt = d_int[i][j]
-                    if cnt:
-                        prod *= (Fraction(1, 1) + y[j]) ** cnt
-                val = round_up_denom(theta * q_orb[i] * prod, solver_denom)
-                if val > 100:
-                    return False, [], None
-                diff = abs(val - y[i])
-                if diff > max_diff:
-                    max_diff = diff
-                nxt.append(val)
-            y = nxt
-            if max_diff == 0 or it > 25 and max_diff < Fraction(1, solver_denom):
+            s_vec = [denom_int + aj for aj in a]
+            uniq_s: list[int] = []
+            s_map: dict[int, int] = {}
+            s_id = [0] * m_loc
+            grp_masks: list[int] = []
+            for j, sv in enumerate(s_vec):
+                gid = s_map.get(sv)
+                if gid is None:
+                    gid = len(uniq_s)
+                    s_map[sv] = gid
+                    uniq_s.append(sv)
+                    grp_masks.append(0)
+                s_id[j] = gid
+                grp_masks[gid] |= 1 << j
+            rc_list = [_row_counts_auto(om, ex, nz, grp_masks, s_id) for _rs, om, ex, nz in plans]
+            base_map = _common_base_map(rc_list)
+            pcache: dict[tuple[int, int], int] = {}
+
+            def get_ipow(g: int, c: int) -> int:
+                pk = (g, c)
+                ph = pcache.get(pk)
+                if ph is None:
+                    sv = uniq_s[g]
+                    ph = sv if c == 1 else (sv ** c)
+                    pcache[pk] = ph
+                return ph
+
+            base_p = _balanced_int_prod([get_ipow(g, b) for g, b in base_map.items()]) if base_map else 1
+            rcache: dict[tuple[tuple[int, int], ...], int] = {}
+            nxt_cache: dict[tuple[int, int, tuple[tuple[int, int], ...]], int] = {}
+            nxt = [0] * m_loc
+            for i, rc in enumerate(rc_list):
+                sig = (
+                    tuple(sorted((g, c - base_map[g]) if g in base_map else (g, c) for g, c in rc.items() if c > base_map.get(g, 0)))
+                    if base_map
+                    else tuple(sorted(rc.items()))
+                )
+                nk = (tq_nums[i], tq_dens[i], sig)
+                nv = nxt_cache.get(nk)
+                if nv is None:
+                    res_p = rcache.get(sig)
+                    if res_p is None:
+                        res_p = _balanced_int_prod([get_ipow(g, dc) for g, dc in sig]) if sig else 1
+                        rcache[sig] = res_p
+                    p_num = base_p * res_p
+                    rnum = tq_nums[i] * p_num
+                    rden = row_dens[i]
+                    if rnum > 8 * rden:
+                        return False, [], None
+                    nv = (rnum * denom_int + rden - 1) // rden
+                    nxt_cache[nk] = nv
+                nxt[i] = nv
+            if nxt == a:
+                a = nxt
                 break
-        # Check exact unrounded inequality y_i >= theta * q_i * prod (1 + y_j)^{d_ij}
+            if init_y is not None and denom_int >= 10**10 and len(hist) >= 2 and (it % 3) == 2:
+                a0 = hist[-2]
+                a1 = hist[-1]
+                a2 = nxt
+                acc: list[int] = []
+                ok_acc = True
+                for i in range(m_loc):
+                    da1 = a1[i] - a0[i]
+                    da2 = a2[i] - a1[i]
+                    dd = da2 - da1
+                    if dd != 0 and ((da1 > 0 and dd < 0) or (da1 < 0 and dd > 0)):
+                        aj = a0[i] - (da1 * da1) // dd
+                        if 0 < aj <= 8 * denom_int:
+                            acc.append(aj)
+                        elif aj <= 0:
+                            acc.append(a2[i])
+                        else:
+                            ok_acc = False
+                            break
+                    else:
+                        acc.append(a2[i])
+                if ok_acc:
+                    a = acc
+                    hist.clear()
+                    continue
+            hist.append(nxt)
+            if len(hist) > 3:
+                hist.pop(0)
+            a = nxt
+        y = [Fraction(ai, denom_int) for ai in a]
+        prods_v = _eval_row_products(y, d_int, plans=plans)
         for i in range(m_loc):
-            prod = Fraction(1, 1)
-            for j in range(m_loc):
-                cnt = d_int[i][j]
-                if cnt:
-                    prod *= (Fraction(1, 1) + y[j]) ** cnt
-            rhs = theta * q_orb[i] * prod
-            if y[i] < rhs:
-                # Try one outward bump
-                bump = round_up_denom(rhs, solver_denom)
-                if bump == y[i]:
-                    return False, [], None
-                y[i] = bump
-        # Re-verify ALL rows strictly with exact unrounded Fraction arithmetic!
-        for i in range(m_loc):
-            prod = Fraction(1, 1)
-            for j in range(m_loc):
-                cnt = d_int[i][j]
-                if cnt:
-                    prod *= (Fraction(1, 1) + y[j]) ** cnt
-            if y[i] < theta * q_orb[i] * prod:
+            p_num, p_den = prods_v[i]
+            if y[i].numerator * (tq_dens[i] * p_den) < (tq_nums[i] * p_num) * y[i].denominator:
                 return False, [], None
         return True, y, None
+
+    nz_l2d = [[(j, d_loc_to_det[i][j]) for j in range(m_det) if d_loc_to_det[i][j]] for i in range(m_loc)]
+    nz_d2l = [[(i, d_det_to_loc[j][i]) for i in range(m_loc) if d_det_to_loc[j][i]] for j in range(m_det)]
 
     if form == "bipartite_r1":
         if r_int != 1:
             raise ValueError("bipartite_r1 strictly requires r_int == 1")
-        y = [round_up_denom(theta * q_orb[i], solver_denom) for i in range(m_loc)]
+        y = (
+            list(init_y)
+            if init_y is not None
+            else [round_up_denom(theta * q_orb[i], solver_denom) for i in range(m_loc)]
+        )
         z = [Fraction(0, 1)] * m_det
         for _ in range(max_iters):
             nxt_z: list[Fraction] = []
+            yc: dict[tuple[int, int], tuple[int, int]] = {}
             for j in range(m_det):
-                prod = Fraction(1, 1)
-                for i in range(m_loc):
-                    cnt = d_det_to_loc[j][i]
-                    if cnt:
-                        prod *= (Fraction(1, 1) + y[i]) ** cnt
-                zv = round_up_denom(prod - Fraction(1, 1), solver_denom)
-                if zv > 100:
+                p_num, p_den = _prod_one_plus_pairs_idx(nz_d2l[j], y, yc)
+                dnum = p_num - p_den
+                if dnum > 8 * p_den:
                     return False, [], None
-                nxt_z.append(zv)
+                nxt_z.append(_ceil_rat_denom(dnum, p_den, solver_denom))
             nxt_y: list[Fraction] = []
+            zc: dict[tuple[int, int], tuple[int, int]] = {}
             for i in range(m_loc):
-                prod = Fraction(1, 1)
-                for j in range(m_det):
-                    cnt = d_loc_to_det[i][j]
-                    if cnt:
-                        prod *= (Fraction(1, 1) + nxt_z[j]) ** cnt
-                yv = round_up_denom(theta * q_orb[i] * prod, solver_denom)
-                if yv > 100:
+                p_num, p_den = _prod_one_plus_pairs_idx(nz_l2d[i], nxt_z, zc)
+                rnum = tq_nums[i] * p_num
+                rden = tq_dens[i] * p_den
+                if rnum > 8 * rden:
                     return False, [], None
-                nxt_y.append(yv)
+                nxt_y.append(_ceil_rat_denom(rnum, rden, solver_denom))
             if nxt_y == y and nxt_z == z:
+                z = nxt_z
+                y = nxt_y
                 break
-            y, z = nxt_y, nxt_z
-        # Exact unrounded check
+            z = nxt_z
+            y = nxt_y
+        yc_v: dict[tuple[int, int], tuple[int, int]] = {}
         for j in range(m_det):
-            prod = Fraction(1, 1)
-            for i in range(m_loc):
-                if d_det_to_loc[j][i]:
-                    prod *= (Fraction(1, 1) + y[i]) ** d_det_to_loc[j][i]
-            if z[j] < prod - Fraction(1, 1):
+            p_num, p_den = _prod_one_plus_int(y, d_det_to_loc[j], yc_v)
+            if z[j].numerator * p_den < (p_num - p_den) * z[j].denominator:
                 return False, [], None
+        zc_v: dict[tuple[int, int], tuple[int, int]] = {}
         for i in range(m_loc):
-            prod = Fraction(1, 1)
-            for j in range(m_det):
-                if d_loc_to_det[i][j]:
-                    prod *= (Fraction(1, 1) + z[j]) ** d_loc_to_det[i][j]
-            if y[i] < theta * q_orb[i] * prod:
+            p_num, p_den = _prod_one_plus_int(z, d_loc_to_det[i], zc_v)
+            if y[i].numerator * (tq_dens[i] * p_den) < (tq_nums[i] * p_num) * y[i].denominator:
                 return False, [], None
         return True, y, [z]
 
     if form == "bipartite_r_int":
-        # T-2b r_int-step clean-bridge layered inequalities (m = 1..r_int):
-        # z^(m)_j >= prod_i (1 + w^(m)_i)^{d_det[j,i]} - 1
-        # w^(m)_i >= theta*q_i * prod_j (1 + z^(m+1)_j)^{d_loc[i,j]} + prod_j (1 + z^(m+1)_j)^{d_loc[i,j]} - 1
-        # Root: y_i >= theta*q_i * prod_j (1 + z^(1)_j)^{d_loc[i,j]}
-        y = [round_up_denom(theta * q_orb[i], solver_denom) for i in range(m_loc)]
-        w_layers: list[list[Fraction]] = [[Fraction(0, 1)] * m_loc for _ in range(r_int)]
-        z_layers: list[list[Fraction]] = [[Fraction(0, 1)] * m_det for _ in range(r_int)]
+        y = (
+            list(init_y)
+            if init_y is not None
+            else [round_up_denom(theta * q_orb[i], solver_denom) for i in range(m_loc)]
+        )
+        z_layers = [[Fraction(0, 1)] * m_det for _ in range(r_int)]
+        w_layers = [[Fraction(0, 1)] * m_loc for _ in range(r_int)]
         for _ in range(max_iters):
             prev_y = list(y)
-            # Base layer m = r_int connects only to active sites y
+            prev_z0 = list(z_layers[0])
             for m in range(r_int - 1, -1, -1):
-                for i in range(m_loc):
-                    if m == r_int - 1:
-                        w_layers[m][i] = y[i]
-                    else:
-                        prod = Fraction(1, 1)
-                        for j in range(m_det):
-                            cnt = d_loc_to_det[i][j]
-                            if cnt:
-                                prod *= (Fraction(1, 1) + z_layers[m + 1][j]) ** cnt
-                        # Active or clean bridge at layer m
-                        wv = (Fraction(1, 1) + theta * q_orb[i]) * prod - Fraction(1, 1)
-                        # Wait: check T2_spec §1.3.4 exact bridge recursion:
-                        # Clean step allows passing through i cleanly: prod(1+z) - 1, PLUS active step y
-                        w_layers[m][i] = round_up_denom(y[i] + (prod - Fraction(1, 1)), solver_denom)
-                        if w_layers[m][i] > 100:
-                            return False, [], None
-                for j in range(m_det):
-                    prod = Fraction(1, 1)
+                if m == r_int - 1:
+                    w_layers[m] = list(y)
+                else:
+                    zm1 = z_layers[m + 1]
+                    wm = w_layers[m]
+                    zmc: dict[tuple[int, int], tuple[int, int]] = {}
                     for i in range(m_loc):
-                        cnt = d_det_to_loc[j][i]
-                        if cnt:
-                            prod *= (Fraction(1, 1) + w_layers[m][i]) ** cnt
-                    zv = round_up_denom(prod - Fraction(1, 1), solver_denom)
-                    if zv > 100:
-                        return False, [], None
-                    z_layers[m][j] = zv
-            nxt_y = []
-            for i in range(m_loc):
-                prod = Fraction(1, 1)
+                        p_num, p_den = _prod_one_plus_pairs_idx(nz_l2d[i], zm1, zmc)
+                        yi = y[i]
+                        wnum = yi.numerator * p_den + (p_num - p_den) * yi.denominator
+                        wden = yi.denominator * p_den
+                        if wnum > 8 * wden:
+                            return False, [], None
+                        wm[i] = _ceil_rat_denom(wnum, wden, solver_denom)
+                wm = w_layers[m]
+                zm = z_layers[m]
+                wmc: dict[tuple[int, int], tuple[int, int]] = {}
                 for j in range(m_det):
-                    cnt = d_loc_to_det[i][j]
-                    if cnt:
-                        prod *= (Fraction(1, 1) + z_layers[0][j]) ** cnt
-                yv = round_up_denom(theta * q_orb[i] * prod, solver_denom)
-                if yv > 100:
+                    p_num, p_den = _prod_one_plus_pairs_idx(nz_d2l[j], wm, wmc)
+                    dnum = p_num - p_den
+                    if dnum > 8 * p_den:
+                        return False, [], None
+                    zm[j] = _ceil_rat_denom(dnum, p_den, solver_denom)
+            nxt_y = []
+            z0 = z_layers[0]
+            z0c: dict[tuple[int, int], tuple[int, int]] = {}
+            for i in range(m_loc):
+                p_num, p_den = _prod_one_plus_pairs_idx(nz_l2d[i], z0, z0c)
+                rnum = tq_nums[i] * p_num
+                rden = tq_dens[i] * p_den
+                if rnum > 8 * rden:
                     return False, [], None
-                nxt_y.append(yv)
+                nxt_y.append(_ceil_rat_denom(rnum, rden, solver_denom))
             y = nxt_y
-            if y == prev_y:
+            if y == prev_y and z_layers[0] == prev_z0:
                 break
-        # Verify exact unrounded layered inequalities
         for m in range(r_int - 1, -1, -1):
+            wm = w_layers[m]
+            zmc_v: dict[tuple[int, int], tuple[int, int]] = {}
             for i in range(m_loc):
                 if m == r_int - 1:
-                    if w_layers[m][i] < y[i]:
+                    if wm[i] < y[i]:
                         return False, [], None
                 else:
-                    prod = Fraction(1, 1)
-                    for j in range(m_det):
-                        if d_loc_to_det[i][j]:
-                            prod *= (Fraction(1, 1) + z_layers[m + 1][j]) ** d_loc_to_det[i][j]
-                    if w_layers[m][i] < y[i] + (prod - Fraction(1, 1)):
+                    p_num, p_den = _prod_one_plus_int(z_layers[m + 1], d_loc_to_det[i], zmc_v)
+                    yi = y[i]
+                    wnum = yi.numerator * p_den + (p_num - p_den) * yi.denominator
+                    wden = yi.denominator * p_den
+                    if wm[i].numerator * wden < wnum * wm[i].denominator:
                         return False, [], None
+            zm = z_layers[m]
+            wmc_v: dict[tuple[int, int], tuple[int, int]] = {}
             for j in range(m_det):
-                prod = Fraction(1, 1)
-                for i in range(m_loc):
-                    if d_det_to_loc[j][i]:
-                        prod *= (Fraction(1, 1) + w_layers[m][i]) ** d_det_to_loc[j][i]
-                if z_layers[m][j] < prod - Fraction(1, 1):
+                p_num, p_den = _prod_one_plus_int(wm, d_det_to_loc[j], wmc_v)
+                if zm[j].numerator * p_den < (p_num - p_den) * zm[j].denominator:
                     return False, [], None
+        z0c_v: dict[tuple[int, int], tuple[int, int]] = {}
         for i in range(m_loc):
-            prod = Fraction(1, 1)
-            for j in range(m_det):
-                if d_loc_to_det[i][j]:
-                    prod *= (Fraction(1, 1) + z_layers[0][j]) ** d_loc_to_det[i][j]
-            if y[i] < theta * q_orb[i] * prod:
+            p_num, p_den = _prod_one_plus_int(z_layers[0], d_loc_to_det[i], z0c_v)
+            if y[i].numerator * (tq_dens[i] * p_den) < (tq_nums[i] * p_num) * y[i].denominator:
                 return False, [], None
         return True, y, z_layers
 
     raise ValueError(f"unsupported KP form {form!r}")
-
 
 def solve_orbit_bipartite_kp(
     model: FaultBundleModel,
@@ -663,6 +997,7 @@ def solve_orbit_bipartite_kp(
 
     loc_to_orb, det_to_orb, d_l2d, d_d2l = _verify_equitable_bipartite_orbits(model, lo_orbs, dt_orbs, q_orb)
     d_int = _gint_orbit_degrees(model, lo_orbs, loc_to_orb, r_int) if form == "gint_quotient" else None
+    d_plans = _compile_row_plans(d_int) if d_int is not None else None
 
     if all(q == 0 for q in q_orb) and model.exhaustion_budget == 0:
         zero_f = Fraction(0, 1)
@@ -703,58 +1038,131 @@ def solve_orbit_bipartite_kp(
             },
         }
 
-    # Find strong valid theta >= 1 optimizing U(p) if theta not supplied
+    # Find strong valid theta >= 1 using fast coarse precision, then polish on precision ladder
+    search_denom = min(int(solver_denom), 10**5)
     if theta is not None:
-        th_cands = [_to_fraction(theta, "theta")]
-        if th_cands[0] < 1:
+        th_cands = [(_to_fraction(theta, "theta"), None)]
+        if th_cands[0][0] < 1:
             raise ValueError("theta must be >= 1")
     else:
         max_q = max(q_orb)
-        # Heuristic anchor: power-of-two / smooth grid around 1 / (8 * max_q * avg_deg)
-        th_cands = [Fraction(1, 1)]
+        th_grid = [Fraction(1, 1)]
         for exp in range(1, 32):
             cand = Fraction(1 << exp, 1)
-            th_cands.append(cand)
+            th_grid.append(cand)
             if cand * max_q > Fraction(1, 1):
                 break
-        # Refine near largest feasible power of 2
-        best_ok = (Fraction(1, 1), None, None)
-        for tc in th_cands:
-            ok, yv, zv = _eval_kp_for_theta(d_l2d, d_d2l, d_int, q_orb, r_int, tc, form, solver_denom)
+        best_ok: tuple[Fraction, list[Fraction] | None, list[list[Fraction]] | None] = (Fraction(1, 1), None, None)
+        for idx_tc, tc in enumerate(th_grid):
+            ok, yv, zv = _eval_kp_for_theta(d_l2d, d_d2l, d_int, q_orb, r_int, tc, form, search_denom, max_iters=60, plans=d_plans)
             if ok:
                 best_ok = (tc, yv, zv)
             else:
-                # binary refine factor between prev tc//2 and tc
-                lo = best_ok[0]
-                hi = tc
-                for _ in range(12):
-                    mid_num = (lo.numerator + hi.numerator) // 2
-                    if mid_num <= lo.numerator:
-                        break
-                    mid = Fraction(mid_num, 1)
-                    ok_m, y_m, z_m = _eval_kp_for_theta(d_l2d, d_d2l, d_int, q_orb, r_int, mid, form, solver_denom)
-                    if ok_m:
-                        best_ok = (mid, y_m, z_m)
-                        lo = mid
-                    else:
-                        hi = mid
+                if idx_tc > 0 and best_ok[1] is not None:
+                    lo = best_ok[0]
+                    hi = tc
+                    for _ in range(7):
+                        mid = (lo + hi) * Fraction(1, 2)
+                        if mid <= lo:
+                            break
+                        ok_m, y_m, z_m = _eval_kp_for_theta(
+                            d_l2d, d_d2l, d_int, q_orb, r_int, mid, form, search_denom, max_iters=60, plans=d_plans
+                        )
+                        if ok_m:
+                            best_ok = (mid, y_m, z_m)
+                            lo = mid
+                        else:
+                            hi = mid
                 break
-        th_cands = [best_ok[0]]
+        if best_ok[1] is None:
+            th_cands = []
+        else:
+            th_edge = best_ok[0]
+            seen_th: set[Fraction] = set()
+            th_cands = []
+            ratios = (
+                (
+                    (15, 16, None),
+                    (7, 8, None),
+                    (3, 4, None),
+                    (1, 2, None),
+                    (1, 1, best_ok[1]),
+                )
+                if len(lo_orbs) >= 256
+                else (
+                    (63, 64, None),
+                    (31, 32, None),
+                    (15, 16, None),
+                    (7, 8, None),
+                    (3, 4, None),
+                    (1, 2, None),
+                    (1, 1, best_ok[1]),
+                )
+            )
+            for num_s, den_s, cy in ratios:
+                th_try = max(Fraction(1, 1), th_edge * Fraction(num_s, den_s))
+                if th_try not in seen_th:
+                    seen_th.add(th_try)
+                    th_cands.append((th_try, cy))
+            if Fraction(1, 1) not in seen_th:
+                th_cands.append((Fraction(1, 1), None))
 
     best_bound: Fraction | None = None
     best_payload: dict[str, Any] | None = None
     w_sub = min(int(sub_order), max(0, w_fail - 1))
 
-    for th in th_cands:
-        ok, y_orb, z_layers = _eval_kp_for_theta(d_l2d, d_d2l, d_int, q_orb, r_int, th, form, solver_denom)
+    for cand_idx, (th, coarse_y) in enumerate(th_cands):
+        tight_edge = (theta is None) and (len(lo_orbs) < 256) and (len(th_cands) > 1) and (cand_idx < 2)
+        if int(solver_denom) <= search_denom:
+            ok, y_orb, z_layers = _eval_kp_for_theta(
+                d_l2d, d_d2l, d_int, q_orb, r_int, th, form, solver_denom, max_iters=500, plans=d_plans
+            )
+        else:
+            cy0 = coarse_y
+            if cy0 is None:
+                c_cap = 90 if tight_edge else (60 if len(lo_orbs) >= 256 else 180)
+                ok0, cy0, _ = _eval_kp_for_theta(
+                    d_l2d, d_d2l, d_int, q_orb, r_int, th, form, search_denom, max_iters=c_cap, plans=d_plans
+                )
+                if not ok0:
+                    continue
+            rungs = [d for d in (10**10, 10**20, 10**40) if search_denom < d < int(solver_denom)] + [int(solver_denom)]
+            cur_y = list(cy0)
+            prev_d = search_denom
+            ok = True
+            y_orb = []
+            z_layers = None
+            rung_cap = 90 if tight_edge else (60 if len(lo_orbs) >= 256 else 180)
+            for d_rung in rungs:
+                seed_y = [
+                    max(
+                        round_up_denom(th * q_orb[i], d_rung),
+                        round_down_denom(max(Fraction(0, 1), cur_y[i] - Fraction(10, prev_d)), d_rung),
+                    )
+                    for i in range(len(q_orb))
+                ]
+                ok, y_orb, z_layers = _eval_kp_for_theta(
+                    d_l2d, d_d2l, d_int, q_orb, r_int, th, form, d_rung, max_iters=rung_cap, init_y=seed_y, plans=d_plans
+                )
+                if not ok and not tight_edge and len(lo_orbs) < 256:
+                    ok, y_orb, z_layers = _eval_kp_for_theta(
+                        d_l2d, d_d2l, d_int, q_orb, r_int, th, form, d_rung, max_iters=160, plans=d_plans
+                    )
+                if not ok:
+                    break
+                cur_y = y_orb
+                prev_d = d_rung
         if not ok:
             continue
+        if best_payload is not None:
+            # Keep 63/64 or stop after finding first clean interior optimum
+            pass
         inv_th_w = (th ** (-w_fail))
         w_conn_orb: list[Fraction] = []
         tot_u = model.exhaustion_budget
         for oi, grp in enumerate(lo_orbs):
             rep = grp[0]
-            wc = _connected_gint_subweights(model, rep, q_orb, loc_to_orb, r_int, th, w_sub)
+            wc = _connected_gint_subweights(model, rep, q_orb, loc_to_orb, r_int, th, w_sub, d_int_row=(d_int[oi] if d_int is not None else None))
             wc_dn = round_down_denom(wc, solver_denom) if solver_denom else wc
             # Excess rooted mass after exact W^conn subtraction
             rem = y_orb[oi] - wc_dn
@@ -774,6 +1182,8 @@ def solve_orbit_bipartite_kp(
                 "z_layers": z_layers,
                 "u_out": u_out,
             }
+        if theta is None:
+            break
 
     if best_payload is None:
         raise ValueError(
@@ -858,17 +1268,17 @@ def verify_bipartite_perc_witness(
         raise ValueError("FORGED-BIPARTITE-KP-WITNESS: bipartite quotient degree matrix tampered")
 
     form = str(claim["form"])
+    tq_list = [theta * q for q in q_orb]
+    d_int_mat: list[list[int]] | None = None
     if form == "gint_quotient":
         d_int = _gint_orbit_degrees(model, lo_orbs, loc_to_orb, r_int)
+        d_int_mat = d_int
         if wit.get("d_int") != d_int:
             raise ValueError("FORGED-BIPARTITE-KP-WITNESS: G_int orbit matrix tampered")
+        prods_v = _eval_row_products(y_orb, d_int)
         for i in range(len(lo_orbs)):
-            prod = Fraction(1, 1)
-            for j in range(len(lo_orbs)):
-                cnt = d_int[i][j]
-                if cnt:
-                    prod *= (Fraction(1, 1) + y_orb[j]) ** cnt
-            if y_orb[i] < theta * q_orb[i] * prod:
+            p_num, p_den = prods_v[i]
+            if y_orb[i].numerator * (tq_list[i].denominator * p_den) < (tq_list[i].numerator * p_num) * y_orb[i].denominator:
                 raise ValueError(
                     f"FORGED-BIPARTITE-KP-WITNESS: KP inequality violated at G_int orbit {i}"
                 )
@@ -876,48 +1286,45 @@ def verify_bipartite_perc_witness(
         if r_int != 1 or not wit.get("z_layers"):
             raise ValueError("FORGED-BIPARTITE-KP-WITNESS: invalid bipartite_r1 witness")
         z = [_to_fraction(s, "z") for s in wit["z_layers"][0]]
+        yc_v: dict[tuple[int, int], tuple[int, int]] = {}
         for j in range(len(dt_orbs)):
-            prod = Fraction(1, 1)
-            for i in range(len(lo_orbs)):
-                if d_d2l[j][i]:
-                    prod *= (Fraction(1, 1) + y_orb[i]) ** d_d2l[j][i]
-            if z[j] < prod - Fraction(1, 1):
+            p_num, p_den = _prod_one_plus_int(y_orb, d_d2l[j], yc_v)
+            if z[j].numerator * p_den < (p_num - p_den) * z[j].denominator:
                 raise ValueError(f"FORGED-BIPARTITE-KP-WITNESS: det orbit {j} z inequality fails")
+        zc_v: dict[tuple[int, int], tuple[int, int]] = {}
         for i in range(len(lo_orbs)):
-            prod = Fraction(1, 1)
-            for j in range(len(dt_orbs)):
-                if d_l2d[i][j]:
-                    prod *= (Fraction(1, 1) + z[j]) ** d_l2d[i][j]
-            if y_orb[i] < theta * q_orb[i] * prod:
+            p_num, p_den = _prod_one_plus_int(z, d_l2d[i], zc_v)
+            if y_orb[i].numerator * (tq_list[i].denominator * p_den) < (tq_list[i].numerator * p_num) * y_orb[i].denominator:
                 raise ValueError(f"FORGED-BIPARTITE-KP-WITNESS: loc orbit {i} y inequality fails")
     elif form == "bipartite_r_int":
         z_layers = [[_to_fraction(s, "z") for s in row] for row in (wit.get("z_layers") or [])]
         if len(z_layers) != r_int:
             raise ValueError("FORGED-BIPARTITE-KP-WITNESS: wrong z_layers count")
-        w_layers: list[list[Fraction]] = [[Fraction(0, 1)] * len(lo_orbs) for _ in range(r_int)]
+        w_nums: list[list[int]] = [[0] * len(lo_orbs) for _ in range(r_int)]
+        w_dens: list[list[int]] = [[1] * len(lo_orbs) for _ in range(r_int)]
         for m in range(r_int - 1, -1, -1):
             for i in range(len(lo_orbs)):
+                yi = y_orb[i]
                 if m == r_int - 1:
-                    w_layers[m][i] = y_orb[i]
+                    w_nums[m][i] = yi.numerator
+                    w_dens[m][i] = yi.denominator
                 else:
-                    prod = Fraction(1, 1)
-                    for j in range(len(dt_orbs)):
-                        if d_l2d[i][j]:
-                            prod *= (Fraction(1, 1) + z_layers[m + 1][j]) ** d_l2d[i][j]
-                    w_layers[m][i] = y_orb[i] + (prod - Fraction(1, 1))
+                    p_num, p_den = _prod_one_plus_int(z_layers[m + 1], d_l2d[i])
+                    w_nums[m][i] = yi.numerator * p_den + (p_num - p_den) * yi.denominator
+                    w_dens[m][i] = yi.denominator * p_den
             for j in range(len(dt_orbs)):
-                prod = Fraction(1, 1)
-                for i in range(len(lo_orbs)):
-                    if d_d2l[j][i]:
-                        prod *= (Fraction(1, 1) + w_layers[m][i]) ** d_d2l[j][i]
-                if z_layers[m][j] < prod - Fraction(1, 1):
+                p_num, p_den = 1, 1
+                for i, cnt in enumerate(d_d2l[j]):
+                    if cnt:
+                        d = w_dens[m][i]
+                        s = d + w_nums[m][i]
+                        p_num *= s if cnt == 1 else (s ** cnt)
+                        p_den *= d if cnt == 1 else (d ** cnt)
+                if z_layers[m][j].numerator * p_den < (p_num - p_den) * z_layers[m][j].denominator:
                     raise ValueError(f"FORGED-BIPARTITE-KP-WITNESS: layer {m} det {j} fails")
         for i in range(len(lo_orbs)):
-            prod = Fraction(1, 1)
-            for j in range(len(dt_orbs)):
-                if d_l2d[i][j]:
-                    prod *= (Fraction(1, 1) + z_layers[0][j]) ** d_l2d[i][j]
-            if y_orb[i] < theta * q_orb[i] * prod:
+            p_num, p_den = _prod_one_plus_int(z_layers[0], d_l2d[i])
+            if y_orb[i].numerator * (tq_list[i].denominator * p_den) < (tq_list[i].numerator * p_num) * y_orb[i].denominator:
                 raise ValueError(f"FORGED-BIPARTITE-KP-WITNESS: root loc {i} y fails")
     else:
         raise ValueError(f"FORGED-BIPARTITE-KP-WITNESS: unknown form {form!r}")
@@ -931,7 +1338,7 @@ def verify_bipartite_perc_witness(
     if tot_u != model.exhaustion_budget:
         raise ValueError("FORGED-BIPARTITE-KP-WITNESS: exhaustion_budget mismatch")
     for oi, grp in enumerate(lo_orbs):
-        wc_exact = _connected_gint_subweights(model, grp[0], q_orb, loc_to_orb, r_int, theta, sub_order)
+        wc_exact = _connected_gint_subweights(model, grp[0], q_orb, loc_to_orb, r_int, theta, sub_order, d_int_row=(d_int_mat[oi] if d_int_mat is not None else None))
         if w_conn_orb[oi] > wc_exact:
             raise ValueError(
                 f"FORGED-BIPARTITE-KP-WITNESS: subtracted W^conn {w_conn_orb[oi]} exceeds exact {wc_exact}"

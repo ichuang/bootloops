@@ -27,10 +27,13 @@ from ftqc_non_css.contraction import (
 )
 from ftqc_non_css.distance_lrat import (
     prove_distance_lrat,
+    prove_orbit_distance_bnb,
     prove_orbit_distance_lrat,
     run_symplectic_minweight,
+    verify_bnb_tree_proof,
     verify_distance_lrat_receipt,
     verify_distance_upper_bound,
+    verify_orbit_distance_bnb_receipt,
     verify_orbit_distance_lrat_receipt,
     verify_orbit_root_coverage,
 )
@@ -249,11 +252,66 @@ def check_p5_p6_percolation_and_oracle() -> None:
     u_t3 = Fraction(certify_code_percolation(pp52, d_lb=7, t_core=3, prior_p="1/10000", loc_orbits=lo52, det_orbits=dt52)["claim"]["ler_hi_exact"])
     assert u_t3 < u_t2 < u_t1
 
-    # P6: C++17 accel vs Python exact witness parity if accel binary present
+    # Dense complement exact product parity check against naive _balanced_rat_prod
+    from ftqc_non_css.percolation_kp import _eval_row_products, _balanced_rat_prod
+
+    dense_vals = [Fraction(i + 1, 100000 + i) for i in range(24)]
+    dense_mat = [[(1 if (i + j) % 7 != 0 else (2 if j % 5 == 0 else 0)) for j in range(24)] for i in range(24)]
+    comp_out = _eval_row_products(dense_vals, dense_mat)
+    for row, (pn, pd) in zip(dense_mat, comp_out):
+        rn, rd = _balanced_rat_prod(
+            [((1 + v).numerator ** c, (1 + v).denominator ** c) for v, c in zip(dense_vals, row) if c]
+        )
+        assert pn * rd == rn * pd
+
+    # P6: C++17 accel + SBNB1 zero-trust pure-Python tree proof verification & deliberate breaks
     try:
         rb5 = run_symplectic_minweight(c5, mode="bnb", w_max=2, num_threads=2)
         ru5 = run_symplectic_minweight(c5, mode="rand_ub", trials=16, num_threads=2)
         assert rb5["certified_lb"] == 3 and ru5["best_ub"] == 3
+
+        # Clean SBNB1 proofs on [[5,1,3]], shor_9_1_3 (weight-2 stabilizer pruning), pp52 (d=7), pp104 (X & Z)
+        rec_b5, sh_b5 = prove_orbit_distance_bnb(c5, 3, [], list(range(5)), num_threads=2)
+        assert verify_orbit_distance_bnb_receipt(c5, rec_b5, sh_b5)["verified"]
+
+        shor, _ = get_code("shor_9_1_3")
+        rec_sh, sh_sh = prove_orbit_distance_bnb(shor, 3, [], list(range(9)), num_threads=2)
+        assert verify_orbit_distance_bnb_receipt(shor, rec_sh, sh_sh)["verified"]
+        _must_fail("P2 SBNB1 shor d=4 refuted", lambda: prove_orbit_distance_bnb(shor, 4, [], list(range(9))), "DISTANCE-REFUTED")
+
+        pp52, aux52 = get_code("halved_pp52")
+        gens52, roots52 = get_cyclic_symmetry(pp52, aux52)
+        rec_52, sh_52 = prove_orbit_distance_bnb(pp52, 7, gens52, roots52, num_threads=4)
+        v52 = verify_orbit_distance_bnb_receipt(pp52, rec_52, sh_52)
+        assert v52["verified"] and v52["d_lb"] == 7
+
+        # CSS sector X proof on pp104 (bs=13 cyclic symmetry)
+        pp104, _ = get_code("pp104")
+        perm104 = [((q // 13) * 13) + ((q % 13 + 1) % 13) for q in range(pp104.n)]
+        roots104 = [13 * b for b in range(8)]
+        rec_104, sh_104 = prove_orbit_distance_bnb(pp104, 8, [(perm104, None)], roots104, css_sector="X", num_threads=4)
+        assert verify_orbit_distance_bnb_receipt(pp104, rec_104, sh_104)["verified"]
+
+        # Deliberate SBNB1 breaks:
+        # (a) Flip 1 byte in compressed/raw proof -> caught by digest or parser
+        bad_sh = dict(sh_52)
+        b0 = bytearray(bad_sh[roots52[0]])
+        b0[-1] ^= 0xff
+        bad_sh[roots52[0]] = bytes(b0)
+        _must_fail("P6 SBNB1 byte tamper", lambda: verify_orbit_distance_bnb_receipt(pp52, rec_52, bad_sh), "MISMATCH")
+        _must_fail("P6 SBNB1 raw parse tamper", lambda: verify_bnb_tree_proof(pp52, roots52[0], 6, bytes(b0)), "INVALID-BNB-PROOF")
+
+        # (b) Synthetic overlapping check pair in LEAF_DISJOINT_PACK -> refused
+        forged_overlap = b"SBNB1\n" + bytes([5, 2, 0, 0]) + bytes([0x03, 2, 0, 1])
+        _must_fail("P6 SBNB1 forged pack", lambda: verify_bnb_tree_proof(c5, 0, 2, forged_overlap), "INVALID-BNB-PROOF")
+
+        # (c) Drop 1 orbit shard -> refused
+        sh_drop = {k: v for k, v in sh_52.items() if k != roots52[-1]}
+        _must_fail("P6 SBNB1 dropped shard", lambda: verify_orbit_distance_bnb_receipt(pp52, rec_52, sh_drop), "MISSING-BNB-SHARD")
+
+        # (d) Forged parent d_lb + 1 mismatch -> refused
+        rec_forged = {**rec_52, "claim": {**rec_52["claim"], "d_lb": 8}}
+        _must_fail("P6 SBNB1 forged d_lb", lambda: verify_orbit_distance_bnb_receipt(pp52, rec_forged, sh_52), "DISTANCE-UNVERIFIED")
     except FileNotFoundError:
         pass
 

@@ -60,8 +60,8 @@ def certify_code_percolation(
     prior_p: Fraction | int | str,
     noise_model: str = "local-stochastic",
     form: str = "gint_quotient",
-    r_trap: int = 1,
-    r_ball: int = 1,
+    r_trap: int = 0,
+    r_ball: int = 0,
     sub_order: int = 2,
     solver_denom: int = 10**12,
     loc_orbits: Sequence[Sequence[int]] | None = None,
@@ -75,7 +75,7 @@ def certify_code_percolation(
     else:
         code = code_or_name
 
-    model = FaultBundleModel.from_symplectic_code(code, prior_p=prior_p)
+    model = FaultBundleModel.from_symplectic_code(code, prior_p=prior_p, include_observables=(verify_lrat_trap or code.n <= 256))
     cfg = StageIConfig(d_lb=int(d_lb), t_core=int(t_core), r_trap=int(r_trap), r_ball=int(r_ball))
 
     lo_orbs = loc_orbits

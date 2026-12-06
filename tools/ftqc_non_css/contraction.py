@@ -30,8 +30,8 @@ class StageIConfig:
 
     d_lb: int
     t_core: int
-    r_trap: int = 1
-    r_ball: int = 1
+    r_trap: int = 0
+    r_ball: int = 0
     tau_peel: int = 0
     w_sp: int = 3
     use_peel: bool = True
@@ -43,14 +43,23 @@ class StageIConfig:
     def __post_init__(self) -> None:
         if int(self.d_lb) < 1:
             raise ValueError("INVALID-STAGE1-CONFIG: d_lb must be >= 1")
-        if int(self.t_core) < 0:
+        t_c = int(self.t_core)
+        if t_c < 0:
             raise ValueError("INVALID-STAGE1-CONFIG: t_core must be >= 0")
-        if int(self.t_core) > (int(self.d_lb) - 1) // 2:
+        if t_c > (int(self.d_lb) - 1) // 2:
             raise ValueError(
                 f"DISTANCE-BUDGET-EXCEEDED: t_core={self.t_core} exceeds floor((d_lb-1)/2) for d_lb={self.d_lb}"
             )
-        if int(self.r_trap) < 1 or int(self.r_ball) < 1:
+        rt = max(1, t_c) if int(self.r_trap) == 0 else int(self.r_trap)
+        rb = max(1, (t_c + 1) // 2) if int(self.r_ball) == 0 else int(self.r_ball)
+        object.__setattr__(self, "r_trap", rt)
+        object.__setattr__(self, "r_ball", rb)
+        if rt < 1 or rb < 1:
             raise ValueError("INVALID-STAGE1-CONFIG: r_trap and r_ball must be >= 1")
+        if t_c >= 2 and rt < t_c:
+            raise ValueError(
+                f"INSUFFICIENT-TRAPPING-RADIUS: T-1 Erratum 2 requires r_trap >= t_core for t_core >= 2 (got r_trap={rt}, t_core={t_c})"
+            )
         if self.use_ssf and int(self.r_trap) == 1 and not self.allow_single_branches:
             raise ValueError(
                 "SINGLE-BRANCHES-REQUIRED: Erratum 3 requires allow_single_branches=True when r_trap=1"
@@ -189,6 +198,48 @@ def safe_peel_component(
     return hat, cur_s, False
 
 
+_GLOBAL_SSF_CACHE: dict[tuple[int, int], list[tuple[dict[int, int], int, int]]] = {}
+
+
+def _global_ssf_bank(model: FaultBundleModel, max_f_cap: int) -> list[tuple[dict[int, int], int, int]]:
+    key = (id(model), max_f_cap)
+    cached = _GLOBAL_SSF_CACHE.get(key)
+    if cached is not None:
+        return cached
+    bank: list[tuple[dict[int, int], int, int]] = []
+    g1 = model.g1_adj
+    seen_cfgs: set[tuple[tuple[int, int], ...]] = set()
+    for g in model.dual_generators:
+        g_in = sorted(g.keys())
+        if not g_in:
+            continue
+        max_f = min(len(g_in), max_f_cap)
+        for start in g_in:
+            stack: list[tuple[list[int], int]] = [([start], 1 << start)]
+            while stack:
+                cur_locs, cur_mask = stack.pop()
+                ckey = tuple((loc, g[loc]) for loc in sorted(cur_locs))
+                if ckey not in seen_cfgs:
+                    seen_cfgs.add(ckey)
+                    s_val = 0
+                    for loc in cur_locs:
+                        s_val ^= model.s_table[loc][g[loc]]
+                    if s_val != 0:
+                        bank.append(({loc: g[loc] for loc in cur_locs}, s_val, cur_mask))
+                if len(cur_locs) >= max_f:
+                    continue
+                nbr_mask = 0
+                for loc in cur_locs:
+                    nbr_mask |= g1[loc]
+                for nxt in g_in:
+                    if nxt > start and not ((cur_mask >> nxt) & 1) and ((nbr_mask >> nxt) & 1):
+                        stack.append((cur_locs + [nxt], cur_mask | (1 << nxt)))
+    if len(_GLOBAL_SSF_CACHE) > 64:
+        _GLOBAL_SSF_CACHE.clear()
+    _GLOBAL_SSF_CACHE[key] = bank
+    return bank
+
+
 def _iter_ssf_candidates(
     model: FaultBundleModel,
     comp_mask: int,
@@ -198,43 +249,21 @@ def _iter_ssf_candidates(
 ) -> list[tuple[dict[int, int], int]]:
     """Enumerate strictly component-contained ConnSSF sub-supports + single-site branches."""
     cands: list[tuple[dict[int, int], int]] = []
+    not_comp = ~int(comp_mask)
     if cfg.allow_single_branches or int(cfg.r_trap) == 1:
         for loc in pool:
             for br in range(1, 1 << model.m_bits[loc]):
                 sb = model.s_table[loc][br]
-                if sb != 0 and (sb & ~comp_mask) == 0:
+                if sb != 0 and (sb & not_comp) == 0:
                     cands.append(({loc: br}, sb))
-    g1 = model.g1_adj
-    for g in model.dual_generators:
-        g_in = [loc for loc in g if loc in pool_set]
-        if not g_in:
-            continue
-        # Connected subsets F subseteq g_in up to size min(len(g_in), max(4, t_core + 2))
-        max_f = min(len(g_in), max(3, int(cfg.t_core) + 1))
-        g_in.sort()
-        seen_cfgs: set[tuple[tuple[int, int], ...]] = set()
-        for start in g_in:
-            stack: list[tuple[list[int], int]] = [([start], 1 << start)]
-            while stack:
-                cur_locs, cur_mask = stack.pop()
-                key = tuple((loc, g[loc]) for loc in sorted(cur_locs))
-                if key not in seen_cfgs:
-                    seen_cfgs.add(key)
-                    s_val = 0
-                    for loc in cur_locs:
-                        s_val ^= model.s_table[loc][g[loc]]
-                    if s_val != 0 and (s_val & ~comp_mask) == 0:
-                        cands.append(({loc: g[loc] for loc in cur_locs}, s_val))
-                if len(cur_locs) >= max_f:
-                    continue
-                nbr_mask = 0
-                for loc in cur_locs:
-                    nbr_mask |= g1[loc]
-                for nxt in g_in:
-                    if nxt > cur_locs[-1] or True:
-                        if not ((cur_mask >> nxt) & 1) and ((nbr_mask >> nxt) & 1):
-                            if nxt > start:
-                                stack.append((cur_locs + [nxt], cur_mask | (1 << nxt)))
+    pool_mask = 0
+    for loc in pool:
+        pool_mask |= 1 << loc
+    not_pool = ~pool_mask
+    max_f_cap = max(3, int(cfg.t_core) + 1)
+    for fcfg, s_val, lmask in _global_ssf_bank(model, max_f_cap):
+        if (lmask & not_pool) == 0 and (s_val & not_comp) == 0:
+            cands.append((fcfg, s_val))
     return cands
 
 
@@ -316,6 +345,19 @@ def iter_gint_connected_faults(
     root_loc: int | None = None,
 ) -> Iterator[tuple[dict[int, int], int, int]]:
     """Yield `(cfg_dict, syn_mask, obs_mask)` for every (G^1_loc)^r_int-connected fault of wt <= max_w."""
+    if int(max_w) <= 0:
+        return
+    if int(max_w) == 1:
+        if root_loc is not None:
+            cand_locs = [int(root_loc)] if (allowed_locs is None or int(root_loc) in set(allowed_locs)) else []
+        else:
+            cand_locs = list(range(model.n_locs)) if allowed_locs is None else sorted(set(int(x) for x in allowed_locs))
+        for rl in cand_locs:
+            s_rl = model.s_table[rl]
+            o_rl = model.o_table[rl]
+            for b in range(1, 1 << model.m_bits[rl]):
+                yield {rl: b}, s_rl[b], o_rl[b]
+        return
     locs = list(range(model.n_locs)) if allowed_locs is None else sorted(set(int(x) for x in allowed_locs))
     loc_set = set(locs)
     # Build r_int adjacency mask inside loc_set
@@ -388,11 +430,12 @@ def build_trapping_table(
     *,
     root_locs: Sequence[int] | None = None,
 ) -> dict[int, tuple[dict[int, int], int]]:
-    """Build verified minimal-weight Stage-I residual table T_trap over G_int-connected faults <= t_core.
+    """Build verified minimal-weight Stage-I trapping table T_trap over G_int-connected faults <= t_core.
 
-    Maps residual syndrome `s_rem -> (minimal_rem_corr, observable_action)`.
-    Refuses with `AMBIGUOUS-TRAPPING-TABLE` if two inequivalent observable actions
-    produce the same minimal-weight residual syndrome within the same pool.
+    Maps isolated component syndrome `s_j -> (minimal_fcfg, observable_action)` for every
+    trapped or mis-corrected G_int-connected fault of weight <= t_core.
+    Because wt(fcfg) <= t_core and 2*t_core < d_lb, conflicting minimal observables are
+    impossible whenever d_lb <= d(code), and refuses with `AMBIGUOUS-TRAPPING-TABLE` otherwise.
     """
     r_int = cfg.r_int
     if root_locs is None and model.n_locs > 64:
@@ -404,6 +447,9 @@ def build_trapping_table(
     else:
         # Local ball radius covers full connected component + candidate pool
         def _multi_root() -> Iterator[tuple[dict[int, int], int, int]]:
+            if int(cfg.t_core) == 1:
+                yield from iter_gint_connected_faults(model, 1, r_int, allowed_locs=root_locs)
+                return
             for rl in root_locs:
                 ball_mask = model.g1_ball(1 << rl, r_int * max(1, cfg.t_core))
                 ball_locs = [q for q in range(model.n_locs) if (ball_mask >> q) & 1]
@@ -412,6 +458,7 @@ def build_trapping_table(
                 )
         fault_iter = _multi_root()
 
+    s1_memo: dict[int, tuple[int, int]] = {}
     for fcfg, s_full, _ in fault_iter:
         if s_full == 0:
             continue
@@ -420,32 +467,38 @@ def build_trapping_table(
             continue
         s_j = comps[0]
         pool = candidate_pool(model, s_j, cfg.r_ball)
-        hat1, cur1, _ = safe_peel_component(model, s_j, pool, cfg)
-        hat2, s_rem = connected_ssf_component(model, s_j, cur1, pool, cfg)
-        if s_rem == 0:
+        if not set(fcfg.keys()).issubset(set(pool)):
             continue
-        hat12 = dict(hat1)
-        _compose_update(hat12, hat2)
-        rem_fault = dict(fcfg)
-        _compose_update(rem_fault, hat12)
-        if not set(rem_fault.keys()).issubset(set(pool)):
+        cached_s1 = s1_memo.get(s_j)
+        if cached_s1 is None:
+            hat1, cur1, _ = safe_peel_component(model, s_j, pool, cfg)
+            hat2, s_rem = connected_ssf_component(model, s_j, cur1, pool, cfg)
+            hat12 = dict(hat1)
+            _compose_update(hat12, hat2)
+            cached_s1 = (s_rem, model.observable(hat12))
+            s1_memo[s_j] = cached_s1
+        else:
+            s_rem, hat12_obs = cached_s1
+            if s_rem == 0 and hat12_obs == model.observable(fcfg):
+                continue
+            obs_full = model.observable(fcfg)
+            by_s.setdefault(s_j, []).append((len(fcfg), dict(fcfg), obs_full))
             continue
-        if model.syndrome(rem_fault) != s_rem:
-            raise AssertionError("internal residual syndrome mismatch")
-        w_rem = len(rem_fault)
-        obs_rem = model.observable(rem_fault)
-        by_s.setdefault(s_rem, []).append((w_rem, rem_fault, obs_rem))
+        obs_full = model.observable(fcfg)
+        if s_rem == 0 and cached_s1[1] == obs_full:
+            continue
+        by_s.setdefault(s_j, []).append((len(fcfg), dict(fcfg), obs_full))
 
     table: dict[int, tuple[dict[int, int], int]] = {}
-    for s_rem, items in by_s.items():
+    for s_key, items in by_s.items():
         items.sort(key=lambda x: (x[0], tuple(sorted(x[1].items()))))
         min_w = items[0][0]
         min_obs = {o for w, _, o in items if w == min_w}
         if len(min_obs) > 1:
             raise ValueError(
-                f"AMBIGUOUS-TRAPPING-TABLE: syndrome {s_rem} has conflicting minimal observables {sorted(min_obs)}"
+                f"AMBIGUOUS-TRAPPING-TABLE: syndrome {s_key} has conflicting minimal observables {sorted(min_obs)}"
             )
-        table[s_rem] = (items[0][1], items[0][2])
+        table[s_key] = (items[0][1], items[0][2])
     return table
 
 
@@ -479,10 +532,10 @@ def stage1_contract(
         _compose_update(hat_j, hat2)
 
         table_hit = False
-        if rem_s != 0 and trap_table is not None and rem_s in trap_table:
-            t_corr, _ = trap_table[rem_s]
-            if set(t_corr.keys()).issubset(set(pool)):
-                _compose_update(hat_j, t_corr)
+        if trap_table is not None and s_j in trap_table:
+            t_corr, _ = trap_table[s_j]
+            if set(t_corr.keys()).issubset(set(pool)) and model.syndrome(t_corr) == s_j:
+                hat_j = dict(t_corr)
                 table_hit = True
 
         s_hat_j = model.syndrome(hat_j)
@@ -584,7 +637,7 @@ def build_trap_cnf(
         det_list = list(range(model.n_det))
     else:
         rl = int(root_loc)
-        ball_mask = model.g1_ball(1 << rl, r_int * max(1, t_core))
+        ball_mask = model.g1_ball(1 << rl, r_int * (t_core - 1))
         locs = [q for q in range(model.n_locs) if (ball_mask >> q) & 1]
         dmask = 0
         for q in locs:
@@ -685,7 +738,11 @@ def build_trap_cnf(
         if root_loc is None
         else iter_gint_connected_faults(model, t_core, r_int, allowed_locs=locs, root_loc=root_loc)
     )
+    seen_s0: set[int] = set()
     for _, s0, _ in fault_iter:
+        if s0 in seen_s0:
+            continue
+        seen_s0.add(s0)
         st1 = stage1_contract(model, s0, cfg, trap_table=trap_table, zero_spill_commit=True)
         if st1["s_res"] == 0:
             d_ok.add((s0, st1["hat_obs"]))

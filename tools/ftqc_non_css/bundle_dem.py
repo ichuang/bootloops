@@ -157,6 +157,7 @@ class FaultBundleModel:
 
         self._g1_adj: list[int] | None = None
         self._det_graph_adj: list[int] | None = None
+        self._sparsity_cache: dict[str, int] | None = None
 
     def syndrome(self, cfg: dict[int, int] | Sequence[int]) -> int:
         s = 0
@@ -224,6 +225,8 @@ class FaultBundleModel:
         return out
 
     def sparsity_params(self) -> dict[str, int]:
+        if self._sparsity_cache is not None:
+            return dict(self._sparsity_cache)
         w_min_chk = min((m.bit_count() for m in self.det_adj), default=0)
         L_max = max((m.bit_count() for m in self.det_adj), default=0)
         J_max = max((fp.bit_count() for fp in self.footprints), default=0)
@@ -239,7 +242,7 @@ class FaultBundleModel:
                     if ov > mu_max:
                         mu_max = ov
                 u ^= lsb
-        return {
+        self._sparsity_cache = {
             "n_locs": self.n_locs,
             "n_det": self.n_det,
             "n_obs": self.n_obs,
@@ -248,6 +251,7 @@ class FaultBundleModel:
             "J_max": J_max,
             "mu_max": mu_max,
         }
+        return dict(self._sparsity_cache)
 
     def g1_ball(self, seed_mask: int, radius: int) -> int:
         cur = int(seed_mask)
@@ -340,42 +344,55 @@ class FaultBundleModel:
         *,
         prior_p: Fraction | int | str = Fraction(1, 1000),
         probs: Sequence[Fraction | int | str] | None = None,
+        include_observables: bool = True,
     ) -> FaultBundleModel:
         """Build exact 3-branch ({X, Z, Y} = {1, 2, 3}) static FaultBundleModel from SymplecticCode."""
         n = code.n
         c = len(code.checks)
-        pairs = code.logical_pairs(reduce_weight=False)
-        k = len(pairs)
-        n_obs = 2 * k
+        sx_list = [0] * n
+        sz_list = [0] * n
+        for r, (ax, az) in enumerate(code.checks):
+            rbit = 1 << r
+            u = az
+            while u:
+                lsb = u & -u
+                sx_list[lsb.bit_length() - 1] |= rbit
+                u ^= lsb
+            u = ax
+            while u:
+                lsb = u & -u
+                sz_list[lsb.bit_length() - 1] |= rbit
+                u ^= lsb
+        s_table: list[tuple[int, int, int, int]] = [
+            (0, sx_list[q], sz_list[q], sx_list[q] ^ sz_list[q]) for q in range(n)
+        ]
 
-        # For qubit q and Pauli b in {1:X, 2:Z, 3:Y}:
-        # branch 1 = X_q: triggers stabilizer check r iff check r has Z/Y on q (bit q of az_r)
-        # branch 2 = Z_q: triggers stabilizer check r iff check r has X/Y on q (bit q of ax_r)
-        # branch 3 = Y_q: X^Z = s(1) ^ s(2)
-        s_table: list[tuple[int, int, int, int]] = []
-        o_table: list[tuple[int, int, int, int]] = []
-        for q in range(n):
-            sx = 0
-            sz = 0
-            for r, (ax, az) in enumerate(code.checks):
-                if (az >> q) & 1:
-                    sx |= 1 << r
-                if (ax >> q) & 1:
-                    sz |= 1 << r
-            ox = 0
-            oz = 0
+        if include_observables:
+            pairs = code.logical_pairs(reduce_weight=False)
+            n_obs = 2 * len(pairs)
+            ox_list = [0] * n
+            oz_list = [0] * n
             for j, (xl, zl) in enumerate(pairs):
-                # observable 2j checks X_j action (commute with Z_j), 2j+1 checks Z_j action (commute with X_j)
-                if (zl[1] >> q) & 1:
-                    ox |= 1 << (2 * j)
-                if (xl[1] >> q) & 1:
-                    ox |= 1 << (2 * j + 1)
-                if (zl[0] >> q) & 1:
-                    oz |= 1 << (2 * j)
-                if (xl[0] >> q) & 1:
-                    oz |= 1 << (2 * j + 1)
-            s_table.append((0, sx, sz, sx ^ sz))
-            o_table.append((0, ox, oz, ox ^ oz))
+                b0 = 1 << (2 * j)
+                b1 = 1 << (2 * j + 1)
+                for mask, ob in ((zl[1], b0), (xl[1], b1)):
+                    u = mask
+                    while u:
+                        lsb = u & -u
+                        ox_list[lsb.bit_length() - 1] |= ob
+                        u ^= lsb
+                for mask, ob in ((zl[0], b0), (xl[0], b1)):
+                    u = mask
+                    while u:
+                        lsb = u & -u
+                        oz_list[lsb.bit_length() - 1] |= ob
+                        u ^= lsb
+            o_table: list[tuple[int, int, int, int]] = [
+                (0, ox_list[q], oz_list[q], ox_list[q] ^ oz_list[q]) for q in range(n)
+            ]
+        else:
+            n_obs = 0
+            o_table = [(0, 0, 0, 0)] * n
 
         if probs is None:
             p_f = _to_fraction(prior_p, "prior_p")

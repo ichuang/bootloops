@@ -13,6 +13,7 @@ Pauli convention on `n` qubits:
 
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any, Iterable, Sequence
 
 from ftqc.provenance import bootloops_provenance, digest, reject_floats
@@ -111,6 +112,8 @@ class SymplecticCode:
         self._ech = gf2.Echelon([_pack2n(ax, az, self.n) for ax, az in self.checks])
         self._logical_cache: tuple[tuple[int, int], ...] | None = None
         self._logical_raw_cache: tuple[tuple[int, int], ...] | None = None
+        self._canon_dict_cache: dict[str, Any] | None = None
+        self._canon_sha_cache: str | None = None
 
     @property
     def rank(self) -> int:
@@ -296,23 +299,36 @@ class SymplecticCode:
 
     def canonical_dict(self) -> dict[str, Any]:
         """Deterministic canonical specification object (bit-sorted support indices)."""
-        return {
-            "schema": SCHEMA_STABILIZER,
-            "name": self.name,
-            "n": self.n,
-            "k": self.k,
-            "rank": self.rank,
-            "is_css": self.is_css,
-            "checks": [
-                {"x": gf2.supp(ax), "z": gf2.supp(az)}
-                for ax, az in self.checks
-            ],
-            "independent_check_indices": self.independent_check_indices,
-            "meta": self.meta,
-        }
+        if self._canon_dict_cache is None:
+            def _sb(m: int) -> list[int]:
+                out: list[int] = []
+                u = int(m)
+                while u:
+                    lsb = u & -u
+                    out.append(lsb.bit_length() - 1)
+                    u ^= lsb
+                return out
+
+            self._canon_dict_cache = {
+                "schema": SCHEMA_STABILIZER,
+                "name": self.name,
+                "n": self.n,
+                "k": self.k,
+                "rank": self.rank,
+                "is_css": self.is_css,
+                "checks": [
+                    {"x": _sb(ax), "z": _sb(az)}
+                    for ax, az in self.checks
+                ],
+                "independent_check_indices": self.independent_check_indices,
+                "meta": self.meta,
+            }
+        return self._canon_dict_cache
 
     def canonical_sha256(self) -> str:
-        return digest(self.canonical_dict())
+        if self._canon_sha_cache is None:
+            self._canon_sha_cache = digest(self.canonical_dict())
+        return self._canon_sha_cache
 
     def to_receipt(self) -> dict[str, Any]:
         body = self.canonical_dict()
@@ -533,21 +549,24 @@ def twisted_balanced_product(
 def _apply_local_clifford(x: int, z: int, perm: Sequence[int], cliffords: Sequence[str], n: int) -> tuple[int, int]:
     nx = 0
     nz = 0
-    for q in range(n):
+    u = int(x) | int(z)
+    while u:
+        lsb = u & -u
+        q = lsb.bit_length() - 1
         xb = (x >> q) & 1
         zb = (z >> q) & 1
-        if xb or zb:
-            img_x, img_z = LOCAL_CLIFFORD_MAPS[cliffords[q]]
-            out_pair = 0
-            if xb:
-                out_pair ^= img_x
-            if zb:
-                out_pair ^= img_z
-            dst = perm[q]
-            if out_pair & 1:
-                nx |= 1 << dst
-            if out_pair & 2:
-                nz |= 1 << dst
+        img_x, img_z = LOCAL_CLIFFORD_MAPS[cliffords[q]]
+        out_pair = 0
+        if xb:
+            out_pair ^= img_x
+        if zb:
+            out_pair ^= img_z
+        dst = perm[q]
+        if out_pair & 1:
+            nx |= 1 << dst
+        if out_pair & 2:
+            nz |= 1 << dst
+        u ^= lsb
     return nx, nz
 
 
@@ -571,6 +590,13 @@ def verify_local_clifford_automorphism(
         raise ValueError("INVALID-AUTOMORPHISM: invalid single-qubit Clifford label")
 
     mapped_checks = [_apply_local_clifford(ax, az, perm, cliffs, n) for ax, az in code.checks]
+    if bundle_invariant and Counter(mapped_checks) == Counter(code.checks):
+        return {
+            "verified": True,
+            "code": code.name,
+            "n": n,
+            "bundle_invariant": bundle_invariant,
+        }
     mapped_2n = [_pack2n(mx, mz, n) for mx, mz in mapped_checks]
     for idx, m2 in enumerate(mapped_2n):
         if m2 not in code._ech:

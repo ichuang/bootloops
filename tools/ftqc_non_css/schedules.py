@@ -36,7 +36,7 @@ def simulate_knill_ec_bell_frame(
     so zero-fault execution across arbitrary rounds preserves all syndromes == 0 and logicals.
     """
     n = code.n
-    ind_checks = [code.checks[idx] for idx in code.independent_check_indices]
+    ind_checks = list(code.checks)
     sigma_r = [_popcount_odd_y(ax, az) for ax, az in ind_checks]
     cur_x, cur_z = init_frame
     round_syns: list[list[int]] = []
@@ -70,6 +70,7 @@ def build_knill_ec_schedule(
     rho_rej: Fraction | int | str = Fraction(0, 1),
     r_max: int | None = None,
     allow_nondet_checks: bool = False,
+    include_observables: bool = True,
 ) -> dict[str, Any]:
     """Compile a 1-to-1 Knill ancilla-block EC circuit for any CSS or non-CSS code (T-3a, T-3b).
 
@@ -153,33 +154,53 @@ def build_knill_ec_schedule(
     anc_factor = (Fraction(1, 1) - rho) ** -1 if rho > 0 else Fraction(1, 1)
     exh_pen = (rho ** int(r_max)) if rho > 0 else Fraction(0, 1)
 
-    # Build explicit location-bundle model for the extraction gadget cleanly (n data idle + 2n ancilla Bell locs):
-    ind_checks = [code.checks[idx] for idx in code.independent_check_indices]
-    pairs = code.logical_pairs(reduce_weight=False)
+    # Build explicit location-bundle model for the extraction gadget cleanly (n data idle + n ancilla Bell locs):
+    ind_checks = list(code.checks)
     n_det = len(ind_checks)
-    n_obs = 2 * len(pairs)
+    sx_l = [0] * n
+    sz_l = [0] * n
+    for r, (ax, az) in enumerate(ind_checks):
+        rb = 1 << r
+        u = az
+        while u:
+            lsb = u & -u
+            sx_l[lsb.bit_length() - 1] |= rb
+            u ^= lsb
+        u = ax
+        while u:
+            lsb = u & -u
+            sz_l[lsb.bit_length() - 1] |= rb
+            u ^= lsb
+    if include_observables:
+        pairs = code.logical_pairs(reduce_weight=False)
+        n_obs = 2 * len(pairs)
+        ox_l = [0] * n
+        oz_l = [0] * n
+        for j, (xl, zl) in enumerate(pairs):
+            b0 = 1 << (2 * j)
+            b1 = 1 << (2 * j + 1)
+            for mask, ob in ((zl[1], b0), (xl[1], b1)):
+                u = mask
+                while u:
+                    lsb = u & -u
+                    ox_l[lsb.bit_length() - 1] |= ob
+                    u ^= lsb
+            for mask, ob in ((zl[0], b0), (xl[0], b1)):
+                u = mask
+                while u:
+                    lsb = u & -u
+                    oz_l[lsb.bit_length() - 1] |= ob
+                    u ^= lsb
+    else:
+        n_obs = 0
+        ox_l = [0] * n
+        oz_l = [0] * n
     s_tab: list[tuple[int, int, int, int]] = []
     o_tab: list[tuple[int, int, int, int]] = []
     probs: list[Fraction] = []
     for q in range(n):
-        sx = 0
-        sz = 0
-        for r, (ax, az) in enumerate(ind_checks):
-            if (az >> q) & 1:
-                sx |= 1 << r
-            if (ax >> q) & 1:
-                sz |= 1 << r
-        ox = 0
-        oz = 0
-        for j, (xl, zl) in enumerate(pairs):
-            if (zl[1] >> q) & 1:
-                ox |= 1 << (2 * j)
-            if (xl[1] >> q) & 1:
-                ox |= 1 << (2 * j + 1)
-            if (zl[0] >> q) & 1:
-                oz |= 1 << (2 * j)
-            if (xl[0] >> q) & 1:
-                oz |= 1 << (2 * j + 1)
+        sx, sz = sx_l[q], sz_l[q]
+        ox, oz = ox_l[q], oz_l[q]
         # Data wire (CX + MEAS_X + IDLE): 1 location bundled over wire i
         s_tab.append((0, sx, sz, sx ^ sz))
         o_tab.append((0, ox, oz, ox ^ oz))
@@ -242,6 +263,7 @@ def build_steane_ec_schedule(
     d_ver: int | None = None,
     rho_rej: Fraction | int | str = Fraction(0, 1),
     r_max: int | None = None,
+    include_observables: bool = True,
 ) -> dict[str, Any]:
     """Compile CSS-only 1-to-1 Steane ancilla-block EC; refuse non-CSS codes."""
     if not code.is_css:
@@ -251,7 +273,7 @@ def build_steane_ec_schedule(
     res = build_knill_ec_schedule(
         code,
         p_1q=p_1q, p_2q=p_2q, p_prep=p_prep, p_meas=p_meas, p_idle=p_idle,
-        delta_anc=1, d_lb=d_lb, d_ver=d_ver, rho_rej=rho_rej, r_max=r_max,
+        delta_anc=1, d_lb=d_lb, d_ver=d_ver, rho_rej=rho_rej, r_max=r_max, include_observables=include_observables,
     )
     res["schedule"] = "steane_ec"
     res["max_data_spread"] = 1

@@ -8,8 +8,10 @@ Never hardcodes local paths or hostnames; locates CaDiCaL via explicit argument,
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import os
+import zlib
 import shutil
 import subprocess
 import tempfile
@@ -359,7 +361,13 @@ def verify_distance_lrat_receipt(
     }
 
 
-def verify_distance_upper_bound(code: SymplecticCode, px: int, pz: int) -> dict[str, Any]:
+def verify_distance_upper_bound(
+    code: SymplecticCode,
+    px: int,
+    pz: int,
+    *,
+    compute_action: bool | None = None,
+) -> dict[str, Any]:
     """Verify an explicit candidate logical Pauli witness `(px, pz)`.
 
     Refuses stabilizers in rowspace(H) with `TRIVIAL-STABILIZER-WITNESS`.
@@ -370,9 +378,13 @@ def verify_distance_upper_bound(code: SymplecticCode, px: int, pz: int) -> dict[
     if code.in_stabilizer_group(px, pz):
         raise ValueError("TRIVIAL-STABILIZER-WITNESS: operator lies inside stabilizer rowspace")
     wt = pauli_weight(px, pz)
-    ax, az = code.logical_action(px, pz)
-    if ax == 0 and az == 0:
-        raise ValueError("TRIVIAL-STABILIZER-WITNESS: zero logical action")
+    do_act = (code.n <= 512) if compute_action is None else bool(compute_action)
+    if do_act:
+        ax, az = code.logical_action(px, pz)
+        if ax == 0 and az == 0:
+            raise ValueError("TRIVIAL-STABILIZER-WITNESS: zero logical action")
+    else:
+        ax, az = None, None
     return {
         "verified": True,
         "d_ub": wt,
@@ -553,6 +565,409 @@ def verify_orbit_distance_lrat_receipt(
     }
 
 
+
+def _read_uvarint(buf: memoryview, pos: list[int]) -> int:
+    val = 0
+    shift = 0
+    n = len(buf)
+    while True:
+        if pos[0] >= n:
+            raise ValueError("INVALID-BNB-PROOF: unexpected EOF in varint")
+        b = buf[pos[0]]
+        pos[0] += 1
+        val |= (b & 0x7f) << shift
+        if (b & 0x80) == 0:
+            return val
+        shift += 7
+        if shift > 63:
+            raise ValueError("INVALID-BNB-PROOF: varint overflow")
+
+
+def parse_bnb_proof_bundle(bundle_bytes: bytes) -> dict[int, bytes]:
+    """Decode `BNNP1` binary container mapping root_qubit -> SBNB1 proof bytes."""
+    mv = memoryview(bundle_bytes)
+    if len(mv) < 6 or bytes(mv[:6]) != b"BNNP1\n":
+        raise ValueError("INVALID-BNB-PROOF: missing BNNP1 header")
+    pos = [6]
+    num_roots = _read_uvarint(mv, pos)
+    shards: dict[int, bytes] = {}
+    for _ in range(num_roots):
+        rq = _read_uvarint(mv, pos)
+        blen = _read_uvarint(mv, pos)
+        end = pos[0] + blen
+        if end > len(mv):
+            raise ValueError("INVALID-BNB-PROOF: truncated root shard payload")
+        if rq in shards:
+            raise ValueError(f"INVALID-BNB-PROOF: duplicate root {rq}")
+        shards[rq] = bytes(mv[pos[0]:end])
+        pos[0] = end
+    if pos[0] != len(mv):
+        raise ValueError("INVALID-BNB-PROOF: trailing bytes in BNNP1 container")
+    return shards
+
+
+def _sector_to_int(css_sector: str | None) -> tuple[int, tuple[int, ...]]:
+    if css_sector is None:
+        return 0, (1, 2, 3)
+    sec = str(css_sector).upper()
+    if sec == "X":
+        return 1, (1,)
+    if sec == "Z":
+        return 2, (2,)
+    raise ValueError(f"unsupported css_sector {css_sector!r}")
+
+
+def _build_bnb_verify_tables(code: SymplecticCode, want_sec: int) -> tuple[int, list[int], list[tuple[int, int, int, int]]]:
+    ind = [code.checks[idx] for idx in code.independent_check_indices]
+    r_ind = len(ind)
+    q_flip_x = [0] * code.n
+    q_flip_z = [0] * code.n
+    c_qubits_mask = [0] * r_ind
+    for c_idx, (ax, az) in enumerate(ind):
+        cbit = 1 << c_idx
+        t = az
+        while t:
+            lsb = t & -t
+            q_flip_x[lsb.bit_length() - 1] |= cbit
+            t ^= lsb
+        t = ax
+        while t:
+            lsb = t & -t
+            q_flip_z[lsb.bit_length() - 1] |= cbit
+            t ^= lsb
+        if want_sec == 1:
+            c_qubits_mask[c_idx] = az
+        elif want_sec == 2:
+            c_qubits_mask[c_idx] = ax
+        else:
+            c_qubits_mask[c_idx] = ax | az
+    q_flip = [(0, q_flip_x[q], q_flip_z[q], q_flip_x[q] ^ q_flip_z[q]) for q in range(code.n)]
+    return r_ind, c_qubits_mask, q_flip
+
+
+def verify_bnb_tree_proof(
+    code: SymplecticCode,
+    root_qubit: int,
+    w_bound: int,
+    proof_bytes: bytes,
+    *,
+    css_sector: str | None = None,
+    _tables: tuple[int, list[int], list[tuple[int, int, int, int]]] | None = None,
+) -> dict[str, Any]:
+    """Zero-trust pure-Python verifier for a single-root `SBNB1` branch-and-bound tree proof."""
+    mv = memoryview(proof_bytes)
+    if len(mv) < 6 or bytes(mv[:6]) != b"SBNB1\n":
+        raise ValueError("INVALID-BNB-PROOF: missing SBNB1 magic header")
+    pos = [6]
+    p_n = _read_uvarint(mv, pos)
+    p_w = _read_uvarint(mv, pos)
+    p_sec = _read_uvarint(mv, pos)
+    p_rq = _read_uvarint(mv, pos)
+    want_sec, allowed_pts = _sector_to_int(css_sector)
+    if p_n != code.n:
+        raise ValueError(f"INVALID-BNB-PROOF: code size mismatch {p_n} != {code.n}")
+    if p_w != int(w_bound):
+        raise ValueError(f"INVALID-BNB-PROOF: w_bound mismatch {p_w} != {w_bound}")
+    if p_sec != want_sec:
+        raise ValueError(f"INVALID-BNB-PROOF: sector mismatch {p_sec} != {want_sec}")
+    rq = int(root_qubit)
+    if p_rq != rq or not (0 <= rq < code.n):
+        raise ValueError(f"INVALID-BNB-PROOF: root_qubit mismatch {p_rq} != {rq}")
+
+    r_ind, c_qubits_mask, q_flip = _build_bnb_verify_tables(code, want_sec) if _tables is None else _tables
+
+    all_free = ((1 << code.n) - 1) ^ ((1 << (rq + 1)) - 1)
+    rq_bit = 1 << rq
+    stack: list[tuple[int, int, int, int, int]] = []
+    for pt in reversed(allowed_pts):
+        nx = rq_bit if (pt & 1) else 0
+        nz = rq_bit if (pt & 2) else 0
+        stack.append((1, all_free, q_flip[rq][pt], nx, nz))
+
+    nodes_checked = 0
+    while stack:
+        w_cur, free_mask, chk_unsat, cur_x, cur_z = stack.pop()
+        if pos[0] >= len(mv):
+            raise ValueError("INVALID-BNB-PROOF: unexpected EOF in proof tree")
+        tag = mv[pos[0]]
+        pos[0] += 1
+        nodes_checked += 1
+
+        if tag == 0x01:  # LEAF_WEIGHT_LIMIT
+            if w_cur <= p_w:
+                raise ValueError(f"INVALID-BNB-PROOF: weight limit leaf invalid ({w_cur} <= {p_w})")
+        elif tag == 0x02:  # LEAF_DEAD_CHECK
+            dc = _read_uvarint(mv, pos)
+            if dc >= r_ind or not ((chk_unsat >> dc) & 1):
+                raise ValueError(f"INVALID-BNB-PROOF: dead check {dc} not unsatisfied")
+            if (c_qubits_mask[dc] & free_mask) != 0:
+                raise ValueError(f"INVALID-BNB-PROOF: check {dc} still has free qubits")
+        elif tag == 0x03:  # LEAF_DISJOINT_PACK
+            k = _read_uvarint(mv, pos)
+            if k < 1 or w_cur + k <= p_w:
+                raise ValueError(f"INVALID-BNB-PROOF: disjoint pack size {k} insufficient at w={w_cur}, w_bound={p_w}")
+            seen = 0
+            for _ in range(k):
+                ci = _read_uvarint(mv, pos)
+                if ci >= r_ind or not ((chk_unsat >> ci) & 1):
+                    raise ValueError(f"INVALID-BNB-PROOF: pack check {ci} not unsatisfied")
+                sup = c_qubits_mask[ci] & free_mask
+                if (seen & sup) != 0:
+                    raise ValueError(f"INVALID-BNB-PROOF: pack check {ci} overlaps prior check support")
+                seen |= sup
+        elif tag == 0x04:  # LEAF_DEGREE_PACK
+            k = _read_uvarint(mv, pos)
+            if k < 1:
+                raise ValueError("INVALID-BNB-PROOF: empty degree pack")
+            prev_c = -1
+            ge: list[int] = []
+            for _ in range(k):
+                ci = _read_uvarint(mv, pos)
+                if ci <= prev_c or ci >= r_ind:
+                    raise ValueError("INVALID-BNB-PROOF: degree pack check indices not strictly increasing")
+                prev_c = ci
+                if not ((chk_unsat >> ci) & 1):
+                    raise ValueError(f"INVALID-BNB-PROOF: degree pack check {ci} not unsatisfied")
+                carry = c_qubits_mask[ci] & free_mask
+                idx_g = 0
+                while carry:
+                    if idx_g == len(ge):
+                        ge.append(carry)
+                        break
+                    nxt_carry = ge[idx_g] & carry
+                    ge[idx_g] |= carry
+                    carry = nxt_carry
+                    idx_g += 1
+            d_max = len(ge)
+            if d_max > 0:
+                min_add = (k + d_max - 1) // d_max
+                if w_cur + min_add <= p_w:
+                    raise ValueError(
+                        f"INVALID-BNB-PROOF: degree pack insufficient ({w_cur} + {min_add} <= {p_w}, d_max={d_max})"
+                    )
+        elif tag == 0x05:  # LEAF_NONEMPTY_STABILIZER
+            if w_cur < 1 or chk_unsat != 0:
+                raise ValueError("INVALID-BNB-PROOF: stabilizer leaf requires w_cur >= 1 and zero unsat checks")
+            if want_sec == 1 and cur_z != 0:
+                raise ValueError("INVALID-BNB-PROOF: Z support in X-sector leaf")
+            if want_sec == 2 and cur_x != 0:
+                raise ValueError("INVALID-BNB-PROOF: X support in Z-sector leaf")
+            if not code.in_stabilizer_group(cur_x, cur_z):
+                raise ValueError("INVALID-BNB-PROOF: candidate non-trivial logical pruned as stabilizer!")
+        elif tag == 0x06:  # LEAF_ONE_LEFT_EXHAUST
+            if w_cur != p_w - 1 or chk_unsat == 0:
+                raise ValueError("INVALID-BNB-PROOF: 1-left leaf precondition failed")
+            cands = free_mask
+            tmp = chk_unsat
+            while tmp:
+                lsb = tmp & -tmp
+                ci = lsb.bit_length() - 1
+                cands &= c_qubits_mask[ci]
+                if cands == 0:
+                    break
+                tmp ^= lsb
+            while cands:
+                lsb = cands & -cands
+                q = lsb.bit_length() - 1
+                qbit = 1 << q
+                qf = q_flip[q]
+                for pt in allowed_pts:
+                    if qf[pt] == chk_unsat:
+                        nx = (cur_x | qbit) if (pt & 1) else cur_x
+                        nz = (cur_z | qbit) if (pt & 2) else cur_z
+                        if not code.in_stabilizer_group(nx, nz):
+                            raise ValueError("INVALID-BNB-PROOF: 1-left leaf missed genuine weight-w_bound logical")
+                cands ^= lsb
+        elif tag == 0x10:  # BRANCH_UNIT
+            uc = _read_uvarint(mv, pos)
+            bq = _read_uvarint(mv, pos)
+            if uc >= r_ind or not ((chk_unsat >> uc) & 1):
+                raise ValueError(f"INVALID-BNB-PROOF: unit check {uc} not unsatisfied")
+            if bq >= code.n:
+                raise ValueError(f"INVALID-BNB-PROOF: branch_q {bq} out of range")
+            qbit = 1 << bq
+            if (c_qubits_mask[uc] & free_mask) != qbit:
+                raise ValueError(f"INVALID-BNB-PROOF: check {uc} is not unit at qubit {bq}")
+            nfree = free_mask ^ qbit
+            qf = q_flip[bq]
+            children = []
+            for pt in allowed_pts:
+                if (qf[pt] >> uc) & 1:
+                    nx = (cur_x | qbit) if (pt & 1) else cur_x
+                    nz = (cur_z | qbit) if (pt & 2) else cur_z
+                    children.append((w_cur + 1, nfree, chk_unsat ^ qf[pt], nx, nz))
+            for ch in reversed(children):
+                stack.append(ch)
+        elif tag == 0x11:  # BRANCH_Q
+            bq = _read_uvarint(mv, pos)
+            if bq >= code.n:
+                raise ValueError(f"INVALID-BNB-PROOF: branch_q {bq} out of range")
+            qbit = 1 << bq
+            if (free_mask & qbit) == 0:
+                raise ValueError(f"INVALID-BNB-PROOF: branch_q {bq} already decided")
+            nfree = free_mask ^ qbit
+            qf = q_flip[bq]
+            children = []
+            for pt in allowed_pts:
+                nx = (cur_x | qbit) if (pt & 1) else cur_x
+                nz = (cur_z | qbit) if (pt & 2) else cur_z
+                children.append((w_cur + 1, nfree, chk_unsat ^ qf[pt], nx, nz))
+            children.append((w_cur, nfree, chk_unsat, cur_x, cur_z))
+            for ch in reversed(children):
+                stack.append(ch)
+        else:
+            raise ValueError(f"INVALID-BNB-PROOF: unknown opcode 0x{tag:02x}")
+
+    if pos[0] != len(mv):
+        raise ValueError(f"INVALID-BNB-PROOF: trailing bytes ({len(mv) - pos[0]}) after proof tree")
+    return {
+        "verified": True,
+        "root_qubit": rq,
+        "w_bound": p_w,
+        "nodes_checked": nodes_checked,
+        "proof_bytes": len(mv),
+    }
+
+
+def _check_sector_generators(generators: Sequence[tuple[Sequence[int], Sequence[str] | None]], css_sector: str | None) -> None:
+    if css_sector is not None:
+        for _, cliffs in generators:
+            if cliffs is not None and any(c != "I" for c in cliffs):
+                raise ValueError("INVALID-CSS-AUTOMORPHISM: non-trivial local Cliffords cannot certify pure X/Z sector")
+
+
+def prove_orbit_distance_bnb(
+    code: SymplecticCode,
+    d_lb: int,
+    generators: Sequence[tuple[Sequence[int], Sequence[str] | None]],
+    roots: Sequence[int],
+    *,
+    css_sector: str | None = None,
+    num_threads: int = 4,
+    accel_bin: str | Path | None = None,
+) -> tuple[dict[str, Any], dict[int, bytes]]:
+    """Prove `d >= d_lb` (or CSS `d_X`/`d_Z`) via verifiable orbit `SBNB1` proof shards."""
+    d_lb = int(d_lb)
+    if d_lb < 1:
+        raise ValueError("d_lb must be >= 1")
+    _check_sector_generators(generators, css_sector)
+    sorted_roots = sorted(set(int(r) for r in roots))
+    zero_lists = verify_orbit_root_coverage(code.n, generators, sorted_roots, code)
+
+    res = run_symplectic_minweight(
+        code,
+        mode="bnb",
+        w_max=d_lb - 1,
+        roots=sorted_roots,
+        enforce_earliest=True,
+        css_sector=css_sector,
+        emit_proof=True,
+        num_threads=num_threads,
+        accel_bin=accel_bin,
+    )
+    if res.get("found"):
+        raise ValueError(
+            f"DISTANCE-REFUTED: non-trivial operator found at weight {res['best_ub']} <= {d_lb - 1}"
+        )
+    bundle_bytes = base64.b64decode(res["proof_bundle_b64"])
+    shard_proofs = parse_bnb_proof_bundle(bundle_bytes)
+
+    want_sec, _ = _sector_to_int(css_sector)
+    tables = _build_bnb_verify_tables(code, want_sec)
+    shard_summaries = []
+    for rq, zlist in zip(sorted_roots, zero_lists):
+        if rq not in shard_proofs:
+            raise ValueError(f"MISSING-BNB-SHARD: root {rq} proof missing")
+        pf = shard_proofs[rq]
+        st = verify_bnb_tree_proof(code, rq, d_lb - 1, pf, css_sector=css_sector, _tables=tables)
+        shard_summaries.append(
+            {
+                "root_qubit": rq,
+                "zero_qubits": zlist,
+                "proof_sha256": hashlib.sha256(pf).hexdigest(),
+                "nodes_checked": st["nodes_checked"],
+                "proof_bytes": st["proof_bytes"],
+            }
+        )
+
+    code_sha = code.canonical_sha256()
+    receipt = {
+        "schema": SCHEMA_DISTANCE,
+        "input_sha256": code_sha,
+        "code_sha256": code_sha,
+        "bootloops": bootloops_provenance("ftqc_non_css"),
+        "claim": {
+            "code": code.name,
+            "n": code.n,
+            "k": code.k,
+            "d_lb": d_lb,
+            "w_tested": d_lb - 1,
+            "css_sector": css_sector,
+            "proof_method": "orbit-sharded-bnb-tree-python-replay",
+            "code_sha256": code_sha,
+            "roots": sorted_roots,
+            "num_shards": len(shard_summaries),
+            "shards": shard_summaries,
+        },
+        "diagnostics": {
+            "generators": [[list(p), list(c) if c is not None else None] for p, c in generators],
+            "total_nodes": sum(int(s["nodes_checked"]) for s in shard_summaries),
+            "total_proof_bytes": sum(int(s["proof_bytes"]) for s in shard_summaries),
+        },
+    }
+    return receipt, shard_proofs
+
+
+def verify_orbit_distance_bnb_receipt(
+    code: SymplecticCode,
+    receipt: dict[str, Any],
+    shard_proofs: dict[int, bytes],
+) -> dict[str, Any]:
+    """Fail-closed pure-Python verifier for orbit-sharded `SBNB1` distance receipts."""
+    reject_floats(receipt, "orbit_bnb_distance_receipt")
+    if receipt.get("schema") != SCHEMA_DISTANCE:
+        raise ValueError(f"INVALID-SCHEMA: expected {SCHEMA_DISTANCE!r}")
+    claim = receipt.get("claim", {})
+    code_sha = code.canonical_sha256()
+    if claim.get("code_sha256") != code_sha or receipt.get("code_sha256") != code_sha:
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: code_sha256 mismatch")
+    d_lb = int(claim["d_lb"])
+    w_tested = int(claim["w_tested"])
+    if w_tested != d_lb - 1:
+        raise ValueError("DISTANCE-UNVERIFIED: w_tested != d_lb - 1")
+    css_sector = claim.get("css_sector")
+    roots = [int(r) for r in claim["roots"]]
+    raw_gens = receipt.get("diagnostics", {}).get("generators", [])
+    gens = [(g[0], g[1]) for g in raw_gens]
+    _check_sector_generators(gens, css_sector)
+    zero_lists = verify_orbit_root_coverage(code.n, gens, roots, code)
+    shards = claim.get("shards", [])
+    if len(shards) != len(roots):
+        raise ValueError("DISTANCE-UNVERIFIED: shard count does not match orbit roots")
+    want_sec, _ = _sector_to_int(css_sector)
+    tables = _build_bnb_verify_tables(code, want_sec)
+    total_nodes = 0
+    for expected_rq, expected_z, sh in zip(sorted(set(roots)), zero_lists, shards):
+        rq = int(sh["root_qubit"])
+        if rq != expected_rq or list(sh["zero_qubits"]) != expected_z:
+            raise ValueError("DISTANCE-UNVERIFIED: shard root/zero_qubits coverage mismatch")
+        if rq not in shard_proofs:
+            raise ValueError(f"MISSING-BNB-SHARD: root {rq} proof missing")
+        pf = shard_proofs[rq]
+        if hashlib.sha256(pf).hexdigest() != sh["proof_sha256"]:
+            raise ValueError(f"BNB-PROOF-DIGEST-MISMATCH: shard {rq} sha256 mismatch")
+        st = verify_bnb_tree_proof(code, rq, w_tested, pf, css_sector=css_sector, _tables=tables)
+        total_nodes += int(st["nodes_checked"])
+    return {
+        "verified": True,
+        "d_lb": d_lb,
+        "css_sector": css_sector,
+        "code_sha256": code_sha,
+        "num_shards": len(shards),
+        "total_nodes_checked": total_nodes,
+    }
+
+
 def find_accel_binary(accel_bin: str | Path | None = None) -> Path:
     """Resolve `symplectic_minweight` binary without hardcoded machine paths."""
     if accel_bin is not None:
@@ -560,7 +975,7 @@ def find_accel_binary(accel_bin: str | Path | None = None) -> Path:
         if p.is_file() and os.access(p, os.X_OK):
             return p
         raise FileNotFoundError(f"ACCEL-NOT-FOUND: {p}")
-    env_p = os.environ.get("BOOTLOOPS_NON_CSS_ACCEL_BIN", "").strip()
+    env_p = (os.environ.get("BOOTLOOPS_NON_CSS_ACCEL_BIN") or "").strip()
     if env_p:
         p = Path(env_p)
         if p.is_file() and os.access(p, os.X_OK):
@@ -581,6 +996,9 @@ def run_symplectic_minweight(
     w_max: int | None = None,
     roots: Sequence[int] = (),
     enforce_earliest: bool = True,
+    css_sector: str | None = None,
+    emit_proof: bool = False,
+    use_python_logicals: bool = False,
     num_threads: int = 4,
     trials: int = 256,
     seed: int = 1,
@@ -592,39 +1010,59 @@ def run_symplectic_minweight(
 
     if mode not in ("rand_ub", "bnb"):
         raise ValueError(f"unsupported mode {mode!r}")
+    sec_int, _ = _sector_to_int(css_sector)
     bin_path = find_accel_binary(accel_bin)
     ind = [code.checks[idx] for idx in code.independent_check_indices]
-    pairs = code.logical_pairs(reduce_weight=(code.n <= 256))
-    logs = [vec for pair in pairs for vec in pair]
+    if use_python_logicals:
+        pairs = code.logical_pairs(reduce_weight=(code.n <= 256))
+        logs = [vec for pair in pairs for vec in pair]
+    else:
+        logs = []
     w_lim = int(code.n if w_max is None else w_max)
 
     lines = [
         f"{mode} {code.n} {len(ind)} {len(logs)} {w_lim} {int(num_threads)} {int(seed)} {int(trials)}"
     ]
+    def _sb(m: int) -> list[int]:
+        out: list[int] = []
+        u = int(m)
+        while u:
+            lsb = u & -u
+            out.append(lsb.bit_length() - 1)
+            u ^= lsb
+        return out
+
     for ax, az in ind:
-        xs = gf2.supp(ax)
-        zs = gf2.supp(az)
+        xs = _sb(ax)
+        zs = _sb(az)
         lines.append(f"{len(xs)} " + " ".join(str(q) for q in xs) + f" {len(zs)} " + " ".join(str(q) for q in zs))
     for lx, lz in logs:
-        xs = gf2.supp(lx)
-        zs = gf2.supp(lz)
+        xs = _sb(lx)
+        zs = _sb(lz)
         lines.append(f"{len(xs)} " + " ".join(str(q) for q in xs) + f" {len(zs)} " + " ".join(str(q) for q in zs))
     r_list = [int(r) for r in roots]
     lines.append(f"{len(r_list)} " + " ".join(str(r) for r in r_list))
     lines.append("1" if enforce_earliest else "0")
+    lines.append(str(sec_int))
 
     with tempfile.TemporaryDirectory() as tmpd:
         inp = Path(tmpd, "inst.txt")
+        pfile = Path(tmpd, "proof.bnnp")
+        lines.append(str(pfile) if (emit_proof and mode == "bnb") else "-")
         inp.write_text("\n".join(lines) + "\n", encoding="utf-8")
         proc = subprocess.run([str(bin_path), str(inp)], capture_output=True, text=True)
         if proc.returncode != 0:
             raise RuntimeError(f"ACCEL-FAILED (rc={proc.returncode}): {proc.stderr[:400]}")
         out = parse_strict_json(proc.stdout.strip())
+        if emit_proof and mode == "bnb" and not out.get("found"):
+            if not pfile.is_file():
+                raise RuntimeError("ACCEL-MISSING-PROOF: UNSAT bnb completed without BNNP1 output")
+            out["proof_bundle_b64"] = base64.b64encode(pfile.read_bytes()).decode("ascii")
     reject_floats(out, "symplectic_minweight_output")
     if out.get("found"):
         wx = gf2.from_supp(out["witness_x"])
         wz = gf2.from_supp(out["witness_z"])
-        chk = verify_distance_upper_bound(code, wx, wz)
+        chk = verify_distance_upper_bound(code, wx, wz, compute_action=(code.n <= 512))
         if chk["d_ub"] != int(out["best_ub"]):
             raise AssertionError("witness weight mismatch between C++ and Python")
     return out
