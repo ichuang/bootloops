@@ -1901,7 +1901,7 @@ def _eval_ft_bound(
             )
             c_obj, _ = non_css_get_code(vpr["code"])
             pz_rank = pure_z_stabilizer_rank(c_obj)
-            if (not c_obj.is_css) or (pz_rank < c_obj.n - c_obj.k):
+            if (not c_obj.is_css) or (pz_rank == 0):
                 has_non_css_block = True
             verified_codes.append(vpr["code"])
             d_eff_here = int(vpr["d_eff"])
