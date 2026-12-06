@@ -351,5 +351,113 @@ class TestFTQCVizAndAllTools(unittest.TestCase):
         self.assertEqual(rep_bad["refusal_category"], "SECURITY-UPGRADE")
         self.assertIn("FORGED-BIPARTITE-KP-WITNESS", rep_bad["reason"])
 
+    def test_non_css_zlib_distance_and_v2_binding_controls(self):
+        import base64
+        import tempfile
+        import zlib
+        from ftqc.provenance import parse_strict_json
+        from ftqc_non_css.certify import certify_code_percolation
+        from ftqc_non_css.distance_lrat import build_and_verify_distance_binding, serialize_receipt_bytes
+        from ftqc_non_css.percolation_kp import SCHEMA_PERCOLATION_V2, solve_orbit_bipartite_kp
+        from ftqc.registry import reconstruct_non_css_model
+        from ftqc_non_css.contraction import StageIConfig
+
+        fix_dir = TOOLS_ROOT / "ftqc_non_css" / "fixtures"
+        fix_c5 = fix_dir / "dist_five_qubit_5_1_3_d3.json"
+        fix_st_full = fix_dir / "dist_steane_7_1_3_full_d3.json"
+
+        # D2: gzip & zlib-compressed distance receipts both verify through ftqc.verify_receipt
+        rep_gz = verify_receipt(fix_c5)
+        self.assertTrue(rep_gz["verified"])
+        self.assertEqual(rep_gz["verdict"], "CLAIM-EQUIVALENT")
+
+        zlib_rec = parse_strict_json(fix_c5.read_text(encoding="utf-8"))
+        import gzip
+        sp_map = zlib_rec["diagnostics"]["shard_proofs_b64_gz"]
+        zlib_rec["diagnostics"]["shard_proofs_b64_gz"] = {
+            k: base64.b64encode(zlib.compress(gzip.decompress(base64.b64decode(v)), 6)).decode("ascii")
+            for k, v in sp_map.items()
+        }
+        rep_zl = verify_receipt(zlib_rec)
+        self.assertTrue(rep_zl["verified"])
+        self.assertEqual(rep_zl["verdict"], "CLAIM-EQUIVALENT")
+
+        # Dual conflicting proof blobs refused
+        dual = copy.deepcopy(zlib_rec)
+        dual["diagnostics"]["lrat_b64_gz"] = next(iter(sp_map.values()))
+        rep_dual = verify_receipt(dual)
+        self.assertFalse(rep_dual["verified"])
+        self.assertIn("CODE-RECEIPT-UNVERIFIED", rep_dual["reason"])
+
+        # D-C CLI text output: CONDITIONAL line in claim mode, DISTANCE-UNBOUND refusal in sound mode
+        r_cond = certify_code_percolation("steane_7_1_3", d_lb=3, t_core=1, prior_p="1/10000", trust_d_lb=True)
+        with tempfile.TemporaryDirectory() as td:
+            p_r1 = Path(td) / "steane_v1.json"
+            p_r1.write_bytes(serialize_receipt_bytes(r_cond))
+            c_claim = subprocess.run(
+                [sys.executable, "-m", "ftqc", "verify", str(p_r1)],
+                cwd=str(TOOLS_ROOT.parent),
+                env={"PYTHONPATH": str(TOOLS_ROOT), "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(c_claim.returncode, 0, c_claim.stderr)
+            self.assertIn("CLAIM-EQUIVALENT", c_claim.stdout)
+            self.assertIn("CONDITIONAL: d_lb unproved", c_claim.stdout)
+
+            c_sound = subprocess.run(
+                [sys.executable, "-m", "ftqc", "verify", str(p_r1), "--mode", "sound"],
+                cwd=str(TOOLS_ROOT.parent),
+                env={"PYTHONPATH": str(TOOLS_ROOT), "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"},
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(c_sound.returncode, 1)
+            self.assertIn("DISTANCE-UNBOUND", c_sound.stdout)
+
+            # Duplicate JSON key in ftqc_non_css receipt path refused
+            p_dup = Path(td) / "dup.json"
+            p_dup.write_text('{"schema": "ftqc_non_css-distance-1", "schema": "ftqc_non_css-distance-1"}', encoding="utf-8")
+            rep_dup = verify_receipt(p_dup)
+            self.assertFalse(rep_dup["verified"])
+            self.assertIn("DUPLICATE-KEY", rep_dup["reason"])
+
+        # Circuit-scope two_flag_12: d_lb_input=7 reduces to d_eff=3 (t_core=1 valid),
+        # so binding a d_lb=3 distance receipt must be REFUSED because d_lb_proved=3 < d_lb_input=7.
+        code_st, model_2f, d_eff_2f, _ = reconstruct_non_css_model("steane_7_1_3", "two_flag_12", "1/10000", 7)
+        self.assertEqual(d_eff_2f, 3)
+        cfg_2f = StageIConfig(d_lb=d_eff_2f, t_core=1, r_trap=1, r_ball=1)
+        rec_2f = solve_orbit_bipartite_kp(
+            model_2f,
+            cfg_2f,
+            noise_model="local-stochastic",
+            form="gint_quotient",
+            loc_orbits=[[i] for i in range(code_st.n)],
+            det_orbits=[[i] for i in range(len(code_st.checks))],
+            sub_order=1,
+            solver_denom=10**25,
+        )
+        raw_st3 = fix_st_full.read_bytes()
+        sha_st3 = hashlib.sha256(raw_st3).hexdigest()
+        obj_st3 = parse_strict_json(raw_st3.decode("utf-8"))
+        b_st3 = build_and_verify_distance_binding(code_st, 3, [(sha_st3, obj_st3)])
+        rec_2f["schema"] = SCHEMA_PERCOLATION_V2
+        rec_2f["claim"]["code_sha256"] = code_st.canonical_sha256()
+        rec_2f["claim"]["distance_binding"] = b_st3
+        rec_2f["diagnostics"] = {
+            "code": "steane_7_1_3",
+            "n": code_st.n,
+            "k": code_st.k,
+            "prior_p": "1/10000",
+            "scope_meta": {"scope": "two_flag_12", "d_lb_input": 7},
+        }
+        rep_2f = verify_receipt(rec_2f, dep_dir=fix_dir, mode="sound")
+        self.assertFalse(rep_2f["verified"])
+        self.assertEqual(rep_2f["refusal_category"], "SECURITY-UPGRADE")
+        self.assertIn("DISTANCE-BUDGET-EXCEEDED", rep_2f["reason"])
+
+
 if __name__ == "__main__":
     unittest.main()
