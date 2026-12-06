@@ -25,6 +25,9 @@ from .verify import verify_receipt
 
 def _format_verify_text(rep: dict) -> str:
     lines = [f"Verdict: {rep['verdict']} (schema={rep.get('schema')})"]
+    details = rep.get("details")
+    if isinstance(details, dict) and details.get("conditional"):
+        lines.append(f"CONDITIONAL: {'; '.join(str(c) for c in details['conditional'])}")
     if rep.get("recomputed_schema"):
         lines.append(f"Recomputed schema: {rep['recomputed_schema']}")
     pc = rep.get("provenance_comparison", {})

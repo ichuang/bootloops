@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import hashlib
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,14 @@ SECURITY_REFUSAL_CODES = (
     "NON-WEIGHT-PRESERVING-AUTOMORPHISM",
     "UNCOSTED-ANCILLA-RETRY",
     "STAGE1-KP-BINDING-MISMATCH",
+    "DISTANCE-UNBOUND",
+    "DISTANCE-BUDGET-EXCEEDED",
+    "DEPENDENCY-MISSING",
+    "BNB-PROOF-DIGEST-MISMATCH",
+    "INVALID-BNB-PROOF",
+    "LRAT-DIGEST-MISMATCH",
+    "DISTANCE-UNVERIFIED",
+    "INVALID-CSS-AUTOMORPHISM",
 )
 
 
@@ -519,26 +528,54 @@ def verify_receipt(
         )
 
     # --- 9. ftqc_non_css ---
-    if schema == "ftqc_non_css-percolation-1":
+    if schema in ("ftqc_non_css-percolation-1", "ftqc_non_css-percolation-2"):
         from .registry import reconstruct_non_css_model
+        from ftqc_compose.surface_magic_factory import _resolve_dependency_file, dependency_dir_scope
         from ftqc_non_css.contraction import StageIConfig
+        from ftqc_non_css.distance_lrat import build_and_verify_distance_binding
         from ftqc_non_css.percolation_kp import verify_bipartite_perc_witness
 
         try:
+            claim = stored.get("claim")
+            if not isinstance(claim, dict):
+                raise ValueError("CODE-RECEIPT-UNVERIFIED: missing claim object")
             diag = stored.get("diagnostics", {})
+            if not isinstance(diag, dict):
+                raise ValueError("CODE-RECEIPT-UNVERIFIED: diagnostics must be an object")
             smeta = diag.get("scope_meta", {})
+            if not isinstance(smeta, dict):
+                raise ValueError("CODE-RECEIPT-UNVERIFIED: diagnostics.scope_meta must be an object")
+
             if isinstance(spec, dict) and "code" in spec:
                 code_nm = str(spec["code"])
                 sc_nm = str(spec.get("scope", smeta.get("scope", "static")))
                 p_s = str(spec["prior_p"])
-                d_in = int(spec["d_lb"])
+                d_in_raw = spec["d_lb"]
+                if type(d_in_raw) is not int or d_in_raw < 1:
+                    raise ValueError("DISTANCE-UNVERIFIED: spec d_lb must be a positive exact int")
+                d_in = d_in_raw
                 s1 = spec.get("stage1_receipt")
+                if "code" in diag and str(diag["code"]) != code_nm:
+                    raise ValueError(f"CODE-RECEIPT-UNVERIFIED: spec code {code_nm!r} != diagnostics.code {diag['code']!r}")
+                if "scope" in spec and "scope" in smeta and str(smeta["scope"]) != str(spec["scope"]):
+                    raise ValueError(f"CODE-RECEIPT-UNVERIFIED: spec scope {spec['scope']!r} != diagnostics scope {smeta['scope']!r}")
+                if "d_lb_input" in smeta:
+                    smeta_din = smeta["d_lb_input"]
+                    if type(smeta_din) is not int or smeta_din != d_in:
+                        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: spec d_lb {d_in} != diagnostics d_lb_input {smeta_din!r}")
+                if "prior_p" in diag and Fraction(str(diag["prior_p"])) != Fraction(p_s):
+                    raise ValueError(f"CODE-RECEIPT-UNVERIFIED: spec prior_p {p_s!r} != diagnostics prior_p {diag['prior_p']!r}")
             else:
                 code_nm = str(diag["code"])
                 sc_nm = str(smeta["scope"])
-                d_in = int(smeta["d_lb_input"])
+                d_in_raw = smeta["d_lb_input"]
+                if type(d_in_raw) is not int or d_in_raw < 1:
+                    raise ValueError("DISTANCE-UNVERIFIED: diagnostics.scope_meta.d_lb_input must be a positive exact int")
+                d_in = d_in_raw
                 if isinstance(spec, dict) and "prior_p" in spec:
                     p_s = str(spec["prior_p"])
+                    if "prior_p" in diag and Fraction(str(diag["prior_p"])) != Fraction(p_s):
+                        raise ValueError("CODE-RECEIPT-UNVERIFIED: spec prior_p mismatch vs diagnostics")
                 elif "prior_p" in diag:
                     p_s = str(diag["prior_p"])
                 elif "per_qubit_read_budget" in diag.get("spam_audit", {}):
@@ -548,10 +585,84 @@ def verify_receipt(
                 else:
                     p_s = str(stored["witness"]["q_orb"][0])
                 s1 = None
+
             _c, model, d_eff, _sm = reconstruct_non_css_model(code_nm, sc_nm, p_s, d_in)
-            tc = int(stored["claim"]["t_core"])
+            if schema == "ftqc_non_css-percolation-2" or "code_sha256" in claim:
+                if claim.get("code_sha256") != _c.canonical_sha256():
+                    raise ValueError("CODE-RECEIPT-UNVERIFIED: percolation claim.code_sha256 mismatch")
+            if "d_eff" in claim:
+                if type(claim["d_eff"]) is not int or claim["d_eff"] != d_eff:
+                    raise ValueError(f"CODE-RECEIPT-UNVERIFIED: percolation claim.d_eff {claim['d_eff']!r} != {d_eff}")
+
+            tc = claim.get("t_core")
+            if type(tc) is not int or tc < 0:
+                raise ValueError("FORGED-BIPARTITE-KP-WITNESS: claim.t_core must be a non-negative exact int")
             cfg = StageIConfig(d_lb=d_eff, t_core=tc, r_trap=max(1, tc), r_ball=max(1, (tc + 1) // 2))
+
+            if schema == "ftqc_non_css-percolation-1" and "distance_binding" in claim:
+                raise ValueError("CODE-RECEIPT-UNVERIFIED: distance_binding requires schema ftqc_non_css-percolation-2")
+
+            if schema == "ftqc_non_css-percolation-2":
+                binding_claim = claim.get("distance_binding")
+                if not isinstance(binding_claim, dict) or not isinstance(binding_claim.get("receipts"), list) or not binding_claim["receipts"]:
+                    raise ValueError("DISTANCE-UNBOUND: ftqc_non_css-percolation-2 requires claim.distance_binding")
+                if type(binding_claim.get("d_lb_proved")) is not int:
+                    raise ValueError("CODE-RECEIPT-UNVERIFIED: distance_binding.d_lb_proved must be an exact int")
+                loaded_items: list[tuple[str, dict[str, Any]]] = []
+                dep_scope_val = str(dep_dir) if dep_dir is not None else None
+                with dependency_dir_scope(dep_scope_val):
+                    for idx, r_entry in enumerate(binding_claim["receipts"]):
+                        if not isinstance(r_entry, dict):
+                            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: distance_binding.receipts[{idx}] must be an object")
+                        want_sha = r_entry.get("sha256")
+                        if type(want_sha) is not str or len(want_sha) != 64 or want_sha != want_sha.lower() or any(ch not in "0123456789abcdef" for ch in want_sha):
+                            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: invalid sha256 in distance_binding.receipts[{idx}]")
+                        dep_file = _resolve_dependency_file(None, None, want_sha)
+                        if dep_file is None or not Path(dep_file).is_file():
+                            raise ValueError(
+                                f"DEPENDENCY-MISSING: bound distance receipt {want_sha} not found (pass --dep-dir <dir>)"
+                            )
+                        raw_dep = Path(dep_file).read_bytes()
+                        got_sha = hashlib.sha256(raw_dep).hexdigest()
+                        if got_sha != want_sha:
+                            raise ValueError(
+                                f"CODE-RECEIPT-UNVERIFIED: distance receipt digest mismatch ({got_sha} != {want_sha})"
+                            )
+                        dep_obj = parse_strict_json(raw_dep.decode("utf-8"), allow_duplicate_keys=False)
+                        if not isinstance(dep_obj, dict):
+                            raise ValueError("CODE-RECEIPT-UNVERIFIED: bound distance receipt must be a JSON object")
+                        loaded_items.append((want_sha, dep_obj))
+
+                # Always enforce proved distance >= input d_in (prior to any circuit-hook d_eff reduction).
+                rebuilt_binding = build_and_verify_distance_binding(_c, d_in, loaded_items)
+                if canonical(rebuilt_binding) != canonical(binding_claim):
+                    raise ValueError("CODE-RECEIPT-UNVERIFIED: stored distance_binding disagrees with replayed receipts")
+                res = verify_bipartite_perc_witness(model, cfg, stored, stage1_receipt=s1)
+                res = {
+                    **res,
+                    "distance_binding_verified": True,
+                    "d_lb_proved": rebuilt_binding["d_lb_proved"],
+                }
+                return {
+                    "verified": True,
+                    "verdict": "CLAIM-EQUIVALENT",
+                    "schema": schema,
+                    "details": res,
+                    "claim_diffs": [],
+                    "diagnostics_diffs": [],
+                    "provenance_comparison": prov_cmp,
+                }
+
+            # Unbound ftqc_non_css-percolation-1 (decision D-C)
             res = verify_bipartite_perc_witness(model, cfg, stored, stage1_receipt=s1)
+            if mode == "sound":
+                return _refusal_report(
+                    schema=schema,
+                    reason="DISTANCE-UNBOUND: ftqc_non_css-percolation-1 has no bound distance proof (refused in --mode sound)",
+                    category="SECURITY-UPGRADE",
+                    provenance_cmp=prov_cmp,
+                )
+            res = {**res, "conditional": ["d_lb unproved"]}
             return {
                 "verified": True,
                 "verdict": "CLAIM-EQUIVALENT",
@@ -561,7 +672,7 @@ def verify_receipt(
                 "diagnostics_diffs": [],
                 "provenance_comparison": prov_cmp,
             }
-        except (ValueError, KeyError) as exc:
+        except (ValueError, KeyError, TypeError) as exc:
             return _refusal_report(schema=schema, reason=str(exc), category=_classify_refusal(exc), provenance_cmp=prov_cmp)
 
     if schema == "ftqc_non_css-distance-1":
