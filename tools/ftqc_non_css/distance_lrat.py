@@ -9,7 +9,10 @@ Never hardcodes local paths or hostnames; locates CaDiCaL via explicit argument,
 from __future__ import annotations
 
 import base64
+import copy
+import gzip
 import hashlib
+import json
 import os
 import zlib
 import shutil
@@ -24,6 +27,132 @@ from ftqc_codes import lrat
 from .symplectic import SymplecticCode, pauli_weight
 
 SCHEMA_DISTANCE = "ftqc_non_css-distance-1"
+VALID_DISTANCE_PROOF_METHODS = (
+    "cadical-lrat-python-replay",
+    "orbit-sharded-cadical-lrat-python-replay",
+    "orbit-sharded-bnb-tree-python-replay",
+)
+
+
+def _require_exact_int(val: Any, label: str) -> int:
+    if type(val) is not int:
+        raise ValueError(f"DISTANCE-UNVERIFIED: {label} expected exact int, got {type(val).__name__}")
+    return val
+
+
+def _validate_css_sector_claim(sec: Any, code: SymplecticCode) -> str | None:
+    if sec is None:
+        return None
+    if type(sec) is not str or sec not in ("X", "Z"):
+        raise ValueError(f"DISTANCE-UNVERIFIED: invalid css_sector {sec!r}; expected None, 'X', or 'Z'")
+    if not code.is_css:
+        raise ValueError("DISTANCE-UNVERIFIED: css_sector requires a CSS code")
+    return sec
+
+
+def _validate_distance_receipt_header(
+    code: SymplecticCode,
+    receipt: dict[str, Any],
+) -> tuple[dict[str, Any], str, int, int, str | None]:
+    if not isinstance(receipt, dict):
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: distance receipt must be a JSON object")
+    reject_floats(receipt, "distance_receipt")
+    if receipt.get("schema") != SCHEMA_DISTANCE:
+        raise ValueError(f"INVALID-SCHEMA: expected {SCHEMA_DISTANCE!r}")
+    if code.k < 1:
+        raise ValueError("DISTANCE-UNVERIFIED: distance certification requires code.k >= 1")
+    claim = receipt.get("claim")
+    if not isinstance(claim, dict):
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: missing claim object")
+    code_sha = code.canonical_sha256()
+    if claim.get("code_sha256") != code_sha:
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: claim.code_sha256 mismatch")
+    if "code_sha256" in receipt and receipt.get("code_sha256") != code_sha:
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: top-level code_sha256 mismatch")
+    if "input_sha256" in receipt and receipt.get("input_sha256") != code_sha:
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: input_sha256 mismatch")
+    if "code" in claim and claim.get("code") != code.name:
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: claim.code {claim.get('code')!r} != {code.name!r}")
+    if "n" in claim and _require_exact_int(claim.get("n"), "claim.n") != code.n:
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: claim.n mismatch")
+    if "k" in claim and _require_exact_int(claim.get("k"), "claim.k") != code.k:
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: claim.k mismatch")
+    d_lb = _require_exact_int(claim.get("d_lb"), "claim.d_lb")
+    if d_lb < 1:
+        raise ValueError("DISTANCE-UNVERIFIED: d_lb must be >= 1")
+    w_tested = _require_exact_int(claim.get("w_tested"), "claim.w_tested")
+    if w_tested != d_lb - 1:
+        raise ValueError("DISTANCE-UNVERIFIED: w_tested != d_lb - 1")
+    css_sector = _validate_css_sector_claim(claim.get("css_sector"), code)
+    return claim, code_sha, d_lb, w_tested, css_sector
+
+
+def _validate_orbit_claim_and_shards(
+    code: SymplecticCode,
+    receipt: dict[str, Any],
+    claim: dict[str, Any],
+    css_sector: str | None,
+    shard_proofs: dict[int, bytes],
+    missing_tag: str,
+) -> tuple[list[int], list[list[int]], list[dict[str, Any]]]:
+    raw_roots = claim.get("roots")
+    if not isinstance(raw_roots, list) or not raw_roots:
+        raise ValueError("DISTANCE-UNVERIFIED: claim.roots must be a non-empty list")
+    roots: list[int] = []
+    for idx, rv in enumerate(raw_roots):
+        rq = _require_exact_int(rv, f"claim.roots[{idx}]")
+        if rq < 0 or rq >= code.n:
+            raise ValueError(f"DISTANCE-UNVERIFIED: root {rq} out of range")
+        roots.append(rq)
+    if roots != sorted(set(roots)):
+        raise ValueError("DISTANCE-UNVERIFIED: claim.roots must be strictly increasing without duplicates")
+    num_shards = _require_exact_int(claim.get("num_shards"), "claim.num_shards")
+    shards = claim.get("shards")
+    if not isinstance(shards, list) or num_shards != len(roots) or len(shards) != len(roots):
+        raise ValueError("DISTANCE-UNVERIFIED: shard count does not match orbit roots")
+    diag = receipt.get("diagnostics")
+    if not isinstance(diag, dict):
+        raise ValueError("DISTANCE-UNVERIFIED: missing diagnostics object")
+    raw_gens = diag.get("generators")
+    if not isinstance(raw_gens, list):
+        raise ValueError("DISTANCE-UNVERIFIED: diagnostics.generators must be a list")
+    gens: list[tuple[list[int], list[str] | None]] = []
+    for g_idx, g in enumerate(raw_gens):
+        if not isinstance(g, (list, tuple)) or len(g) != 2 or not isinstance(g[0], (list, tuple)):
+            raise ValueError(f"DISTANCE-UNVERIFIED: invalid generator entry {g_idx}")
+        perm = [_require_exact_int(x, f"generator[{g_idx}][0]") for x in g[0]]
+        cliffs_raw = g[1]
+        if cliffs_raw is not None:
+            if not isinstance(cliffs_raw, (list, tuple)):
+                raise ValueError(f"DISTANCE-UNVERIFIED: invalid Cliffords in generator {g_idx}")
+            cliffs: list[str] | None = [str(c) for c in cliffs_raw]
+        else:
+            cliffs = None
+        gens.append((perm, cliffs))
+    _check_sector_generators(gens, css_sector)
+    zero_lists = verify_orbit_root_coverage(code.n, gens, roots, code)
+    if not isinstance(shard_proofs, dict):
+        raise ValueError("DISTANCE-UNVERIFIED: shard_proofs must be a dict")
+    for rk in shard_proofs:
+        _require_exact_int(rk, "shard_proofs key")
+    root_set = set(roots)
+    for expected_rq, expected_z, sh in zip(roots, zero_lists, shards):
+        if not isinstance(sh, dict):
+            raise ValueError("DISTANCE-UNVERIFIED: shard summary must be an object")
+        rq = _require_exact_int(sh.get("root_qubit"), "shard.root_qubit")
+        z_raw = sh.get("zero_qubits")
+        if not isinstance(z_raw, list) or any(type(z) is not int for z in z_raw):
+            raise ValueError("DISTANCE-UNVERIFIED: shard.zero_qubits must be list of exact ints")
+        if "proof_method" in sh and sh["proof_method"] != claim.get("proof_method"):
+            raise ValueError("DISTANCE-UNVERIFIED: shard proof_method mismatch")
+        if rq != expected_rq or list(z_raw) != expected_z:
+            raise ValueError("DISTANCE-UNVERIFIED: shard root/zero_qubits coverage mismatch")
+        if rq not in shard_proofs:
+            raise ValueError(f"{missing_tag}: root {rq} proof missing")
+    extra = set(shard_proofs.keys()) - root_set
+    if extra:
+        raise ValueError(f"DISTANCE-UNVERIFIED: unexpected shard proofs {sorted(extra)}")
+    return roots, zero_lists, shards
 
 
 def find_cadical_binary(cadical_bin: str | Path | None = None) -> Path:
@@ -294,6 +423,8 @@ def prove_distance_lrat(
     css_sector: str | None = None,
 ) -> tuple[dict[str, Any], str, bytes]:
     """Certify `d >= d_lb` (or sector `d_sec >= d_lb`) via CaDiCaL + pure-Python LRAT replay."""
+    if code.k < 1:
+        raise ValueError("DISTANCE-UNVERIFIED: code.k >= 1 required")
     d_lb = int(d_lb)
     if d_lb < 1:
         raise ValueError("d_lb must be >= 1")
@@ -334,28 +465,22 @@ def verify_distance_lrat_receipt(
     proof_bytes: bytes,
 ) -> dict[str, Any]:
     """Fail-closed pure-Python verifier for a distance LRAT receipt + proof bytes."""
-    reject_floats(receipt, "distance_receipt")
-    if receipt.get("schema") != SCHEMA_DISTANCE:
-        raise ValueError(f"INVALID-SCHEMA: expected {SCHEMA_DISTANCE!r}")
-    claim = receipt.get("claim", {})
-    code_sha = code.canonical_sha256()
-    if claim.get("code_sha256") != code_sha or receipt.get("code_sha256") != code_sha:
+    claim, code_sha, d_lb, w_tested, css_sector = _validate_distance_receipt_header(code, receipt)
+    if receipt.get("code_sha256") != code_sha:
         raise ValueError("CODE-RECEIPT-UNVERIFIED: code_sha256 mismatch")
-    d_lb = int(claim["d_lb"])
-    w_tested = int(claim["w_tested"])
-    if w_tested != d_lb - 1:
-        raise ValueError("DISTANCE-UNVERIFIED: w_tested != d_lb - 1")
-    css_sector = claim.get("css_sector")
+    if not isinstance(proof_bytes, (bytes, bytearray)):
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: proof_bytes must be bytes")
     cnf_text, cnf_meta = build_distance_cnf(code, w_tested, css_sector=css_sector)
     if cnf_meta["cnf_sha256"] != claim.get("cnf_sha256"):
         raise ValueError("DISTANCE-UNVERIFIED: rebuilt CNF digest does not match claim")
     actual_lrat_sha = hashlib.sha256(proof_bytes).hexdigest()
     if actual_lrat_sha != claim.get("lrat_sha256"):
         raise ValueError("LRAT-DIGEST-MISMATCH: proof bytes sha256 mismatch")
-    stats = lrat.check(cnf_text, proof_bytes)
+    stats = lrat.check(cnf_text, bytes(proof_bytes))
     return {
         "verified": True,
         "d_lb": d_lb,
+        "css_sector": css_sector,
         "code_sha256": code_sha,
         "lrat_stats": stats,
     }
@@ -449,6 +574,10 @@ def prove_orbit_distance_lrat(
     css_sector: str | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Prove `d >= d_lb` by sharding over verified symmetry-breaking orbit roots."""
+    if code.k < 1:
+        raise ValueError("DISTANCE-UNVERIFIED: code.k >= 1 required")
+    _validate_css_sector_claim(css_sector, code)
+    _check_sector_generators(generators, css_sector)
     d_lb = int(d_lb)
     if d_lb < 1:
         raise ValueError("d_lb must be >= 1")
@@ -520,45 +649,28 @@ def verify_orbit_distance_lrat_receipt(
     shard_proofs: dict[int, bytes],
 ) -> dict[str, Any]:
     """Fail-closed pure-Python verifier for orbit-sharded LRAT distance receipts."""
-    reject_floats(receipt, "orbit_distance_receipt")
-    if receipt.get("schema") != SCHEMA_DISTANCE:
-        raise ValueError(f"INVALID-SCHEMA: expected {SCHEMA_DISTANCE!r}")
-    claim = receipt.get("claim", {})
-    code_sha = code.canonical_sha256()
-    if claim.get("code_sha256") != code_sha:
-        raise ValueError("CODE-RECEIPT-UNVERIFIED: code_sha256 mismatch")
-    d_lb = int(claim["d_lb"])
-    w_tested = int(claim["w_tested"])
-    if w_tested != d_lb - 1:
-        raise ValueError("DISTANCE-UNVERIFIED: w_tested != d_lb - 1")
-    css_sector = claim.get("css_sector")
-    roots = [int(r) for r in claim["roots"]]
-    raw_gens = receipt.get("diagnostics", {}).get("generators", [])
-    gens = [(g[0], g[1]) for g in raw_gens]
-    zero_lists = verify_orbit_root_coverage(code.n, gens, roots, code)
-    shards = claim.get("shards", [])
-    if len(shards) != len(roots):
-        raise ValueError("DISTANCE-UNVERIFIED: shard count does not match orbit roots")
+    claim, code_sha, d_lb, w_tested, css_sector = _validate_distance_receipt_header(code, receipt)
+    roots, zero_lists, shards = _validate_orbit_claim_and_shards(
+        code, receipt, claim, css_sector, shard_proofs, "MISSING-LRAT-SHARD"
+    )
     total_steps = 0
-    for expected_rq, expected_z, sh in zip(sorted(set(roots)), zero_lists, shards):
-        rq = int(sh["root_qubit"])
-        if rq != expected_rq or list(sh["zero_qubits"]) != expected_z:
-            raise ValueError("DISTANCE-UNVERIFIED: shard root/zero_qubits coverage mismatch")
-        if rq not in shard_proofs:
-            raise ValueError(f"MISSING-LRAT-SHARD: root {rq} proof missing")
-        proof_bytes = shard_proofs[rq]
-        if hashlib.sha256(proof_bytes).hexdigest() != sh["lrat_sha256"]:
-            raise ValueError(f"LRAT-DIGEST-MISMATCH: shard {rq} sha256 mismatch")
+    for expected_rq, expected_z, sh in zip(roots, zero_lists, shards):
+        proof_bytes = shard_proofs[expected_rq]
+        if not isinstance(proof_bytes, (bytes, bytearray)):
+            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: shard {expected_rq} proof must be bytes")
+        if hashlib.sha256(proof_bytes).hexdigest() != sh.get("lrat_sha256"):
+            raise ValueError(f"LRAT-DIGEST-MISMATCH: shard {expected_rq} sha256 mismatch")
         cnf_text, cnf_meta = build_distance_cnf(
-            code, w_tested, root_qubit=rq, zero_qubits=expected_z, css_sector=css_sector
+            code, w_tested, root_qubit=expected_rq, zero_qubits=expected_z, css_sector=css_sector
         )
-        if cnf_meta["cnf_sha256"] != sh["cnf_sha256"]:
-            raise ValueError(f"DISTANCE-UNVERIFIED: rebuilt shard {rq} CNF mismatch")
-        st = lrat.check(cnf_text, proof_bytes)
+        if cnf_meta["cnf_sha256"] != sh.get("cnf_sha256"):
+            raise ValueError(f"DISTANCE-UNVERIFIED: rebuilt shard {expected_rq} CNF mismatch")
+        st = lrat.check(cnf_text, bytes(proof_bytes))
         total_steps += int(st["steps"])
     return {
         "verified": True,
         "d_lb": d_lb,
+        "css_sector": css_sector,
         "code_sha256": code_sha,
         "num_shards": len(shards),
         "total_lrat_steps": total_steps,
@@ -847,6 +959,9 @@ def prove_orbit_distance_bnb(
     accel_bin: str | Path | None = None,
 ) -> tuple[dict[str, Any], dict[int, bytes]]:
     """Prove `d >= d_lb` (or CSS `d_X`/`d_Z`) via verifiable orbit `SBNB1` proof shards."""
+    if code.k < 1:
+        raise ValueError("DISTANCE-UNVERIFIED: code.k >= 1 required")
+    _validate_css_sector_claim(css_sector, code)
     d_lb = int(d_lb)
     if d_lb < 1:
         raise ValueError("d_lb must be >= 1")
@@ -924,39 +1039,22 @@ def verify_orbit_distance_bnb_receipt(
     shard_proofs: dict[int, bytes],
 ) -> dict[str, Any]:
     """Fail-closed pure-Python verifier for orbit-sharded `SBNB1` distance receipts."""
-    reject_floats(receipt, "orbit_bnb_distance_receipt")
-    if receipt.get("schema") != SCHEMA_DISTANCE:
-        raise ValueError(f"INVALID-SCHEMA: expected {SCHEMA_DISTANCE!r}")
-    claim = receipt.get("claim", {})
-    code_sha = code.canonical_sha256()
-    if claim.get("code_sha256") != code_sha or receipt.get("code_sha256") != code_sha:
+    claim, code_sha, d_lb, w_tested, css_sector = _validate_distance_receipt_header(code, receipt)
+    if receipt.get("code_sha256") != code_sha:
         raise ValueError("CODE-RECEIPT-UNVERIFIED: code_sha256 mismatch")
-    d_lb = int(claim["d_lb"])
-    w_tested = int(claim["w_tested"])
-    if w_tested != d_lb - 1:
-        raise ValueError("DISTANCE-UNVERIFIED: w_tested != d_lb - 1")
-    css_sector = claim.get("css_sector")
-    roots = [int(r) for r in claim["roots"]]
-    raw_gens = receipt.get("diagnostics", {}).get("generators", [])
-    gens = [(g[0], g[1]) for g in raw_gens]
-    _check_sector_generators(gens, css_sector)
-    zero_lists = verify_orbit_root_coverage(code.n, gens, roots, code)
-    shards = claim.get("shards", [])
-    if len(shards) != len(roots):
-        raise ValueError("DISTANCE-UNVERIFIED: shard count does not match orbit roots")
+    roots, _zero_lists, shards = _validate_orbit_claim_and_shards(
+        code, receipt, claim, css_sector, shard_proofs, "MISSING-BNB-SHARD"
+    )
     want_sec, _ = _sector_to_int(css_sector)
     tables = _build_bnb_verify_tables(code, want_sec)
     total_nodes = 0
-    for expected_rq, expected_z, sh in zip(sorted(set(roots)), zero_lists, shards):
-        rq = int(sh["root_qubit"])
-        if rq != expected_rq or list(sh["zero_qubits"]) != expected_z:
-            raise ValueError("DISTANCE-UNVERIFIED: shard root/zero_qubits coverage mismatch")
-        if rq not in shard_proofs:
-            raise ValueError(f"MISSING-BNB-SHARD: root {rq} proof missing")
-        pf = shard_proofs[rq]
-        if hashlib.sha256(pf).hexdigest() != sh["proof_sha256"]:
-            raise ValueError(f"BNB-PROOF-DIGEST-MISMATCH: shard {rq} sha256 mismatch")
-        st = verify_bnb_tree_proof(code, rq, w_tested, pf, css_sector=css_sector, _tables=tables)
+    for expected_rq, sh in zip(roots, shards):
+        pf = shard_proofs[expected_rq]
+        if not isinstance(pf, (bytes, bytearray)):
+            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: shard {expected_rq} proof must be bytes")
+        if hashlib.sha256(pf).hexdigest() != sh.get("proof_sha256"):
+            raise ValueError(f"BNB-PROOF-DIGEST-MISMATCH: shard {expected_rq} sha256 mismatch")
+        st = verify_bnb_tree_proof(code, expected_rq, w_tested, bytes(pf), css_sector=css_sector, _tables=tables)
         total_nodes += int(st["nodes_checked"])
     return {
         "verified": True,
@@ -1066,3 +1164,200 @@ def run_symplectic_minweight(
         if chk["d_ub"] != int(out["best_ub"]):
             raise AssertionError("witness weight mismatch between C++ and Python")
     return out
+
+
+def decompress_proof_b64(val: Any) -> bytes:
+    """Decode base64-encoded gzip or zlib proof payload cleanly."""
+    if type(val) is not str or not val:
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: compressed proof payload must be a non-empty string")
+    try:
+        raw = base64.b64decode(val.encode("ascii"), validate=True)
+        if len(raw) >= 2 and raw[:2] == b"\x1f\x8b":
+            return gzip.decompress(raw)
+        return zlib.decompress(raw)
+    except (OSError, zlib.error, ValueError, UnicodeEncodeError) as exc:
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: invalid compressed distance proof: {exc}") from exc
+
+
+def _decode_b64_proof_map(mapping: Any) -> dict[int, bytes]:
+    if not isinstance(mapping, dict) or not mapping:
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: missing compressed shard proofs")
+    out: dict[int, bytes] = {}
+    for k, v in mapping.items():
+        if type(k) is not str or not k.isascii() or not k.isdigit():
+            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: invalid shard key {k!r}")
+        idx = int(k)
+        if str(idx) != k:
+            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: non-canonical shard key {k!r}")
+        if idx in out:
+            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: duplicate shard key {idx}")
+        out[idx] = decompress_proof_b64(v)
+    return out
+
+
+def serialize_receipt_bytes(receipt: dict[str, Any]) -> bytes:
+    """Serialize a zero-float receipt deterministically for content-addressed hashing."""
+    reject_floats(receipt, "serialize_receipt_bytes")
+    return (json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")
+
+
+def pack_distance_receipt(
+    receipt: dict[str, Any],
+    proofs: bytes | dict[int, bytes] | Sequence[dict[str, Any]],
+) -> dict[str, Any]:
+    """Embed gzip-compressed proofs (`mtime=0`) into a distance receipt so it is self-contained."""
+    if not isinstance(receipt, dict):
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: receipt must be a JSON object")
+    out = copy.deepcopy(receipt)
+    reject_floats(out, "pack_distance_receipt")
+    if out.get("schema") != SCHEMA_DISTANCE:
+        raise ValueError(f"INVALID-SCHEMA: expected {SCHEMA_DISTANCE!r}")
+    claim = out.get("claim")
+    if not isinstance(claim, dict):
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: missing claim object")
+    pm = claim.get("proof_method")
+    diag = out.setdefault("diagnostics", {})
+    if not isinstance(diag, dict):
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: diagnostics must be an object")
+
+    def _gz_b64(raw_bytes: bytes) -> str:
+        if not isinstance(raw_bytes, (bytes, bytearray)):
+            raise ValueError("CODE-RECEIPT-UNVERIFIED: proof payload must be bytes")
+        comp = gzip.compress(bytes(raw_bytes), compresslevel=6, mtime=0)
+        return base64.b64encode(comp).decode("ascii")
+
+    if pm == "orbit-sharded-bnb-tree-python-replay":
+        if not isinstance(proofs, dict) or not proofs:
+            raise ValueError("CODE-RECEIPT-UNVERIFIED: expected non-empty {root: proof_bytes} dict for bnb")
+        diag["shard_proofs_b64_gz"] = {
+            str(int(k)): _gz_b64(proofs[k]) for k in sorted(proofs.keys(), key=int)
+        }
+    elif pm == "orbit-sharded-cadical-lrat-python-replay":
+        if isinstance(proofs, dict):
+            raw_map = {int(k): v for k, v in proofs.items()}
+        elif isinstance(proofs, (list, tuple)):
+            raw_map = {int(item["root_qubit"]): item["proof_bytes"] for item in proofs}
+        else:
+            raise ValueError("CODE-RECEIPT-UNVERIFIED: expected shard map or list for orbit-lrat")
+        if not raw_map:
+            raise ValueError("CODE-RECEIPT-UNVERIFIED: empty shard proofs for orbit-lrat")
+        diag["shard_lrat_b64_gz"] = {str(k): _gz_b64(raw_map[k]) for k in sorted(raw_map.keys())}
+    elif pm == "cadical-lrat-python-replay":
+        if not isinstance(proofs, (bytes, bytearray)):
+            raise ValueError("CODE-RECEIPT-UNVERIFIED: expected raw proof bytes for cadical-lrat")
+        diag["lrat_b64_gz"] = _gz_b64(bytes(proofs))
+    else:
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: unsupported proof_method {pm!r}")
+    reject_floats(out, "pack_distance_receipt")
+    return out
+
+
+def verify_distance_receipt_payload(
+    code: SymplecticCode,
+    payload: dict[str, Any],
+    *,
+    fallback_proof_bytes: bytes | None = None,
+) -> dict[str, Any]:
+    """Shared pure-Python verifier for self-contained `ftqc_non_css-distance-1` receipts."""
+    try:
+        claim, _code_sha, _d_lb, _w_tested, css_sector = _validate_distance_receipt_header(code, payload)
+        diag = payload.get("diagnostics")
+        if not isinstance(diag, dict):
+            raise ValueError("CODE-RECEIPT-UNVERIFIED: missing diagnostics object")
+        pm = claim.get("proof_method")
+        if type(pm) is not str or pm not in VALID_DISTANCE_PROOF_METHODS:
+            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: unsupported proof_method {pm!r}")
+
+        if pm == "orbit-sharded-bnb-tree-python-replay":
+            if "shard_lrat_b64_gz" in diag or "lrat_b64_gz" in diag:
+                raise ValueError("CODE-RECEIPT-UNVERIFIED: conflicting proof payloads in diagnostics")
+            sp = _decode_b64_proof_map(diag.get("shard_proofs_b64_gz"))
+            res = verify_orbit_distance_bnb_receipt(code, payload, sp)
+        elif pm == "orbit-sharded-cadical-lrat-python-replay":
+            if "shard_proofs_b64_gz" in diag or "lrat_b64_gz" in diag:
+                raise ValueError("CODE-RECEIPT-UNVERIFIED: conflicting proof payloads in diagnostics")
+            sp = _decode_b64_proof_map(diag.get("shard_lrat_b64_gz"))
+            res = verify_orbit_distance_lrat_receipt(code, payload, sp)
+        else:
+            if "shard_proofs_b64_gz" in diag or "shard_lrat_b64_gz" in diag:
+                raise ValueError("CODE-RECEIPT-UNVERIFIED: conflicting shard payloads in single-LRAT receipt")
+            if "roots" in claim or "shards" in claim or "generators" in diag:
+                raise ValueError("CODE-RECEIPT-UNVERIFIED: unexpected orbit metadata in single-LRAT receipt")
+            if "lrat_b64_gz" in diag:
+                pf = decompress_proof_b64(diag["lrat_b64_gz"])
+            elif fallback_proof_bytes is not None:
+                pf = bytes(fallback_proof_bytes)
+            else:
+                raise ValueError("CODE-RECEIPT-UNVERIFIED: missing lrat_b64_gz proof")
+            res = verify_distance_lrat_receipt(code, payload, pf)
+
+        return {
+            "verified": True,
+            "d_lb": int(res["d_lb"]),
+            "css_sector": css_sector,
+            "proof_method": pm,
+            "code_sha256": str(res["code_sha256"]),
+            "details": res,
+        }
+    except (ValueError, KeyError, TypeError, lrat.ProofError) as exc:
+        msg = str(exc)
+        if "CODE-RECEIPT-UNVERIFIED" in msg:
+            raise ValueError(msg) from exc
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {msg}") from exc
+
+
+def build_and_verify_distance_binding(
+    code: SymplecticCode,
+    d_lb_required: int,
+    loaded_items: Sequence[tuple[str, dict[str, Any]]],
+) -> dict[str, Any]:
+    """Verify a sequence of `(sha256, payload)` distance receipts and build `claim.distance_binding`."""
+    if type(d_lb_required) is not int or d_lb_required < 1:
+        raise ValueError("DISTANCE-UNVERIFIED: d_lb_required must be a positive exact int")
+    if not loaded_items:
+        raise ValueError("DISTANCE-UNBOUND: no distance receipts provided")
+
+    verified: list[dict[str, Any]] = []
+    seen_shas: set[str] = set()
+    entries: list[dict[str, Any]] = []
+    for sha, payload in loaded_items:
+        if type(sha) is not str or len(sha) != 64 or sha != sha.lower() or any(ch not in "0123456789abcdef" for ch in sha):
+            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: invalid sha256 digest {sha!r}")
+        if sha in seen_shas:
+            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: duplicate distance receipt digest {sha}")
+        seen_shas.add(sha)
+        res = verify_distance_receipt_payload(code, payload)
+        verified.append(res)
+        entries.append(
+            {
+                "sha256": sha,
+                "css_sector": res["css_sector"],
+                "d_lb": int(res["d_lb"]),
+                "proof_method": str(res["proof_method"]),
+            }
+        )
+
+    sectors = [v["css_sector"] for v in verified]
+    if not code.is_css:
+        if sectors != [None]:
+            raise ValueError(
+                f"CODE-RECEIPT-UNVERIFIED: non-CSS code {code.name} requires single full-Pauli distance receipt, got {sectors!r}"
+            )
+    else:
+        valid_full = sectors == [None]
+        valid_css_pair = len(sectors) == 2 and set(sectors) == {"X", "Z"}
+        if not (valid_full or valid_css_pair):
+            raise ValueError(
+                f"CODE-RECEIPT-UNVERIFIED: CSS code {code.name} requires one full-Pauli receipt or both X and Z sector receipts, got {sectors!r}"
+            )
+
+    d_lb_proved = min(int(v["d_lb"]) for v in verified)
+    if d_lb_proved < d_lb_required:
+        raise ValueError(
+            f"DISTANCE-BUDGET-EXCEEDED: proved distance d_lb={d_lb_proved} < required d_lb={d_lb_required}"
+        )
+
+    return {
+        "d_lb_proved": d_lb_proved,
+        "receipts": entries,
+    }

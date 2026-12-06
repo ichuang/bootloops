@@ -31,6 +31,14 @@ from .percolation_kp import (
     round_down_denom,
     format_outward_decimal,
 )
+from .distance_lrat import (
+    VALID_DISTANCE_PROOF_METHODS,
+    build_and_verify_distance_binding,
+    decompress_proof_b64,
+    pack_distance_receipt,
+    serialize_receipt_bytes,
+    verify_distance_receipt_payload,
+)
 from .certify import certify_code_percolation, derive_equitable_orbits
 from .roster import get_code, list_codes, get_cyclic_symmetry
 
@@ -59,6 +67,12 @@ __all__ = [
     "round_up_denom",
     "round_down_denom",
     "format_outward_decimal",
+    "VALID_DISTANCE_PROOF_METHODS",
+    "build_and_verify_distance_binding",
+    "decompress_proof_b64",
+    "pack_distance_receipt",
+    "serialize_receipt_bytes",
+    "verify_distance_receipt_payload",
     "certify_code_percolation",
     "derive_equitable_orbits",
     "get_code",
