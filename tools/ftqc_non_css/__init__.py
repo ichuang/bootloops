@@ -10,6 +10,7 @@ SCHEMA_STABILIZER = "ftqc_non_css-stabilizer-1"
 SCHEMA_DISTANCE = "ftqc_non_css-distance-1"
 SCHEMA_TRAPPING = "ftqc_non_css-trapping-1"
 SCHEMA_PERCOLATION = "ftqc_non_css-percolation-1"
+SCHEMA_PERCOLATION_V2 = "ftqc_non_css-percolation-2"
 
 from .symplectic import (
     SymplecticCode,
@@ -47,6 +48,7 @@ __all__ = [
     "SCHEMA_DISTANCE",
     "SCHEMA_TRAPPING",
     "SCHEMA_PERCOLATION",
+    "SCHEMA_PERCOLATION_V2",
     "SymplecticCode",
     "pauli_weight",
     "symplectic_inner",
