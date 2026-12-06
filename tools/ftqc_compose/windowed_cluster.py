@@ -649,6 +649,54 @@ def clear_window_peierls_cache() -> None:
     _WINDOW_PEIERLS_CACHE.clear()
 
 
+def _canonical_rates_and_peierls_opts(
+    spec: dict[str, Any],
+    *,
+    physical_p: Fraction | None = None,
+    noise: str | None = None,
+) -> tuple[dict[str, Any] | None, tuple[tuple[str, str], ...] | None, dict[str, Any], tuple[Any, ...] | None]:
+    """Extract canonical 5-rate noise_rates and Peierls solver options for cache & dispatch."""
+    noise_rates = spec.get("noise_rates")
+    rates_key: tuple[tuple[str, str], ...] | None = None
+    if noise_rates is not None:
+        if not isinstance(noise_rates, dict):
+            raise ValueError("NOISE-RATE-MISMATCH: noise_rates must be a dict")
+        rates_key = tuple((str(k), str(Fraction(noise_rates[k]))) for k in sorted(noise_rates))
+        if (
+            noise == "depolarizing"
+            and physical_p is not None
+            and set(noise_rates.keys()) == {"p_2q", "p_1q", "p_idle", "p_prep", "p_meas"}
+            and all(Fraction(v) == physical_p for _, v in rates_key)
+        ):
+            noise_rates = None
+            rates_key = None
+
+    po = dict(spec.get("peierls_options") or {})
+    for k in ("mgf_mode", "optimize_chernoff_t", "sqrt_t_grid", "l_exact", "fixed_cw_u"):
+        if k in spec and k not in po:
+            po[k] = spec[k]
+    mgf_mode = str(po.get("mgf_mode", "legacy")).lower()
+    opt_t = bool(po.get("optimize_chernoff_t", False))
+    raw_grid = po.get("sqrt_t_grid")
+    grid_t = tuple(str(Fraction(x)) for x in raw_grid) if raw_grid is not None else None
+    l_exact = int(po["l_exact"]) if po.get("l_exact") is not None else None
+    fixed_cw_u = bool(po.get("fixed_cw_u", False))
+
+    opts_kwargs: dict[str, Any] = {}
+    opts_key: tuple[Any, ...] | None = None
+    if mgf_mode != "legacy" or opt_t or grid_t is not None or l_exact is not None or fixed_cw_u:
+        opts_kwargs["mgf_mode"] = mgf_mode
+        opts_kwargs["optimize_chernoff_t"] = opt_t
+        if raw_grid is not None:
+            opts_kwargs["sqrt_t_grid"] = tuple(Fraction(x) for x in raw_grid)
+        if l_exact is not None:
+            opts_kwargs["l_exact"] = l_exact
+        if fixed_cw_u:
+            opts_kwargs["fixed_cw_u"] = True
+        opts_key = (mgf_mode, opt_t, grid_t, l_exact, fixed_cw_u)
+    return noise_rates, rates_key, opts_kwargs, opts_key
+
+
 def certify_windowed_matching_peierls(spec: dict[str, Any]) -> dict[str, Any]:
     """Certify surface-code windowed lattice surgery with Peierls bounds."""
     _reject_floats(spec, "spec")
@@ -661,6 +709,7 @@ def certify_windowed_matching_peierls(spec: dict[str, Any]) -> dict[str, Any]:
     d = _pos_int(spec["distance"], "distance")
     require_buf = bool(spec.get("require_buffer_ge_d", True))
     sectors_key = tuple(str(s) for s in spec.get("sectors", ("Z", "X")))
+    _nr, nr_key, _po, po_key = _canonical_rates_and_peierls_opts(spec, physical_p=p, noise=noise)
     cache_key: tuple[Any, ...] | None = None
     if ckind == "patch_pair":
         cache_key = (
@@ -672,6 +721,8 @@ def certify_windowed_matching_peierls(spec: dict[str, Any]) -> dict[str, Any]:
             noise,
             require_buf,
             sectors_key,
+            nr_key,
+            po_key,
         )
     elif ckind == "zz_xx":
         cache_key = (
@@ -683,6 +734,8 @@ def certify_windowed_matching_peierls(spec: dict[str, Any]) -> dict[str, Any]:
             noise,
             require_buf,
             sectors_key,
+            nr_key,
+            po_key,
         )
     if cache_key is not None and cache_key in _WINDOW_PEIERLS_CACHE:
         return copy.deepcopy(_WINDOW_PEIERLS_CACHE[cache_key])
@@ -732,17 +785,20 @@ def _certify_windowed_matching_peierls_uncached(
                 b_br = _pos_int(br_spec.get("buffer_rounds", w.get("buffer_rounds", d)), "buffer_rounds")
                 key = (b_axis, b_mr, b_br)
                 if key not in cache_pair:
-                    cache_pair[key] = certify_windowed_matching_peierls(
-                        {
-                            "circuit_kind": "patch_pair",
-                            "distance": d,
-                            "rounds": b_mr,
-                            "axis": b_axis,
-                            "physical_p": str(p),
-                            "noise": noise,
-                            "require_buffer_ge_d": require_buf,
-                        }
-                    )
+                    sub_spec: dict[str, Any] = {
+                        "circuit_kind": "patch_pair",
+                        "distance": d,
+                        "rounds": b_mr,
+                        "axis": b_axis,
+                        "physical_p": str(p),
+                        "noise": noise,
+                        "require_buffer_ge_d": require_buf,
+                    }
+                    if "noise_rates" in spec and spec["noise_rates"] is not None:
+                        sub_spec["noise_rates"] = spec["noise_rates"]
+                    if "peierls_options" in spec and spec["peierls_options"] is not None:
+                        sub_spec["peierls_options"] = spec["peierls_options"]
+                    cache_pair[key] = certify_windowed_matching_peierls(sub_spec)
                 sub = cache_pair[key]
                 b_ler = Fraction(sub["ler_hi_exact"])
                 if b_ler > worst_branch_ler:
@@ -781,6 +837,7 @@ def _certify_windowed_matching_peierls_uncached(
             "windows": win_receipts,
         }
 
+    noise_rates, _nr_k, peierls_kwargs, _po_k = _canonical_rates_and_peierls_opts(spec, physical_p=p, noise=noise)
     sectors = tuple(spec.get("sectors", ("Z", "X")))
     per_obs: list[dict[str, Any]] = []
     total_ler = Fraction(0, 1)
@@ -802,8 +859,10 @@ def _certify_windowed_matching_peierls_uncached(
                 "two_q_ops": meta["two_q_ops"],
             }
             for oi, oname in enumerate(meta["observable_names"]):
-                mg = extract_matching_graph_from_circuit(circ, p, sector=sec, noise=noise, obs_index=oi)
-                res = certify_matching_peierls(mg)
+                mg = extract_matching_graph_from_circuit(
+                    circ, p, sector=sec, noise=noise, obs_index=oi, noise_rates=noise_rates
+                )
+                res = certify_matching_peierls(mg, **peierls_kwargs)
                 dc = res["d_circ"]
                 if min_d_circ is None or (dc is not None and dc < min_d_circ):
                     min_d_circ = dc
@@ -842,8 +901,10 @@ def _certify_windowed_matching_peierls_uncached(
                 "two_q_ops": meta["two_q_ops"],
             }
             for oi, oname in enumerate(meta["observable_names"]):
-                mg = extract_matching_graph_from_circuit(circ, p, sector=sec, noise=noise, obs_index=oi)
-                res = certify_matching_peierls(mg)
+                mg = extract_matching_graph_from_circuit(
+                    circ, p, sector=sec, noise=noise, obs_index=oi, noise_rates=noise_rates
+                )
+                res = certify_matching_peierls(mg, **peierls_kwargs)
                 dc = res["d_circ"]
                 if min_d_circ is None or (dc is not None and dc < min_d_circ):
                     min_d_circ = dc
