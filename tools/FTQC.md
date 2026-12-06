@@ -1307,23 +1307,28 @@ state to start from.
 
 ```sh
 python3 -m ftqc_non_css list-codes
-python3 -m ftqc_non_css certify --code halved_pp52 --d-lb 7 --t-core 2 --p 1/10000 --out "$out/pp52.json"
-python3 -m ftqc verify "$out/pp52.json"
+python3 -m ftqc_non_css prove-distance --code halved_pp52 --d-lb 7 --method bnb --out "$out/pp52.dist.json"
+python3 -m ftqc_non_css certify --code halved_pp52 --d-lb 7 --t-core 2 --p 1/10000 --distance-receipt "$out/pp52.dist.json" --out "$out/pp52.json"
+python3 -m ftqc verify "$out/pp52.json" --dep-dir "$out" --mode sound
 ```
 
-For the non-CSS [[52,15]] code at p = 10⁻⁴ this certifies a failure bound of
-9.23 × 10⁻⁷ per window at t_core = 2, and 1.29 × 10⁻⁸ at t_core = 3; the
-verifier rebuilds the fault model and replays the witness. The distance
-d ≥ 7 is an input here, which `certify` says on stderr: a receipt is only as
-good as the distance proof behind it
-([guide](ftqc_non_css/GUIDE.md#invoke) shows how to produce one).
+For the non-CSS [[52,15]] code at p = 10⁻⁴ this proves `d >= 7` into a
+standalone `ftqc_non_css-distance-1` receipt and binds it into a
+`ftqc_non_css-percolation-2` receipt (`9.23 × 10⁻⁷` per window at `t_core = 2`,
+and `1.29 × 10⁻⁸` at `t_core = 3`). `ftqc verify` replays both the KP witness
+and the cited distance proof(s); unbound `--trust-d-lb` (`-1`) receipts are
+flagged `CONDITIONAL: d_lb unproved` and refused under `--mode sound`.
+See the [`ftqc_non_css` guide](ftqc_non_css/GUIDE.md#invoke) for CSS
+`X`/`Z` sector binding and CaDiCaL LRAT options.
 
 ### How it connects to the core
 
 - `python3 -m ftqc verify` and the registry replay its schemas
-  (`ftqc_non_css-distance-1`, `-trapping-1`, `-percolation-1`); registry
-  entries of kind `percolation_cert` must cite a registered distance proof
-  when d > 3 or n > 150.
+  (`ftqc_non_css-distance-1`, `-trapping-1`, `-percolation-1`,
+  `-percolation-2`); bound `-2` receipts verify cited distance receipts
+  standalone via `--dep-dir` and inside the registry without exemption,
+  while legacy `-1` registry entries of kind `percolation_cert` require a
+  registered distance proof when d > 3 or n > 150.
 - `ftqc_compose`'s `algorithm-cert` accepts registered percolation bounds
   through the engine `windowed-percolation-cert` (receipt `ftqc_algo_cert-3`),
   which also prices verified non-CSS preparation and ancilla retries and
@@ -1362,8 +1367,10 @@ earlier entries still lose eight benchmarks, by 1.33–2.15×, and win the
   entries use t_core = 3, 5 and 6, so their bounds assume it. A receipt
   shows this by an empty `stage1_sha256`; the algorithm receipt does not
   repeat it.
-- **The distance is an input to `certify`**; only the registry path insists
-  on a proof.
+- **On `--trust-d-lb` (`-1`) receipts only, the distance is an unproved
+  hypothesis** (`CONDITIONAL: d_lb unproved` in `claim` mode, refused in
+  `sound` mode); default `certify` emits `-2` and demands verified distance
+  receipts.
 - **The circuit noise template is fixed**: two-qubit, preparation and
   measurement faults at p, single-qubit and idle faults at p/10, and the
   Steane model is the Knill circuit restricted to CSS codes.

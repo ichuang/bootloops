@@ -63,7 +63,8 @@ This package works with the full stabilizer group and decodes in two stages.
   t_core + 1 in a graph of bounded range. A Kotecký–Preiss bound on the
   orbit quotient of that graph gives an exact rational U(p) whose threshold
   depends on the check degrees and t_core but not on n, and which falls
-  roughly as n (p/p_th)^(t_core+1) (`ftqc_non_css-percolation-1`).
+  roughly as n (p/p_th)^(t_core+1) (`ftqc_non_css-percolation-2` when
+  cryptographically bound to distance receipts; `-1` when declared on trust).
 
 ## SCOPE
 
@@ -105,20 +106,28 @@ From the repository root, with `PYTHONPATH=$PWD/tools`:
 
 ```sh
 python3 -m ftqc_non_css list-codes
-python3 -m ftqc_non_css certify --code halved_pp52 --d-lb 7 --t-core 2 --p 1/10000 --out "$out/pp52.json"
-python3 -m ftqc verify "$out/pp52.json"
+python3 -m ftqc_non_css prove-distance --code halved_pp52 --d-lb 7 --method bnb --out "$out/pp52.dist.json"
+python3 -m ftqc_non_css certify --code halved_pp52 --d-lb 7 --t-core 2 --p 1/10000 --distance-receipt "$out/pp52.dist.json" --out "$out/pp52.json"
+python3 -m ftqc verify "$out/pp52.json" --dep-dir "$out"
 python3 -m ftqc_non_css selftest
 ```
 
-`certify` runs Stage II for the static model of a roster code and replays
-its own witness; on [[52,15]] at p = 10⁻⁴ it returns
-U = 9.23 × 10⁻⁷ with t_core = 2 (failure needs weight ≥ 3), and
-1.29 × 10⁻⁸ with `--t-core 3`, in a fraction of a second. `ftqc verify`
-rebuilds the fault model and replays the witness (`CLAIM-EQUIVALENT`); a
-lowered bound is refused with `FORGED-BIPARTITE-KP-WITNESS`.
+`prove-distance` (`--method {bnb,orbit-lrat,lrat}`, optional `--css-sector {X,Z}`,
+`--threads`, `--out`; binary found via `BOOTLOOPS_NON_CSS_ACCEL_BIN`,
+`BOOTLOOPS_CADICAL_BIN`, or `PATH`) proves and serializes a standalone
+`ftqc_non_css-distance-1` receipt. `certify` refuses with `DISTANCE-UNBOUND`
+unless `--distance-receipt PATH` (repeatable: supply both `--css-sector X` and
+`--css-sector Z` receipts for CSS sector coverage, or one full-Pauli receipt) proves
+`d >= d_lb`; passing `--trust-d-lb` emits an explicit conditional `-1` receipt
+(accepted in `--mode claim`/`exact` with `CONDITIONAL: d_lb unproved`, and
+refused in `--mode sound` with `DISTANCE-UNBOUND`). On [[52,15]] at p = 10⁻⁴,
+`certify` returns U = 9.23 × 10⁻⁷ with t_core = 2 (failure needs weight ≥ 3),
+and 1.29 × 10⁻⁸ with `--t-core 3`. `ftqc verify` rebuilds the fault model,
+replays the KP witness, and under `-2` resolves every cited distance receipt via
+`--dep-dir` (`DEPENDENCY-MISSING` if omitted); a lowered bound is refused with
+`FORGED-BIPARTITE-KP-WITNESS`.
 
-The distance `--d-lb` is an input: `certify` prints a note on stderr saying
-so. Prove it first (needs the C++ search, built with
+To invoke the C++ distance prover from Python (built with
 `g++ -O3 -std=c++17 -pthread accel/symplectic_minweight.cpp -o symplectic_minweight`
 and found through `BOOTLOOPS_NON_CSS_ACCEL_BIN` or `PATH`):
 
@@ -168,25 +177,32 @@ JSON receipts with exact rationals and SHA-256 provenance:
 | `ftqc_non_css-stabilizer-1` | a code's checks commute and have the stated n, k |
 | `ftqc_non_css-distance-1` | d ≥ `d_lb`, with `proof_method` LRAT or `SBNB1`, one shard per orbit root |
 | `ftqc_non_css-trapping-1` | the Stage-I table is complete up to t_core (LRAT) |
-| `ftqc_non_css-percolation-1` | logical failure ≤ `ler_hi_exact` per decoding window at p |
+| `ftqc_non_css-percolation-1` | legacy/conditional bound (`d_lb` unproved); superseded by `-2` |
+| `ftqc_non_css-percolation-2` | logical failure ≤ `ler_hi_exact` per window at p, cryptographically bound to verified `ftqc_non_css-distance-1` receipt(s) via `claim.distance_binding` |
 
 In a percolation receipt, `ler_hi_exact` is the bound; `ler_hi_dec30` and
 `ler_hi_dec60` are the same number rounded upward to 30 and 60 digits;
 `w_fail` = t_core + 1 is the smallest failing cluster weight assumed;
 `theta` and the `witness` are the Kotecký–Preiss certificate.
 
-**Two fields decide what a percolation bound is conditional on, and a
-conditional receipt looks exactly like an unconditional one otherwise.**
+**Two fields decide what a percolation bound is conditional on.**
 `claim.stage1_sha256` is empty unless a Stage-I LRAT completeness receipt
 was bound; with it empty, the bound assumes Stage I is complete.
-`diagnostics.d_lb_verified` is `false` on every receipt `certify` writes:
-the d_lb inside was not checked. The registry path (`percolation_cert`)
-demands a registered distance proof when d_lb > 3 or n > 150, but it does
-not demand a Stage-I receipt.
+`claim.distance_binding` (in `ftqc_non_css-percolation-2`, paired with
+`diagnostics.d_lb_verified: true`) records `d_lb_proved`, `coverage`
+(`"full"` or `"css_xz"`), and the SHA-256 digests and selectors of the
+bound distance receipt(s). Under `--trust-d-lb` (`ftqc_non_css-percolation-1`,
+`diagnostics.d_lb_verified: false`), `d_lb` was not proved and `ftqc verify`
+flags `CONDITIONAL: d_lb unproved` (`REFUSED` under `--mode sound`). The
+registry path (`percolation_cert`) enforces `DISTANCE-BINDING-REQUIRED` when
+d_lb > 3 or n > 150 on `-1` entries and enforces full distance receipt
+verification on every `-2` entry without exemption.
 
-Refusals raise `ValueError` with a named reason, so the CLI exits 1 with a
-traceback rather than the 0/1/2/3 codes of the other FTQC CLIs. Reasons
-include `NON-COMMUTING-STABILIZERS`, `NON-WEIGHT-PRESERVING-AUTOMORPHISM`,
+The CLI refuses invalid invocations cleanly with exit code 2 and a named reason.
+Python API refusals raise `ValueError` with a named reason including
+`DISTANCE-UNBOUND`, `CODE-RECEIPT-UNVERIFIED`, `CODE-BINDING-MISMATCH`,
+`CODE-DISTANCE-UNDERPROVED`, `CSS-SECTOR-UNCOVERED`,
+`NON-COMMUTING-STABILIZERS`, `NON-WEIGHT-PRESERVING-AUTOMORPHISM`,
 `TRIVIAL-STABILIZER-WITNESS`, `INCOMPLETE-ORBIT-ROOTS`, `DISTANCE-REFUTED`,
 `MISSING-LIVE-IDLE`, `UNCOSTED-NONCSS-SPAM`, `UNVERIFIED-NONCSS-SPAM`,
 `HOOK-DISTANCE-DROP`, `UNCOSTED-RETRY-EXHAUSTION`, `NON-CSS-REQUIRES-KNILL`,
@@ -197,11 +213,19 @@ include `NON-COMMUTING-STABILIZERS`, `NON-WEIGHT-PRESERVING-AUTOMORPHISM`,
 
 Believe a percolation bound when:
 
-- `python3 -m ftqc verify` returns `CLAIM-EQUIVALENT` on the receipt;
-- d_lb comes from a `ftqc_non_css-distance-1` receipt that verifies, or from
-  a registry distance entry;
-- for an unconditional statement, `stage1_sha256` is non-empty (today this
-  holds only for t_core ≤ 2).
+- the receipt uses `ftqc_non_css-percolation-2` (`d_lb_verified: true`) and
+  `python3 -m ftqc verify <receipt> --dep-dir <dir> --mode sound` returns
+  `CLAIM-EQUIVALENT` (which cryptographically replays every referenced
+  `ftqc_non_css-distance-1` receipt alongside the KP witness — omitting
+  `--dep-dir` or supplying a missing/tampered receipt fails with
+  `DEPENDENCY-MISSING` or `CODE-RECEIPT-UNVERIFIED`, and `-1` conditional
+  receipts fail with `DISTANCE-UNBOUND`);
+- in Python or through the registry (`percolation_cert`), all cited distance
+  receipts match both the schema `distance_binding` digests and manifest
+  entry SHA-256 digests and cover the code (`full` or CSS `X` + `Z`) at
+  `d_lb_proved >= d_lb`;
+- for an unconditional Stage-I statement, `stage1_sha256` is non-empty
+  (today this holds only for t_core ≤ 2).
 
 The selftest (`python3 tools/ftqc_non_css/selftest.py`, under a second)
 checks:
@@ -219,6 +243,13 @@ checks:
   Stage-I rollback on a planted false correction makes the decoder fail.
 - **Monotonicity and rounding.** U falls from t_core = 1 to 2 to 3 on
   Halved-PP52, and the 60-digit bound is at most the 30-digit one.
+- **Distance binding & Form B (`-2` checks, always run without C++):** bound
+  `-2` round trips on [[5,1,3]], Steane (`X+Z` and `full`) and `halved_pp52`
+  `SBNB1` fixture verification, `DISTANCE-UNBOUND` on unbound `certify`, `-1`
+  conditional vs `--mode sound` refusal, and adversarial controls (tampered
+  digests, wrong code, partial CSS `X`-only and duplicate `[X, X]`, missing/
+  tampered `--dep-dir` dependency, Hadamard CSS orbit-LRAT automorphism
+  rejection, duplicate orbit `roots` rejection).
 - **Distance proofs** (C++ search needed): `SBNB1` proofs for [[5,1,3]],
   Shor, Halved-PP52 (d ≥ 7) and the X sector of PP104 replay; a flipped
   byte, a forged pack, a dropped shard and an inflated d_lb are refused; a
@@ -233,9 +264,11 @@ caught. That audit is not part of the battery.
 
 ## FOOTGUNS
 
-- **d_lb is trusted by `certify` and by `ftqc verify`.** A receipt that
-  claims d ≥ 9 for the Steane code verifies. Only the registry path checks
-  distance, and only above d_lb = 3 or n = 150.
+- **`--trust-d-lb` emits an unbound `-1` conditional receipt.** `certify`
+  now refuses unproved `--d-lb` by default (`DISTANCE-UNBOUND`); passing
+  `--trust-d-lb` writes `ftqc_non_css-percolation-1` (`d_lb_verified: false`),
+  which `ftqc verify` flags `CONDITIONAL: d_lb unproved` in `claim`/`exact`
+  mode and refuses (`DISTANCE-UNBOUND`) in `--mode sound`.
 - **Stage-I completeness is assumed unless bound.** Every t_core ≥ 3 result
   to date assumes it. The `windowed-percolation-cert` engine does not record
   in the algorithm receipt whether its percolation terms had a Stage-I
@@ -270,7 +303,6 @@ caught. That audit is not part of the battery.
   two-round extraction circuits used by the core qLDPC entries.
 - `certify` builds the static model only; circuit models are reached from
   Python or through the registry.
-- The percolation receipt does not carry the distance receipt's digest.
 
 ## Results
 
@@ -305,6 +337,20 @@ From the campaign that built the package (December 2026; the monographs
   verify` replays (they were fixed at 1, which mismatched for t_core ≥ 2),
   `certify` warns that d_lb is trusted, and the selftest names its skipped
   legs instead of passing silently.
+- 2026-12-06. Bound standalone percolation receipts via schema
+  `ftqc_non_css-percolation-2` (`claim.distance_binding`, `d_lb_verified:
+  true`), added `python3 -m ftqc_non_css prove-distance` and deterministic
+  `SBNB1` test fixtures, required `--distance-receipt` (or explicit
+  `--trust-d-lb`) in `certify`, wired standalone distance receipt
+  verification and `--dep-dir` resolution into `python3 -m ftqc verify`
+  (accepting both gzip and zlib compressed proofs and flagging `-1`
+  receipts as `CONDITIONAL: d_lb unproved` / refusing them under `--mode
+  sound`), and tightened Form B orbit guards in `distance_lrat.py` (CSS
+  sector generator checks in orbit-LRAT, `code.is_css` check in orbit-BnB,
+  strict integer strictly-increasing `roots`, canonical shard keys, and
+  exact `VALID_DISTANCE_PROOF_METHODS`). External callers invoking `certify`
+  without `distance_receipts` (e.g. legacy static-model mutation scripts)
+  must pass `--trust-d-lb` / `trust_d_lb=True`.
 
 ## CREDIT
 

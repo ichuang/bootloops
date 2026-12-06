@@ -1924,6 +1924,8 @@ def _eval_ft_bound(
                 "count": mult,
                 "unit_ler_hi": str(up(c_ler, SIG)),
                 "physical_qubits_per_block": vpr["physical_qubits_per_block"],
+                "distance_sha256s": list(vpr.get("distance_sha256s", [])),
+                "stage1_sha256": str(vpr.get("stage1_sha256", "")),
             })
 
         # C32: Closed-box Verified Mode S2 non-CSS SPAM check

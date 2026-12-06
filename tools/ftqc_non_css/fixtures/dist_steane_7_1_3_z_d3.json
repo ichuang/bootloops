@@ -1,0 +1,127 @@
+{
+  "bootloops": {
+    "dependency_source_sha256": {},
+    "git_branch": "feat/bind-distance-percolation",
+    "git_commit": "88c104885f0b6ced58194fd3237b6d55b0c3f398",
+    "git_dirty": false,
+    "package": "ftqc_non_css",
+    "package_source_sha256": "41de43b99130dfd246a74692a7849e26167335ea3fa12714dc310549da230cb6",
+    "python_version": "3.14.4",
+    "version": "1.1.0-dev"
+  },
+  "claim": {
+    "code": "steane_7_1_3",
+    "code_sha256": "675d7783f3d1e99d72a76569b26ad0103956d1f10ad888eccd36ccc319993047",
+    "css_sector": "Z",
+    "d_lb": 3,
+    "k": 1,
+    "n": 7,
+    "num_shards": 7,
+    "proof_method": "orbit-sharded-bnb-tree-python-replay",
+    "roots": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "shards": [
+      {
+        "nodes_checked": 1,
+        "proof_bytes": 11,
+        "proof_sha256": "6fef467719df6e27bbb4c8f2b6c70ea548a86d3f29fcfaadc1ba967d491b5b27",
+        "root_qubit": 0,
+        "zero_qubits": []
+      },
+      {
+        "nodes_checked": 1,
+        "proof_bytes": 11,
+        "proof_sha256": "cf5adfbe1b95be431dbff8eacbaba292f7fdd2f75970f24f263673c4d43a2292",
+        "root_qubit": 1,
+        "zero_qubits": [
+          0
+        ]
+      },
+      {
+        "nodes_checked": 1,
+        "proof_bytes": 14,
+        "proof_sha256": "22be593f169c483c1369dcf69c0c70a9c859bd444332367d642c66b4cab532a1",
+        "root_qubit": 2,
+        "zero_qubits": [
+          0,
+          1
+        ]
+      },
+      {
+        "nodes_checked": 1,
+        "proof_bytes": 14,
+        "proof_sha256": "a68ccf3acfdf7c7a01a4ecdf8265d60a3baa5b6bdf720c9549f8e23f837c18d6",
+        "root_qubit": 3,
+        "zero_qubits": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "nodes_checked": 1,
+        "proof_bytes": 12,
+        "proof_sha256": "2885273189ea6b78dfa6f648de6b241fcdec0986d0428fd3c171d6c69d71da91",
+        "root_qubit": 4,
+        "zero_qubits": [
+          0,
+          1,
+          2,
+          3
+        ]
+      },
+      {
+        "nodes_checked": 1,
+        "proof_bytes": 12,
+        "proof_sha256": "eb9b5c9ac72f8c2ada9436fdb3fc2528409c3775f62f96d9119ed10c876940a6",
+        "root_qubit": 5,
+        "zero_qubits": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ]
+      },
+      {
+        "nodes_checked": 1,
+        "proof_bytes": 12,
+        "proof_sha256": "788006ae438c094875268ab2f91fa6bede5d36b5834bdf0cb32b6ea5264b1ba2",
+        "root_qubit": 6,
+        "zero_qubits": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      }
+    ],
+    "w_tested": 2
+  },
+  "code_sha256": "675d7783f3d1e99d72a76569b26ad0103956d1f10ad888eccd36ccc319993047",
+  "diagnostics": {
+    "generators": [],
+    "shard_proofs_b64_gz": {
+      "0": "H4sIAAAAAAAA/wt28nMy5GJnYmJgAwARKD0wCwAAAA==",
+      "1": "H4sIAAAAAAAA/wt28nMy5GJnYmJkAwBQGSYpCwAAAA==",
+      "2": "H4sIAAAAAAAA/wt28nMy5GJnYmJiZmJkAACjtBGwDgAAAA==",
+      "3": "H4sIAAAAAAAA/wt28nMy5GJnYmJmZmJgAgB+zWR6DgAAAA==",
+      "4": "H4sIAAAAAAAA/wt28nMy5GJnYmJhYgAAj5/n2wwAAAA=",
+      "5": "H4sIAAAAAAAA/wt28nMy5GJnYmJlYgQALsUirQwAAAA=",
+      "6": "H4sIAAAAAAAA/wt28nMy5GJnYmJjYgIAzSptNgwAAAA="
+    },
+    "total_nodes": 7,
+    "total_proof_bytes": 86
+  },
+  "input_sha256": "675d7783f3d1e99d72a76569b26ad0103956d1f10ad888eccd36ccc319993047",
+  "schema": "ftqc_non_css-distance-1"
+}

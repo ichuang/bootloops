@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import os
+import shutil
 import sys
+import tempfile
 import time
 from fractions import Fraction
 from pathlib import Path
@@ -26,7 +29,11 @@ from ftqc_non_css.contraction import (
     verify_trapping_completeness_lrat,
 )
 from ftqc_non_css.distance_lrat import (
+    build_distance_cnf,
+    pack_distance_receipt,
     prove_distance_lrat,
+    serialize_receipt_bytes,
+    verify_distance_receipt_payload,
     prove_orbit_distance_bnb,
     prove_orbit_distance_lrat,
     run_symplectic_minweight,
@@ -75,37 +82,37 @@ def _must_fail(label: str, fn, substr: str) -> None:
     raise AssertionError(f"[{label}] FAILED TO REFUSE (expected {substr!r})")
 
 
-def _disjoint_exact_4n_channel_oracle(code: SymplecticCode, p_q: Fraction, h_max: int = 1, enable_rb: bool = True) -> Fraction:
-    """Strictly independent exact 4^n Pauli forward/decoder failure oracle for small n <= 7.
-
-    Computes exact IID depolarizing failure rate Pr[Stage1+Stage2_UF fails or logical mismatch]
-    without importing percolation_kp KP solver.
-    """
+def _disjoint_exact_4n_fail_counts(code: SymplecticCode, h_max: int = 1, enable_rb: bool = True) -> list[int]:
+    """Count exact 4^n failing Pauli error vectors by weight w = 0..n without importing KP solver."""
     n = code.n
-    model = FaultBundleModel.from_symplectic_code(code, prior_p=p_q)
+    model = FaultBundleModel.from_symplectic_code(code, prior_p=Fraction(1, 1000))
     d_lb = 3
     cfg = StageIConfig(d_lb=d_lb, t_core=1, r_trap=1, r_ball=1, enable_rollback=enable_rb)
-    # Count exact failing configurations by weight w = 0..n
     fail_counts = [0] * (n + 1)
-    # Enumerate 4^n configurations: branch in {0, 1, 2, 3}
+    s_tbl = model.s_table
+    o_tbl = model.o_table
+    q_range = range(n)
     for code_num in range(1 << (2 * n)):
         w = 0
         s = 0
         o = 0
         tmp = code_num
-        for q in range(n):
+        for q in q_range:
             b = tmp & 3
             tmp >>= 2
             if b:
                 w += 1
-                s ^= model.s_table[q][b]
-                o ^= model.o_table[q][b]
+                s ^= s_tbl[q][b]
+                o ^= o_tbl[q][b]
         st1 = stage1_contract(model, s, cfg)
         st2 = interior_valid_uf_mwd(model, s, st1, d_lb=d_lb, h_max=h_max, enable_rollback=enable_rb)
         if not st2["converged"] or st2["hat_obs"] != o:
             fail_counts[w] += 1
+    return fail_counts
 
-    # Exact polynomial sum_{w} count[w] * (p_q/3)^w * (1 - p_q)^{n - w}
+
+def _eval_fail_poly(n: int, fail_counts: list[int], p_q: Fraction) -> Fraction:
+    """Evaluate exact IID depolarizing failure polynomial at rational prior p_q."""
     p_br = Fraction(p_q.numerator, 3 * p_q.denominator)
     one_minus = Fraction(1, 1) - p_q
     eps = Fraction(0, 1)
@@ -113,6 +120,11 @@ def _disjoint_exact_4n_channel_oracle(code: SymplecticCode, p_q: Fraction, h_max
         if cnt:
             eps += Fraction(cnt, 1) * (p_br ** w) * (one_minus ** (n - w))
     return eps
+
+
+def _disjoint_exact_4n_channel_oracle(code: SymplecticCode, p_q: Fraction, h_max: int = 1, enable_rb: bool = True) -> Fraction:
+    """Strictly independent exact 4^n Pauli forward/decoder failure oracle for small n <= 7."""
+    return _eval_fail_poly(code.n, _disjoint_exact_4n_fail_counts(code, h_max=h_max, enable_rb=enable_rb), p_q)
 
 
 def check_hygiene() -> None:
@@ -210,8 +222,15 @@ def check_p5_p6_percolation_and_oracle() -> None:
     st, _ = get_code("steane_7_1_3")
     pp10p, _ = get_code("halved_pp10_plain")
 
+    fix_dir = Path(__file__).resolve().parent.joinpath("fixtures")
+    fix_c5 = fix_dir.joinpath("dist_five_qubit_5_1_3_d3.json")
+    fix_st_x = fix_dir.joinpath("dist_steane_7_1_3_x_d3.json")
+    fix_st_z = fix_dir.joinpath("dist_steane_7_1_3_z_d3.json")
+    fix_pp52 = fix_dir.joinpath("dist_halved_pp52_d7.json")
+
     # P5a: Forged bipartite KP witness must be rejected loudly
-    rec_clean = certify_code_percolation(c5, d_lb=3, t_core=1, prior_p="1/1000", form="gint_quotient")
+    rec_clean = certify_code_percolation(c5, d_lb=3, t_core=1, prior_p="1/1000", form="gint_quotient", distance_receipts=[fix_c5])
+    assert rec_clean["schema"] == "ftqc_non_css-percolation-2"
     forged = parse_strict_json(canonical(rec_clean))
     forged["witness"]["y_orb"][0] = "1/1000000000"
     _must_fail(
@@ -220,12 +239,16 @@ def check_p5_p6_percolation_and_oracle() -> None:
         "FORGED-BIPARTITE-KP-WITNESS",
     )
 
-    # P5c: a roster-named receipt replays through `ftqc verify`; a lowered bound is refused
+    # P5c: explicit trust_d_lb=True emits conditional -1 (CLAIM-EQUIVALENT in claim, REFUSED in sound); bound -2 passes sound
     from ftqc.verify import verify_receipt
 
-    rec_named = certify_code_percolation("steane_7_1_3", d_lb=3, t_core=1, prior_p="1/10000", r_trap=1, r_ball=1)
+    rec_named = certify_code_percolation("steane_7_1_3", d_lb=3, t_core=1, prior_p="1/10000", r_trap=1, r_ball=1, trust_d_lb=True)
+    assert rec_named["schema"] == "ftqc_non_css-percolation-1"
     assert rec_named["diagnostics"]["d_lb_verified"] is False
-    assert verify_receipt(parse_strict_json(canonical(rec_named)))["verdict"] == "CLAIM-EQUIVALENT"
+    rep_claim = verify_receipt(parse_strict_json(canonical(rec_named)), mode="claim")
+    assert rep_claim["verdict"] == "CLAIM-EQUIVALENT" and rep_claim["details"]["conditional"] == ["d_lb unproved"]
+    rep_sound = verify_receipt(parse_strict_json(canonical(rec_named)), mode="sound")
+    assert (not rep_sound["verified"]) and ("DISTANCE-UNBOUND" in rep_sound["reason"])
     low = parse_strict_json(canonical(rec_named))
     low["claim"]["ler_hi_exact"] = "1/10000000000"
     assert not verify_receipt(low)["verified"]
@@ -241,18 +264,19 @@ def check_p5_p6_percolation_and_oracle() -> None:
     assert (not out_no_rb["converged"]) or (out_no_rb["hat_obs"] != dem10.o_table[0][1])
     # Also verify Steane KP dominates 16384-config disjoint oracle at p="1/1000" and bipartite_r_int runs on PP52
     eps_st = _disjoint_exact_4n_channel_oracle(st, Fraction(1, 1000), h_max=1)
-    rc_st = certify_code_percolation(st, d_lb=3, t_core=1, prior_p="1/1000", form="bipartite_r_int")
+    rc_st = certify_code_percolation(st, d_lb=3, t_core=1, prior_p="1/1000", form="bipartite_r_int", distance_receipts=[fix_st_x, fix_st_z])
     assert Fraction(rc_st["claim"]["ler_hi_exact"]) >= eps_st
 
     # Disjoint exact 4^n channel oracle on [[5,1,3]] and Steane across 10 training rates + 0/1 null check
-    zero_rec = certify_code_percolation(c5, d_lb=3, t_core=1, prior_p="0/1", form="bipartite_r_int")
+    zero_rec = certify_code_percolation(c5, d_lb=3, t_core=1, prior_p="0/1", form="bipartite_r_int", trust_d_lb=True)
     assert zero_rec["claim"]["ler_hi_exact"] == "0/1"
 
     train_rates = ["1/100000", "2/100000", "5/100000", "1/10000", "2/10000", "4/10000", "6/10000", "8/10000", "1/1000", "2/1000"]
+    c5_fail_counts = _disjoint_exact_4n_fail_counts(c5, h_max=1)
     for p_str in train_rates:
         p_q = Fraction(p_str)
-        eps5 = _disjoint_exact_4n_channel_oracle(c5, p_q, h_max=1)
-        rc5 = certify_code_percolation(c5, d_lb=3, t_core=1, prior_p=p_q, form="gint_quotient")
+        eps5 = _eval_fail_poly(c5.n, c5_fail_counts, p_q)
+        rc5 = certify_code_percolation(c5, d_lb=3, t_core=1, prior_p=p_q, form="gint_quotient", trust_d_lb=True)
         u5 = Fraction(rc5["claim"]["ler_hi_exact"])
         assert u5 >= eps5, f"code5 U(p)={u5} < exact={eps5} at {p_str}"
 
@@ -262,13 +286,13 @@ def check_p5_p6_percolation_and_oracle() -> None:
     P, L = 13, 8
     dperm52 = [(j * P + ((s + 1) % P)) for j in range(3) for s in range(P)]
     lo52, dt52 = derive_equitable_orbits(pp52.n, len(pp52.checks), [gens52[0][0]], [dperm52])
-    rc52_30 = certify_code_percolation(pp52, d_lb=7, t_core=2, prior_p="1/10000", form="gint_quotient", loc_orbits=lo52, det_orbits=dt52, solver_denom=10**35)
-    rc52_60 = certify_code_percolation(pp52, d_lb=7, t_core=2, prior_p="1/10000", form="gint_quotient", loc_orbits=lo52, det_orbits=dt52, solver_denom=10**70)
+    rc52_30 = certify_code_percolation(pp52, d_lb=7, t_core=2, prior_p="1/10000", form="gint_quotient", loc_orbits=lo52, det_orbits=dt52, solver_denom=10**35, trust_d_lb=True)
+    rc52_60 = certify_code_percolation(pp52, d_lb=7, t_core=2, prior_p="1/10000", form="gint_quotient", loc_orbits=lo52, det_orbits=dt52, solver_denom=10**70, trust_d_lb=True)
     assert Fraction(rc52_60["claim"]["ler_hi_dec60"]) <= Fraction(rc52_30["claim"]["ler_hi_dec30"])
     # Check multi-order deepening t_core=1 -> t_core=3 on Halved-PP52 at training p="1/10000"
-    u_t1 = Fraction(certify_code_percolation(pp52, d_lb=7, t_core=1, prior_p="1/10000", loc_orbits=lo52, det_orbits=dt52)["claim"]["ler_hi_exact"])
+    u_t1 = Fraction(certify_code_percolation(pp52, d_lb=7, t_core=1, prior_p="1/10000", loc_orbits=lo52, det_orbits=dt52, trust_d_lb=True)["claim"]["ler_hi_exact"])
     u_t2 = Fraction(rc52_60["claim"]["ler_hi_exact"])
-    u_t3 = Fraction(certify_code_percolation(pp52, d_lb=7, t_core=3, prior_p="1/10000", loc_orbits=lo52, det_orbits=dt52)["claim"]["ler_hi_exact"])
+    u_t3 = Fraction(certify_code_percolation(pp52, d_lb=7, t_core=3, prior_p="1/10000", loc_orbits=lo52, det_orbits=dt52, trust_d_lb=True)["claim"]["ler_hi_exact"])
     assert u_t3 < u_t2 < u_t1
 
     # Dense complement exact product parity check against naive _balanced_rat_prod
@@ -335,6 +359,150 @@ def check_p5_p6_percolation_and_oracle() -> None:
         _skip("P6 C++ accelerator and SBNB1 proofs", exc)
 
 
+def check_p7_distance_binding() -> None:
+    from ftqc.verify import verify_receipt
+
+    fix_dir = Path(__file__).resolve().parent.joinpath("fixtures")
+    fix_c5 = fix_dir.joinpath("dist_five_qubit_5_1_3_d3.json")
+    fix_st_x = fix_dir.joinpath("dist_steane_7_1_3_x_d3.json")
+    fix_st_z = fix_dir.joinpath("dist_steane_7_1_3_z_d3.json")
+    fix_st_full = fix_dir.joinpath("dist_steane_7_1_3_full_d3.json")
+    fix_pp52 = fix_dir.joinpath("dist_halved_pp52_d7.json")
+
+    # 1. D1 refused: unbound certify refuses with DISTANCE-UNBOUND
+    _must_fail(
+        "P7 D1 steane d=9 refused",
+        lambda: certify_code_percolation("steane_7_1_3", d_lb=9, t_core=4, prior_p="1/10000"),
+        "DISTANCE-UNBOUND",
+    )
+
+    # 2. Bound -2 receipts verify under --mode sound for non-CSS and CSS (X+Z and full-Pauli)
+    rec_c5 = certify_code_percolation("five_qubit_5_1_3", d_lb=3, t_core=1, prior_p="1/1000", distance_receipts=[fix_c5])
+    rep_c5 = verify_receipt(rec_c5, dep_dir=fix_dir, mode="sound")
+    assert rep_c5["verified"] and rep_c5["schema"] == "ftqc_non_css-percolation-2"
+    assert rep_c5["details"]["distance_binding_verified"] is True and rep_c5["details"]["d_lb_proved"] == 3
+
+    rec_st_xz = certify_code_percolation("steane_7_1_3", d_lb=3, t_core=1, prior_p="1/10000", distance_receipts=[fix_st_x, fix_st_z])
+    rep_st_xz = verify_receipt(rec_st_xz, dep_dir=fix_dir, mode="sound")
+    assert rep_st_xz["verified"] and rep_st_xz["details"]["d_lb_proved"] == 3
+
+    rec_st_full = certify_code_percolation("steane_7_1_3", d_lb=3, t_core=1, prior_p="1/10000", distance_receipts=[fix_st_full])
+    rep_st_full = verify_receipt(rec_st_full, dep_dir=fix_dir, mode="sound")
+    assert rep_st_full["verified"] and rep_st_full["details"]["d_lb_proved"] == 3
+
+    pp52, _ = get_code("halved_pp52")
+    rep_pp52_dist = verify_distance_receipt_payload(pp52, parse_strict_json(fix_pp52.read_text(encoding="utf-8")))
+    assert (
+        rep_pp52_dist["verified"]
+        and rep_pp52_dist["d_lb"] == 7
+        and rep_pp52_dist["css_sector"] is None
+        and rep_pp52_dist["proof_method"] == "orbit-sharded-bnb-tree-python-replay"
+    )
+
+    # 3. Negative controls
+    # (a) Cited digest mismatch
+    bad_dig = parse_strict_json(canonical(rec_c5))
+    orig_sha = bad_dig["claim"]["distance_binding"]["receipts"][0]["sha256"]
+    bad_dig["claim"]["distance_binding"]["receipts"][0]["sha256"] = ("0" if orig_sha[0] != "0" else "1") + orig_sha[1:]
+    rep_bad_dig = verify_receipt(bad_dig, dep_dir=fix_dir, mode="sound")
+    assert (not rep_bad_dig["verified"]) and ("DEPENDENCY-MISSING" in rep_bad_dig["reason"] or "CODE-RECEIPT-UNVERIFIED" in rep_bad_dig["reason"])
+
+    # (b) Receipt for another code
+    _must_fail(
+        "P7 wrong code receipt",
+        lambda: certify_code_percolation("steane_7_1_3", d_lb=3, t_core=1, prior_p="1/10000", distance_receipts=[fix_c5]),
+        "CODE-RECEIPT-UNVERIFIED",
+    )
+
+    # (c) CSS code with only X sector, duplicate [X, X], and non-CSS with X sector
+    _must_fail(
+        "P7 css X-only",
+        lambda: certify_code_percolation("steane_7_1_3", d_lb=3, t_core=1, prior_p="1/10000", distance_receipts=[fix_st_x]),
+        "CODE-RECEIPT-UNVERIFIED",
+    )
+    _must_fail(
+        "P7 non-css X sector",
+        lambda: certify_code_percolation("five_qubit_5_1_3", d_lb=3, t_core=1, prior_p="1/1000", distance_receipts=[fix_st_x]),
+        "CODE-RECEIPT-UNVERIFIED",
+    )
+
+    # (d) Proved bound below d_lb
+    _must_fail(
+        "P7 d_lb_proved < d_lb",
+        lambda: certify_code_percolation("steane_7_1_3", d_lb=5, t_core=2, prior_p="1/10000", distance_receipts=[fix_st_x, fix_st_z]),
+        "DISTANCE-BUDGET-EXCEEDED",
+    )
+
+    with tempfile.TemporaryDirectory() as td:
+        td_p = Path(td)
+        # CSS duplicate [X, X] with distinct file bytes
+        x_dup = td_p.joinpath("steane_x_dup.json")
+        x_dup.write_bytes(fix_st_x.read_bytes() + b"\n")
+        _must_fail(
+            "P7 css duplicate [X, X]",
+            lambda: certify_code_percolation("steane_7_1_3", d_lb=3, t_core=1, prior_p="1/10000", distance_receipts=[fix_st_x, x_dup]),
+            "CODE-RECEIPT-UNVERIFIED",
+        )
+
+        # (e) Missing dependency (empty dep_dir)
+        rep_miss = verify_receipt(rec_c5, dep_dir=td_p, mode="sound")
+        assert (not rep_miss["verified"]) and ("DEPENDENCY-MISSING" in rep_miss["reason"])
+
+        # (f) Tampered fixture byte on disk inside dep_dir
+        tamper_f = td_p.joinpath(f"{orig_sha}.json")
+        raw_ok = bytearray(fix_c5.read_bytes())
+        raw_ok[-2] = ord(" ")
+        tamper_f.write_bytes(bytes(raw_ok))
+        rep_tamper = verify_receipt(rec_c5, dep_dir=td_p, mode="sound")
+        assert (not rep_tamper["verified"]) and ("CODE-RECEIPT-UNVERIFIED" in rep_tamper["reason"])
+
+        # Tampered inner payload re-hashed under matching SHA-256
+        bad_obj = parse_strict_json(fix_c5.read_text(encoding="utf-8"))
+        bad_obj["claim"]["d_lb"] = 4
+        bad_obj["claim"]["w_tested"] = 3
+        bad_bytes = serialize_receipt_bytes(bad_obj)
+        bad_sha = hashlib.sha256(bad_bytes).hexdigest()
+        (td_p.joinpath(f"{bad_sha}.json")).write_bytes(bad_bytes)
+        rec_t2 = parse_strict_json(canonical(rec_c5))
+        rec_t2["claim"]["distance_binding"]["receipts"][0]["sha256"] = bad_sha
+        rec_t2["claim"]["distance_binding"]["receipts"][0]["d_lb"] = 4
+        rec_t2["claim"]["distance_binding"]["d_lb_proved"] = 4
+        rep_tamper2 = verify_receipt(rec_t2, dep_dir=td_p, mode="sound")
+        assert (not rep_tamper2["verified"]) and ("CODE-RECEIPT-UNVERIFIED" in rep_tamper2["reason"])
+
+    # (g) Form B orbit guards: Hadamard automorphism on CSS LRAT & duplicate roots on orbit BnB
+    c5, _ = get_code("five_qubit_5_1_3")
+    c4_had = SymplecticCode.from_css(name="c4_had", n=4, hx=[0b1111], hz=[0b1111])
+    _, cm0 = build_distance_cnf(c4_had, 1, root_qubit=0, zero_qubits=[], css_sector="X")
+    bad_lrat_rec = {
+        "schema": "ftqc_non_css-distance-1",
+        "input_sha256": c4_had.canonical_sha256(),
+        "code_sha256": c4_had.canonical_sha256(),
+        "claim": {
+            "code": c4_had.name,
+            "n": 4,
+            "k": 2,
+            "d_lb": 2,
+            "w_tested": 1,
+            "css_sector": "X",
+            "proof_method": "orbit-sharded-cadical-lrat-python-replay",
+            "code_sha256": c4_had.canonical_sha256(),
+            "roots": [0],
+            "num_shards": 1,
+            "shards": [{"root_qubit": 0, "zero_qubits": [], "cnf_sha256": cm0["cnf_sha256"], "lrat_sha256": "0" * 64}],
+        },
+        "diagnostics": {"generators": [[[1, 2, 3, 0], ["H"] * 4]]},
+    }
+    _must_fail("P7 FIRE-5 Hadamard CSS orbit-lrat", lambda: verify_orbit_distance_lrat_receipt(c4_had, bad_lrat_rec, {0: b""}), "INVALID-CSS-AUTOMORPHISM")
+
+    c5_fix = parse_strict_json(fix_c5.read_text(encoding="utf-8"))
+    c5_dup = parse_strict_json(canonical(c5_fix))
+    c5_dup["claim"]["roots"] = [0, 0]
+    c5_dup["claim"]["num_shards"] = 2
+    c5_dup["claim"]["shards"] = [c5_fix["claim"]["shards"][0], c5_fix["claim"]["shards"][0]]
+    _must_fail("P7 BUG-2 duplicate roots", lambda: verify_distance_receipt_payload(c5, c5_dup), "CODE-RECEIPT-UNVERIFIED")
+
+
 def main() -> int:
     t0 = time.monotonic_ns()
     check_hygiene()
@@ -342,6 +510,7 @@ def main() -> int:
     check_p1_p2_symplectic_and_distance()
     check_p3_p4_schedules_and_contraction()
     check_p5_p6_percolation_and_oracle()
+    check_p7_distance_binding()
     elapsed_ms = (time.monotonic_ns() - t0) // 1000000
     note = f", {len(SKIPS)} named skips" if SKIPS else ""
     print(f"ftqc_non_css selftest PASS ({elapsed_ms}ms{note})")

@@ -24,6 +24,7 @@ from .bundle_dem import FaultBundleModel, _to_fraction
 from .contraction import StageIConfig, _compose_update, stage1_contract
 
 SCHEMA_PERCOLATION = "ftqc_non_css-percolation-1"
+SCHEMA_PERCOLATION_V2 = "ftqc_non_css-percolation-2"
 
 
 def round_up_denom(q: Fraction, denom: int) -> Fraction:
@@ -1238,15 +1239,27 @@ def verify_bipartite_perc_witness(
     stage1_receipt: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Fail-closed <50ms pure-Python exact rational verifier for percolation KP witnesses."""
+    if not isinstance(receipt, dict):
+        raise ValueError("INVALID-SCHEMA: percolation receipt must be a JSON object")
     reject_floats(receipt, "percolation_receipt")
-    if receipt.get("schema") != SCHEMA_PERCOLATION:
-        raise ValueError(f"INVALID-SCHEMA: expected {SCHEMA_PERCOLATION!r}")
+    if receipt.get("schema") not in (SCHEMA_PERCOLATION, SCHEMA_PERCOLATION_V2):
+        raise ValueError(f"INVALID-SCHEMA: expected {SCHEMA_PERCOLATION!r} or {SCHEMA_PERCOLATION_V2!r}")
     claim = receipt["claim"]
     wit = receipt["witness"]
+    if not isinstance(claim, dict) or not isinstance(wit, dict):
+        raise ValueError("FORGED-BIPARTITE-KP-WITNESS: claim and witness must be objects")
+    if claim.get("model") != model.name:
+        raise ValueError(f"FORGED-BIPARTITE-KP-WITNESS: model {claim.get('model')!r} != {model.name!r}")
 
-    w_fail = int(claim["w_fail"])
-    r_int = int(claim["r_int"])
-    if w_fail != cfg.w_min_surv(model) or r_int != cfg.r_int or int(claim["t_core"]) != cfg.t_core:
+    w_fail = claim.get("w_fail")
+    r_int = claim.get("r_int")
+    t_core_cl = claim.get("t_core")
+    d_lb_cl = claim.get("d_lb")
+    if any(type(v) is not int for v in (w_fail, r_int, t_core_cl, d_lb_cl)):
+        raise ValueError("FORGED-BIPARTITE-KP-WITNESS: w_fail/r_int/t_core/d_lb must be exact ints")
+    if d_lb_cl != cfg.d_lb:
+        raise ValueError(f"FORGED-BIPARTITE-KP-WITNESS: claim.d_lb {d_lb_cl} != {cfg.d_lb}")
+    if w_fail != cfg.w_min_surv(model) or r_int != cfg.r_int or t_core_cl != cfg.t_core:
         raise ValueError("FORGED-BIPARTITE-KP-WITNESS: w_fail/r_int/t_core fails Stage-I invariant")
     if stage1_receipt is not None:
         s1_sha = digest(stage1_receipt["claim"])
