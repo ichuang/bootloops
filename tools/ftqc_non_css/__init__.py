@@ -1,0 +1,67 @@
+"""Symplectic non-CSS stabilizer machinery and analytical percolation FTQC certifiers.
+
+Python 3.10+ standard library only (zero IEEE-754 floats; zero external packages).
+Loosely coupled sibling package to `ftqc_codes` and `ftqc_decoders`.
+"""
+
+from __future__ import annotations
+
+SCHEMA_STABILIZER = "ftqc_non_css-stabilizer-1"
+SCHEMA_DISTANCE = "ftqc_non_css-distance-1"
+SCHEMA_TRAPPING = "ftqc_non_css-trapping-1"
+SCHEMA_PERCOLATION = "ftqc_non_css-percolation-1"
+
+from .symplectic import (
+    SymplecticCode,
+    pauli_weight,
+    symplectic_inner,
+    plain_fold,
+    reversing_fold,
+    twisted_balanced_product,
+    cyclic_fold_automorphism,
+    verify_local_clifford_automorphism,
+)
+from .bundle_dem import FaultBundleModel, SyncCircuit, apply_ng_preskill_retry_budget
+from .contraction import StageIConfig, build_trapping_table, stage1_contract
+from .percolation_kp import (
+    interior_valid_uf_mwd,
+    solve_orbit_bipartite_kp,
+    verify_bipartite_perc_witness,
+    round_up_denom,
+    round_down_denom,
+    format_outward_decimal,
+)
+from .certify import certify_code_percolation, derive_equitable_orbits
+from .roster import get_code, list_codes, get_cyclic_symmetry
+
+__all__ = [
+    "SCHEMA_STABILIZER",
+    "SCHEMA_DISTANCE",
+    "SCHEMA_TRAPPING",
+    "SCHEMA_PERCOLATION",
+    "SymplecticCode",
+    "pauli_weight",
+    "symplectic_inner",
+    "plain_fold",
+    "reversing_fold",
+    "twisted_balanced_product",
+    "cyclic_fold_automorphism",
+    "verify_local_clifford_automorphism",
+    "FaultBundleModel",
+    "SyncCircuit",
+    "apply_ng_preskill_retry_budget",
+    "StageIConfig",
+    "build_trapping_table",
+    "stage1_contract",
+    "interior_valid_uf_mwd",
+    "solve_orbit_bipartite_kp",
+    "verify_bipartite_perc_witness",
+    "round_up_denom",
+    "round_down_denom",
+    "format_outward_decimal",
+    "certify_code_percolation",
+    "derive_equitable_orbits",
+    "get_code",
+    "list_codes",
+    "get_cyclic_symmetry",
+]

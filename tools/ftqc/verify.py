@@ -14,6 +14,9 @@ Verdicts:
 
 from __future__ import annotations
 
+import base64
+import gzip
+from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -48,6 +51,13 @@ SECURITY_REFUSAL_CODES = (
     "UNREGISTERED-COMPONENT",
     "REGISTRY-DIGEST-MISMATCH",
     "REGISTRY-PARAM-MISMATCH",
+    "UNCOSTED-NONCSS-SPAM",
+    "UNVERIFIED-NONCSS-SPAM",
+    "FORGED-BIPARTITE-KP-WITNESS",
+    "INCOMPLETE-TRAPPING-TABLE",
+    "NON-WEIGHT-PRESERVING-AUTOMORPHISM",
+    "UNCOSTED-ANCILLA-RETRY",
+    "STAGE1-KP-BINDING-MISMATCH",
 )
 
 
@@ -501,6 +511,107 @@ def verify_receipt(
             provenance_cmp=prov_cmp,
             claim_diffs=diff_dicts(extract_claim(recomp), extract_claim(stored)),
         )
+
+    # --- 9. ftqc_non_css ---
+    if schema == "ftqc_non_css-percolation-1":
+        from .registry import reconstruct_non_css_model
+        from ftqc_non_css.contraction import StageIConfig
+        from ftqc_non_css.percolation_kp import verify_bipartite_perc_witness
+
+        try:
+            diag = stored.get("diagnostics", {})
+            smeta = diag.get("scope_meta", {})
+            if isinstance(spec, dict) and "code" in spec:
+                code_nm = str(spec["code"])
+                sc_nm = str(spec.get("scope", smeta.get("scope", "static")))
+                p_s = str(spec["prior_p"])
+                d_in = int(spec["d_lb"])
+                s1 = spec.get("stage1_receipt")
+            else:
+                code_nm = str(diag["code"])
+                sc_nm = str(smeta["scope"])
+                d_in = int(smeta["d_lb_input"])
+                if isinstance(spec, dict) and "prior_p" in spec:
+                    p_s = str(spec["prior_p"])
+                elif "per_qubit_read_budget" in diag.get("spam_audit", {}):
+                    rb = Fraction(str(diag["spam_audit"]["per_qubit_read_budget"]))
+                    p_est = rb * Fraction(10, 11)
+                    p_s = f"{p_est.numerator}/{p_est.denominator}"
+                else:
+                    p_s = str(stored["witness"]["q_orb"][0])
+                s1 = None
+            _c, model, d_eff, _sm = reconstruct_non_css_model(code_nm, sc_nm, p_s, d_in)
+            tc = int(stored["claim"]["t_core"])
+            cfg = StageIConfig(d_lb=d_eff, t_core=tc, r_trap=max(1, tc), r_ball=max(1, (tc + 1) // 2))
+            res = verify_bipartite_perc_witness(model, cfg, stored, stage1_receipt=s1)
+            return {
+                "verified": True,
+                "verdict": "CLAIM-EQUIVALENT",
+                "schema": schema,
+                "details": res,
+                "claim_diffs": [],
+                "diagnostics_diffs": [],
+                "provenance_comparison": prov_cmp,
+            }
+        except (ValueError, KeyError) as exc:
+            return _refusal_report(schema=schema, reason=str(exc), category=_classify_refusal(exc), provenance_cmp=prov_cmp)
+
+    if schema == "ftqc_non_css-distance-1":
+        from ftqc_non_css.distance_lrat import (
+            verify_distance_lrat_receipt,
+            verify_orbit_distance_bnb_receipt,
+            verify_orbit_distance_lrat_receipt,
+        )
+        from ftqc_non_css.roster import get_code
+
+        try:
+            claim = stored["claim"]
+            diag = stored.get("diagnostics", {})
+            code, _ = get_code(str(claim["code"]))
+            pm = str(claim.get("proof_method", ""))
+            if "bnb" in pm:
+                sp = {int(k): gzip.decompress(base64.b64decode(str(v).encode("ascii"))) for k, v in diag["shard_proofs_b64_gz"].items()}
+                res = verify_orbit_distance_bnb_receipt(code, stored, sp)
+            elif "orbit" in pm and "lrat" in pm:
+                sp = {int(k): gzip.decompress(base64.b64decode(str(v).encode("ascii"))) for k, v in diag["shard_lrat_b64_gz"].items()}
+                res = verify_orbit_distance_lrat_receipt(code, stored, sp)
+            else:
+                pf = gzip.decompress(base64.b64decode(str(diag["lrat_b64_gz"]).encode("ascii"))) if "lrat_b64_gz" in diag else spec["proof_bytes"]
+                res = verify_distance_lrat_receipt(code, stored, pf)
+            return {
+                "verified": True,
+                "verdict": "CLAIM-EQUIVALENT",
+                "schema": schema,
+                "details": res,
+                "claim_diffs": [],
+                "diagnostics_diffs": [],
+                "provenance_comparison": prov_cmp,
+            }
+        except (ValueError, KeyError) as exc:
+            return _refusal_report(schema=schema, reason=str(exc), category=_classify_refusal(exc), provenance_cmp=prov_cmp)
+
+    if schema == "ftqc_non_css-trapping-1":
+        if not isinstance(spec, dict) or "proof_bytes" not in spec or "trap_table" not in spec:
+            return _refusal_report(schema=schema, reason="SPEC-REQUIRED: ftqc_non_css-trapping-1 requires spec with trap_table and proof_bytes", category="SPEC-REQUIRED", provenance_cmp=prov_cmp)
+        from .registry import reconstruct_non_css_model
+        from ftqc_non_css.contraction import StageIConfig, verify_trapping_completeness_lrat
+
+        try:
+            _c, model, d_eff, _sm = reconstruct_non_css_model(str(spec["code"]), str(spec.get("scope", "static")), str(spec["prior_p"]), int(spec["d_lb"]))
+            tc = int(spec["t_core"])
+            cfg = StageIConfig(d_lb=d_eff, t_core=tc, r_trap=max(1, tc), r_ball=max(1, (tc + 1) // 2))
+            res = verify_trapping_completeness_lrat(model, cfg, spec["trap_table"], stored, spec["proof_bytes"])
+            return {
+                "verified": True,
+                "verdict": "CLAIM-EQUIVALENT",
+                "schema": schema,
+                "details": res,
+                "claim_diffs": [],
+                "diagnostics_diffs": [],
+                "provenance_comparison": prov_cmp,
+            }
+        except (ValueError, KeyError) as exc:
+            return _refusal_report(schema=schema, reason=str(exc), category=_classify_refusal(exc), provenance_cmp=prov_cmp)
 
     return _refusal_report(
         schema=schema,
