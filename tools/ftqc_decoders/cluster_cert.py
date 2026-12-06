@@ -2627,10 +2627,23 @@ def build_qldpc_memory_circuit(
     if sched in ("group_lp", "cpm_pp", "apm_crt"):
         from .lp_schedules import build_group_lp_memory_circuit
         return build_group_lp_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
+    if sched == "group_lp_uhr":
+        from .lp_schedules import UHR_STRENGTHENED_TERM_ORDERS, build_group_lp_memory_circuit
+
+        cname = str(getattr(code_spec, "name", code_spec)).lower()
+        if cname == "pp104":
+            sp = UHR_STRENGTHENED_TERM_ORDERS["PP104"]
+            tord = (sp["perm_x"], sp["perm_z"])
+        elif cname == "na2bga_60":
+            sp = UHR_STRENGTHENED_TERM_ORDERS["na2bga_60"]
+            tord = (sp["perm_a"], sp["perm_b"])
+        else:
+            raise RefusalError("INVALID-SCHEDULE", f"No UHR strengthened term_order for {cname!r}")
+        return build_group_lp_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook, term_order=tord)
     if sched != "flagged":
         raise RefusalError(
             "INVALID-SCHEDULE",
-            f"Unknown schedule {schedule!r}; expected flagged, bb_parallel, colored, or group_lp",
+            f"Unknown schedule {schedule!r}; expected flagged, bb_parallel, colored, group_lp, or group_lp_uhr",
         )
     from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
     from ftqc_faults.audit.circuit import Circuit
