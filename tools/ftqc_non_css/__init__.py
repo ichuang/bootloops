@@ -24,7 +24,15 @@ from .symplectic import (
     verify_local_clifford_automorphism,
 )
 from .bundle_dem import FaultBundleModel, SyncCircuit, apply_ng_preskill_retry_budget
-from .contraction import StageIConfig, build_trapping_table, stage1_contract
+from .contraction import (
+    SCHEMA_STAGE1_D2,
+    StageIConfig,
+    build_trapping_table,
+    certify_stage1_local_mwd_completeness,
+    local_mwd_stage1_solve,
+    stage1_contract,
+    verify_stage1_d2_completeness,
+)
 from .percolation_kp import (
     interior_valid_uf_mwd,
     solve_orbit_bipartite_kp,
@@ -47,6 +55,10 @@ from .ancilla_factory import (
     compile_steane_ancilla_factory,
     normalize_noise_rates,
     verify_ancilla_factory_receipt,
+    check_e3c_precondition,
+    color_disjoint_checks,
+    default_cutset_for_weight,
+    verify_cat_cutset_spread,
 )
 from .roster import get_code, list_codes, get_cyclic_symmetry
 
@@ -71,6 +83,14 @@ __all__ = [
     "StageIConfig",
     "build_trapping_table",
     "stage1_contract",
+    "SCHEMA_STAGE1_D2",
+    "local_mwd_stage1_solve",
+    "certify_stage1_local_mwd_completeness",
+    "verify_stage1_d2_completeness",
+    "check_e3c_precondition",
+    "color_disjoint_checks",
+    "default_cutset_for_weight",
+    "verify_cat_cutset_spread",
     "interior_valid_uf_mwd",
     "solve_orbit_bipartite_kp",
     "verify_bipartite_perc_witness",

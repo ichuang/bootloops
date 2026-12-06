@@ -586,7 +586,11 @@ def verify_receipt(
                     p_s = str(stored["witness"]["q_orb"][0])
                 s1 = None
 
-            _c, model, d_eff, _sm = reconstruct_non_css_model(code_nm, sc_nm, p_s, d_in)
+            nr_v = diag.get("noise_rates") if isinstance(diag.get("noise_rates"), dict) else (smeta.get("noise_rates") if isinstance(smeta.get("noise_rates"), dict) else None)
+            af_v = smeta.get("ancilla_factory_params") if isinstance(smeta.get("ancilla_factory_params"), dict) else None
+            _c, model, d_eff, _sm = reconstruct_non_css_model(
+                code_nm, sc_nm, p_s, d_in, noise_rates=nr_v, ancilla_factory_params=af_v
+            )
             if schema == "ftqc_non_css-percolation-2" or "code_sha256" in claim:
                 if claim.get("code_sha256") != _c.canonical_sha256():
                     raise ValueError("CODE-RECEIPT-UNVERIFIED: percolation claim.code_sha256 mismatch")
@@ -597,7 +601,19 @@ def verify_receipt(
             tc = claim.get("t_core")
             if type(tc) is not int or tc < 0:
                 raise ValueError("FORGED-BIPARTITE-KP-WITNESS: claim.t_core must be a non-negative exact int")
-            cfg = StageIConfig(d_lb=d_eff, t_core=tc, r_trap=max(1, tc), r_ball=max(1, (tc + 1) // 2))
+            has_d2_v = isinstance(claim.get("stage1_d2_cert"), dict)
+            claims_s1_v = bool(diag.get("stage1_lrat_verified") is True) or has_d2_v
+            rb_v = claim.get("r_ball")
+            if has_d2_v:
+                eff_rb_v = int(rb_v) if rb_v is not None else max(1, tc)
+                cfg = StageIConfig(d_lb=d_eff, t_core=tc, r_trap=max(1, tc), r_ball=eff_rb_v, require_complete_ball=True)
+                if s1 is None:
+                    s1 = claim["stage1_d2_cert"]
+            elif claims_s1_v and s1 is None and not isinstance(diag.get("stage1_trapping"), dict):
+                raise ValueError("UNVERIFIED-STAGE1-COMPLETENESS: stage1_lrat_verified=True without LRAT or stage1_d2_cert")
+            else:
+                eff_rb_v = int(rb_v) if rb_v is not None else max(1, (tc + 1) // 2)
+                cfg = StageIConfig(d_lb=d_eff, t_core=tc, r_trap=max(1, tc), r_ball=eff_rb_v)
 
             if schema == "ftqc_non_css-percolation-1" and "distance_binding" in claim:
                 raise ValueError("CODE-RECEIPT-UNVERIFIED: distance_binding requires schema ftqc_non_css-percolation-2")

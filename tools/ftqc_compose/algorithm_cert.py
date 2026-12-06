@@ -1976,13 +1976,28 @@ def _eval_ft_bound(
             d_ver_a = int(aqf.get("d_ver", d_lb_a))
             r_max_a = _pos_int(aqf.get("r_max", 30), f"{ark}.r_max")
             fn = compile_steane_ancilla_factory if ascheme == "steane-ancilla-factory" else compile_knill_ancilla_factory
-            anc_rec = fn(acode, noise_rates=eff_rates, d_lb=d_lb_a, d_ver=d_ver_a, r_max=r_max_a)
+            smode_a = str(aqf.get("schedule_mode", "sequential"))
+            rgran_a = str(aqf.get("retry_granularity", "whole_block"))
+            anc_rec = fn(
+                acode,
+                noise_rates=eff_rates,
+                d_lb=d_lb_a,
+                d_ver=d_ver_a,
+                r_max=r_max_a,
+                schedule_mode=smode_a,
+                retry_granularity=rgran_a,
+            )
             ac = anc_rec["claim"]
             af_params = {
                 "rho_rej": ac["rho_rej_upper_exact"],
                 "r_max": ac["r_max"],
                 "delivered_ancilla_qubits": ac["delivered_ancilla_qubits"],
                 "d_ver": ac["d_ver"],
+                **(
+                    {"schedule_mode": smode_a, "retry_granularity": rgran_a}
+                    if (smode_a != "sequential" or rgran_a != "whole_block")
+                    else {}
+                ),
             }
             return ark, anc_rec, af_params
 
