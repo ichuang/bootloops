@@ -178,7 +178,7 @@ class GridTape:
                     schedule_sha256=self.hash.hexdigest(),record_parities=self.records)
 
 
-def compile_carry(qasm,task,keep=False):
+def compile_carry(qasm,task,keep=False,record_cuts=False):
     theorem=verify_arithmetic_channel_qasm3(qasm,task)
     if not theorem.get("exact_channel") or task["task"] not in ("CQ-Add","QQ-Add") or task["width"]!=8:
         raise ValueError("requires a proved eight-bit carry channel")
@@ -192,6 +192,7 @@ def compile_carry(qasm,task,keep=False):
     for w in sorted(set(range(circuit.num_qubits))-set(inputs)):
         tape.zero(w)
     init_ticks=tape.ticks
+    tape.cut_ticks=[]
     condition=None
     for op in circuit.ops:
         if op.kind in ANNOTATION_OPS:
@@ -202,10 +203,14 @@ def compile_carry(qasm,task,keep=False):
             condition=None
         elif op.kind=="HMR" and condition is None:
             tape.logical("HMR",op.qubits,op.bits[0])
+            if record_cuts:
+                tape.cut_ticks.append(tape.ticks)
         else:
             if op.condition is not None and condition is not None:
                 raise ValueError("nested conditions")
             tape.logical(op.kind,op.qubits,condition if condition is not None else op.condition)
+            if record_cuts:
+                tape.cut_ticks.append(tape.ticks)
     if condition is not None:
         raise ValueError("unclosed condition")
     return tape,theorem,init_ticks

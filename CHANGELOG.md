@@ -40,6 +40,8 @@ All notable changes to BootLoops are recorded here. The format follows
 - 2026-12-03. Fixed non-square cyclic LP modular indexing in `ftqc_decoders/lp_schedules.py` (`lp35_1122` X/Z pullback & orbit lifting); added exact bitmask `_mechanism_power_graph` in `ftqc_decoders/linked_cluster.py`; added 1-WL orbit-collapsed KP witness solver (`solve_kp_tree_witness_orbit`), cached `kp_witness`/`kp_threshold_witness` exports, and live rescaling in `ftqc_decoders/cluster_cert.py`; added closed-box `certify_inblock_distillation_factory` and `windowed-cluster-cert` / `block_packing` wiring in `ftqc_compose/{inblock_factory,algorithm_cert,lowering_audit}.py`.
 
 - 2026-12-02. Added an opt-in rotated surface decode/compute grid baseline with an exact fault floor and primitive tape export.
+- 2026-12-02. Added an optional physical two-sector correction schedule and CSS-decoded carry readout to the ordinary grid study. Its output retains the measured error exclusion.
+
 - 2026-12-02. Added a standard rotated-patch carry compiler, its exact noisy memory exclusion and regressions. Historical native and arithmetic verifiers retain their published behavior.
 
 - 2026-12-02. Documented competition registry trust, v3 lowering scope and versioned carry-profile entry points in the shared FTQC guides.
