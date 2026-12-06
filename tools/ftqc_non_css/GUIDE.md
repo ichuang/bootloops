@@ -112,11 +112,12 @@ python3 -m ftqc verify "$out/pp52.json" --dep-dir "$out"
 python3 -m ftqc_non_css selftest
 ```
 
-`prove-distance` (`--method {bnb,orbit-lrat,lrat}`, optional `--sector {X,Z}`,
-`--budget`, `--accel-bin`, `--cadical-bin`) proves and serializes a standalone
+`prove-distance` (`--method {bnb,orbit-lrat,lrat}`, optional `--css-sector {X,Z}`,
+`--threads`, `--out`; binary found via `BOOTLOOPS_NON_CSS_ACCEL_BIN`,
+`BOOTLOOPS_CADICAL_BIN`, or `PATH`) proves and serializes a standalone
 `ftqc_non_css-distance-1` receipt. `certify` refuses with `DISTANCE-UNBOUND`
-unless `--distance-receipt PATH` (repeatable: supply both `--sector X` and
-`--sector Z` receipts for CSS sector coverage, or one full-Pauli receipt) proves
+unless `--distance-receipt PATH` (repeatable: supply both `--css-sector X` and
+`--css-sector Z` receipts for CSS sector coverage, or one full-Pauli receipt) proves
 `d >= d_lb`; passing `--trust-d-lb` emits an explicit conditional `-1` receipt
 (accepted in `--mode claim`/`exact` with `CONDITIONAL: d_lb unproved`, and
 refused in `--mode sound` with `DISTANCE-UNBOUND`). On [[52,15]] at p = 10⁻⁴,

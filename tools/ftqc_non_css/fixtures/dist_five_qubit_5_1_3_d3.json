@@ -2,10 +2,10 @@
   "bootloops": {
     "dependency_source_sha256": {},
     "git_branch": "feat/bind-distance-percolation",
-    "git_commit": "3bb834465fa583ab3cc961b4bf3fda03f47991b7",
+    "git_commit": "6b9625f7ea45479ba965ab048301275219712792",
     "git_dirty": false,
     "package": "ftqc_non_css",
-    "package_source_sha256": "a669f6c1e4218547b63db73b65cf2af1347eb56dbebea1dc4bec30bca0a555fc",
+    "package_source_sha256": "41de43b99130dfd246a74692a7849e26167335ea3fa12714dc310549da230cb6",
     "python_version": "3.14.4",
     "version": "1.1.0-dev"
   },
