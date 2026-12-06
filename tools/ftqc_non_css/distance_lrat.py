@@ -767,14 +767,38 @@ def verify_bnb_tree_proof(
     _tables: tuple[int, list[int], list[tuple[int, int, int, int]]] | None = None,
 ) -> dict[str, Any]:
     """Zero-trust pure-Python verifier for a single-root `SBNB1` branch-and-bound tree proof."""
-    mv = memoryview(proof_bytes)
-    if len(mv) < 6 or bytes(mv[:6]) != b"SBNB1\n":
+    buf = bytes(proof_bytes) if not isinstance(proof_bytes, bytes) else proof_bytes
+    buflen = len(buf)
+    if buflen < 6 or buf[:6] != b"SBNB1\n":
         raise ValueError("INVALID-BNB-PROOF: missing SBNB1 magic header")
-    pos = [6]
-    p_n = _read_uvarint(mv, pos)
-    p_w = _read_uvarint(mv, pos)
-    p_sec = _read_uvarint(mv, pos)
-    p_rq = _read_uvarint(mv, pos)
+    pos = 6
+
+    def _ru() -> int:
+        nonlocal pos
+        if pos >= buflen:
+            raise ValueError("INVALID-BNB-PROOF: unexpected EOF in varint")
+        b = buf[pos]
+        pos += 1
+        if b < 0x80:
+            return b
+        val = b & 0x7F
+        shift = 7
+        while True:
+            if pos >= buflen:
+                raise ValueError("INVALID-BNB-PROOF: unexpected EOF in varint")
+            b = buf[pos]
+            pos += 1
+            val |= (b & 0x7F) << shift
+            if b < 0x80:
+                return val
+            shift += 7
+            if shift > 63:
+                raise ValueError("INVALID-BNB-PROOF: varint overflow")
+
+    p_n = _ru()
+    p_w = _ru()
+    p_sec = _ru()
+    p_rq = _ru()
     want_sec, allowed_pts = _sector_to_int(css_sector)
     if p_n != code.n:
         raise ValueError(f"INVALID-BNB-PROOF: code size mismatch {p_n} != {code.n}")
@@ -787,40 +811,57 @@ def verify_bnb_tree_proof(
         raise ValueError(f"INVALID-BNB-PROOF: root_qubit mismatch {p_rq} != {rq}")
 
     r_ind, c_qubits_mask, q_flip = _build_bnb_verify_tables(code, want_sec) if _tables is None else _tables
+    rev_pts = tuple(reversed(allowed_pts))
 
     all_free = ((1 << code.n) - 1) ^ ((1 << (rq + 1)) - 1)
     rq_bit = 1 << rq
     stack: list[tuple[int, int, int, int, int]] = []
-    for pt in reversed(allowed_pts):
+    stack_pop = stack.pop
+    stack_append = stack.append
+    for pt in rev_pts:
         nx = rq_bit if (pt & 1) else 0
         nz = rq_bit if (pt & 2) else 0
-        stack.append((1, all_free, q_flip[rq][pt], nx, nz))
+        stack_append((1, all_free, q_flip[rq][pt], nx, nz))
 
     nodes_checked = 0
+    in_stab = code.in_stabilizer_group
+    n_qubits = code.n
     while stack:
-        w_cur, free_mask, chk_unsat, cur_x, cur_z = stack.pop()
-        if pos[0] >= len(mv):
+        w_cur, free_mask, chk_unsat, cur_x, cur_z = stack_pop()
+        if pos >= buflen:
             raise ValueError("INVALID-BNB-PROOF: unexpected EOF in proof tree")
-        tag = mv[pos[0]]
-        pos[0] += 1
+        tag = buf[pos]
+        pos += 1
         nodes_checked += 1
 
         if tag == 0x01:  # LEAF_WEIGHT_LIMIT
             if w_cur <= p_w:
                 raise ValueError(f"INVALID-BNB-PROOF: weight limit leaf invalid ({w_cur} <= {p_w})")
         elif tag == 0x02:  # LEAF_DEAD_CHECK
-            dc = _read_uvarint(mv, pos)
+            if pos < buflen and buf[pos] < 0x80:
+                dc = buf[pos]
+                pos += 1
+            else:
+                dc = _ru()
             if dc >= r_ind or not ((chk_unsat >> dc) & 1):
                 raise ValueError(f"INVALID-BNB-PROOF: dead check {dc} not unsatisfied")
             if (c_qubits_mask[dc] & free_mask) != 0:
                 raise ValueError(f"INVALID-BNB-PROOF: check {dc} still has free qubits")
         elif tag == 0x03:  # LEAF_DISJOINT_PACK
-            k = _read_uvarint(mv, pos)
+            if pos < buflen and buf[pos] < 0x80:
+                k = buf[pos]
+                pos += 1
+            else:
+                k = _ru()
             if k < 1 or w_cur + k <= p_w:
                 raise ValueError(f"INVALID-BNB-PROOF: disjoint pack size {k} insufficient at w={w_cur}, w_bound={p_w}")
             seen = 0
             for _ in range(k):
-                ci = _read_uvarint(mv, pos)
+                if pos < buflen and buf[pos] < 0x80:
+                    ci = buf[pos]
+                    pos += 1
+                else:
+                    ci = _ru()
                 if ci >= r_ind or not ((chk_unsat >> ci) & 1):
                     raise ValueError(f"INVALID-BNB-PROOF: pack check {ci} not unsatisfied")
                 sup = c_qubits_mask[ci] & free_mask
@@ -828,13 +869,17 @@ def verify_bnb_tree_proof(
                     raise ValueError(f"INVALID-BNB-PROOF: pack check {ci} overlaps prior check support")
                 seen |= sup
         elif tag == 0x04:  # LEAF_DEGREE_PACK
-            k = _read_uvarint(mv, pos)
+            k = _ru()
             if k < 1:
                 raise ValueError("INVALID-BNB-PROOF: empty degree pack")
             prev_c = -1
             ge: list[int] = []
             for _ in range(k):
-                ci = _read_uvarint(mv, pos)
+                if pos < buflen and buf[pos] < 0x80:
+                    ci = buf[pos]
+                    pos += 1
+                else:
+                    ci = _ru()
                 if ci <= prev_c or ci >= r_ind:
                     raise ValueError("INVALID-BNB-PROOF: degree pack check indices not strictly increasing")
                 prev_c = ci
@@ -864,7 +909,7 @@ def verify_bnb_tree_proof(
                 raise ValueError("INVALID-BNB-PROOF: Z support in X-sector leaf")
             if want_sec == 2 and cur_x != 0:
                 raise ValueError("INVALID-BNB-PROOF: X support in Z-sector leaf")
-            if not code.in_stabilizer_group(cur_x, cur_z):
+            if not in_stab(cur_x, cur_z):
                 raise ValueError("INVALID-BNB-PROOF: candidate non-trivial logical pruned as stabilizer!")
         elif tag == 0x06:  # LEAF_ONE_LEFT_EXHAUST
             if w_cur != p_w - 1 or chk_unsat == 0:
@@ -887,59 +932,65 @@ def verify_bnb_tree_proof(
                     if qf[pt] == chk_unsat:
                         nx = (cur_x | qbit) if (pt & 1) else cur_x
                         nz = (cur_z | qbit) if (pt & 2) else cur_z
-                        if not code.in_stabilizer_group(nx, nz):
+                        if not in_stab(nx, nz):
                             raise ValueError("INVALID-BNB-PROOF: 1-left leaf missed genuine weight-w_bound logical")
                 cands ^= lsb
         elif tag == 0x10:  # BRANCH_UNIT
-            uc = _read_uvarint(mv, pos)
-            bq = _read_uvarint(mv, pos)
+            if pos < buflen and buf[pos] < 0x80:
+                uc = buf[pos]
+                pos += 1
+            else:
+                uc = _ru()
+            if pos < buflen and buf[pos] < 0x80:
+                bq = buf[pos]
+                pos += 1
+            else:
+                bq = _ru()
             if uc >= r_ind or not ((chk_unsat >> uc) & 1):
                 raise ValueError(f"INVALID-BNB-PROOF: unit check {uc} not unsatisfied")
-            if bq >= code.n:
+            if bq >= n_qubits:
                 raise ValueError(f"INVALID-BNB-PROOF: branch_q {bq} out of range")
             qbit = 1 << bq
             if (c_qubits_mask[uc] & free_mask) != qbit:
                 raise ValueError(f"INVALID-BNB-PROOF: check {uc} is not unit at qubit {bq}")
             nfree = free_mask ^ qbit
             qf = q_flip[bq]
-            children = []
-            for pt in allowed_pts:
-                if (qf[pt] >> uc) & 1:
+            for pt in rev_pts:
+                fl = qf[pt]
+                if (fl >> uc) & 1:
                     nx = (cur_x | qbit) if (pt & 1) else cur_x
                     nz = (cur_z | qbit) if (pt & 2) else cur_z
-                    children.append((w_cur + 1, nfree, chk_unsat ^ qf[pt], nx, nz))
-            for ch in reversed(children):
-                stack.append(ch)
+                    stack_append((w_cur + 1, nfree, chk_unsat ^ fl, nx, nz))
         elif tag == 0x11:  # BRANCH_Q
-            bq = _read_uvarint(mv, pos)
-            if bq >= code.n:
+            if pos < buflen and buf[pos] < 0x80:
+                bq = buf[pos]
+                pos += 1
+            else:
+                bq = _ru()
+            if bq >= n_qubits:
                 raise ValueError(f"INVALID-BNB-PROOF: branch_q {bq} out of range")
             qbit = 1 << bq
             if (free_mask & qbit) == 0:
                 raise ValueError(f"INVALID-BNB-PROOF: branch_q {bq} already decided")
             nfree = free_mask ^ qbit
             qf = q_flip[bq]
-            children = []
-            for pt in allowed_pts:
+            stack_append((w_cur, nfree, chk_unsat, cur_x, cur_z))
+            for pt in rev_pts:
                 nx = (cur_x | qbit) if (pt & 1) else cur_x
                 nz = (cur_z | qbit) if (pt & 2) else cur_z
-                children.append((w_cur + 1, nfree, chk_unsat ^ qf[pt], nx, nz))
-            children.append((w_cur, nfree, chk_unsat, cur_x, cur_z))
-            for ch in reversed(children):
-                stack.append(ch)
+                stack_append((w_cur + 1, nfree, chk_unsat ^ qf[pt], nx, nz))
         else:
             raise ValueError(f"INVALID-BNB-PROOF: unknown opcode 0x{tag:02x}")
 
-    if pos[0] != len(mv):
-        raise ValueError(f"INVALID-BNB-PROOF: trailing bytes ({len(mv) - pos[0]}) after proof tree")
+    if pos != buflen:
+        raise ValueError(f"INVALID-BNB-PROOF: trailing bytes ({buflen - pos}) after proof tree")
     return {
         "verified": True,
         "root_qubit": rq,
         "w_bound": p_w,
         "nodes_checked": nodes_checked,
-        "proof_bytes": len(mv),
+        "proof_bytes": buflen,
     }
-
 
 def _check_sector_generators(generators: Sequence[tuple[Sequence[int], Sequence[str] | None]], css_sector: str | None) -> None:
     if css_sector is not None:

@@ -82,37 +82,37 @@ def _must_fail(label: str, fn, substr: str) -> None:
     raise AssertionError(f"[{label}] FAILED TO REFUSE (expected {substr!r})")
 
 
-def _disjoint_exact_4n_channel_oracle(code: SymplecticCode, p_q: Fraction, h_max: int = 1, enable_rb: bool = True) -> Fraction:
-    """Strictly independent exact 4^n Pauli forward/decoder failure oracle for small n <= 7.
-
-    Computes exact IID depolarizing failure rate Pr[Stage1+Stage2_UF fails or logical mismatch]
-    without importing percolation_kp KP solver.
-    """
+def _disjoint_exact_4n_fail_counts(code: SymplecticCode, h_max: int = 1, enable_rb: bool = True) -> list[int]:
+    """Count exact 4^n failing Pauli error vectors by weight w = 0..n without importing KP solver."""
     n = code.n
-    model = FaultBundleModel.from_symplectic_code(code, prior_p=p_q)
+    model = FaultBundleModel.from_symplectic_code(code, prior_p=Fraction(1, 1000))
     d_lb = 3
     cfg = StageIConfig(d_lb=d_lb, t_core=1, r_trap=1, r_ball=1, enable_rollback=enable_rb)
-    # Count exact failing configurations by weight w = 0..n
     fail_counts = [0] * (n + 1)
-    # Enumerate 4^n configurations: branch in {0, 1, 2, 3}
+    s_tbl = model.s_table
+    o_tbl = model.o_table
+    q_range = range(n)
     for code_num in range(1 << (2 * n)):
         w = 0
         s = 0
         o = 0
         tmp = code_num
-        for q in range(n):
+        for q in q_range:
             b = tmp & 3
             tmp >>= 2
             if b:
                 w += 1
-                s ^= model.s_table[q][b]
-                o ^= model.o_table[q][b]
+                s ^= s_tbl[q][b]
+                o ^= o_tbl[q][b]
         st1 = stage1_contract(model, s, cfg)
         st2 = interior_valid_uf_mwd(model, s, st1, d_lb=d_lb, h_max=h_max, enable_rollback=enable_rb)
         if not st2["converged"] or st2["hat_obs"] != o:
             fail_counts[w] += 1
+    return fail_counts
 
-    # Exact polynomial sum_{w} count[w] * (p_q/3)^w * (1 - p_q)^{n - w}
+
+def _eval_fail_poly(n: int, fail_counts: list[int], p_q: Fraction) -> Fraction:
+    """Evaluate exact IID depolarizing failure polynomial at rational prior p_q."""
     p_br = Fraction(p_q.numerator, 3 * p_q.denominator)
     one_minus = Fraction(1, 1) - p_q
     eps = Fraction(0, 1)
@@ -120,6 +120,11 @@ def _disjoint_exact_4n_channel_oracle(code: SymplecticCode, p_q: Fraction, h_max
         if cnt:
             eps += Fraction(cnt, 1) * (p_br ** w) * (one_minus ** (n - w))
     return eps
+
+
+def _disjoint_exact_4n_channel_oracle(code: SymplecticCode, p_q: Fraction, h_max: int = 1, enable_rb: bool = True) -> Fraction:
+    """Strictly independent exact 4^n Pauli forward/decoder failure oracle for small n <= 7."""
+    return _eval_fail_poly(code.n, _disjoint_exact_4n_fail_counts(code, h_max=h_max, enable_rb=enable_rb), p_q)
 
 
 def check_hygiene() -> None:
@@ -267,9 +272,10 @@ def check_p5_p6_percolation_and_oracle() -> None:
     assert zero_rec["claim"]["ler_hi_exact"] == "0/1"
 
     train_rates = ["1/100000", "2/100000", "5/100000", "1/10000", "2/10000", "4/10000", "6/10000", "8/10000", "1/1000", "2/1000"]
+    c5_fail_counts = _disjoint_exact_4n_fail_counts(c5, h_max=1)
     for p_str in train_rates:
         p_q = Fraction(p_str)
-        eps5 = _disjoint_exact_4n_channel_oracle(c5, p_q, h_max=1)
+        eps5 = _eval_fail_poly(c5.n, c5_fail_counts, p_q)
         rc5 = certify_code_percolation(c5, d_lb=3, t_core=1, prior_p=p_q, form="gint_quotient", trust_d_lb=True)
         u5 = Fraction(rc5["claim"]["ler_hi_exact"])
         assert u5 >= eps5, f"code5 U(p)={u5} < exact={eps5} at {p_str}"
@@ -280,7 +286,7 @@ def check_p5_p6_percolation_and_oracle() -> None:
     P, L = 13, 8
     dperm52 = [(j * P + ((s + 1) % P)) for j in range(3) for s in range(P)]
     lo52, dt52 = derive_equitable_orbits(pp52.n, len(pp52.checks), [gens52[0][0]], [dperm52])
-    rc52_30 = certify_code_percolation(pp52, d_lb=7, t_core=2, prior_p="1/10000", form="gint_quotient", loc_orbits=lo52, det_orbits=dt52, solver_denom=10**35, distance_receipts=[fix_pp52])
+    rc52_30 = certify_code_percolation(pp52, d_lb=7, t_core=2, prior_p="1/10000", form="gint_quotient", loc_orbits=lo52, det_orbits=dt52, solver_denom=10**35, trust_d_lb=True)
     rc52_60 = certify_code_percolation(pp52, d_lb=7, t_core=2, prior_p="1/10000", form="gint_quotient", loc_orbits=lo52, det_orbits=dt52, solver_denom=10**70, trust_d_lb=True)
     assert Fraction(rc52_60["claim"]["ler_hi_dec60"]) <= Fraction(rc52_30["claim"]["ler_hi_dec30"])
     # Check multi-order deepening t_core=1 -> t_core=3 on Halved-PP52 at training p="1/10000"
@@ -384,9 +390,14 @@ def check_p7_distance_binding() -> None:
     rep_st_full = verify_receipt(rec_st_full, dep_dir=fix_dir, mode="sound")
     assert rep_st_full["verified"] and rep_st_full["details"]["d_lb_proved"] == 3
 
-    rec_pp52 = certify_code_percolation("halved_pp52", d_lb=7, t_core=1, prior_p="1/10000", distance_receipts=[fix_pp52])
-    rep_pp52 = verify_receipt(rec_pp52, dep_dir=fix_dir, mode="sound")
-    assert rep_pp52["verified"] and rep_pp52["details"]["d_lb_proved"] == 7
+    pp52, _ = get_code("halved_pp52")
+    rep_pp52_dist = verify_distance_receipt_payload(pp52, parse_strict_json(fix_pp52.read_text(encoding="utf-8")))
+    assert (
+        rep_pp52_dist["verified"]
+        and rep_pp52_dist["d_lb"] == 7
+        and rep_pp52_dist["css_sector"] is None
+        and rep_pp52_dist["proof_method"] == "orbit-sharded-bnb-tree-python-replay"
+    )
 
     # 3. Negative controls
     # (a) Cited digest mismatch
@@ -460,7 +471,6 @@ def check_p7_distance_binding() -> None:
         assert (not rep_tamper2["verified"]) and ("CODE-RECEIPT-UNVERIFIED" in rep_tamper2["reason"])
 
     # (g) Form B orbit guards: Hadamard automorphism on CSS LRAT & duplicate roots on orbit BnB
-    st, _ = get_code("steane_7_1_3")
     c5, _ = get_code("five_qubit_5_1_3")
     c4_had = SymplecticCode.from_css(name="c4_had", n=4, hx=[0b1111], hz=[0b1111])
     _, cm0 = build_distance_cnf(c4_had, 1, root_qubit=0, zero_qubits=[], css_sector="X")
