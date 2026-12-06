@@ -176,6 +176,12 @@ def verify_receipt(
     except ValueError as exc:
         return _refusal_report(schema=None, reason=str(exc), category="INVALID-SCHEMA")
 
+    if schema.startswith("ftqc_non_css-") and receipt_path is not None:
+        try:
+            stored = parse_strict_json(receipt_path.read_text(encoding="utf-8"), allow_duplicate_keys=False)
+        except (ValueError, OSError) as exc:
+            return _refusal_report(schema=schema, reason=str(exc), category=_classify_refusal(exc))
+
     pkg = schema.split("-")[0] if "-" in schema else "ftqc_compose"
     if pkg == "phase2_qldpc_cluster_certification" or pkg == "phase3_qldpc_cluster_certification":
         pkg = "ftqc_decoders"
@@ -559,27 +565,19 @@ def verify_receipt(
             return _refusal_report(schema=schema, reason=str(exc), category=_classify_refusal(exc), provenance_cmp=prov_cmp)
 
     if schema == "ftqc_non_css-distance-1":
-        from ftqc_non_css.distance_lrat import (
-            verify_distance_lrat_receipt,
-            verify_orbit_distance_bnb_receipt,
-            verify_orbit_distance_lrat_receipt,
-        )
+        from ftqc_non_css.distance_lrat import verify_distance_receipt_payload
         from ftqc_non_css.roster import get_code
 
         try:
-            claim = stored["claim"]
-            diag = stored.get("diagnostics", {})
-            code, _ = get_code(str(claim["code"]))
-            pm = str(claim.get("proof_method", ""))
-            if "bnb" in pm:
-                sp = {int(k): gzip.decompress(base64.b64decode(str(v).encode("ascii"))) for k, v in diag["shard_proofs_b64_gz"].items()}
-                res = verify_orbit_distance_bnb_receipt(code, stored, sp)
-            elif "orbit" in pm and "lrat" in pm:
-                sp = {int(k): gzip.decompress(base64.b64decode(str(v).encode("ascii"))) for k, v in diag["shard_lrat_b64_gz"].items()}
-                res = verify_orbit_distance_lrat_receipt(code, stored, sp)
-            else:
-                pf = gzip.decompress(base64.b64decode(str(diag["lrat_b64_gz"]).encode("ascii"))) if "lrat_b64_gz" in diag else spec["proof_bytes"]
-                res = verify_distance_lrat_receipt(code, stored, pf)
+            claim = stored.get("claim")
+            if not isinstance(claim, dict):
+                raise ValueError("CODE-RECEIPT-UNVERIFIED: missing claim object")
+            code_nm = claim.get("code")
+            if type(code_nm) is not str or not code_nm:
+                raise ValueError("CODE-RECEIPT-UNVERIFIED: claim.code must be a non-empty string")
+            code, _ = get_code(code_nm)
+            fallback_pf = spec.get("proof_bytes") if isinstance(spec, dict) else None
+            res = verify_distance_receipt_payload(code, stored, fallback_proof_bytes=fallback_pf)
             return {
                 "verified": True,
                 "verdict": "CLAIM-EQUIVALENT",
@@ -589,7 +587,7 @@ def verify_receipt(
                 "diagnostics_diffs": [],
                 "provenance_comparison": prov_cmp,
             }
-        except (ValueError, KeyError) as exc:
+        except (ValueError, KeyError, TypeError) as exc:
             return _refusal_report(schema=schema, reason=str(exc), category=_classify_refusal(exc), provenance_cmp=prov_cmp)
 
     if schema == "ftqc_non_css-trapping-1":

@@ -356,11 +356,7 @@ def verify_registry_distance_entry(
     css_sector: str | None = None,
 ) -> dict[str, Any]:
     """Verify a registered `ftqc_non_css-distance-1` entry via pure-Python LRAT or SBNB1 replay."""
-    from ftqc_non_css.distance_lrat import (
-        verify_distance_lrat_receipt,
-        verify_orbit_distance_bnb_receipt,
-        verify_orbit_distance_lrat_receipt,
-    )
+    from ftqc_non_css.distance_lrat import verify_distance_receipt_payload
     from ftqc_non_css.roster import get_code
 
     entry, payload, sha = _verify_entry_digest(reg_id, expected_sha256)
@@ -372,37 +368,23 @@ def verify_registry_distance_entry(
         raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} contains forbidden unproved paper_claims")
 
     claim = payload.get("claim", {})
-    if str(claim.get("code", "")) != code_name:
-        raise ValueError(f"REGISTRY-PARAM-MISMATCH: distance receipt code {claim.get('code')!r} != {code_name!r}")
+    if not isinstance(claim, dict) or str(claim.get("code", "")) != code_name:
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: distance receipt code {claim.get('code') if isinstance(claim, dict) else None!r} != {code_name!r}")
     code, _ = get_code(code_name)
     if str(claim.get("code_sha256", "")) != code.canonical_sha256():
         raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} code_sha256 mismatch")
 
     rec_sec = claim.get("css_sector")
-    if css_sector is not None and rec_sec != css_sector:
+    if rec_sec != css_sector:
         raise ValueError(f"REGISTRY-PARAM-MISMATCH: {reg_id!r} css_sector {rec_sec!r} != {css_sector!r}")
 
-    d_lb = int(claim.get("d_lb", 0))
-    if d_lb < int(min_d_lb):
-        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} certified d_lb={d_lb} < required {min_d_lb}")
+    d_lb = claim.get("d_lb")
+    if type(d_lb) is not int or d_lb < int(min_d_lb):
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} certified d_lb={d_lb!r} < required {min_d_lb}")
 
     cache_key = (sha, code_name, int(min_d_lb), css_sector)
     if cache_key not in _DIST_VERIFIED_CACHE:
-        diag = payload.get("diagnostics", {})
-        pm = str(claim.get("proof_method", ""))
-        if "bnb" in pm:
-            sp = _decode_gz_b64_map(diag.get("shard_proofs_b64_gz"))
-            v = verify_orbit_distance_bnb_receipt(code, payload, sp)
-        elif "orbit" in pm and "lrat" in pm:
-            sp = _decode_gz_b64_map(diag.get("shard_lrat_b64_gz"))
-            v = verify_orbit_distance_lrat_receipt(code, payload, sp)
-        elif "lrat" in pm:
-            raw_b = diag.get("lrat_b64_gz")
-            if not raw_b:
-                raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} lacks lrat_b64_gz proof")
-            v = verify_distance_lrat_receipt(code, payload, _decompress_b64(raw_b))
-        else:
-            raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} unknown proof_method {pm!r}")
+        v = verify_distance_receipt_payload(code, payload)
         if not v.get("verified") or int(v.get("d_lb", 0)) < int(min_d_lb):
             raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} replay failed")
         _DIST_VERIFIED_CACHE[cache_key] = {
@@ -410,8 +392,8 @@ def verify_registry_distance_entry(
             "sha256": sha,
             "code": code_name,
             "d_lb": int(v["d_lb"]),
-            "css_sector": rec_sec,
-            "proof_method": pm,
+            "css_sector": v["css_sector"],
+            "proof_method": str(v["proof_method"]),
         }
 
     res = dict(_DIST_VERIFIED_CACHE[cache_key])
