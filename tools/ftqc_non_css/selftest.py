@@ -24,6 +24,7 @@ from ftqc_non_css.contraction import (
     StageIConfig,
     build_trapping_table,
     enumerate_tanner_six_cycles,
+    iter_gint_connected_faults,
     prove_trapping_completeness_lrat,
     stage1_contract,
     verify_trapping_completeness_lrat,
@@ -545,6 +546,7 @@ def check_p8_ancilla_factory_and_stage1_fixtures() -> None:
 
     _must_fail("P7 noncss steane factory", lambda: compile_steane_ancilla_factory(c5, p_phys="1/10000", d_lb=3), "NON-CSS-REQUIRES-KNILL")
     _must_fail("P7 weak d_ver", lambda: compile_steane_ancilla_factory(st, p_phys="1/10000", d_lb=3, d_ver=1), "ANCILLA-VERIFICATION-TOO-WEAK")
+    _must_fail("P8 acceptance too low", lambda: compile_steane_ancilla_factory(st, p_phys="1/10", d_lb=3, r_max=30), "ANCILLA-ACCEPTANCE-TOO-LOW")
     bad_af = parse_strict_json(canonical(af_st))
     bad_af["claim"]["unit_ticks"] = 1
     _must_fail("P7 short unit_ticks", lambda: verify_ancilla_factory_receipt(st, bad_af), "FACTORY-FOOTPRINT-MISMATCH")
@@ -556,6 +558,19 @@ def check_p8_ancilla_factory_and_stage1_fixtures() -> None:
     assert verify_trapping_completeness_lrat(st_ec["dem"], cfg_st, {}, fix_st["receipt"], pf)["verified"]
     cfg_bad = StageIConfig(d_lb=5, t_core=2, r_trap=2, r_ball=1)
     _must_fail("P7 stage1 t_core mismatch", lambda: verify_trapping_completeness_lrat(st_ec["dem"], cfg_bad, {}, fix_st["receipt"], pf), "TRAPPING-PARAM-MISMATCH")
+
+    # Theorem A G_int DFS symmetry when root_loc is strictly larger than a neighbor (J1-M25)
+    g1_st = st_ec["dem"].g1_adj
+    sym_pair = None
+    for lo_idx in range(st_ec["dem"].n_locs):
+        hi_mask = g1_st[lo_idx] >> (lo_idx + 1)
+        if hi_mask:
+            hi_idx = lo_idx + 1 + (hi_mask & -hi_mask).bit_length() - 1
+            sym_pair = (lo_idx, hi_idx)
+            break
+    assert sym_pair is not None
+    supps_hi = {tuple(sorted(c.keys())) for c, _, _ in iter_gint_connected_faults(st_ec["dem"], max_w=2, r_int=1, root_loc=sym_pair[1])}
+    assert sym_pair in supps_hi, f"missing symmetric pair {sym_pair} for root_loc={sym_pair[1]}"
 
 
 def main() -> int:

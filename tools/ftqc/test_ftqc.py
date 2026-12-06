@@ -474,6 +474,20 @@ class TestFTQCVizAndAllTools(unittest.TestCase):
         self.assertFalse(rep_bad["verified"])
         self.assertIn("FACTORY-FOOTPRINT-MISMATCH", rep_bad["reason"])
 
+        from fractions import Fraction
+        from ftqc_non_css.roster import get_code as _get_nc_code
+        from ftqc_non_css.schedules import build_knill_ec_schedule
+
+        c5, _ = _get_nc_code("five_qubit_5_1_3")
+        kn_ec = build_knill_ec_schedule(
+            c5,
+            p_1q="1/10000", p_2q="1/10000", p_prep="1/10000", p_meas="1/10000", p_idle="3/10000",
+            d_lb=3, d_ver=3, rho_rej="1/20", r_max=30, include_observables=True,
+        )
+        expected_wire_b = (Fraction(1, 10000) + Fraction(1, 10000) + 2 * Fraction(3, 10000)) * Fraction(20, 19)
+        for q_idx in range(c5.n):
+            self.assertEqual(kn_ec["dem"].probs[2 * q_idx + 1], expected_wire_b)
+
 
 if __name__ == "__main__":
     unittest.main()
