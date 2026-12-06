@@ -10,6 +10,7 @@ All notable changes to BootLoops are recorded here. The format follows
 
 ## Unreleased
 
+- 2026-12-06. `ftqc_non_css`: `certify` receipts carry a `diagnostics` block (code, prior p, radii, `stage1_lrat_verified`, `d_lb_verified: false`), so `python3 -m ftqc verify` replays them; it refused them before with `EXECUTION-REFUSED: 'code'`. The CLI's default radii now match the ones `ftqc verify` replays, `certify` warns on stderr that `--d-lb` is taken on trust, and the selftest prints named `SKIP` lines when CaDiCaL or the C++ search is absent instead of passing silently. `FTQC.md` presents the package as a loosely coupled companion to the eight core tools (new section 10), and its guide is rewritten.
 - 2026-12-06. Added `tools/ftqc_non_css/` (symplectic stabilizer halving folds, pure-Python `SBNB1`/LRAT distance proofs, Knill/Steane/2-flag fault-bundle schedules with Verified Mode S2 non-CSS SPAM, Stage-I LRAT trapping-core contraction, and rational equitable-orbit bipartite Kotecky-Preiss percolation bounds) and integrated narrow-waist `ftqc_non_css-*` schemas and `windowed-percolation-cert` into `tools/ftqc/` and `tools/ftqc_compose/`, with `C31`–`C36` exploit controls.
 
 - 2026-12-05. Added SOFT reference enclosures, authenticated distance-five modular points, exact d3 physical replay, bare-T ports and exact framed surface fidelities in `ftqc_magic check/verify`. See the ftqc_magic guide.

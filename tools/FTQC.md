@@ -4,16 +4,20 @@
 
 The [ordinary-patch carry recipe](ftqc_compose/GRID_CARRY_REPAIR.md) compiles standard encoded arithmetic and supplies an independently checkable lower error bound from live storage.
 
-Eight packages, `ftqc_codes`, `ftqc_faults`, `ftqc_extractors`,
+Eight core packages, `ftqc_codes`, `ftqc_faults`, `ftqc_extractors`,
 `ftqc_gadgets`, `ftqc_decoders`, `ftqc_compose`, `ftqc_magic` and
-`ftqc_uncompute`, turn claims about fault-tolerant quantum computation into
-receipts that a separate verifier can replay. A receipt can state a code
+`ftqc_uncompute`, turn claims about fault-tolerant quantum computation with
+CSS codes, concatenated and not, into receipts that a separate verifier can
+replay. A receipt can state a code
 distance, a circuit distance, a decoder radius, a logical error rate bound or
 the certified space-time cost of a whole algorithm. This page explains why
 the tools belong in BootLoops, what they compute, how they fit together, and
 how to run them. It then states the end-to-end theorems they support and
-lists what they do not do. The inputs, gates and hazards of each package are
-in its own `GUIDE.md`.
+lists what they do not do. A ninth package, `ftqc_non_css`, is a loosely
+coupled companion for non-CSS codes and rate-one-half codes at n ≥ 1000; it
+shares the receipt conventions and plugs into the core through two narrow
+interfaces, and section 10 describes it. The inputs, gates and hazards of
+each package are in its own `GUIDE.md`.
 
 Contents
 
@@ -26,7 +30,8 @@ Contents
 7. [Whole algorithms: space-time and error in one receipt](#7-whole-algorithms-space-time-and-error-in-one-receipt)
 8. [End-to-end theorems and what is machine-checked](#8-end-to-end-theorems-and-what-is-machine-checked)
 9. [What the tools do not do](#9-what-the-tools-do-not-do)
-10. [Run all FTQC batteries](#run-all-ftqc-batteries)
+10. [Non-CSS and rate-one-half codes: `ftqc_non_css`](#10-non-css-and-rate-one-half-codes-ftqc_non_css)
+11. [Run all FTQC batteries](#run-all-ftqc-batteries)
 
 ---
 
@@ -218,12 +223,18 @@ receipt, 2 malformed input. `ftqc_extractors` and the surgery commands of
 | [`ftqc_compose`](ftqc_compose/GUIDE.md) | Does one operation's output meet the next one's input requirements, and what failure probability and space-time cost follow? | typed joins, level reduction, renormalization and threshold lower bounds, tail bounds over fault cones, windowed surgery (`windowed-cluster`), surface magic factories, closed-box algorithm certificates (`algorithm-cert`) |
 | [`ftqc_magic`](ftqc_magic/GUIDE.md) | What output quality, acceptance and size does a magic-state factory or cultivation pipeline have, and may its outputs be used as independent? | exact distillation algebra, recycled schedules, cultivation distances, correlation rules |
 | [`ftqc_uncompute`](ftqc_uncompute/GUIDE.md) | Does measurement-based cleanup in a logical reversible circuit preserve its action? Is a pebbling schedule valid? | symbolic checks of Hadamard-measure-reset (HMR) cleanup, block proofs for wide arithmetic, pebbling and mask validators |
-| [`ftqc_non_css`](ftqc_non_css/GUIDE.md) | What is the distance lower bound and analytical percolation failure bound of a non-CSS or $n \ge 1000$ rate-$1/2$ qLDPC block? | symplectic halving, LRAT/`SBNB1` distance proofs, Stage-I trapping completeness, equitable-orbit bipartite KP witnesses (`windowed-percolation-cert`) |
 
 `ftqc_faults` holds two engines with their own guides:
 [`ftqc_faults.audit`](ftqc_faults/audit/GUIDE.md) (location faults in one
 circuit) and [`ftqc_faults.zx`](ftqc_faults/zx/GUIDE.md) (relations between
 circuits, after Rodatz, Poór and Kissinger).
+
+The companion package sits outside this table because it answers the same
+questions for codes the eight do not handle:
+
+| Companion | The question it answers | What it returns |
+|---|---|---|
+| [`ftqc_non_css`](ftqc_non_css/GUIDE.md) | For a non-CSS code, or a rate-one-half code with n ≥ 1000, what distance is proved and what logical failure bound holds to all orders? | Pauli distance proofs (LRAT, symmetry-sharded `SBNB1`); Knill, Steane and flagged extraction circuits with priced non-CSS preparation; two-stage percolation bounds whose threshold does not depend on n ([section 10](#10-non-css-and-rate-one-half-codes-ftqc_non_css)) |
 
 ### How the receipts connect
 
@@ -256,6 +267,11 @@ rebuilds the evidence it needs.
 - **Logical circuits to physical audit.** `ftqc_uncompute` lowers logical
   circuits to the audit and ZX engines and binds wide arithmetic to a
   correction schedule. [Bridge](ftqc_uncompute/adapters/ftqc_bridge.py)
+- **The companion.** `ftqc_non_css` reuses the LRAT checker of
+  `ftqc_codes` and the provenance of `ftqc`. Its distance and percolation
+  receipts are replayed by `python3 -m ftqc verify` and the registry, and
+  enter `ftqc_compose` through one engine, `windowed-percolation-cert`.
+  Nothing else connects them.
 
 ### From an algorithm to a receipt
 
@@ -674,7 +690,10 @@ wrong bit, but the pair union bound charges every pair and gives about
 The arithmetic case studies of `ftqc_compose` (512-bit Cuccaro, CRT, runway
 and polynomial-digit adders, protected carries, packed fetch and writeback)
 are indexed in the [compose README](ftqc_compose/README.md), starting from
-the [two-stage carry comparison](ftqc_compose/CARRY_HANDOFF.md).
+the [two-stage carry comparison](ftqc_compose/CARRY_HANDOFF.md). The
+[Golay carry installation](ftqc_compose/GOLAY_CARRY_REPAIR.md) binds logical
+ports to an all-to-all physical tape and gives a quantitative obstruction
+from noisy concentrated parity.
 
 ### 5.7 Resources (`ftqc_magic`, `ftqc_uncompute`)
 
@@ -698,6 +717,12 @@ proxy of the same schedule has distance 3. Two Z-flag qubits restore distance
 3. The pipeline example uses a heuristic surface-code error per rotation; the
 closed-box surface factories of section 6 replace it.
 [Magic guide](ftqc_magic/GUIDE.md)
+
+The [SOFT physical checker](ftqc_magic/GUIDE.md#physical-soft-preparations)
+replays standalone distance-3 noisy cultivation, produces the law of a bare
+T output and computes the exact encoded overlap at two physical surface
+handoffs; its distance-5 checker rebuilds rational points from modular
+characters.
 
 #### Carry a distillation bound into a logical T gate
 
@@ -859,6 +884,23 @@ optimal-MWD Peierls bound on G_mech^1 (`optimal_mwd_theoretical_ceiling`), and
 truncation plateaus.
 [Guide](ftqc_decoders/GUIDE.md#hypergraph-cluster-peierls-enclosure-cluster_cert)
 
+Stored Kotecký–Preiss witnesses (`kp_witness`, `kp_threshold_witness`) let
+`evaluate_cluster_polynomial` check a bound below threshold without solving
+the condition again (`FORGED-KP-WITNESS` on tamper), and
+`solve_orbit_kp_tree_witness` searches for a threshold over mechanism orbits.
+Optional C++17 orbit-shard searches (`ftqc_decoders/accel/orbit_cluster_enum.cpp`,
+`ftqc_codes/accel/orbit_minweight_fast.cpp`) agree bit for bit with the
+Python reference (`python3 -m unittest ftqc_decoders.test_cpp_accel`).
+
+The cluster bound has a ceiling. When every fault mechanism of a window
+interacts with every other, which happens once three steps on the
+interaction graph cover the block, the Kotecký–Preiss condition holds only
+while the whole window carries less than about e⁻¹ ≈ 0.37 expected fault
+weight. Registry thresholds of 18 of 26 static codes sit within 5% of that
+line. Codes of rate near one half at n ≥ 1000 are past it; the companion
+package of [section 10](#10-non-css-and-rate-one-half-codes-ftqc_non_css)
+handles them with a different decoder.
+
 ### 6.3 Lattice surgery without ideal resets: `windowed-cluster`
 
 A computation is a sequence of surgery operations, and in a real schedule no
@@ -977,6 +1019,13 @@ circuit level `bb_parallel` + heterogeneous KP witnesses lift certified threshol
 above `10⁻⁴` (`4.00 × 10⁻⁴` on BB54, `3.00 × 10⁻⁴` on BB72, `1.50 × 10⁻⁴` on BB144)
 with cluster bounds within `1.13–1.54×` of Monte Carlo benchmarks.
 [Algorithm certification guide](ftqc_compose/GUIDE.md#algorithm-space-time-and-error-certification)
+
+Closed-box qLDPC bundles can also distil magic states inside the code blocks
+(`pinnacle-inblock-distill`, `oratomic-5block-ccz`, through
+`certify_inblock_distillation_factory`). A third receipt version,
+`ftqc_algo_cert-3`, adds the engine `windowed-percolation-cert`, which takes
+its memory bounds from the companion package
+([section 10](#10-non-css-and-rate-one-half-codes-ftqc_non_css)).
 
 ---
 
@@ -1195,9 +1244,11 @@ Before quoting a result, keep these gaps in mind.
   Williamson and Yoder, and then apply them.
 - **Hardware is an input.** Couplers, placements, durations and latency are
   supplied, not calibrated.
-- **Codes.** Distance proofs are for binary CSS codes. Signed stabilizer
-  codes enter only through action receipts and surgery instruments. Subsystem
-  and qudit codes are out of scope.
+- **Codes.** In the eight core packages, distance proofs are for binary CSS
+  codes, and signed stabilizer codes enter only through action receipts and
+  surgery instruments. Non-CSS distances and bounds are in the companion
+  package of section 10, with its own conditions. Subsystem and qudit codes
+  are out of scope.
 - **Sampling is a different kind of evidence.** The tools can drive Stim,
   sinter and external decoders, but sampled histograms are labelled
   empirical and are never bounds.
@@ -1207,14 +1258,121 @@ Before quoting a result, keep these gaps in mind.
 
 ---
 
-- Stored KP witnesses (`kp_witness`, `kp_threshold_witness`) let `evaluate_cluster_polynomial`
-  verify subthreshold upper bounds without re-solving KP (`FORGED-KP-WITNESS` on tamper),
-  and `solve_orbit_kp_tree_witness` compresses KP threshold search to mechanism orbits.
-  Optional zero-float C++17 orbit-shard accelerators (`tools/ftqc_decoders/accel/orbit_cluster_enum.cpp`,
-  `tools/ftqc_codes/accel/orbit_minweight_fast.cpp`) match the Python rational/integer reference
-  engines bit-for-bit (`unittest ftqc_decoders.test_cpp_accel`).
+## 10. Non-CSS and rate-one-half codes: `ftqc_non_css`
 
-Closed-box qLDPC algorithm bundles also support certified in-block distillation (`pinnacle-inblock-distill`, `oratomic-5block-ccz` via `certify_inblock_distillation_factory`) and orbit-collapsed KP witness verification across Pinnacle GB, Oratomic cyclic LP/Mitten, and Lifted-Surgery codes.
+The eight core packages are built around CSS codes. Non-CSS stabilizer codes
+are a far larger family and much less explored, and the codes of highest
+rate push the core bounds past their limit. `ftqc_non_css` covers that
+ground as a separate, loosely coupled package: it edits none of the eight,
+borrows only the LRAT checker of `ftqc_codes` and the receipt provenance of
+`ftqc`, and connects to the rest at two points.
+
+### Why a separate tool
+
+Two things stop the core tools.
+
+1. **The CSS split.** The core tools treat a Pauli error as an X part and a Z
+   part. A Y fault then counts twice, or as two independent events, and a
+   code whose checks mix X and Z (for example one made by folding a CSS code
+   onto half as many qubits) cannot be written that way at all.
+2. **The complete-graph ceiling.** A code of rate near one half with checks
+   of weight 12–16 and girth six reaches nearly every qubit within three
+   steps on its interaction graph. Any local decoder that needs range two or
+   more then has a complete interaction graph, the Kotecký–Preiss condition
+   requires p below about 1/(e n), and `cluster_cert` certifies nothing at
+   n ≥ 1000 (end of section 6.2).
+
+### How it works
+
+The package uses one fault per location from an exclusive set (X, Y or Z on
+a qubit; one of 15 two-qubit Paulis on a gate), so a Y fault counts once,
+and a two-stage decoder whose failure can be bounded.
+
+- **Stage I** removes, inside a fixed radius, every connected cluster of at
+  most t_core faults. That it never leaves such a cluster behind is a
+  finite statement, checked by an LRAT refutation.
+- **Stage II** handles what remains. A surviving failure now needs a
+  connected cluster of at least t_core + 1 faults in a graph of bounded
+  range, so the Kotecký–Preiss sum, evaluated on the orbit quotient of that
+  graph, converges below a threshold that depends on the check degrees and
+  t_core but not on n. The bound falls roughly as n (p/p_th)^(t_core+1).
+
+Distances are proved as Pauli weights over the full stabilizer group, by
+CaDiCaL LRAT proofs or by `SBNB1` branch-and-bound proofs sharded over
+symmetry orbits, and replayed in pure Python. Extraction circuits include
+Knill (teleportation) error correction for any code, Steane error
+correction for CSS codes, flagged check measurement, and a verified,
+priced preparation and readout for non-CSS blocks, which have no product
+state to start from.
+
+```sh
+python3 -m ftqc_non_css list-codes
+python3 -m ftqc_non_css certify --code halved_pp52 --d-lb 7 --t-core 2 --p 1/10000 --out "$out/pp52.json"
+python3 -m ftqc verify "$out/pp52.json"
+```
+
+For the non-CSS [[52,15]] code at p = 10⁻⁴ this certifies a failure bound of
+9.23 × 10⁻⁷ per window at t_core = 2, and 1.29 × 10⁻⁸ at t_core = 3; the
+verifier rebuilds the fault model and replays the witness. The distance
+d ≥ 7 is an input here, which `certify` says on stderr: a receipt is only as
+good as the distance proof behind it
+([guide](ftqc_non_css/GUIDE.md#invoke) shows how to produce one).
+
+### How it connects to the core
+
+- `python3 -m ftqc verify` and the registry replay its schemas
+  (`ftqc_non_css-distance-1`, `-trapping-1`, `-percolation-1`); registry
+  entries of kind `percolation_cert` must cite a registered distance proof
+  when d > 3 or n > 150.
+- `ftqc_compose`'s `algorithm-cert` accepts registered percolation bounds
+  through the engine `windowed-percolation-cert` (receipt `ftqc_algo_cert-3`),
+  which also prices verified non-CSS preparation and ancilla retries and
+  counts Knill and Steane ancilla blocks in the qubit total. Controls C31–C36
+  in `ftqc_compose/test_competition_exploits.py` check that forged
+  automorphisms, unproved distances, forged witnesses, free preparation and
+  uncosted retries are refused.
+
+### What it has shown
+
+From the research campaign that built the package (December 2026):
+
+- 84 distance proofs over 23 codes up to n = 4608: for example d ≥ 10 for the
+  non-CSS Halved-PP1038 [[1038,521]], d ≥ 12 for APM1152 [[1152,580]], and
+  d = 12 exactly for Halved-PP2082.
+- The bound falls by a factor of 14.5 (APM1152, Steane EC) to 16.1
+  (Halved-PP1038, Knill EC) per order of contraction at p = 5 × 10⁻⁶, an
+  effective threshold of about 7–8 × 10⁻⁵ at n ≈ 1000, where the cluster
+  bound has none.
+- 48 arithmetic entries built on PP576, APM1152 and the non-CSS Halved-PP186
+  [[186,65]] were certified at p = 5 × 10⁻⁶ and ε < 10⁻⁶; five entries built
+  to exceed the budget were refused. Against the best earlier entries (BB72
+  and GB62 with fully priced two-round extraction) they win 10 of 16 adder
+  and multiplier benchmarks by 1.54–3.81× and lose six.
+
+An audit of those scores in the companion monograph on rate and certified
+threshold qualifies them. A factor 2.58 in every ratio comes from the 5-tick
+Knill or Steane cycle, whose verified ancilla supply is a contract priced
+as a retry tail rather than scheduled in the box. Priced the same way, the
+earlier entries still lose eight benchmarks, by 1.33–2.15×, and win the
+64-bit adders by 10–15%.
+
+### Conditions to read before quoting a bound
+
+- **Stage-I completeness is proved only up to t_core = 2.** The scored
+  entries use t_core = 3, 5 and 6, so their bounds assume it. A receipt
+  shows this by an empty `stage1_sha256`; the algorithm receipt does not
+  repeat it.
+- **The distance is an input to `certify`**; only the registry path insists
+  on a proof.
+- **The circuit noise template is fixed**: two-qubit, preparation and
+  measurement faults at p, single-qubit and idle faults at p/10, and the
+  Steane model is the Knill circuit restricted to CSS codes.
+- **The decoder is the two-stage decoder**, not BP+OSD; at small n, where
+  enumeration is possible, the bound is 10⁴–10⁵ looser than `cluster_cert`.
+
+[`ftqc_non_css` guide](ftqc_non_css/GUIDE.md)
+
+---
 
 ## Run all FTQC batteries
 
@@ -1228,7 +1386,7 @@ the cross-engine checks. Batteries that need CaDiCaL, Stim or Lean-QEC skip
 those legs with a named line.
 
 Measured on an Apple M2 with Python 3.15, without CaDiCaL or Stim, on
-30 November 2026:
+30 November 2026 (`ftqc_non_css` on 6 December 2026):
 
 | Battery | Result | Time |
 |---|---|---|
@@ -1240,6 +1398,7 @@ Measured on an Apple M2 with Python 3.15, without CaDiCaL or Stim, on
 | `ftqc_compose` | pass | 83 s |
 | `ftqc_uncompute` | pass | 4 s |
 | `ftqc_magic` | pass | 5 s |
+| `ftqc_non_css` | pass (CaDiCaL and C++ legs skipped) | 1 s |
 
 Three batteries exceed the toolkit's 20 s standard.
 
@@ -1270,7 +1429,8 @@ fault tolerance as properties over fault counts follows Aliferis, Gottesman
 and Preskill and Chen et al.; fault equivalence follows Rodatz, Poór and
 Kissinger; typed composition follows He, Nguyen and Pattison; the surface
 and qLDPC bounds are Peierls arguments in the line of Dennis, Kitaev, Landahl
-and Preskill. The slide figures come from the executive overview of the
+and Preskill; the percolation bounds of `ftqc_non_css` use the cluster
+expansion of Kotecký and Preiss. The slide figures come from the executive overview of the
 FTQC certification study, and the surface-code figures from its monograph on
 surface-code and qLDPC certification.
 
@@ -1280,7 +1440,3 @@ MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
 code written by Claude (Anthropic) under his supervision. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
-
-The [Golay carry installation and obstruction](ftqc_compose/GOLAY_CARRY_REPAIR.md) binds logical ports to a complete all-to-all physical tape and demonstrates a quantitative obstruction from noisy concentrated parity.
-
-The [SOFT physical checker](ftqc_magic/GUIDE.md#physical-soft-preparations) also replays standalone d3 noisy cultivation, produces a bare T law and computes the exact full encoded overlap at two physical surface handoffs. Its distance-five terminal checker reconstructs banked rational points from modular characters.

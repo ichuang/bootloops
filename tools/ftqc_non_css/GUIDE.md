@@ -1,22 +1,324 @@
-# `ftqc_non_css` Guide
+# ftqc_non_css — GUIDE
 
-1. **What it does:**  
-   Provides loosely-coupled symplectic non-CSS (and unified CSS) stabilizer machinery (`SymplecticCode`, plain/reversing/twisted halving folds, monomial local-Clifford automorphism checking), exact CaDiCaL `.lrat` + pure-Python `ftqc_codes.lrat.check` distance verification (`d_lb`), atomic multi-branch Pauli circuit fault-bundle compilation (Knill-EC, Steane-EC, flagged split-checks `2Flag-L` / `CatSplit`, closed-box `Alt-3C` Verified Mode S2 non-CSS SPAM, Ng-Preskill retry budgets), sub-diameter Zero-Spill Stage-I contraction + LRAT trapping-core completeness, and Stage-II interior-valid cluster percolation + equitable orbit rational Kotecky-Preiss (KP) upper bounds.
+Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md), where this package
+is described in [section 10](../FTQC.md#10-non-css-and-rate-one-half-codes-ftqc_non_css).
 
-2. **When to reach for `ftqc_non_css` vs. `ftqc_codes` / `ftqc_decoders`:**  
-   - Use `ftqc_codes` + `ftqc_decoders` for legacy CSS-split cluster enumeration on small/moderate CSS blocks (`BB144`, `PP104`).
-   - Use `ftqc_non_css` whenever analyzing **symplectically halved non-CSS codes** (`Halved-PP52/90/140/186/200/336/450/1038/2082`), **mixed-Pauli** (`CX`/`CY`/`CZ`) extraction, **transversal Knill-EC**, or **rate-1/2 CSS/non-CSS codes at $n \ge 1000$** (`APM1152`, `APM2304`, `APM4608`, `Halved-PP1038`, `Halved-PP2082`) where fixed-range `decode_localized` saturates at $G^3 = K_M$ or sector-splitting breaks non-CSS stabilizers.
+KIND: package (Python 3.10+ standard library; no floating-point literals or
+`/` divisions anywhere in the package, which the selftest checks). Optional:
+`cadical` for live LRAT distance proofs, and the C++17 search
+`accel/symplectic_minweight.cpp` for symmetry-reduced distance proofs.
+Modules: `symplectic.py` (codes and folds), `roster.py` (built-in codes),
+`distance_lrat.py` (distance proofs), `bundle_dem.py` (fault model),
+`schedules.py` (extraction circuits and SPAM), `contraction.py` (Stage I),
+`percolation_kp.py` (Stage II), `certify.py` (driver), `selftest.py`.
+Battery class: selftest (two legs skip with a named line when the optional
+binaries are absent).
 
-3. **Outputs & Refusal Guarantees:**  
-   Every computation uses exact `fractions.Fraction` and Python ints (**zero** IEEE-754 floats, **zero** float divisions) and returns SHA-256-bound deterministic JSON receipts (`ftqc_non_css-stabilizer-1`, `ftqc_non_css-distance-1`, `ftqc_non_css-trapping-1`, `ftqc_non_css-percolation-1`). It fails closed on:
-   - `NON-COMMUTING-STABILIZERS` / `NON-WEIGHT-PRESERVING-AUTOMORPHISM` (e.g. cyclic shifts on reversing folds)
-   - `TRIVIAL-STABILIZER-WITNESS` / `INCOMPLETE-ORBIT-ROOTS` / `DISTANCE-REFUTED` / `ProofError` (1-bit `.lrat` tampering)
-   - `MISSING-LIVE-IDLE` / `UNCOSTED-NONCSS-SPAM` / `UNVERIFIED-NONCSS-SPAM` / `NON-DETERMINISTIC-DETECTOR` / `HOOK-DISTANCE-DROP` / `UNCOSTED-RETRY-EXHAUSTION`
-   - `INCOMPLETE-TRAPPING-TABLE` / `AMBIGUOUS-TRAPPING-TABLE` / `DISTANCE-BUDGET-EXCEEDED`
-   - `FORGED-BIPARTITE-KP-WITNESS` / `STAGE1-KP-BINDING-MISMATCH`
+`ftqc_non_css` is loosely coupled to the eight core FTQC packages. It edits
+none of them, it borrows only the receipt provenance of `ftqc` and the LRAT
+checker of `ftqc_codes`, and it reaches the rest through two narrow
+interfaces: its receipt schemas are replayed by `python3 -m ftqc verify`
+and the registry, and its percolation bounds enter whole-algorithm
+certificates through one engine of `ftqc_compose` (`windowed-percolation-cert`).
 
-4. **Belief-Test Gates:**  
-   Run `python3 tools/ftqc_non_css/selftest.py` (or `python3 -m ftqc_non_css selftest`). This executes AST zero-float/zero-div/zero-hostname checks, `P0`-`P6` deliberate-corruption refusal tests, unmodified `ftqc_codes.lrat.check` proofs, disjoint $4^n$ exact channel oracle comparisons across 10 training rates, 30- vs 60-digit outward interval nesting, and zero-error `U(0/1) == 0/1` verification in under 15 seconds.
+## PURPOSE
 
-5. **Competition & Registry Integration:**  
-   Registered distance (`kind: non_css_distance`, `ftqc_non_css-distance-1`) and percolation (`kind: percolation_cert`, `ftqc_non_css-percolation-1`) entries are replayed live by `ftqc.registry` / `ftqc.verify` and composed into `ftqc_algo_cert-3` (`engine: windowed-percolation-cert`) with closed-box `non_css_spam` (`verified_s2`), proved ancilla retry accounting, and full physical register sizing (`3n` for Knill/Steane EC).
+Exact upper bounds on the logical failure probability of stabilizer codes
+that the core tools cannot reach: codes that are not CSS, and CSS codes of
+rate near one half at block lengths n ≥ 1000.
+
+The core tools stop there for two reasons. They split every Pauli error into
+an X part and a Z part, which loses the correlation between X, Y and Z on
+one qubit and has no meaning for a code whose checks mix X and Z. And their
+cluster bound (`ftqc_decoders.cluster_cert`) needs the graph of interacting
+faults to be sparse. In a rate-one-half code of girth six, three steps on
+that graph reach almost the whole block, the Kotecký–Preiss condition then
+requires p below about 1/(e n), and the bound is empty at any useful p.
+
+This package works with the full stabilizer group and decodes in two stages.
+
+- **Codes.** `SymplecticCode` holds a stabilizer code as pairs of X and Z
+  bit masks and checks commutation, rank and logical operators exactly.
+  Halving folds (plain, reversing and twisted) build non-CSS codes from
+  pair-partition CSS parents; a checker verifies that a qubit permutation
+  with local Cliffords is an automorphism.
+- **Distance.** A lower bound d_lb by a CaDiCaL LRAT proof, or by an
+  `SBNB1` branch-and-bound proof sharded over the orbits of a symmetry
+  group. Both proofs are replayed in pure Python; the LRAT replay uses
+  `ftqc_codes.lrat`.
+- **Fault model.** Each location carries one fault from an exclusive set
+  ({X, Y, Z} on a qubit, the 15 non-identity two-qubit Paulis on a gate,
+  flips on a readout), so a Y fault counts once. Extraction circuits:
+  Knill (teleportation) error correction for any code, Steane error
+  correction for CSS codes, two-flag and cat-split check measurement, and
+  verified encoded preparation and readout for non-CSS codes. Ancilla
+  verification retries are priced by an explicit rejection rate and retry
+  cap.
+- **Stage I (contraction).** A deterministic local decoder that removes
+  every connected fault cluster of weight at most t_core within a fixed
+  radius. Its completeness, that no such cluster is left behind or
+  mis-corrected, is a finite table checked by an LRAT refutation
+  (`ftqc_non_css-trapping-1`).
+- **Stage II (percolation).** Whatever survives Stage I has weight at least
+  t_core + 1 in a graph of bounded range. A Kotecký–Preiss bound on the
+  orbit quotient of that graph gives an exact rational U(p) whose threshold
+  depends on the check degrees and t_core but not on n, and which falls
+  roughly as n (p/p_th)^(t_core+1) (`ftqc_non_css-percolation-1`).
+
+## SCOPE
+
+Qubit stabilizer codes given as check matrices, with static depolarizing
+noise or one of the compiled extraction circuits above. Noise is independent
+depolarizing (`iid-dep`) or local-stochastic. The decoder whose failure is
+bounded is the two-stage decoder of this package, not BP+OSD or any decoder
+used in practice. Built-in codes (`python3 -m ftqc_non_css list-codes`): small
+references ([[5,1,3]], Steane, Shor), CSS pair-partition codes PP104, PP248
+and PP576, affine-permutation-matrix codes APM1152, APM2304 and APM4608, and
+halved non-CSS codes from n = 10 to n = 2082.
+
+## USE-WHEN
+
+- The code is not CSS (for example a halved pair-partition code).
+- The code is CSS but `cluster_cert` gives nothing at the p you need because
+  the interaction graph is nearly complete: typically rate near 1/2 and
+  n of several hundred or more.
+- You need a Pauli distance lower bound for a code of n up to a few thousand
+  with a symmetry group, as a proof a verifier can replay.
+- You need the cost of preparing and reading out a non-CSS block, which has
+  no product-state seed and so cannot reuse CSS preparation.
+
+## NOT-FOR
+
+- CSS codes at small or moderate n where exhaustive cluster enumeration is
+  feasible: `ftqc_decoders.cluster_cert` is 10⁴–10⁵ times tighter there
+  (PP104, PP248).
+- Surface codes: `ftqc_decoders.matching_peierls`.
+- CSS distance intervals with several independent proof legs: `ftqc_codes`.
+- Fault-tolerance properties of a single gadget on arbitrary inputs:
+  `ftqc_gadgets`.
+- Statements about a practical decoder such as BP+OSD. The certificate
+  bounds the failure of the two-stage decoder only.
+
+## INVOKE
+
+From the repository root, with `PYTHONPATH=$PWD/tools`:
+
+```sh
+python3 -m ftqc_non_css list-codes
+python3 -m ftqc_non_css certify --code halved_pp52 --d-lb 7 --t-core 2 --p 1/10000 --out "$out/pp52.json"
+python3 -m ftqc verify "$out/pp52.json"
+python3 -m ftqc_non_css selftest
+```
+
+`certify` runs Stage II for the static model of a roster code and replays
+its own witness; on [[52,15]] at p = 10⁻⁴ it returns
+U = 9.23 × 10⁻⁷ with t_core = 2 (failure needs weight ≥ 3), and
+1.29 × 10⁻⁸ with `--t-core 3`, in a fraction of a second. `ftqc verify`
+rebuilds the fault model and replays the witness (`CLAIM-EQUIVALENT`); a
+lowered bound is refused with `FORGED-BIPARTITE-KP-WITNESS`.
+
+The distance `--d-lb` is an input: `certify` prints a note on stderr saying
+so. Prove it first (needs the C++ search, built with
+`g++ -O3 -std=c++17 -pthread accel/symplectic_minweight.cpp -o symplectic_minweight`
+and found through `BOOTLOOPS_NON_CSS_ACCEL_BIN` or `PATH`):
+
+```python
+from ftqc_non_css.roster import get_code, get_cyclic_symmetry
+from ftqc_non_css.distance_lrat import prove_orbit_distance_bnb, verify_orbit_distance_bnb_receipt
+
+code, aux = get_code("halved_pp52")
+gens, roots = get_cyclic_symmetry(code, aux)
+receipt, shards = prove_orbit_distance_bnb(code, 7, gens, roots)      # C++ search, SBNB1 proof per orbit root
+print(verify_orbit_distance_bnb_receipt(code, receipt, shards)["d_lb"])  # pure-Python replay: 7
+```
+
+`prove_distance_lrat` (CaDiCaL, found through `BOOTLOOPS_CADICAL_BIN` or
+`PATH`) does the same without symmetry for small codes. Circuit-level
+models come from `schedules.build_knill_ec_schedule`,
+`build_steane_ec_schedule`, `build_two_flag_schedule` and
+`build_closed_box_spam`; `certify.certify_code_percolation` accepts orbit
+partitions and a Stage-I trapping receipt (`verify_lrat_trap=True`).
+
+To use a bound in a whole-algorithm certificate, register the distance and
+percolation receipts (`kind: non_css_distance`, `kind: percolation_cert`)
+and name them in an `algorithm-cert` spec with
+`"engine": "windowed-percolation-cert"` and `certified_percolation_terms`.
+The fields each registry entry needs are checked in
+`verify_registry_percolation_term` and `verify_registry_distance_entry` of
+[`ftqc/registry.py`](../ftqc/registry.py); the refusals are exercised by
+controls C31–C36 in `ftqc_compose/test_competition_exploits.py`.
+
+## INPUTS
+
+- A roster name, or a `SymplecticCode` built from (X mask, Z mask) pairs.
+- p as an exact rational string (`1/10000`); floats are refused.
+- d_lb, the proved distance lower bound, and t_core ≤ ⌊(d_lb − 1)/2⌋
+  (`DISTANCE-BUDGET-EXCEEDED` otherwise).
+- `--form`: `gint_quotient` (default, tightest), `bipartite_r_int` or
+  `bipartite_r1`. `--noise`: `local-stochastic` (default) or `iid-dep`.
+- Radii `--r-trap`, `--r-ball`: by default max(1, t_core) and
+  max(1, ⌈t_core/2⌉), the values `ftqc verify` uses when it replays.
+
+## OUTPUTS
+
+JSON receipts with exact rationals and SHA-256 provenance:
+
+| Schema | Claim |
+|---|---|
+| `ftqc_non_css-stabilizer-1` | a code's checks commute and have the stated n, k |
+| `ftqc_non_css-distance-1` | d ≥ `d_lb`, with `proof_method` LRAT or `SBNB1`, one shard per orbit root |
+| `ftqc_non_css-trapping-1` | the Stage-I table is complete up to t_core (LRAT) |
+| `ftqc_non_css-percolation-1` | logical failure ≤ `ler_hi_exact` per decoding window at p |
+
+In a percolation receipt, `ler_hi_exact` is the bound; `ler_hi_dec30` and
+`ler_hi_dec60` are the same number rounded upward to 30 and 60 digits;
+`w_fail` = t_core + 1 is the smallest failing cluster weight assumed;
+`theta` and the `witness` are the Kotecký–Preiss certificate.
+
+**Two fields decide what a percolation bound is conditional on, and a
+conditional receipt looks exactly like an unconditional one otherwise.**
+`claim.stage1_sha256` is empty unless a Stage-I LRAT completeness receipt
+was bound; with it empty, the bound assumes Stage I is complete.
+`diagnostics.d_lb_verified` is `false` on every receipt `certify` writes:
+the d_lb inside was not checked. The registry path (`percolation_cert`)
+demands a registered distance proof when d_lb > 3 or n > 150, but it does
+not demand a Stage-I receipt.
+
+Refusals raise `ValueError` with a named reason, so the CLI exits 1 with a
+traceback rather than the 0/1/2/3 codes of the other FTQC CLIs. Reasons
+include `NON-COMMUTING-STABILIZERS`, `NON-WEIGHT-PRESERVING-AUTOMORPHISM`,
+`TRIVIAL-STABILIZER-WITNESS`, `INCOMPLETE-ORBIT-ROOTS`, `DISTANCE-REFUTED`,
+`MISSING-LIVE-IDLE`, `UNCOSTED-NONCSS-SPAM`, `UNVERIFIED-NONCSS-SPAM`,
+`HOOK-DISTANCE-DROP`, `UNCOSTED-RETRY-EXHAUSTION`, `NON-CSS-REQUIRES-KNILL`,
+`AMBIGUOUS-TRAPPING-TABLE`, `DISTANCE-BUDGET-EXCEEDED`, `KP-INFEASIBLE` and
+`FORGED-BIPARTITE-KP-WITNESS`.
+
+## GATES
+
+Believe a percolation bound when:
+
+- `python3 -m ftqc verify` returns `CLAIM-EQUIVALENT` on the receipt;
+- d_lb comes from a `ftqc_non_css-distance-1` receipt that verifies, or from
+  a registry distance entry;
+- for an unconditional statement, `stage1_sha256` is non-empty (today this
+  holds only for t_core ≤ 2).
+
+The selftest (`python3 tools/ftqc_non_css/selftest.py`, under a second)
+checks:
+
+- **Exact oracle.** On [[5,1,3]] at ten rates from 10⁻⁵ to 2 × 10⁻³, and on
+  Steane at 10⁻³, U(p) is at least the decoder's exact failure probability
+  computed by summing over all 4ⁿ Pauli errors, by code that does not import
+  the bound solver. U(0) = 0.
+- **Planted defects.** A non-commuting code, a non-automorphism, a
+  stabilizer offered as a logical, an incomplete orbit-root set, a missing
+  idle, free or unverified non-CSS preparation, a missing retry cap, an
+  unflagged weight-12 check, Steane EC on a non-CSS code, an ambiguous
+  Stage-I table, t_core too large for d_lb, a forged witness and a lowered
+  bound in `ftqc verify`: each is refused with its named reason. Turning off
+  Stage-I rollback on a planted false correction makes the decoder fail.
+- **Monotonicity and rounding.** U falls from t_core = 1 to 2 to 3 on
+  Halved-PP52, and the 60-digit bound is at most the 30-digit one.
+- **Distance proofs** (C++ search needed): `SBNB1` proofs for [[5,1,3]],
+  Shor, Halved-PP52 (d ≥ 7) and the X sector of PP104 replay; a flipped
+  byte, a forged pack, a dropped shard and an inflated d_lb are refused; a
+  false d = 4 on Shor is refuted. A live CaDiCaL proof and a one-bit
+  tamper run when `cadical` is installed.
+- **Hygiene.** No float literal, `float` name or `/` division in the
+  package, and no host or user names.
+
+The research campaign that built the package also ran 15 single-defect
+mutants against the package and its four integration hooks; all 15 were
+caught. That audit is not part of the battery.
+
+## FOOTGUNS
+
+- **d_lb is trusted by `certify` and by `ftqc verify`.** A receipt that
+  claims d ≥ 9 for the Steane code verifies. Only the registry path checks
+  distance, and only above d_lb = 3 or n = 150.
+- **Stage-I completeness is assumed unless bound.** Every t_core ≥ 3 result
+  to date assumes it. The `windowed-percolation-cert` engine does not record
+  in the algorithm receipt whether its percolation terms had a Stage-I
+  receipt; read each registry entry.
+- **The circuit noise template is fixed in the registry path.** Knill and
+  Steane models are rebuilt with two-qubit, preparation and measurement
+  faults at p and single-qubit and idle faults at p/10, with rejection rate
+  1/20 and at most 30 retries. The Steane model is the Knill circuit
+  restricted to CSS codes.
+- **The ancilla supply is a contract.** Knill and Steane error correction
+  assume verified ancilla blocks delivered on time; their preparation is
+  priced as a retry tail, not scheduled in Q_peak or D_ticks.
+- **Two-flag models are effective.** `two_flag_12` and `two_flag_16` raise p
+  by the qubit degree and lower the distance by the hook bound; an
+  unflagged weight-2 hook halves the effective distance.
+- **Radii must match the replay.** Passing other `--r-trap`/`--r-ball`
+  values gives a receipt `ftqc verify` may refuse.
+- **Skipped legs still print PASS.** Without the C++ search or CaDiCaL the
+  selftest prints `SKIP` lines and `PASS (…, n named skips)`; the distance
+  proofs were then not exercised.
+
+## KNOWN GAPS
+
+- Stage-I LRAT completeness exists only for t_core ≤ 2 (32 of 740 campaign
+  runs). Deeper orders are conditional.
+- The bound is loose: within 7–9× of the exact failure probability on the
+  smallest codes, and 10⁴–10⁵ above cluster enumeration on PP104 and PP248.
+  At n ≈ 1000 its convergence stops near p ≈ 10⁻⁴.
+- Distance gaps are wide above n = 1000 (Halved-PP1038: 10 ≤ d ≤ 58;
+  APM4608: 11 ≤ d ≤ 290), which caps t_core.
+- No Lean statements. No percolation certificate for the fully priced
+  two-round extraction circuits used by the core qLDPC entries.
+- `certify` builds the static model only; circuit models are reached from
+  Python or through the registry.
+- The percolation receipt does not carry the distance receipt's digest.
+
+## Results
+
+From the campaign that built the package (December 2026; the monographs
+*Non-CSS percolation FTQC* and *Rate on trial* in the research repository):
+
+- **Distances.** 84 proofs over 23 codes up to n = 4608, including d ≥ 10
+  for Halved-PP1038, d ≥ 12 for APM1152, d ≥ 11 for APM2304 and APM4608,
+  and d = 12 exactly for Halved-PP2082.
+- **Percolation.** The bound falls by a fixed factor per contraction order:
+  14.5 for APM1152 with Steane EC and 16.1 for Halved-PP1038 with Knill EC
+  at p = 5 × 10⁻⁶, an effective threshold of about 7–8 × 10⁻⁵ at n ≈ 1000.
+- **Whole algorithms.** 48 arithmetic entries using PP576 [[576,148]],
+  APM1152 [[1152,580]] and the non-CSS Halved-PP186 [[186,65]] were accepted
+  at p = 5 × 10⁻⁶ and five over-budget entries were refused. They beat the
+  earlier best entries on 10 of 16 adder and multiplier benchmarks by
+  1.54–3.81× and lose the other six. A factor 2.58 of every ratio comes from
+  the 5-tick Knill/Steane cycle with its ancilla supply under contract
+  (FOOTGUNS); priced the same way, the earlier entries still lose 8
+  benchmarks by 1.33–2.15× and win A3 and B3 by 10–15%. With a surface-code
+  CCZ factory instead of a PP576 one, Halved-PP186 costs 199–437× the
+  earlier best entry.
+
+## Change log
+
+- 2026-12-06. Package added (`3ab2d8f`, `3215559`, `841e319`) and wired
+  into `ftqc` and `ftqc_compose` (`30fb234`).
+- 2026-12-06. `certify` receipts now carry a `diagnostics` block (code,
+  prior p, radii, `stage1_lrat_verified`, `d_lb_verified: false`), so
+  `ftqc verify` can replay them; before, it refused them with
+  `EXECUTION-REFUSED: 'code'`. The CLI radii default to the values `ftqc
+  verify` replays (they were fixed at 1, which mismatched for t_core ≥ 2),
+  `certify` warns that d_lb is trusted, and the selftest names its skipped
+  legs instead of passing silently.
+
+## CREDIT
+
+The tail bound is the cluster expansion of Kotecký and Preiss (Commun.
+Math. Phys. 103, 491, 1986). Teleportation error correction follows Knill
+(Nature 434, 39, 2005). Local-stochastic noise follows Aliferis, Gottesman
+and Preskill (arXiv:quant-ph/0504218). Small-set flip decoding of expander
+codes follows Fawzi, Grospellier and Leverrier (arXiv:1808.03821).
+The pair-partition lifted codes follow Lee, Okada, Maskara, Kasai and Zhou,
+*Design principles for ultra-high-rate quantum codes* (arXiv:2609.30069).
+LRAT proofs are produced by CaDiCaL (Pollitt, Fleury and Biere, SAT 2023)
+and checked by `ftqc_codes.lrat`.
+
+## License
+
+MIT License. Copyright (c) 2026 Anthropic, PBC. Documentation is licensed
+CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository root.

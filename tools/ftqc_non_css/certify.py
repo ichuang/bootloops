@@ -101,5 +101,26 @@ def certify_code_percolation(
     ver = verify_bipartite_perc_witness(model, cfg, receipt, stage1_receipt=stage1_receipt)
     receipt["claim"]["code_sha256"] = code.canonical_sha256()
     receipt["claim"]["verified_replay"] = ver["verified"]
+    if isinstance(code_or_name, str):
+        # Enough to rebuild the static model, so `python3 -m ftqc verify` can replay the witness.
+        p_q = Fraction(prior_p)
+        receipt["diagnostics"] = {
+            "code": code_or_name,
+            "n": code.n,
+            "k": code.k,
+            "prior_p": f"{p_q.numerator}/{p_q.denominator}",
+            "r_trap": int(r_trap),
+            "r_ball": int(r_ball),
+            "stage1_lrat_verified": stage1_receipt is not None,
+            # d_lb is taken from the caller; nothing here checks it against a distance proof.
+            "d_lb_verified": False,
+            "scope_meta": {
+                "scope": "static",
+                "d_lb_input": int(d_lb),
+                "physical_qubits_per_block": code.n,
+                "circuit_ticks": 1,
+                "exhaustion_penalty": "0/1",
+            },
+        }
     reject_floats(receipt, "certify_code_percolation")
     return receipt

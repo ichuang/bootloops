@@ -533,6 +533,8 @@ def verify_receipt(
                 d_in = int(smeta["d_lb_input"])
                 if isinstance(spec, dict) and "prior_p" in spec:
                     p_s = str(spec["prior_p"])
+                elif "prior_p" in diag:
+                    p_s = str(diag["prior_p"])
                 elif "per_qubit_read_budget" in diag.get("spam_audit", {}):
                     rb = Fraction(str(diag["spam_audit"]["per_qubit_read_budget"]))
                     p_est = rb * Fraction(10, 11)

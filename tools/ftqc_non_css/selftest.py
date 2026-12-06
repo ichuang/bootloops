@@ -57,6 +57,14 @@ from ftqc_non_css.schedules import (
 from ftqc_non_css.symplectic import SymplecticCode, pauli_weight, verify_local_clifford_automorphism
 
 
+SKIPS: list[str] = []
+
+
+def _skip(name: str, why: object) -> None:
+    SKIPS.append(name)
+    print(f"SKIP  {name}: {why}")
+
+
 def _must_fail(label: str, fn, substr: str) -> None:
     try:
         fn()
@@ -152,7 +160,8 @@ def check_p1_p2_symplectic_and_distance() -> None:
         bad_pf = bytearray(pf5)
         bad_pf[max(0, len(bad_pf) - 8)] ^= 1
         _must_fail("P2a lrat tamper", lambda: verify_distance_lrat_receipt(c5, rec5, bytes(bad_pf)), "LRAT")
-    except FileNotFoundError:
+    except FileNotFoundError as exc:
+        _skip("P2a live CaDiCaL distance proof", exc)
         # Pure-Python lrat check with embedded minimal valid proof / tamper guard still runs!
         cnf_min = "p cnf 1 2\n1 0\n-1 0\n"
         assert lrat.check(cnf_min, b"3 0 1 2 0\n")["steps"] == 1
@@ -210,6 +219,16 @@ def check_p5_p6_percolation_and_oracle() -> None:
         lambda: verify_bipartite_perc_witness(FaultBundleModel.from_symplectic_code(c5, prior_p="1/1000"), StageIConfig(d_lb=3, t_core=1), forged),
         "FORGED-BIPARTITE-KP-WITNESS",
     )
+
+    # P5c: a roster-named receipt replays through `ftqc verify`; a lowered bound is refused
+    from ftqc.verify import verify_receipt
+
+    rec_named = certify_code_percolation("steane_7_1_3", d_lb=3, t_core=1, prior_p="1/10000", r_trap=1, r_ball=1)
+    assert rec_named["diagnostics"]["d_lb_verified"] is False
+    assert verify_receipt(parse_strict_json(canonical(rec_named)))["verdict"] == "CLAIM-EQUIVALENT"
+    low = parse_strict_json(canonical(rec_named))
+    low["claim"]["ler_hi_exact"] = "1/10000000000"
+    assert not verify_receipt(low)["verified"]
 
     # P5b: Stage-I rollback failure when enable_rollback=False on planted Halved-PP10-Plain false peel witness
     dem10 = FaultBundleModel.from_symplectic_code(pp10p, prior_p="1/1000")
@@ -312,8 +331,8 @@ def check_p5_p6_percolation_and_oracle() -> None:
         # (d) Forged parent d_lb + 1 mismatch -> refused
         rec_forged = {**rec_52, "claim": {**rec_52["claim"], "d_lb": 8}}
         _must_fail("P6 SBNB1 forged d_lb", lambda: verify_orbit_distance_bnb_receipt(pp52, rec_forged, sh_52), "DISTANCE-UNVERIFIED")
-    except FileNotFoundError:
-        pass
+    except FileNotFoundError as exc:
+        _skip("P6 C++ accelerator and SBNB1 proofs", exc)
 
 
 def main() -> int:
@@ -324,7 +343,8 @@ def main() -> int:
     check_p3_p4_schedules_and_contraction()
     check_p5_p6_percolation_and_oracle()
     elapsed_ms = (time.monotonic_ns() - t0) // 1000000
-    print(f"ftqc_non_css selftest PASS ({elapsed_ms}ms)")
+    note = f", {len(SKIPS)} named skips" if SKIPS else ""
+    print(f"ftqc_non_css selftest PASS ({elapsed_ms}ms{note})")
     return 0
 
 
