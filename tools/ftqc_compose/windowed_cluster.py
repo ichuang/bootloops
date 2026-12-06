@@ -661,13 +661,16 @@ def _canonical_rates_and_peierls_opts(
     if noise_rates is not None:
         if not isinstance(noise_rates, dict):
             raise ValueError("NOISE-RATE-MISMATCH: noise_rates must be a dict")
-        rates_key = tuple((str(k), str(Fraction(noise_rates[k]))) for k in sorted(noise_rates))
-        if (
-            noise == "depolarizing"
-            and physical_p is not None
-            and set(noise_rates.keys()) == {"p_2q", "p_1q", "p_idle", "p_prep", "p_meas"}
-            and all(Fraction(v) == physical_p for _, v in rates_key)
-        ):
+        req_keys = ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")
+        missing = [k for k in req_keys if k not in noise_rates]
+        extra = [k for k in noise_rates if k not in req_keys]
+        if missing or extra:
+            raise ValueError(f"NOISE-RATE-MISMATCH: invalid noise_rates keys missing={missing} extra={extra}")
+        parsed_r: dict[str, Fraction] = {}
+        for k in req_keys:
+            parsed_r[k] = parse_exact_probability(noise_rates[k], allow_zero=True, allow_one=False, max_half=True)
+        rates_key = tuple((k, f"{parsed_r[k].numerator}/{parsed_r[k].denominator}") for k in sorted(req_keys))
+        if noise == "depolarizing" and physical_p is not None and all(parsed_r[k] == physical_p for k in req_keys):
             noise_rates = None
             rates_key = None
 
@@ -796,8 +799,12 @@ def _certify_windowed_matching_peierls_uncached(
                     }
                     if "noise_rates" in spec and spec["noise_rates"] is not None:
                         sub_spec["noise_rates"] = spec["noise_rates"]
-                    if "peierls_options" in spec and spec["peierls_options"] is not None:
-                        sub_spec["peierls_options"] = spec["peierls_options"]
+                    po_fwd = dict(spec.get("peierls_options") or {})
+                    for _pk in ("mgf_mode", "optimize_chernoff_t", "sqrt_t_grid", "l_exact", "fixed_cw_u"):
+                        if _pk in spec and _pk not in po_fwd:
+                            po_fwd[_pk] = spec[_pk]
+                    if po_fwd:
+                        sub_spec["peierls_options"] = po_fwd
                     cache_pair[key] = certify_windowed_matching_peierls(sub_spec)
                 sub = cache_pair[key]
                 b_ler = Fraction(sub["ler_hi_exact"])

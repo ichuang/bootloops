@@ -765,6 +765,10 @@ def _validate_macro_boxes(
                     prod_spec.get("output_patches_per_delivery", out_per),
                     f"boxes[{idx}].output_patches_per_delivery",
                 )
+                if k_out < out_per:
+                    raise ValueError(
+                        f"POOL-CORRIDOR-UNDERALLOCATED: boxes[{idx}] output_patches_per_delivery={k_out} < outputs_per_delivery={out_per}"
+                    )
                 min_mux = corr_width * corr_length * (2 * corr_d * corr_d)
                 if pool_mux_qubits < min_mux:
                     raise ValueError(
@@ -787,6 +791,7 @@ def _validate_macro_boxes(
                     "corr_width": corr_width,
                     "corr_length": corr_length,
                     "corridor_distance": corr_d,
+                    "output_patches_per_delivery": k_out,
                     "pool_corridor_mem_windows": deliveries * k_out * ((pool_drain_ticks + corr_d - 1) // corr_d),
                     "pool_corridor_surg_windows": deliveries * k_out * corr_length,
                 }
@@ -1563,7 +1568,11 @@ def _eval_ft_bound(
                 if (fac_rates is None or (dec_noise == "depolarizing" and all(v == p for v in fac_rates.values())))
                 else {k: f"{v.numerator}/{v.denominator}" for k, v in fac_rates.items()}
             )
-            fac_po = fspec.get("peierls_options", peierls_opts)
+            fac_po = fspec["peierls_options"] if ("peierls_options" in fspec and fspec["peierls_options"] is not None) else peierls_opts
+            if fac_po is not None and str(fac_po.get("mgf_mode", "legacy")).lower() == "bernoulli" and dec_noise != "depolarizing":
+                raise ValueError(
+                    f"BERNOULLI-LS-FORBIDDEN: surface_factories.{rkind} Bernoulli requires depolarizing noise"
+                )
             if scheme == "surface-rm15":
                 rm_spec = {
                     "physical_p": str(p),
@@ -1650,6 +1659,17 @@ def _eval_ft_bound(
                     )
                 if fb.get("retry_mode") == "pooled":
                     cd = int(fb["corridor_distance"])
+                    req_patches = int(der.get("output_patches_per_delivery", der.get("outputs_per_delivery", 1)))
+                    if int(fb.get("output_patches_per_delivery", 0)) < req_patches:
+                        raise ValueError(
+                            f"POOL-CORRIDOR-UNDERALLOCATED: factory {fb['name']!r} output_patches_per_delivery={fb.get('output_patches_per_delivery', 0)} < derived {req_patches}"
+                        )
+                    der_dists = der.get("distances", {})
+                    req_cd = int(der_dists.get("d_fac", der_dists.get("d2", der_dists.get("d1", d))))
+                    if cd < req_cd:
+                        raise ValueError(
+                            f"POOL-CORRIDOR-UNDERALLOCATED: factory {fb['name']!r} corridor_distance={cd} < factory output distance {req_cd}"
+                        )
                     fac_nr_k = _canonical_rates_tuple(fac_rates_str)
                     fac_po_k = _canonical_peierls_tuple(fac_po)
                     pool_corr_err += int(fb["pool_corridor_mem_windows"]) * _cached_surface_memory_ler(
@@ -1688,6 +1708,10 @@ def _eval_ft_bound(
             wd = _pos_int(wspec.get("distance", d), f"clifford_windows[{idx}].distance")
             wr = _pos_int(wspec.get("rounds", wd), f"clifford_windows[{idx}].rounds")
             wcnt = _pos_int(wspec.get("count", 1), f"clifford_windows[{idx}].count")
+            if wd > d:
+                raise ValueError(
+                    f"WINDOW-DISTANCE-MISMATCH: clifford_windows[{idx}] distance={wd} > ft_bound.distance={d}"
+                )
             if wr < wd:
                 raise ValueError(f"INSUFFICIENT-BUFFER: clifford_windows[{idx}] rounds={wr} < distance={wd}")
             win_rates = _validate_pinned_noise_rates(

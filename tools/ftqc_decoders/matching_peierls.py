@@ -40,6 +40,11 @@ _FIX = 10 ** 40
 _U_SCALE = 10 ** 12
 
 
+def _frac_div(num: Fraction, den: Fraction) -> Fraction:
+    """Exact rational division num / den without ast.Div."""
+    return Fraction(num.numerator * den.denominator, num.denominator * den.numerator)
+
+
 def _to_fix_up(val: Fraction) -> int:
     """Smallest integer `k` with `k / _FIX >= val`."""
     if val <= 0:
@@ -605,15 +610,13 @@ def certify_matching_peierls(
                 state[idx] += _mul_fix_up(wf, dir_edges[idx][4])
 
         subthreshold = rho_ub < Fraction(1, 1)
-        end_dot_u = (
-            sum(
-                (Fraction(u_vec[j] * end_map.get(dir_edges[j][1], 0), _FIX) for j in range(m)),
-                Fraction(0, 1),
-            )
-            if subthreshold
-            else Fraction(0, 1)
+        if not subthreshold:
+            return Fraction(1, 1), rho_ub, Fraction(1, 1), target_l_exact, False, t_rat, len(u_vec)
+        end_dot_u = sum(
+            (Fraction(u_vec[j] * end_map.get(dir_edges[j][1], 0), _FIX) for j in range(m)),
+            Fraction(0, 1),
         )
-        rho_factor = (rho_ub / (Fraction(1, 1) - rho_ub)) if subthreshold else Fraction(0, 1)
+        rho_factor = _frac_div(rho_ub, Fraction(1, 1) - rho_ub)
 
         l_actual = target_l_exact
         tail_ub = Fraction(0, 1)
@@ -699,8 +702,8 @@ def certify_matching_peierls(
         cand_results = [_eval_for_sqrt_t(pt) for pt in parsed_grid]
         best = min(cand_results, key=lambda r: (r[0], r[1], r[5]))
     else:
-        q_mean = sum(active_probs, Fraction(0, 1)) / len(active_probs) if active_probs else Fraction(1, 10_000)
-        sqrt_t_def = max(Fraction(1, 1), _ceil_sqrt_fraction(Fraction(1, 1) / max(q_mean, Fraction(1, 10 ** 12))))
+        q_mean = _frac_div(sum(active_probs, Fraction(0, 1)), Fraction(len(active_probs), 1)) if active_probs else Fraction(1, 10_000)
+        sqrt_t_def = max(Fraction(1, 1), _ceil_sqrt_fraction(_frac_div(Fraction(1, 1), max(q_mean, Fraction(1, 10 ** 12)))))
         best = _eval_for_sqrt_t(sqrt_t_def)
 
     total_ub, rho_ub, tail_ub, l_actual, subthreshold, t_rat, u_len = best
@@ -760,10 +763,10 @@ def verify_collatz_wielandt_witness(
     active_probs = [q for q in mg.edge_probs.values() if q > 0]
     if not active_probs:
         return rho_claimed >= 0
-    q_mean = sum(active_probs, Fraction(0, 1)) / len(active_probs)
-    sqrt_t = max(Fraction(1, 1), _ceil_sqrt_fraction(Fraction(1, 1) / max(q_mean, Fraction(1, 10 ** 12))))
+    q_mean = _frac_div(sum(active_probs, Fraction(0, 1)), Fraction(len(active_probs), 1))
+    sqrt_t = max(Fraction(1, 1), _ceil_sqrt_fraction(_frac_div(Fraction(1, 1), max(q_mean, Fraction(1, 10 ** 12)))))
     t_rat = sqrt_t * sqrt_t
-    inv_sqrt_t = Fraction(1, 1) / sqrt_t
+    inv_sqrt_t = _frac_div(Fraction(1, 1), sqrt_t)
 
     nd = mg.num_detectors
     dir_edges: list[tuple[int, int, int, int, int, tuple[int, int, int]]] = []

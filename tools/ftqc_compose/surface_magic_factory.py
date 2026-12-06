@@ -274,11 +274,11 @@ def _resolve_dependency_file(path_val: str | None, id_val: str | None, want_sha:
         dep_root = Path(dep_root_str)
         candidates = []
         if id_val:
-            candidates.append(dep_root / id_val)
+            candidates.append(dep_root.joinpath(id_val))
         if path_val:
-            candidates.append(dep_root / Path(path_val).name)
+            candidates.append(dep_root.joinpath(Path(path_val).name))
         if want_sha:
-            candidates.append(dep_root / f"{want_sha.lower()}.json")
+            candidates.append(dep_root.joinpath(f"{want_sha.lower()}.json"))
         for cand in candidates:
             if cand.is_file():
                 return cand
@@ -598,9 +598,9 @@ def _rm15_exact(r_in: Fraction) -> tuple[Fraction, Fraction]:
     u7 = u ** 7
     u8 = u7 * u
     u15 = u8 * u7
-    p_acc = (Fraction(1, 1) + 15 * u8) / 16
-    v_bias = (u15 + 15 * u7) / (Fraction(1, 1) + 15 * u8)
-    cond_err = (Fraction(1, 1) - v_bias) / 2
+    p_acc = (Fraction(1, 1) + 15 * u8) * Fraction(1, 16)
+    v_bias = _frac_div(u15 + 15 * u7, Fraction(1, 1) + 15 * u8)
+    cond_err = (Fraction(1, 1) - v_bias) * Fraction(1, 2)
     return p_acc, cond_err
 
 
@@ -609,9 +609,9 @@ def _ccz8_exact(r_in: Fraction) -> tuple[Fraction, Fraction]:
     v = Fraction(1, 1) - 2 * r_in
     v4 = v ** 4
     v8 = v4 * v4
-    p_acc = (Fraction(1, 1) + v8) / 2
+    p_acc = (Fraction(1, 1) + v8) * Fraction(1, 2)
     one_minus_v4 = Fraction(1, 1) - v4
-    cond_err = Fraction(7, 8) * (one_minus_v4 * one_minus_v4) / (Fraction(1, 1) + v8)
+    cond_err = _frac_div(Fraction(7, 8) * (one_minus_v4 * one_minus_v4), Fraction(1, 1) + v8)
     return p_acc, cond_err
 
 
@@ -697,10 +697,12 @@ def certify_surface_rm15_factory(spec: dict[str, Any]) -> dict[str, Any]:
         "unit_qubits": unit_q,
         "unit_ticks": unit_t,
         "outputs_per_delivery": 1,
+        "output_patches_per_delivery": 1,
         "batch_correlated": False,
         "produces": {
             "kind": "t_d2",
             "outputs_per_delivery": 1,
+            "output_patches_per_delivery": 1,
             "accept_prob_lower": _round_down(p_acc),
             "unit_qubits": unit_q,
             "unit_ticks": unit_t,
@@ -776,10 +778,12 @@ def certify_surface_ccz_factory(spec: dict[str, Any]) -> dict[str, Any]:
         "unit_qubits": unit_q,
         "unit_ticks": unit_t,
         "outputs_per_delivery": 1,
+        "output_patches_per_delivery": 3,
         "batch_correlated": False,
         "produces": {
             "kind": kind,
             "outputs_per_delivery": 1,
+            "output_patches_per_delivery": 3,
             "accept_prob_lower": _round_down(p_acc),
             "unit_qubits": unit_q,
             "unit_ticks": unit_t,
@@ -826,9 +830,11 @@ def _build_corner_injection_no_q0_circuit(d0: int, sec: str, rounds: int) -> Cir
     detectors: list[list[int]] = []
     rec_cnt = 0
 
-    def emit(ops: list[Op]) -> None:
+    def emit(ops: list[Op], *, round_idx: int) -> None:
         busy = {q for op in ops for q in op.qs}
-        ticks.append(list(ops) + [Op("I", (q,), noisy=(q != 0)) for q in sorted(live_all - busy)])
+        ticks.append(
+            list(ops) + [Op("I", (q,), noisy=(q != 0 or round_idx > 0)) for q in sorted(live_all - busy)]
+        )
 
     prep_ops: list[Op] = []
     init_kind: dict[int, str] = {}
@@ -849,7 +855,7 @@ def _build_corner_injection_no_q0_circuit(d0: int, sec: str, rounds: int) -> Cir
 
     last_rec: dict[int, int] = {}
     for rnd in range(rounds):
-        emit([Op("RX" if k == "X" else "R", (m,)) for k, _, _, m in checks])
+        emit([Op("RX" if k == "X" else "R", (m,)) for k, _, _, m in checks], round_idx=rnd)
         for step in range(4):
             ops: list[Op] = []
             for k, _, cells, m in checks:
@@ -857,14 +863,14 @@ def _build_corner_injection_no_q0_circuit(d0: int, sec: str, rounds: int) -> Cir
                 if dk in cells:
                     dq = cells[dk]
                     ops.append(Op("CX", (m, dq) if k == "X" else (dq, m), noisy=not (rnd == 0 and dq == 0)))
-            emit(ops)
+            emit(ops, round_idx=rnd)
         mops: list[Op] = []
         cur: dict[int, int] = {}
         for k, _, _, m in checks:
             mops.append(Op("MX" if k == "X" else "M", (m,)))
             cur[m] = rec_cnt
             rec_cnt += 1
-        emit(mops)
+        emit(mops, round_idx=rnd)
         for k, _, cells, m in checks:
             rn = cur[m]
             if rnd == 0:
@@ -1363,7 +1369,8 @@ def _audit_recycled_ppr_algebra(catalog_name: str, target_kind: str) -> dict[str
     conv_rounds = 0
     if is_bgm36:
         s_12 = abs(pq_coord[out_pqs[1]][1] - pq_coord[out_pqs[2]][1]) + 1
-        conv_wins = 2 * (2 + s_12) + 2
+        s_y = max(abs(pq_coord[out_pqs[0]][1] - cat_y_0[1]), abs(pq_coord[out_pqs[1]][1] - cat_y_0[1])) + 1
+        conv_wins = 2 * (2 + s_12) + 2 * (1 + s_y)
         conv_rounds = 4
 
     distance_cert = fac.certify_distance()
@@ -1490,7 +1497,8 @@ def certify_surface_ppr_factory(spec: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"{scheme} acceptance probability dropped to <= 0")
 
     unit_q = alg_audit["total_tiles"] * (2 * d_fac * d_fac)
-    k_out = alg_audit["k_outputs"]
+    n_patches = alg_audit["k_outputs"]
+    k_out = n_patches // 3 if target_kind in ("ccz", "2ccz") else n_patches
     batch_corr = k_out > 1
 
     return {
@@ -1516,10 +1524,12 @@ def certify_surface_ppr_factory(spec: dict[str, Any]) -> dict[str, Any]:
         "unit_qubits": unit_q,
         "unit_ticks": t_unit,
         "outputs_per_delivery": k_out,
+        "output_patches_per_delivery": n_patches,
         "batch_correlated": batch_corr,
         "produces": {
             "kind": out_kind,
             "outputs_per_delivery": k_out,
+            "output_patches_per_delivery": n_patches,
             "accept_prob_lower": _round_down(p_acc),
             "unit_qubits": unit_q,
             "unit_ticks": t_unit,
@@ -1607,10 +1617,17 @@ def certify_surface_two_stage_ccz_factory(spec: dict[str, Any]) -> dict[str, Any
     cliff2 = min(Fraction(1, 1), n2_surg * eps_surg2 + n2_mem * eps_mem2)
 
     one = Fraction(1, 1)
-    p_acc_total = max(Fraction(0, 1), (p_acc1 ** n2) * (one - cliff2) * p_acc2_dist)
-    bayes_num = (one - cliff2) * p_acc2_dist * eps2_dist + cliff2
-    bayes_den = (one - cliff2) * p_acc2_dist + cliff2
-    eps_out = one if bayes_den <= 0 else min(one, _frac_div(bayes_num, bayes_den))
+    if k1 == 1:
+        p_acc_total = max(Fraction(0, 1), (p_acc1 ** n2) * (one - cliff2) * p_acc2_dist)
+        bayes_num = (one - cliff2) * p_acc2_dist * eps2_dist + cliff2
+        bayes_den = (one - cliff2) * p_acc2_dist + cliff2
+        eps_out = one if bayes_den <= 0 else min(one, _frac_div(bayes_num, bayes_den))
+    else:
+        p_acc2_one = (one - cliff2) * p_acc2_dist
+        p_acc2_joint = max(Fraction(0, 1), one - k1 * (one - p_acc2_one))
+        p_acc_total = max(Fraction(0, 1), (p_acc1 ** n2) * p_acc2_joint)
+        bayes_num = k1 * ((one - cliff2) * p_acc2_dist * eps2_dist + cliff2)
+        eps_out = one if p_acc2_joint <= 0 else min(one, _frac_div(bayes_num, p_acc2_joint))
     if p_acc_total <= 0:
         raise ValueError(f"{scheme} acceptance probability dropped to <= 0")
 
@@ -1640,10 +1657,12 @@ def certify_surface_two_stage_ccz_factory(spec: dict[str, Any]) -> dict[str, Any
         "unit_qubits": unit_q,
         "unit_ticks": unit_t,
         "outputs_per_delivery": k1,
+        "output_patches_per_delivery": 3 * k1,
         "batch_correlated": batch_corr,
         "produces": {
             "kind": out_kind,
             "outputs_per_delivery": k1,
+            "output_patches_per_delivery": 3 * k1,
             "accept_prob_lower": _round_down(p_acc_total),
             "unit_qubits": unit_q,
             "unit_ticks": unit_t,

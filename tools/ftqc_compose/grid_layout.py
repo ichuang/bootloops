@@ -182,6 +182,7 @@ def validate_grid_floorplan(
 
         # Verify connected magic-delivery / bridge routes along adjacent regions
         band_routes = 0
+        band_fac_routes = 0
         for rt_idx, route in enumerate(band.get("magic_routes", [])):
             path = route.get("path")
             if not isinstance(path, list) or len(path) < 2:
@@ -196,8 +197,13 @@ def validate_grid_floorplan(
                     )
             route_count += 1
             band_routes += 1
-        if strict and pooled_ranges and any(max(ts, ps) < min(te, pe) for ps, pe in pooled_ranges) and band_routes == 0:
-            raise ValueError("INVALID-GRID-FLOORPLAN: pooled factory tick_band requires verified magic_routes corridor")
+            if any(role_by_name.get(str(x)) == "factory" for x in path):
+                band_fac_routes += 1
+        if strict and pooled_ranges and any(max(ts, ps) < min(te, pe) for ps, pe in pooled_ranges):
+            if band_routes == 0 or ("factory" in role_by_name.values() and band_fac_routes == 0):
+                raise ValueError(
+                    "INVALID-GRID-FLOORPLAN: pooled factory tick_band requires verified factory-connected magic_routes corridor"
+                )
 
     # Check tick coverage of all active schedule boxes
     covered_bands.sort()

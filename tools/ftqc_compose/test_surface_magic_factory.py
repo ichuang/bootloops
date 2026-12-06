@@ -218,21 +218,29 @@ class TestSurfaceMagicFactory(unittest.TestCase):
         from ftqc_compose.surface_magic_factory import certify_surface_rm15_factory
 
         comp_dir = Path(__file__).resolve().parent
-        for fname in (
-            "windowed_cluster.py",
-            "surface_magic_factory.py",
-            "grid_layout.py",
-            "lowering_audit.py",
-        ):
-            src = (comp_dir / fname).read_text(encoding="utf-8")
-            tree = ast.parse(src, filename=fname)
+        dec_dir = comp_dir.parent.joinpath("ftqc_decoders")
+        zero_div_files = [
+            comp_dir.joinpath("windowed_cluster.py"),
+            comp_dir.joinpath("surface_magic_factory.py"),
+            comp_dir.joinpath("grid_layout.py"),
+            comp_dir.joinpath("lowering_audit.py"),
+            dec_dir.joinpath("matching_peierls.py"),
+        ]
+        for fpath in zero_div_files + [comp_dir.joinpath("algorithm_cert.py")]:
+            src = fpath.read_text(encoding="utf-8")
+            tree = ast.parse(src, filename=fpath.name)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Constant) and not isinstance(
                     node.value, (str, int, bool, bytes, type(None), tuple, type(Ellipsis))
                 ):
-                    raise AssertionError(f"Non-exact constant {node.value!r} in {fname}:{node.lineno}")
+                    raise AssertionError(f"Non-exact constant {node.value!r} in {fpath.name}:{node.lineno}")
                 if isinstance(node, ast.Name) and node.id in ("float", "complex"):
-                    raise AssertionError(f"Forbidden builtin {node.id} in {fname}:{node.lineno}")
+                    if fpath in zero_div_files:
+                        raise AssertionError(f"Forbidden builtin {node.id} in {fpath.name}:{node.lineno}")
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("float", "complex"):
+                    raise AssertionError(f"Forbidden call {node.func.id}() in {fpath.name}:{node.lineno}")
+                if fpath in zero_div_files and isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+                    raise AssertionError(f"Forbidden ast.Div (/) in {fpath.name}:{node.lineno}")
 
         p_u = "1/10000"
         r_leg = certify_surface_rm15_factory({"physical_p": p_u, "d0": 3, "d1": 5, "stages": 1})
@@ -295,12 +303,16 @@ class TestSurfaceMagicFactory(unittest.TestCase):
             {"scheme": "surface-bgm36-ccz", "physical_p": "1/10000", "d0": 5, "d_fac": 9, "r_inj": 3, "peierls_options": po}
         )
         self.assertEqual(r_bgm36["unit_qubits"], 21 * 2 * 9 * 9)
+        self.assertEqual(r_bgm36["outputs_per_delivery"], 1)
+        self.assertEqual(r_bgm36["output_patches_per_delivery"], 3)
+        self.assertFalse(r_bgm36["batch_correlated"])
         self.assertGreater(Fraction(r_bgm36["accept_prob_lower_exact"]), Fraction(9, 10))
 
         r_bh14_ccz = certify_surface_two_stage_ccz_factory(
-            {"scheme": "surface-bh14-ccz", "physical_p": "1/10000", "d0": 3, "d1": 5, "d2": 7, "r_inj": 3, "peierls_options": po}
+            {"scheme": "surface-bh14-ccz", "physical_p": "1/10000", "d0": 5, "d1": 7, "d2": 9, "r_inj": 3, "peierls_options": po}
         )
         self.assertEqual(r_bh14_ccz["outputs_per_delivery"], 2)
+        self.assertEqual(r_bh14_ccz["output_patches_per_delivery"], 6)
         self.assertTrue(r_bh14_ccz["batch_correlated"])
         self.assertGreater(Fraction(r_bh14_ccz["accept_prob_lower_exact"]), 0)
 
