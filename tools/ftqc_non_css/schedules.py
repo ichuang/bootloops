@@ -205,10 +205,10 @@ def build_knill_ec_schedule(
         s_tab.append((0, sx, sz, sx ^ sz))
         o_tab.append((0, ox, oz, ox ^ oz))
         probs.append(c2 + cm + ci)
-        # Ancilla teleportation output wire B_i (PREP + CX + IDLE): scales by (1 - rho)^-1!
+        # Ancilla teleportation output wire B_i (PREP + CX + 2*IDLE): scales by (1 - rho)^-1!
         s_tab.append((0, sx, sz, sx ^ sz))
         o_tab.append((0, ox, oz, ox ^ oz))
-        probs.append((cp + c2 + c1) * anc_factor)
+        probs.append((cp + c2 + 2 * ci) * anc_factor)
 
     dem = FaultBundleModel(
         f"knill_ec_{code.name}_dem",
@@ -229,6 +229,13 @@ def build_knill_ec_schedule(
             "delta_anc": delta_anc,
             "rho_rej": str(rho),
             "r_max": r_max,
+            "noise_rates": {
+                "p_1q": str(c1),
+                "p_2q": str(c2),
+                "p_prep": str(cp),
+                "p_meas": str(cm),
+                "p_idle": str(ci),
+            },
         },
     )
     spar = dem.sparsity_params()
@@ -265,19 +272,141 @@ def build_steane_ec_schedule(
     r_max: int | None = None,
     include_observables: bool = True,
 ) -> dict[str, Any]:
-    """Compile CSS-only 1-to-1 Steane ancilla-block EC; refuse non-CSS codes."""
+    """Compile CSS-only 1-to-1 Steane ancilla-block EC (`steane_ec_<code>_dem`); refuse non-CSS codes."""
     if not code.is_css:
         raise ValueError(
             f"NON-CSS-REQUIRES-KNILL: {code.name} is non-CSS; transversal Steane-EC is undefined"
         )
-    res = build_knill_ec_schedule(
-        code,
-        p_1q=p_1q, p_2q=p_2q, p_prep=p_prep, p_meas=p_meas, p_idle=p_idle,
-        delta_anc=1, d_lb=d_lb, d_ver=d_ver, rho_rej=rho_rej, r_max=r_max, include_observables=include_observables,
+    n = code.n
+    c1 = _to_fraction(p_1q, "p_1q")
+    c2 = _to_fraction(p_2q, "p_2q")
+    cp = _to_fraction(p_prep, "p_prep")
+    cm = _to_fraction(p_meas, "p_meas")
+    ci = _to_fraction(p_idle, "p_idle")
+    d_lb = int(d_lb)
+    effective_d_ver = d_lb if d_ver is None else int(d_ver)
+    if effective_d_ver < d_lb:
+        raise ValueError(
+            f"ANCILLA-VERIFICATION-TOO-WEAK: d_ver={effective_d_ver} < d_lb={d_lb} in {code.name}"
+        )
+    rho = _to_fraction(rho_rej, "rho_rej")
+    if rho > 0 and (r_max is None or int(r_max) < 1):
+        raise ValueError("UNCOSTED-RETRY-EXHAUSTION: retry rejection > 0 requires finite r_max >= 1")
+
+    # Explicit 4-tick CSS Steane EC SyncCircuit (D=0..n-1, A=n..2n-1 |+>_L, B=2n..3n-1 |0>_L)
+    circ = SyncCircuit(3 * n, name=f"steane_ec_{code.name}", strict_pricing=True)
+    circ.add_tick(
+        [("PREP_0", q, cp) for q in range(n)]
+        + [("PREP_PLUS", n + q, cp) for q in range(n)]
+        + [("PREP_0", 2 * n + q, cp) for q in range(n)]
     )
-    res["schedule"] = "steane_ec"
-    res["max_data_spread"] = 1
-    return res
+    circ.add_tick([("CX", (n + q, q), c2) for q in range(n)] + [("IDLE", 2 * n + q, ci) for q in range(n)])
+    circ.add_tick([("CX", (q, 2 * n + q), c2) for q in range(n)] + [("IDLE", n + q, ci) for q in range(n)])
+    circ.add_tick(
+        [("IDLE", q, ci) for q in range(n)]
+        + [("MEAS_X", n + q, cm) for q in range(n)]
+        + [("MEAS_Z", 2 * n + q, cm) for q in range(n)]
+    )
+
+    ind_checks = list(code.checks)
+    n_det = len(ind_checks)
+    sx_l = [0] * n
+    sz_l = [0] * n
+    for r, (ax, az) in enumerate(ind_checks):
+        rb = 1 << r
+        u = az
+        while u:
+            lsb = u & -u
+            sx_l[lsb.bit_length() - 1] |= rb
+            u ^= lsb
+        u = ax
+        while u:
+            lsb = u & -u
+            sz_l[lsb.bit_length() - 1] |= rb
+            u ^= lsb
+    if include_observables:
+        pairs = code.logical_pairs(reduce_weight=False)
+        n_obs = 2 * len(pairs)
+        ox_l = [0] * n
+        oz_l = [0] * n
+        for j, (xl, zl) in enumerate(pairs):
+            b0 = 1 << (2 * j)
+            b1 = 1 << (2 * j + 1)
+            for mask, ob in ((zl[1], b0), (xl[1], b1)):
+                u = mask
+                while u:
+                    lsb = u & -u
+                    ox_l[lsb.bit_length() - 1] |= ob
+                    u ^= lsb
+            for mask, ob in ((zl[0], b0), (xl[0], b1)):
+                u = mask
+                while u:
+                    lsb = u & -u
+                    oz_l[lsb.bit_length() - 1] |= ob
+                    u ^= lsb
+    else:
+        n_obs = 0
+        ox_l = [0] * n
+        oz_l = [0] * n
+
+    anc_factor = (Fraction(1, 1) - rho) ** -1 if rho > 0 else Fraction(1, 1)
+    exh_pen = (rho ** int(r_max)) if rho > 0 else Fraction(0, 1)
+    s_tab: list[tuple[int, int, int, int]] = []
+    o_tab: list[tuple[int, int, int, int]] = []
+    probs: list[Fraction] = []
+    for q in range(n):
+        sx, sz = sx_l[q], sz_l[q]
+        ox, oz = ox_l[q], oz_l[q]
+        # Data wire D_q: CX(A->D) + CX(D->B) + IDLE(t3)
+        s_tab.append((0, sx, sz, sx ^ sz))
+        o_tab.append((0, ox, oz, ox ^ oz))
+        probs.append(2 * c2 + ci)
+        # Ancilla A_q (|+>_L): PREP + CX(A->D) + IDLE(t2) + MEAS_X
+        s_tab.append((0, sx, sz, sx ^ sz))
+        o_tab.append((0, ox, oz, ox ^ oz))
+        probs.append((cp + c2 + ci + cm) * anc_factor)
+        # Ancilla B_q (|0>_L): PREP + IDLE(t1) + CX(D->B) + MEAS_Z
+        s_tab.append((0, sx, sz, sx ^ sz))
+        o_tab.append((0, ox, oz, ox ^ oz))
+        probs.append((cp + ci + c2 + cm) * anc_factor)
+
+    dem = FaultBundleModel(
+        f"steane_ec_{code.name}_dem",
+        3 * n,
+        n_det,
+        n_obs,
+        [2] * (3 * n),
+        s_tab,
+        o_tab,
+        probs,
+        exhaustion_budget=exh_pen,
+        meta={
+            "schedule": "steane_ec",
+            "d_lb": d_lb,
+            "d_ver": effective_d_ver,
+            "d_circ": min(d_lb, effective_d_ver),
+            "rho_rej": str(rho),
+            "r_max": r_max,
+            "noise_rates": {
+                "p_1q": str(c1),
+                "p_2q": str(c2),
+                "p_prep": str(cp),
+                "p_meas": str(cm),
+                "p_idle": str(ci),
+            },
+        },
+    )
+    return {
+        "schedule": "steane_ec",
+        "code": code.name,
+        "d_circ": min(d_lb, effective_d_ver),
+        "max_data_spread": 1,
+        "ng_preskill_factor": anc_factor,
+        "exhaustion_penalty": exh_pen,
+        "sparsity": dem.sparsity_params(),
+        "dem": dem,
+        "circuit_ticks": len(circ.ticks),
+    }
 
 
 def certify_2flag_circuit_distance(

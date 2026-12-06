@@ -52,6 +52,11 @@ from ftqc_non_css.percolation_kp import (
     solve_orbit_bipartite_kp,
     verify_bipartite_perc_witness,
 )
+from ftqc_non_css.ancilla_factory import (
+    compile_knill_ancilla_factory,
+    compile_steane_ancilla_factory,
+    verify_ancilla_factory_receipt,
+)
 from ftqc_non_css.roster import get_code, get_cyclic_symmetry
 from ftqc_non_css.schedules import (
     build_cat_split_schedule,
@@ -502,6 +507,56 @@ def check_p7_distance_binding() -> None:
     c5_dup["claim"]["shards"] = [c5_fix["claim"]["shards"][0], c5_fix["claim"]["shards"][0]]
     _must_fail("P7 BUG-2 duplicate roots", lambda: verify_distance_receipt_payload(c5, c5_dup), "CODE-RECEIPT-UNVERIFIED")
 
+def check_p8_ancilla_factory_and_stage1_fixtures() -> None:
+    import base64
+    import gzip
+
+    c5, _ = get_code("five_qubit_5_1_3")
+    st, _ = get_code("steane_7_1_3")
+
+    st_ec = build_steane_ec_schedule(
+        st,
+        p_1q="1/10000", p_2q="1/10000", p_prep="1/10000", p_meas="1/10000", p_idle="1/10000",
+        d_lb=3, d_ver=3, rho_rej="1/20", r_max=30, include_observables=True,
+    )
+    assert st_ec["dem"].name == "steane_ec_steane_7_1_3_dem"
+    assert st_ec["dem"].n_locs == 3 * st.n
+
+    z_st = compile_steane_ancilla_factory(st, p_phys="0/1", d_lb=3, r_max=30)
+    assert z_st["claim"]["rho_rej_upper_exact"] == "0/1"
+    assert z_st["claim"]["accept_prob_lower_exact"] == "1/1"
+    assert z_st["claim"]["residual_output_error_exact"] == "0/1"
+    assert z_st["claim"]["exhaustion_penalty_exact"] == "0/1"
+
+    z_k5 = compile_knill_ancilla_factory(c5, p_phys="0/1", d_lb=3, r_max=30)
+    assert z_k5["claim"]["rho_rej_upper_exact"] == "0/1"
+    assert z_k5["claim"]["residual_output_error_exact"] == "0/1"
+
+    af_st = compile_steane_ancilla_factory(st, p_phys="1/10000", d_lb=3, r_max=30)
+    assert verify_ancilla_factory_receipt(st, af_st)["verified"]
+    af_k5 = compile_knill_ancilla_factory(c5, p_phys="1/10000", d_lb=3, r_max=30)
+    assert verify_ancilla_factory_receipt(c5, af_k5)["verified"]
+
+    n_locs_st = int(af_st["diagnostics"]["n_locs"])
+    p_st = Fraction(1, 10000)
+    assert Fraction(af_st["claim"]["rho_rej_upper_exact"]) == Fraction(n_locs_st, 1) * p_st
+    assert Fraction(af_st["claim"]["accept_prob_lower_exact"]) == Fraction(1, 1) - Fraction(n_locs_st, 1) * p_st
+    assert Fraction(af_st["claim"]["ng_preskill_factor_exact"]) > Fraction(1, 1)
+
+    _must_fail("P7 noncss steane factory", lambda: compile_steane_ancilla_factory(c5, p_phys="1/10000", d_lb=3), "NON-CSS-REQUIRES-KNILL")
+    _must_fail("P7 weak d_ver", lambda: compile_steane_ancilla_factory(st, p_phys="1/10000", d_lb=3, d_ver=1), "ANCILLA-VERIFICATION-TOO-WEAK")
+    bad_af = parse_strict_json(canonical(af_st))
+    bad_af["claim"]["unit_ticks"] = 1
+    _must_fail("P7 short unit_ticks", lambda: verify_ancilla_factory_receipt(st, bad_af), "FACTORY-FOOTPRINT-MISMATCH")
+
+    fix_dir = Path(__file__).resolve().parent.joinpath("fixtures")
+    fix_st = parse_strict_json((fix_dir.joinpath("stage1_steane_ec_t1.json")).read_text(encoding="utf-8"))
+    pf = gzip.decompress(base64.b64decode(fix_st["lrat_b64_gz"].encode("ascii")))
+    cfg_st = StageIConfig(d_lb=3, t_core=1, r_trap=1, r_ball=1)
+    assert verify_trapping_completeness_lrat(st_ec["dem"], cfg_st, {}, fix_st["receipt"], pf)["verified"]
+    cfg_bad = StageIConfig(d_lb=5, t_core=2, r_trap=2, r_ball=1)
+    _must_fail("P7 stage1 t_core mismatch", lambda: verify_trapping_completeness_lrat(st_ec["dem"], cfg_bad, {}, fix_st["receipt"], pf), "TRAPPING-PARAM-MISMATCH")
+
 
 def main() -> int:
     t0 = time.monotonic_ns()
@@ -511,6 +566,7 @@ def main() -> int:
     check_p3_p4_schedules_and_contraction()
     check_p5_p6_percolation_and_oracle()
     check_p7_distance_binding()
+    check_p8_ancilla_factory_and_stage1_fixtures()
     elapsed_ms = (time.monotonic_ns() - t0) // 1000000
     note = f", {len(SKIPS)} named skips" if SKIPS else ""
     print(f"ftqc_non_css selftest PASS ({elapsed_ms}ms{note})")

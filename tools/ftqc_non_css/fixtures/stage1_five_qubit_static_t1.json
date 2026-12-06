@@ -1,0 +1,51 @@
+{
+  "d_lb": 3,
+  "lrat_b64_gz": "H4sIAAAAAAACA31W2W3sMAz8TxVswIDuox/3X8ObGdJer5E8IAFsmZqDpKjNudhREv4r/rMdtViyWq0l6zan4VtZlvFg6Sfn+orM2I+HaS0bPsxheVmL0FOf+dywpeMfSNyZLScBHBVf6hAQaLEb21qzhsBmBazdwFXIQOACbHAQshsBd+gYWs/4nKWZEcOOHizdPnbWw858qOihZFdbzRY0AoGgoML7poAqLTBaBqVNkyHoRLoA0osNKYeFuqxjf6GXAdQpQnG7Hj5vFwxJrmdbpIlSDlABFJEJ5ClHxPl8h5/x0E4CCuzUxAxSPpMNyQty4Q0qyVcTvbHKjSQrUXNflL2U/1GMbOTI9k7QxTNubCrBnzKLNMD6oByTuSoEQOePtDVsoawgmqzrhACkCxroV8kq5T+kVAWhLOFKEX0yio+VcXcaa1aFibvUZx5yfr1D3k0F51XN1yg3y8fVheuuW6fZnbzvwAXXS41YZX9N9gIAB44FYksNnpMEfLyLBmB+4Brk6mjwRE4yUrX1qYZ7SUDlQgXPFWlJvklLqKnOIAKj/NQwsHpGipLpiUEiUa1JGYMmIJ/7mW+Vl0n2uhIDZw4g1N2Jtr2iDO5S/JMp33scwQzbcld9atDZUYnAQ4aXPv6gquVb5wXneuUmsViZotmJ6ngmTqlCl8lE5+FvOqQOemovn6vyjR2e5/3Js6e43LMCAj466pcWQvK4AI06Ppkr4YiJGdQCKOXKdqa68Wvzj6A7BcxndIqPg6B+oRO6BCo6CtZi3/jS26VZevnfvXuKmhh7PIU04Wkc5Z3JrTGnlCCbnNYUPHgKcdAzDZD1qi75xeiGcBpxG7CcTaicYY+aejQ/ooWnhirwQJxT5zwixLZNct9XX3sX3fh3amphi/3kslFMzjifTFWTGxOeJxTPne3fkUIxYYM3M1rrMoIu5uRJ8f18vnqS3speiqifxjWTwTkfg/pSC1ksTLovQccvcX++BTGHNSLO52v9Tc3X2NLMeKjqcXSyd6bk0RiokDsAokPZnq0EwanP3M73JnVHnkEZg9p/FajbAKTZ6Nzc08W6YsyFp5zabbtrSKurwK5fGgyct6kFn/Ta2ve1F7ddZs3nZs2BOD5Z7YJEo15HSrLY1/HjAVGHTk5zsq3btu2QwNWmttZs4Qphd4zZnvWj6lqeYZjTxFe3XCylslcb12LRxYfBnkUTG7DSY0Z1HzNcGubJxv7s8PCTRyy5DVzoMTYYVWUbQ473upHGbx0k5iCEL8nB0JXGFZ8aQ1IH+3Bcy7zmpXdU3VifZfLmAEJjONswvwJHj1fy6r74B5gBiviFCgAA",
+  "model": "five_qubit_5_1_3_static",
+  "receipt": {
+    "bootloops": {
+      "dependency_source_sha256": {},
+      "git_branch": "feat/arith-judge-fixes",
+      "git_commit": "2bbfaf3aa15f20468b2615b63aadcbafda411403",
+      "git_dirty": true,
+      "package": "ftqc_non_css",
+      "package_source_sha256": "fd12a507105cded7cbc20c46d876adbddbb5d1ec64952c878304e988271b6328",
+      "python_version": "3.12.14",
+      "version": "1.1.0-dev"
+    },
+    "claim": {
+      "cnf_sha256": "d35b69e14b285499d45fd0021449c258952971c13ab17a553de813139bc20a0e",
+      "d_lb": 3,
+      "lrat_sha256": "76bf6ce719a0264172b5a06e1a460082ac07d0fb49385095447f234561c962ea",
+      "model": "five_qubit_5_1_3_static",
+      "r_ball": 1,
+      "r_comp": 1,
+      "r_int": 2,
+      "r_trap": 1,
+      "root_loc": null,
+      "t_core": 1,
+      "table_size": 0,
+      "w_min_surv": 2
+    },
+    "diagnostics": {
+      "cnf_meta": {
+        "cnf_sha256": "d35b69e14b285499d45fd0021449c258952971c13ab17a553de813139bc20a0e",
+        "nclauses": 111,
+        "nvars": 36,
+        "ok_syns": 15,
+        "root_loc": null
+      },
+      "lrat_stats": {
+        "hints": 548,
+        "solver_rc": 20,
+        "status": "UNSAT",
+        "steps": 54,
+        "trivially_unsat": false
+      }
+    },
+    "schema": "ftqc_non_css-trapping-1"
+  },
+  "schema": "ftqc_non_css-stage1-fixture-1",
+  "t_core": 1,
+  "trap_table": {}
+}

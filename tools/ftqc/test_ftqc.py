@@ -458,6 +458,22 @@ class TestFTQCVizAndAllTools(unittest.TestCase):
         self.assertEqual(rep_2f["refusal_category"], "SECURITY-UPGRADE")
         self.assertIn("DISTANCE-BUDGET-EXCEEDED", rep_2f["reason"])
 
+    def test_ancilla_factory_receipt_verification_and_tamper(self):
+        from ftqc_non_css.ancilla_factory import compile_steane_ancilla_factory
+        from ftqc_non_css.roster import get_code
+
+        st, _ = get_code("steane_7_1_3")
+        af_rec = compile_steane_ancilla_factory(st, p_phys="1/10000", d_lb=3, r_max=30)
+        rep = verify_receipt(af_rec)
+        self.assertTrue(rep["verified"])
+        self.assertEqual(rep["schema"], "ftqc_non_css-ancilla-factory-1")
+
+        bad_af = copy.deepcopy(af_rec)
+        bad_af["claim"]["unit_qubits"] = 1
+        rep_bad = verify_receipt(bad_af)
+        self.assertFalse(rep_bad["verified"])
+        self.assertIn("FACTORY-FOOTPRINT-MISMATCH", rep_bad["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

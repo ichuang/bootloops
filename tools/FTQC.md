@@ -1363,19 +1363,28 @@ earlier entries still lose eight benchmarks, by 1.33–2.15×, and win the
 
 ### Conditions to read before quoting a bound
 
-- **Stage-I completeness is proved only up to t_core = 2.** The scored
-  entries use t_core = 3, 5 and 6, so their bounds assume it. A receipt
-  shows this by an empty `stage1_sha256`; the algorithm receipt does not
-  repeat it.
+- **Strict competition judging enforces Stage-I LRAT completeness.**
+  Entries under `windowed-percolation-cert` without a verified Stage-I LRAT
+  trapping proof are refused (`UNVERIFIED-STAGE1-COMPLETENESS`). Under
+  stand-alone `ftqc_non_css certify`, `t_core >= 3` bounds remain
+  conditional (`stage1_sha256` empty).
 - **On `--trust-d-lb` (`-1`) receipts only, the distance is an unproved
   hypothesis** (`CONDITIONAL: d_lb unproved` in `claim` mode, refused in
-  `sound` mode); default `certify` emits `-2` and demands verified distance
-  receipts.
-- **The circuit noise template is fixed**: two-qubit, preparation and
-  measurement faults at p, single-qubit and idle faults at p/10, and the
-  Steane model is the Knill circuit restricted to CSS codes.
-- **The decoder is the two-stage decoder**, not BP+OSD; at small n, where
-  enumeration is possible, the bound is 10⁴–10⁵ looser than `cluster_cert`.
+  `sound` mode); default `certify` emits `ftqc_non_css-percolation-2`
+  and demands verified distance receipts.
+- **Circuit noise rates are pinned by the problem schema**: `ftqc_problem-3`
+  supplies explicit `(p_2q, p_1q, p_idle, p_prep, p_meas)` rates and
+  `ftqc_problem-2` pins uniform `p` across all five location types (refusing
+  lower `p/10` rates with `NOISE-RATE-MISMATCH`); `steane_ec` uses a
+  dedicated 4-tick CSS circuit (`steane_ec_<code>_dem`).
+- **Scheduled ancilla factories are required for non-exhibition EC**:
+  `ancilla_factory.py` compiles Shor-cat Steane/Knill preparation factories
+  into `Q_peak`, `D_ticks`, residual output error, and retry tails
+  (`UNCOSTED-ANCILLA-SUPPLY` if omitted).
+- **Provenance and decoder**: `--strict-clean` in `ftqc_judge.py` and
+  `audit_registry_provenance` refuse dirty or unpinned `bootloops` commits
+  (`DIRTY-PROVENANCE`) on percolation receipts; at small n, the two-stage
+  decoder bound stays 10⁴–10⁵ looser than `cluster_cert`.
 
 [`ftqc_non_css` guide](ftqc_non_css/GUIDE.md)
 

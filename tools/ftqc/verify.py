@@ -724,6 +724,25 @@ def verify_receipt(
         except (ValueError, KeyError) as exc:
             return _refusal_report(schema=schema, reason=str(exc), category=_classify_refusal(exc), provenance_cmp=prov_cmp)
 
+    if schema == "ftqc_non_css-ancilla-factory-1":
+        from ftqc_non_css.ancilla_factory import verify_ancilla_factory_receipt
+        from ftqc_non_css.roster import get_code
+
+        try:
+            code, _ = get_code(str(stored["claim"]["code"]))
+            res = verify_ancilla_factory_receipt(code, stored)
+            return {
+                "verified": True,
+                "verdict": "CLAIM-EQUIVALENT",
+                "schema": schema,
+                "details": res,
+                "claim_diffs": [],
+                "diagnostics_diffs": [],
+                "provenance_comparison": prov_cmp,
+            }
+        except (ValueError, KeyError) as exc:
+            return _refusal_report(schema=schema, reason=str(exc), category=_classify_refusal(exc), provenance_cmp=prov_cmp)
+
     return _refusal_report(
         schema=schema,
         reason=f"UNSUPPORTED-SCHEMA: no automated replay verifier registered for {schema!r}",
