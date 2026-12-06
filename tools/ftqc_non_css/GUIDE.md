@@ -255,6 +255,7 @@ checks:
   byte, a forged pack, a dropped shard and an inflated d_lb are refused; a
   false d = 4 on Shor is refuted. A live CaDiCaL proof and a one-bit
   tamper run when `cadical` is installed.
+- **Ancilla factories and Stage-I fixtures.** `ancilla_factory.py` compiles and verifies Shor-cat Steane and Knill ancilla preparation factories with zero weight-1 spread leaks; `fixtures/stage1_*.json` replay `t_core = 1` Stage-I LRAT completeness proofs.
 - **Hygiene.** No float literal, `float` name or `/` division in the
   package, and no host or user names.
 
@@ -269,18 +270,21 @@ caught. That audit is not part of the battery.
   `--trust-d-lb` writes `ftqc_non_css-percolation-1` (`d_lb_verified: false`),
   which `ftqc verify` flags `CONDITIONAL: d_lb unproved` in `claim`/`exact`
   mode and refuses (`DISTANCE-UNBOUND`) in `--mode sound`.
-- **Stage-I completeness is assumed unless bound.** Every t_core ≥ 3 result
-  to date assumes it. The `windowed-percolation-cert` engine does not record
-  in the algorithm receipt whether its percolation terms had a Stage-I
-  receipt; read each registry entry.
-- **The circuit noise template is fixed in the registry path.** Knill and
-  Steane models are rebuilt with two-qubit, preparation and measurement
-  faults at p and single-qubit and idle faults at p/10, with rejection rate
-  1/20 and at most 30 retries. The Steane model is the Knill circuit
-  restricted to CSS codes.
-- **The ancilla supply is a contract.** Knill and Steane error correction
-  assume verified ancilla blocks delivered on time; their preparation is
-  priced as a retry tail, not scheduled in Q_peak or D_ticks.
+- **Stage-I LRAT completeness is required in strict competition judging.**
+  In `windowed-percolation-cert` (strict v3 competition mode), every
+  percolation term must carry a verified Stage-I LRAT completeness proof
+  or it is refused with `UNVERIFIED-STAGE1-COMPLETENESS`.
+- **Circuit noise rates are explicit in `ftqc_problem-3`.** Problem schemas
+  may specify five explicit rates (`p_2q`, `p_1q`, `p_idle`, `p_prep`,
+  `p_meas`); `ftqc_problem-2` pins uniform `p` across all five location
+  types and rejects lower rates with `NOISE-RATE-MISMATCH`. Steane EC now
+  uses a dedicated CSS 4-tick extraction circuit (`steane_ec_<code>_dem`).
+- **Scheduled ancilla factories are required for non-exhibition EC.**
+  `steane_ec` and `knill_ec` terms in strict v3 mode require compiled
+  Shor-cat `steane-ancilla-factory` / `knill-ancilla-factory` boxes in
+  `qldpc_factories` (contributing to `Q_peak`, `D_ticks`, residual output
+  error, and `(1 - rho_rej)^(-1)` retry-tail bounds), refusing bare
+  contracts with `UNCOSTED-ANCILLA-SUPPLY`.
 - **Two-flag models are effective.** `two_flag_12` and `two_flag_16` raise p
   by the qubit degree and lower the distance by the hook bound; an
   unflagged weight-2 hook halves the effective distance.
@@ -292,8 +296,9 @@ caught. That audit is not part of the battery.
 
 ## KNOWN GAPS
 
-- Stage-I LRAT completeness exists only for t_core ≤ 2 (32 of 740 campaign
-  runs). Deeper orders are conditional.
+- Stage-I LRAT completeness exists only for t_core ≤ 2 on small/halved
+  codes (including 5 compact `fixtures/stage1_*.json` fixtures). Deeper
+  orders (`t_core >= 3`) remain unproved and are refused in strict judging.
 - The bound is loose: within 7–9× of the exact failure probability on the
   smallest codes, and 10⁴–10⁵ above cluster enumeration on PP104 and PP248.
   At n ≈ 1000 its convergence stops near p ≈ 10⁻⁴.
@@ -328,6 +333,15 @@ From the campaign that built the package (December 2026; the monographs
 
 ## Change log
 
+- 2026-12-06. Competition judge hardening (J1-J4): fixed Theorem A Stage-I
+  connected-fault symmetry & full trap-observable clauses in
+  `contraction.py`; separated CSS 4-tick `build_steane_ec_schedule`
+  (`steane_ec_<code>_dem`) and fixed `2 * ci` Knill wire-B idle in
+  `schedules.py`; added compiled/verified `ancilla_factory.py` with
+  Shor-cat spread-1 checks and Ng-Preskill retry budgeting; generated five
+  `t_core = 1` Stage-I LRAT fixtures in `fixtures/stage1_*.json`; enforced
+  `UNVERIFIED-STAGE1-COMPLETENESS`, `UNCOSTED-ANCILLA-SUPPLY`, and
+  `NOISE-RATE-MISMATCH` (`ftqc_problem-3` / `ftqc_problem-2` uniform `p`).
 - 2026-12-06. Package added (`3ab2d8f`, `3215559`, `841e319`) and wired
   into `ftqc` and `ftqc_compose` (`30fb234`).
 - 2026-12-06. `certify` receipts now carry a `diagnostics` block (code,

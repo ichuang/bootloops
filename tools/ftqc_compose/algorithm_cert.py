@@ -23,6 +23,7 @@ or internal arithmetic.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import hashlib
 import json
 import sys
@@ -56,6 +57,45 @@ def _is_strict_v3(spec: dict) -> bool:
         or spec.get("schema_version") == 3
         or spec.get("cert_schema") == CERT_SCHEMA_V3
     )
+
+
+NOISE_RATE_KEYS = ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")
+_PINNED_NOISE_RATES: dict[str, Fraction] | None = None
+
+
+@contextmanager
+def pinned_noise_rates_scope(rates: dict[str, Fraction] | None):
+    """Scope pinned per-location noise rates from problem/judge without mutating spec."""
+    global _PINNED_NOISE_RATES
+    prev = _PINNED_NOISE_RATES
+    _PINNED_NOISE_RATES = dict(rates) if rates is not None else None
+    try:
+        yield
+    finally:
+        _PINNED_NOISE_RATES = prev
+
+
+def _resolve_effective_noise_rates(spec: dict, p: Fraction) -> dict[str, Fraction]:
+    raw = spec.get("noise_rates")
+    if raw is not None:
+        if not isinstance(raw, dict):
+            raise ValueError("NOISE-RATE-MISMATCH: spec.noise_rates must be a dict")
+        eff: dict[str, Fraction] = {}
+        for k in NOISE_RATE_KEYS:
+            if k not in raw:
+                raise ValueError(f"NOISE-RATE-MISMATCH: spec.noise_rates missing {k!r}")
+            eff[k] = probability(raw[k])
+    elif _PINNED_NOISE_RATES is not None:
+        eff = dict(_PINNED_NOISE_RATES)
+    else:
+        eff = {k: p for k in NOISE_RATE_KEYS}
+    if _PINNED_NOISE_RATES is not None:
+        for k in NOISE_RATE_KEYS:
+            if eff[k] < _PINNED_NOISE_RATES[k]:
+                raise ValueError(
+                    f"NOISE-RATE-MISMATCH: effective {k}={eff[k]} < pinned {_PINNED_NOISE_RATES[k]}"
+                )
+    return eff
 INTERFACES = {"Type-I", "Track-II-S", "Track-II-C"}
 NOISE_MODELS = {"IID-Dep", "LS"}
 HARDWARE_MENUS = {"Clifford+T", "native-CCZ", "2Q-Clifford+T"}
@@ -956,6 +996,8 @@ def _eval_ft_bound(
     closed_box: bool,
     *,
     strict: bool = False,
+    noise_rates: dict[str, Fraction] | None = None,
+    raw_schedule: dict | None = None,
 ) -> tuple[Fraction, dict]:
     if not isinstance(ft_spec, dict) or "engine" not in ft_spec:
         raise ValueError("ft_bound must be a dict with an engine")
@@ -1581,6 +1623,7 @@ def _eval_ft_bound(
                     physical_p=p,
                     noise_model=noise_model,
                     decoder_cfg=dec_cfg,
+                    pinned_noise_rates=noise_rates,
                 )
                 t_cl = int(vcr["r_cert"])
                 c_ler = vcr["ler_exact"]
@@ -1884,21 +1927,150 @@ def _eval_ft_bound(
         max_phys_per_block = 0
         total_perc_wins = 0
 
+        from ftqc_non_css.ancilla_factory import (
+            compile_knill_ancilla_factory,
+            compile_steane_ancilla_factory,
+        )
         from ftqc_non_css.roster import get_code as non_css_get_code
         from ftqc_non_css.schedules import build_closed_box_spam, pure_z_stabilizer_rank
 
+        eff_rates = noise_rates if noise_rates is not None else {k: p for k in NOISE_RATE_KEYS}
+        qldpc_facs = ft_spec.get("qldpc_factories", {})
+        consumed_res = ft_spec.get("consumed_resources", {})
+        derived_qldpc_facs = {}
+        active_consumes: dict[str, int] = {}
+        if isinstance(raw_schedule, dict):
+            for bx in raw_schedule.get("boxes", []):
+                if bx.get("kind") == "active":
+                    for cs in bx.get("consumes", []):
+                        ck = str(cs.get("kind", ""))
+                        active_consumes[ck] = active_consumes.get(ck, 0) + int(cs.get("count", 0))
+
+        def _resolve_and_check_ancilla_factory(pt_or_fac: dict, code_hint: str | None = None, d_lb_hint: int | None = None) -> tuple[str | None, dict | None, dict | None]:
+            """Find and verify declared ancilla factory spec + compiled metrics."""
+            rkey = pt_or_fac.get("ancilla_factory_resource")
+            cand_keys = (
+                [rkey]
+                if isinstance(rkey, str) and rkey in qldpc_facs
+                else (
+                    [
+                        k for k, v in qldpc_facs.items()
+                        if isinstance(v, dict)
+                        and v.get("scheme") in ("steane-ancilla-factory", "knill-ancilla-factory")
+                        and v.get("code") == code_hint
+                    ]
+                    if code_hint is not None
+                    else []
+                )
+            )
+            if not cand_keys:
+                return None, None, None
+            ark = cand_keys[0]
+            aqf = qldpc_facs[ark]
+            ascheme = aqf.get("scheme")
+            acode_nm = str(aqf.get("code") or code_hint or "")
+            if not acode_nm:
+                raise ValueError(f"UNCOSTED-ANCILLA-SUPPLY: ancilla factory {ark!r} missing code")
+            acode, _ = non_css_get_code(acode_nm)
+            d_lb_a = int(aqf.get("d_lb", d_lb_hint or 3))
+            d_ver_a = int(aqf.get("d_ver", d_lb_a))
+            r_max_a = _pos_int(aqf.get("r_max", 30), f"{ark}.r_max")
+            fn = compile_steane_ancilla_factory if ascheme == "steane-ancilla-factory" else compile_knill_ancilla_factory
+            anc_rec = fn(acode, noise_rates=eff_rates, d_lb=d_lb_a, d_ver=d_ver_a, r_max=r_max_a)
+            ac = anc_rec["claim"]
+            af_params = {
+                "rho_rej": ac["rho_rej_upper_exact"],
+                "r_max": ac["r_max"],
+                "delivered_ancilla_qubits": ac["delivered_ancilla_qubits"],
+                "d_ver": ac["d_ver"],
+            }
+            return ark, anc_rec, af_params
+
+        def _verify_scheduled_ancilla_boxes(ark_name: str, ac_claim: dict, need_mult: int) -> None:
+            """Verify factory boxes & active consumption for a compiled ancilla factory."""
+            nonlocal ancilla_err
+            matching_anc = [fb for fb in sched_info.get("factories", []) if fb["resource"] == ark_name]
+            if not matching_anc:
+                raise ValueError(
+                    f"UNCOSTED-ANCILLA-SUPPLY: no scheduled factory boxes produce ancilla resource {ark_name!r}"
+                )
+            if sum(int(fb["total_outputs"]) for fb in matching_anc) < need_mult:
+                raise ValueError(
+                    f"UNCOSTED-ANCILLA-SUPPLY: scheduled {ark_name!r} outputs < required {need_mult}"
+                )
+            if active_consumes.get(ark_name, 0) < need_mult:
+                raise ValueError(
+                    f"UNCOSTED-ANCILLA-SUPPLY: active boxes consume {active_consumes.get(ark_name, 0)} {ark_name!r} < required {need_mult}"
+                )
+            for fb in matching_anc:
+                if Fraction(fb["accept_prob_lower"]) > Fraction(ac_claim["accept_prob_lower_exact"]):
+                    raise ValueError(
+                        f"factory {fb['name']!r} overstates accept_prob_lower > {ac_claim['accept_prob_lower_exact']}"
+                    )
+                if int(fb["unit_qubits"]) < int(ac_claim["unit_qubits"]) or int(fb["unit_ticks"]) < int(ac_claim["unit_ticks"]):
+                    raise ValueError(
+                        f"FACTORY-FOOTPRINT-MISMATCH: ancilla factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) < compiled ({ac_claim['unit_qubits']}x{ac_claim['unit_ticks']})"
+                    )
+                if int(fb.get("retry_cap", 1)) < int(ac_claim["r_max"]):
+                    raise ValueError(
+                        f"FACTORY-FOOTPRINT-MISMATCH: ancilla factory {fb['name']!r} retry_cap={fb.get('retry_cap', 1)} < declared r_max={ac_claim['r_max']}"
+                    )
+            ancilla_err += need_mult * Fraction(ac_claim["residual_output_error_exact"])
+            verified_ancilla_facs.add(ark_name)
+            derived_qldpc_facs[ark_name] = {
+                "scheme": ac_claim["factory_kind"],
+                "code": ac_claim["code"],
+                "d_ver": ac_claim["d_ver"],
+                "unit_qubits": ac_claim["unit_qubits"],
+                "unit_ticks": ac_claim["unit_ticks"],
+                "outputs_per_batch": ac_claim["outputs_per_batch"],
+                "accept_prob_lower": ac_claim["accept_prob_lower_exact"],
+                "rho_rej_upper": ac_claim["rho_rej_upper_exact"],
+                "residual_output_error_exact": ac_claim["residual_output_error_exact"],
+                "exhaustion_penalty_exact": ac_claim["exhaustion_penalty_exact"],
+                "circuit_sha256": ac_claim["circuit_sha256"],
+            }
+
         has_non_css_block = False
+        ancilla_err = Fraction(0)
+        verified_ancilla_facs: set[str] = set()
         for idx, pt in enumerate(terms):
             mult = _pos_int(pt.get("count", 1), f"certified_percolation_terms[{idx}].count")
             if not strict:
                 raise ValueError("windowed-percolation-cert requires strict v3 competition verification")
             from ftqc.registry import verify_registry_percolation_term
 
+            ark, anc_rec, af_params = _resolve_and_check_ancilla_factory(pt)
             vpr = verify_registry_percolation_term(
                 pt,
                 physical_p=p,
                 noise_model=noise_model,
+                require_stage1_lrat=strict,
+                pinned_noise_rates=eff_rates,
+                ancilla_factory_params=af_params,
+                require_ancilla_factory=strict,
             )
+            if vpr["model_scope"] in ("steane_ec", "knill_ec"):
+                if anc_rec is None or ark is None:
+                    raise ValueError(
+                        f"UNCOSTED-ANCILLA-SUPPLY: {vpr['registry_id']!r} ({vpr['model_scope']}) requires a scheduled ancilla factory in qldpc_factories"
+                    )
+                ac = anc_rec["claim"]
+                want_scheme = "steane-ancilla-factory" if vpr["model_scope"] == "steane_ec" else "knill-ancilla-factory"
+                if ac["factory_kind"] != want_scheme:
+                    raise ValueError(
+                        f"UNCOSTED-ANCILLA-SUPPLY: {vpr['model_scope']} requires {want_scheme!r}, got {ac['factory_kind']!r}"
+                    )
+                if ac["code"] != vpr["code"]:
+                    raise ValueError(
+                        f"REGISTRY-PARAM-MISMATCH: ancilla factory code {ac['code']!r} != {vpr['code']!r}"
+                    )
+                if int(ac["d_ver"]) < int(vpr["d_lb_input"]):
+                    raise ValueError(
+                        f"ANCILLA-VERIFICATION-TOO-WEAK: ancilla factory d_ver={ac['d_ver']} < d_lb={vpr['d_lb_input']}"
+                    )
+                _verify_scheduled_ancilla_boxes(ark, ac, mult)
+
             c_obj, _ = non_css_get_code(vpr["code"])
             pz_rank = pure_z_stabilizer_rank(c_obj)
             if (not c_obj.is_css) or (pz_rank == 0):
@@ -1925,6 +2097,7 @@ def _eval_ft_bound(
                 "unit_ler_hi": str(up(c_ler, SIG)),
                 "physical_qubits_per_block": vpr["physical_qubits_per_block"],
                 "distance_sha256s": list(vpr.get("distance_sha256s", [])),
+                "stage1_lrat_verified": bool(vpr.get("stage1_lrat_verified", False)),
                 "stage1_sha256": str(vpr.get("stage1_sha256", "")),
             })
 
@@ -1941,10 +2114,10 @@ def _eval_ft_bound(
                 spam_mode="verified_s2",
                 d_lb=d_req,
                 d_ver_chk=_pos_int(scfg.get("d_ver_chk", 0), "non_css_spam.d_ver_chk"),
-                p_prep=p,
-                p_meas=p,
-                p_gate=p,
-                p_idle=p * Fraction(1, 10),
+                p_prep=eff_rates["p_prep"],
+                p_meas=eff_rates["p_meas"],
+                p_gate=eff_rates["p_2q"],
+                p_idle=eff_rates["p_idle"],
                 enc_depth=_pos_int(scfg.get("enc_depth", max(4, max(ref_code.check_weights()))), "non_css_spam.enc_depth"),
             )
             rho_sp = probability(scfg.get("rho_rej", "1/20"))
@@ -1973,10 +2146,9 @@ def _eval_ft_bound(
         from ftqc.registry import verify_registry_bound, verify_registry_percolation_term as _vpr_fac
 
         dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
-        consumed_res = ft_spec.get("consumed_resources", {})
-        qldpc_facs = ft_spec.get("qldpc_factories", {})
-        derived_qldpc_facs = {}
         for rkind, need_cnt in consumed_res.items():
+            if rkind in verified_ancilla_facs:
+                continue
             ncnt = _nonneg_int(need_cnt, f"consumed_resources.{rkind}")
             if ncnt == 0:
                 continue
@@ -2035,11 +2207,20 @@ def _eval_ft_bound(
                     rid = qf.get("block_registry_id") or qf.get("registry_id")
                     if not isinstance(rid, str) or not rid:
                         raise ValueError(f"CLUSTER-UNVERIFIED: {qscheme} requires registered percolation block_registry_id")
+                    _ark_f, _arec_f, _afp_f = _resolve_and_check_ancilla_factory(qf, code_hint=bcode_req)
                     vcr = _vpr_fac(
-                        {"registry_id": rid, "registry_sha256": qf.get("block_registry_sha256") or qf.get("registry_sha256"), "distance_registry_id": qf.get("distance_registry_id"), "distance_registry_id_x": qf.get("distance_registry_id_x"), "distance_registry_id_z": qf.get("distance_registry_id_z"), "ancilla_retry": qf.get("ancilla_retry")},
+                        {"registry_id": rid, "registry_sha256": qf.get("block_registry_sha256") or qf.get("registry_sha256"), "distance_registry_id": qf.get("distance_registry_id"), "distance_registry_id_x": qf.get("distance_registry_id_x"), "distance_registry_id_z": qf.get("distance_registry_id_z"), "ancilla_retry": qf.get("ancilla_retry"), "stage1_trapping": qf.get("stage1_trapping")},
                         physical_p=p,
                         noise_model=noise_model,
+                        require_stage1_lrat=strict,
+                        pinned_noise_rates=eff_rates,
+                        ancilla_factory_params=_afp_f,
+                        require_ancilla_factory=strict,
                     )
+                    if strict and vcr["model_scope"] in ("steane_ec", "knill_ec") and _arec_f is None:
+                        raise ValueError(
+                            f"UNCOSTED-ANCILLA-SUPPLY: magic factory {rkind!r} block {rid!r} ({vcr['model_scope']}) requires a scheduled ancilla factory"
+                        )
                     if vcr["code"] != bcode_req:
                         raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode_req!r} != {vcr['code']!r}")
                     fc_obj, _ = non_css_get_code(bcode_req)
@@ -2093,6 +2274,11 @@ def _eval_ft_bound(
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
                     magic_err += ncnt * m_unit
+                elif qscheme in ("steane-ancilla-factory", "knill-ancilla-factory"):
+                    _ark_c, _arec_c, _ = _resolve_and_check_ancilla_factory({"ancilla_factory_resource": rkind})
+                    if _arec_c is None or _ark_c is None:
+                        raise ValueError(f"UNCOSTED-ANCILLA-SUPPLY: cannot compile ancilla factory {rkind!r}")
+                    _verify_scheduled_ancilla_boxes(_ark_c, _arec_c["claim"], ncnt)
                 else:
                     raise ValueError(f"unknown qldpc_factories scheme {qscheme!r}")
 
@@ -2109,12 +2295,13 @@ def _eval_ft_bound(
                 f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {q_peak - fac_q} < {n_blocks_decl} * {max_phys_per_block}"
             )
         fac_share = Fraction(fac_q, max(1, q_peak))
-        total_ft = min(Fraction(1), cluster_err + magic_err + retry_tail)
+        total_ft = min(Fraction(1), cluster_err + magic_err + ancilla_err + retry_tail)
         res_ft = {
             "engine": "windowed-percolation-cert",
             "decoder": dec_cfg,
             "blocks": block_summaries,
             "qldpc_factories": derived_qldpc_facs,
+            "noise_rates": {k: f"{v.numerator}/{v.denominator}" for k, v in eff_rates.items()},
             "resource_breakdown": {
                 "Q_peak": q_peak,
                 "data_qubits": data_q,
@@ -2124,6 +2311,7 @@ def _eval_ft_bound(
             },
             "cluster_error_upper": str(up(cluster_err, SIG)),
             "magic_error_upper": str(up(magic_err, SIG)),
+            "ancilla_error_upper": str(up(ancilla_err, SIG)),
             "retry_exhaustion_upper": str(retry_tail),
             "effective_fault_order": min_order if min_order is not None else 2,
         }
@@ -2338,7 +2526,8 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
                 grid_fp_summary = validate_grid_floorplan(sched, sched_info, strict=True)
         else:
             raise ValueError(f"unknown schedule mode {smode!r}")
-        eps_ft, ft_info = _eval_ft_bound(spec["ft_bound"], p, noise_model, sched_info, closed_box, strict=strict)
+        eff_noise_rates = _resolve_effective_noise_rates(spec, p)
+        eps_ft, ft_info = _eval_ft_bound(spec["ft_bound"], p, noise_model, sched_info, closed_box, strict=strict, noise_rates=eff_noise_rates, raw_schedule=sched)
         from .lowering_audit import audit_lowering
 
         lowering_summary = audit_lowering(spec, logical_out, sched_info, ft_info, strict=strict)

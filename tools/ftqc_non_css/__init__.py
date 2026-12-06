@@ -11,6 +11,7 @@ SCHEMA_DISTANCE = "ftqc_non_css-distance-1"
 SCHEMA_TRAPPING = "ftqc_non_css-trapping-1"
 SCHEMA_PERCOLATION = "ftqc_non_css-percolation-1"
 SCHEMA_PERCOLATION_V2 = "ftqc_non_css-percolation-2"
+SCHEMA_ANCILLA_FACTORY = "ftqc_non_css-ancilla-factory-1"
 
 from .symplectic import (
     SymplecticCode,
@@ -41,6 +42,12 @@ from .distance_lrat import (
     verify_distance_receipt_payload,
 )
 from .certify import certify_code_percolation, derive_equitable_orbits
+from .ancilla_factory import (
+    compile_knill_ancilla_factory,
+    compile_steane_ancilla_factory,
+    normalize_noise_rates,
+    verify_ancilla_factory_receipt,
+)
 from .roster import get_code, list_codes, get_cyclic_symmetry
 
 __all__ = [
@@ -49,6 +56,7 @@ __all__ = [
     "SCHEMA_TRAPPING",
     "SCHEMA_PERCOLATION",
     "SCHEMA_PERCOLATION_V2",
+    "SCHEMA_ANCILLA_FACTORY",
     "SymplecticCode",
     "pauli_weight",
     "symplectic_inner",
@@ -80,4 +88,8 @@ __all__ = [
     "get_code",
     "list_codes",
     "get_cyclic_symmetry",
+    "compile_knill_ancilla_factory",
+    "compile_steane_ancilla_factory",
+    "normalize_noise_rates",
+    "verify_ancilla_factory_receipt",
 ]

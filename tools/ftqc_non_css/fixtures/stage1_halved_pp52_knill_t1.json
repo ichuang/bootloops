@@ -1,0 +1,395 @@
+{
+  "d_lb": 3,
+  "model": "knill_ec_halved_pp52_dem",
+  "orbit_proofs": [
+    {
+      "lrat_b64_gz": "H4sIAAAAAAACA6WPyQ0EMQgE/xNFJTASje98nH8MC7IjmP1VN6gEPnGE0egMJgsZEoq6oIoa6migiRZuuHDHC16xxyf70uL9Q9aOYh8qMeL9LOtHsS8pL/tuG8exL11V+KOMHBsZnUrJXDOVLOIfe34LybYcZAEAAA==",
+      "receipt": {
+        "bootloops": {
+          "dependency_source_sha256": {},
+          "git_branch": "feat/arith-judge-fixes",
+          "git_commit": "2bbfaf3aa15f20468b2615b63aadcbafda411403",
+          "git_dirty": true,
+          "package": "ftqc_non_css",
+          "package_source_sha256": "fd12a507105cded7cbc20c46d876adbddbb5d1ec64952c878304e988271b6328",
+          "python_version": "3.12.14",
+          "version": "1.1.0-dev"
+        },
+        "claim": {
+          "cnf_sha256": "f86a5c4b2d00d52ec9d9259c9489dfaa9fb3d3b63d5045382a22703fd2b8b5b3",
+          "d_lb": 3,
+          "lrat_sha256": "a0159e457aaaa3a86431fff98777f945546ad0e3b92b451be097dd5a83ec2bb4",
+          "model": "knill_ec_halved_pp52_dem",
+          "r_ball": 1,
+          "r_comp": 1,
+          "r_int": 2,
+          "r_trap": 1,
+          "root_loc": 0,
+          "t_core": 1,
+          "table_size": 0,
+          "w_min_surv": 2
+        },
+        "diagnostics": {
+          "cnf_meta": {
+            "cnf_sha256": "f86a5c4b2d00d52ec9d9259c9489dfaa9fb3d3b63d5045382a22703fd2b8b5b3",
+            "nclauses": 27,
+            "nvars": 22,
+            "ok_syns": 3,
+            "root_loc": 0
+          },
+          "lrat_stats": {
+            "hints": 88,
+            "solver_rc": 20,
+            "status": "UNSAT",
+            "steps": 7,
+            "trivially_unsat": false
+          }
+        },
+        "schema": "ftqc_non_css-trapping-1"
+      },
+      "root_loc": 0
+    },
+    {
+      "lrat_b64_gz": "H4sIAAAAAAACA6WPyQ0EMQgE/xNFJTASje98nH8MC7IjmP1VN6gEPnGE0egMJgsZEoq6oIoa6migiRZuuHDHC16xxyf70uL9Q9aOYh8qMeL9LOtHsS8pL/tuG8exL11V+KOMHBsZnUrJXDOVLOIfe34LybYcZAEAAA==",
+      "receipt": {
+        "bootloops": {
+          "dependency_source_sha256": {},
+          "git_branch": "feat/arith-judge-fixes",
+          "git_commit": "2bbfaf3aa15f20468b2615b63aadcbafda411403",
+          "git_dirty": true,
+          "package": "ftqc_non_css",
+          "package_source_sha256": "fd12a507105cded7cbc20c46d876adbddbb5d1ec64952c878304e988271b6328",
+          "python_version": "3.12.14",
+          "version": "1.1.0-dev"
+        },
+        "claim": {
+          "cnf_sha256": "f86a5c4b2d00d52ec9d9259c9489dfaa9fb3d3b63d5045382a22703fd2b8b5b3",
+          "d_lb": 3,
+          "lrat_sha256": "a0159e457aaaa3a86431fff98777f945546ad0e3b92b451be097dd5a83ec2bb4",
+          "model": "knill_ec_halved_pp52_dem",
+          "r_ball": 1,
+          "r_comp": 1,
+          "r_int": 2,
+          "r_trap": 1,
+          "root_loc": 1,
+          "t_core": 1,
+          "table_size": 0,
+          "w_min_surv": 2
+        },
+        "diagnostics": {
+          "cnf_meta": {
+            "cnf_sha256": "f86a5c4b2d00d52ec9d9259c9489dfaa9fb3d3b63d5045382a22703fd2b8b5b3",
+            "nclauses": 27,
+            "nvars": 22,
+            "ok_syns": 3,
+            "root_loc": 1
+          },
+          "lrat_stats": {
+            "hints": 88,
+            "solver_rc": 20,
+            "status": "UNSAT",
+            "steps": 7,
+            "trivially_unsat": false
+          }
+        },
+        "schema": "ftqc_non_css-trapping-1"
+      },
+      "root_loc": 1
+    },
+    {
+      "lrat_b64_gz": "H4sIAAAAAAACA5WPyQ3AMAzD/p2CCxSwnHuf7D9DYyQDND9RMCHYE44wCpVGZyBDQqtOKKOCKmqoo4E9npgn5SW/v2237cyTCu/Ftms786Qa9sW4b2me1LYbL9TgdRHYyKTgEdSjWJv2fIrvhOkoAQAA",
+      "receipt": {
+        "bootloops": {
+          "dependency_source_sha256": {},
+          "git_branch": "feat/arith-judge-fixes",
+          "git_commit": "2bbfaf3aa15f20468b2615b63aadcbafda411403",
+          "git_dirty": true,
+          "package": "ftqc_non_css",
+          "package_source_sha256": "fd12a507105cded7cbc20c46d876adbddbb5d1ec64952c878304e988271b6328",
+          "python_version": "3.12.14",
+          "version": "1.1.0-dev"
+        },
+        "claim": {
+          "cnf_sha256": "bf650323b58850c81e7b1cc4f3dfae2a73cb026e8b7389f1fc22496098a012ad",
+          "d_lb": 3,
+          "lrat_sha256": "881d194340707c659473ff73283a01285c1111ac5e1f07bccf3c78732cc794e6",
+          "model": "knill_ec_halved_pp52_dem",
+          "r_ball": 1,
+          "r_comp": 1,
+          "r_int": 2,
+          "r_trap": 1,
+          "root_loc": 2,
+          "t_core": 1,
+          "table_size": 0,
+          "w_min_surv": 2
+        },
+        "diagnostics": {
+          "cnf_meta": {
+            "cnf_sha256": "bf650323b58850c81e7b1cc4f3dfae2a73cb026e8b7389f1fc22496098a012ad",
+            "nclauses": 22,
+            "nvars": 17,
+            "ok_syns": 3,
+            "root_loc": 2
+          },
+          "lrat_stats": {
+            "hints": 68,
+            "solver_rc": 20,
+            "status": "UNSAT",
+            "steps": 7,
+            "trivially_unsat": false
+          }
+        },
+        "schema": "ftqc_non_css-trapping-1"
+      },
+      "root_loc": 2
+    },
+    {
+      "lrat_b64_gz": "H4sIAAAAAAACA5WPyQ3AMAzD/p2CCxSwnHuf7D9DYyQDND9RMCHYE44wCpVGZyBDQqtOKKOCKmqoo4E9npgn5SW/v2237cyTCu/Ftms786Qa9sW4b2me1LYbL9TgdRHYyKTgEdSjWJv2fIrvhOkoAQAA",
+      "receipt": {
+        "bootloops": {
+          "dependency_source_sha256": {},
+          "git_branch": "feat/arith-judge-fixes",
+          "git_commit": "2bbfaf3aa15f20468b2615b63aadcbafda411403",
+          "git_dirty": true,
+          "package": "ftqc_non_css",
+          "package_source_sha256": "fd12a507105cded7cbc20c46d876adbddbb5d1ec64952c878304e988271b6328",
+          "python_version": "3.12.14",
+          "version": "1.1.0-dev"
+        },
+        "claim": {
+          "cnf_sha256": "bf650323b58850c81e7b1cc4f3dfae2a73cb026e8b7389f1fc22496098a012ad",
+          "d_lb": 3,
+          "lrat_sha256": "881d194340707c659473ff73283a01285c1111ac5e1f07bccf3c78732cc794e6",
+          "model": "knill_ec_halved_pp52_dem",
+          "r_ball": 1,
+          "r_comp": 1,
+          "r_int": 2,
+          "r_trap": 1,
+          "root_loc": 3,
+          "t_core": 1,
+          "table_size": 0,
+          "w_min_surv": 2
+        },
+        "diagnostics": {
+          "cnf_meta": {
+            "cnf_sha256": "bf650323b58850c81e7b1cc4f3dfae2a73cb026e8b7389f1fc22496098a012ad",
+            "nclauses": 22,
+            "nvars": 17,
+            "ok_syns": 3,
+            "root_loc": 3
+          },
+          "lrat_stats": {
+            "hints": 68,
+            "solver_rc": 20,
+            "status": "UNSAT",
+            "steps": 7,
+            "trivially_unsat": false
+          }
+        },
+        "schema": "ftqc_non_css-trapping-1"
+      },
+      "root_loc": 3
+    },
+    {
+      "lrat_b64_gz": "H4sIAAAAAAACA52Pyw3AMAhD753iLVAJk2/3yf4zlIhMkJtt4An7wBFGozOYfMiQUMQFVdRQRwNN9OGGC3e8YI8P1lGT95ZU834dFSPeO1LL+5Wq2P7pEtUTsI5ScgIeYfjYCBtxZdcvZTvfQTSx5wdhPk0hWAEAAA==",
+      "receipt": {
+        "bootloops": {
+          "dependency_source_sha256": {},
+          "git_branch": "feat/arith-judge-fixes",
+          "git_commit": "2bbfaf3aa15f20468b2615b63aadcbafda411403",
+          "git_dirty": true,
+          "package": "ftqc_non_css",
+          "package_source_sha256": "fd12a507105cded7cbc20c46d876adbddbb5d1ec64952c878304e988271b6328",
+          "python_version": "3.12.14",
+          "version": "1.1.0-dev"
+        },
+        "claim": {
+          "cnf_sha256": "6c5f12b796f5d5eaa612508d8206b5db3a26a3bc9197263dfbee9791e51f258c",
+          "d_lb": 3,
+          "lrat_sha256": "7014e9884f454359c9e172a4ad46f362010c2df1403602f5c225decdf25438ab",
+          "model": "knill_ec_halved_pp52_dem",
+          "r_ball": 1,
+          "r_comp": 1,
+          "r_int": 2,
+          "r_trap": 1,
+          "root_loc": 4,
+          "t_core": 1,
+          "table_size": 0,
+          "w_min_surv": 2
+        },
+        "diagnostics": {
+          "cnf_meta": {
+            "cnf_sha256": "6c5f12b796f5d5eaa612508d8206b5db3a26a3bc9197263dfbee9791e51f258c",
+            "nclauses": 26,
+            "nvars": 21,
+            "ok_syns": 3,
+            "root_loc": 4
+          },
+          "lrat_stats": {
+            "hints": 84,
+            "solver_rc": 20,
+            "status": "UNSAT",
+            "steps": 7,
+            "trivially_unsat": false
+          }
+        },
+        "schema": "ftqc_non_css-trapping-1"
+      },
+      "root_loc": 4
+    },
+    {
+      "lrat_b64_gz": "H4sIAAAAAAACA52Pyw3AMAhD753iLVAJk2/3yf4zlIhMkJtt4An7wBFGozOYfMiQUMQFVdRQRwNN9OGGC3e8YI8P1lGT95ZU834dFSPeO1LL+5Wq2P7pEtUTsI5ScgIeYfjYCBtxZdcvZTvfQTSx5wdhPk0hWAEAAA==",
+      "receipt": {
+        "bootloops": {
+          "dependency_source_sha256": {},
+          "git_branch": "feat/arith-judge-fixes",
+          "git_commit": "2bbfaf3aa15f20468b2615b63aadcbafda411403",
+          "git_dirty": true,
+          "package": "ftqc_non_css",
+          "package_source_sha256": "fd12a507105cded7cbc20c46d876adbddbb5d1ec64952c878304e988271b6328",
+          "python_version": "3.12.14",
+          "version": "1.1.0-dev"
+        },
+        "claim": {
+          "cnf_sha256": "6c5f12b796f5d5eaa612508d8206b5db3a26a3bc9197263dfbee9791e51f258c",
+          "d_lb": 3,
+          "lrat_sha256": "7014e9884f454359c9e172a4ad46f362010c2df1403602f5c225decdf25438ab",
+          "model": "knill_ec_halved_pp52_dem",
+          "r_ball": 1,
+          "r_comp": 1,
+          "r_int": 2,
+          "r_trap": 1,
+          "root_loc": 5,
+          "t_core": 1,
+          "table_size": 0,
+          "w_min_surv": 2
+        },
+        "diagnostics": {
+          "cnf_meta": {
+            "cnf_sha256": "6c5f12b796f5d5eaa612508d8206b5db3a26a3bc9197263dfbee9791e51f258c",
+            "nclauses": 26,
+            "nvars": 21,
+            "ok_syns": 3,
+            "root_loc": 5
+          },
+          "lrat_stats": {
+            "hints": 84,
+            "solver_rc": 20,
+            "status": "UNSAT",
+            "steps": 7,
+            "trivially_unsat": false
+          }
+        },
+        "schema": "ftqc_non_css-trapping-1"
+      },
+      "root_loc": 5
+    },
+    {
+      "lrat_b64_gz": "H4sIAAAAAAACA5WOyQ0AIQwD/1vFNIAUh7sf+q9hiaABfmMntuwFRxiVRmcwkSGhbWdUUEUNdTTQxA37vLAuVdJjgU5sXWp7QHoq8BNbl3oseGvIJ7cujROPKT30/gg5KMQ9W6gZxt5t3w9P0G8ENAEAAA==",
+      "receipt": {
+        "bootloops": {
+          "dependency_source_sha256": {},
+          "git_branch": "feat/arith-judge-fixes",
+          "git_commit": "2bbfaf3aa15f20468b2615b63aadcbafda411403",
+          "git_dirty": true,
+          "package": "ftqc_non_css",
+          "package_source_sha256": "fd12a507105cded7cbc20c46d876adbddbb5d1ec64952c878304e988271b6328",
+          "python_version": "3.12.14",
+          "version": "1.1.0-dev"
+        },
+        "claim": {
+          "cnf_sha256": "aea81d32a89a2f89d2c930c14ce004ebc9eeb5aeb4fcdb6c52993a93ae28e47b",
+          "d_lb": 3,
+          "lrat_sha256": "01da44c2aab19ea3c4bd2788ed690b4e3273134b0da9c5e7813884c624542f7d",
+          "model": "knill_ec_halved_pp52_dem",
+          "r_ball": 1,
+          "r_comp": 1,
+          "r_int": 2,
+          "r_trap": 1,
+          "root_loc": 6,
+          "t_core": 1,
+          "table_size": 0,
+          "w_min_surv": 2
+        },
+        "diagnostics": {
+          "cnf_meta": {
+            "cnf_sha256": "aea81d32a89a2f89d2c930c14ce004ebc9eeb5aeb4fcdb6c52993a93ae28e47b",
+            "nclauses": 23,
+            "nvars": 18,
+            "ok_syns": 3,
+            "root_loc": 6
+          },
+          "lrat_stats": {
+            "hints": 72,
+            "solver_rc": 20,
+            "status": "UNSAT",
+            "steps": 7,
+            "trivially_unsat": false
+          }
+        },
+        "schema": "ftqc_non_css-trapping-1"
+      },
+      "root_loc": 6
+    },
+    {
+      "lrat_b64_gz": "H4sIAAAAAAACA5WOyQ0AIQwD/1vFNIAUh7sf+q9hiaABfmMntuwFRxiVRmcwkSGhbWdUUEUNdTTQxA37vLAuVdJjgU5sXWp7QHoq8BNbl3oseGvIJ7cujROPKT30/gg5KMQ9W6gZxt5t3w9P0G8ENAEAAA==",
+      "receipt": {
+        "bootloops": {
+          "dependency_source_sha256": {},
+          "git_branch": "feat/arith-judge-fixes",
+          "git_commit": "2bbfaf3aa15f20468b2615b63aadcbafda411403",
+          "git_dirty": true,
+          "package": "ftqc_non_css",
+          "package_source_sha256": "fd12a507105cded7cbc20c46d876adbddbb5d1ec64952c878304e988271b6328",
+          "python_version": "3.12.14",
+          "version": "1.1.0-dev"
+        },
+        "claim": {
+          "cnf_sha256": "aea81d32a89a2f89d2c930c14ce004ebc9eeb5aeb4fcdb6c52993a93ae28e47b",
+          "d_lb": 3,
+          "lrat_sha256": "01da44c2aab19ea3c4bd2788ed690b4e3273134b0da9c5e7813884c624542f7d",
+          "model": "knill_ec_halved_pp52_dem",
+          "r_ball": 1,
+          "r_comp": 1,
+          "r_int": 2,
+          "r_trap": 1,
+          "root_loc": 7,
+          "t_core": 1,
+          "table_size": 0,
+          "w_min_surv": 2
+        },
+        "diagnostics": {
+          "cnf_meta": {
+            "cnf_sha256": "aea81d32a89a2f89d2c930c14ce004ebc9eeb5aeb4fcdb6c52993a93ae28e47b",
+            "nclauses": 23,
+            "nvars": 18,
+            "ok_syns": 3,
+            "root_loc": 7
+          },
+          "lrat_stats": {
+            "hints": 72,
+            "solver_rc": 20,
+            "status": "UNSAT",
+            "steps": 7,
+            "trivially_unsat": false
+          }
+        },
+        "schema": "ftqc_non_css-trapping-1"
+      },
+      "root_loc": 7
+    }
+  ],
+  "roots": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "schema": "ftqc_non_css-stage1-fixture-1",
+  "t_core": 1,
+  "trap_table": {}
+}

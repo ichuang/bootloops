@@ -458,6 +458,36 @@ class TestFTQCVizAndAllTools(unittest.TestCase):
         self.assertEqual(rep_2f["refusal_category"], "SECURITY-UPGRADE")
         self.assertIn("DISTANCE-BUDGET-EXCEEDED", rep_2f["reason"])
 
+    def test_ancilla_factory_receipt_verification_and_tamper(self):
+        from ftqc_non_css.ancilla_factory import compile_steane_ancilla_factory
+        from ftqc_non_css.roster import get_code
+
+        st, _ = get_code("steane_7_1_3")
+        af_rec = compile_steane_ancilla_factory(st, p_phys="1/10000", d_lb=3, r_max=30)
+        rep = verify_receipt(af_rec)
+        self.assertTrue(rep["verified"])
+        self.assertEqual(rep["schema"], "ftqc_non_css-ancilla-factory-1")
+
+        bad_af = copy.deepcopy(af_rec)
+        bad_af["claim"]["unit_qubits"] = 1
+        rep_bad = verify_receipt(bad_af)
+        self.assertFalse(rep_bad["verified"])
+        self.assertIn("FACTORY-FOOTPRINT-MISMATCH", rep_bad["reason"])
+
+        from fractions import Fraction
+        from ftqc_non_css.roster import get_code as _get_nc_code
+        from ftqc_non_css.schedules import build_knill_ec_schedule
+
+        c5, _ = _get_nc_code("five_qubit_5_1_3")
+        kn_ec = build_knill_ec_schedule(
+            c5,
+            p_1q="1/10000", p_2q="1/10000", p_prep="1/10000", p_meas="1/10000", p_idle="3/10000",
+            d_lb=3, d_ver=3, rho_rej="1/20", r_max=30, include_observables=True,
+        )
+        expected_wire_b = (Fraction(1, 10000) + Fraction(1, 10000) + 2 * Fraction(3, 10000)) * Fraction(20, 19)
+        for q_idx in range(c5.n):
+            self.assertEqual(kn_ec["dem"].probs[2 * q_idx + 1], expected_wire_b)
+
 
 if __name__ == "__main__":
     unittest.main()

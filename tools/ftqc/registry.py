@@ -18,7 +18,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from .provenance import canonical, parse_strict_json, reject_floats
+from .provenance import canonical, digest, parse_strict_json, reject_floats
 
 REGISTRY_SCHEMA = "ftqc_registry-1"
 _ACTIVE_REGISTRY: dict[str, Any] | None = None
@@ -111,6 +111,62 @@ def _record_hit(hit: dict[str, Any]) -> None:
         _REGISTRY_HITS.append(hit)
 
 
+def _classify_entry_provenance(payload: dict[str, Any], kind: str) -> dict[str, Any]:
+    """Classify BootLoops provenance metadata on a registry entry payload."""
+    bl = payload.get("bootloops")
+    if isinstance(bl, dict):
+        gc = bl.get("git_commit")
+        gd = bl.get("git_dirty")
+        ver = bl.get("version")
+        if gd is True:
+            status = "dirty"
+        elif isinstance(gc, str) and len(gc) == 40:
+            status = "clean"
+        else:
+            status = "missing_commit"
+        return {"status": status, "git_commit": gc, "git_dirty": gd, "version": ver}
+    status = "missing_commit" if kind == "percolation_cert" else "legacy_unprovenanced"
+    return {"status": status, "git_commit": None, "git_dirty": None, "version": None}
+
+
+def audit_registry_provenance(
+    reg_hits: list[dict[str, Any]],
+    manifest_path: str | Path | None = None,
+    *,
+    strict_clean: bool = False,
+    allow_legacy_unprovenanced: bool = True,
+) -> list[dict[str, Any]]:
+    """Audit BootLoops provenance across all depended-on registry entries."""
+    if not reg_hits:
+        return []
+    manifest, root = load_registry_manifest(manifest_path) if manifest_path is not None else (_ACTIVE_REGISTRY, _ACTIVE_REG_ROOT)
+    if manifest is None or root is None:
+        return []
+    entries = manifest.get("entries", {})
+    out: list[dict[str, Any]] = []
+    for hit in reg_hits:
+        rid = str(hit.get("registry_id", ""))
+        ent = entries.get(rid)
+        if not isinstance(ent, dict):
+            continue
+        rel = ent.get("path", "")
+        fpath = (root / rel).resolve()
+        payload = parse_strict_json(fpath.read_text(encoding="utf-8"))
+        kind = str(ent.get("kind", hit.get("kind", "")))
+        prov = _classify_entry_provenance(payload, kind)
+        item = {"registry_id": rid, "kind": kind, **prov}
+        out.append(item)
+        if strict_clean:
+            st = prov["status"]
+            if st == "dirty":
+                raise ValueError(f"DIRTY-PROVENANCE: registry entry {rid!r} originated from a dirty BootLoops tree")
+            if st == "missing_commit":
+                raise ValueError(f"DIRTY-PROVENANCE: registry entry {rid!r} lacks a BootLoops git_commit")
+            if st == "legacy_unprovenanced" and not allow_legacy_unprovenanced:
+                raise ValueError(f"DIRTY-PROVENANCE: registry entry {rid!r} lacks BootLoops provenance")
+    return out
+
+
 @lru_cache(maxsize=64)
 def _cached_qldpc_problem(
     code_name: str,
@@ -138,6 +194,7 @@ def verify_registry_cluster_term(
     physical_p: Fraction,
     noise_model: str,
     decoder_cfg: Any,
+    pinned_noise_rates: dict[str, Fraction] | None = None,
 ) -> dict[str, Any]:
     """Verify a registered qLDPC `cluster_cert` term via SHA-256 and live polynomial/KP evaluation."""
     reg_id = term.get("registry_id")
@@ -162,6 +219,12 @@ def verify_registry_cluster_term(
         raise ValueError(
             f"REGISTRY-PARAM-MISMATCH: cluster receipt noise {rec_noise!r} != requested {want_noise!r}"
         )
+    if pinned_noise_rates is not None:
+        for rk, pv in pinned_noise_rates.items():
+            if physical_p < pv:
+                raise ValueError(
+                    f"NOISE-RATE-MISMATCH: cluster_cert {reg_id!r} uniform p={physical_p} < pinned {rk}={pv}"
+                )
 
     # Support full cluster enumeration receipt with polynomial + problem reconstruction
     cert_body = payload.get("result", payload)
@@ -271,14 +334,16 @@ def _has_forbidden_registry_key(obj: Any, banned: tuple[str, ...]) -> bool:
     return False
 
 
-@lru_cache(maxsize=64)
-def reconstruct_non_css_model(
+@lru_cache(maxsize=128)
+def _reconstruct_non_css_model_cached(
     code_name: str,
     model_scope: str,
     prior_p_str: str,
     d_lb_input: int,
+    nr_items: tuple[tuple[str, str], ...] | None,
+    af_items: tuple[tuple[str, str], ...] | None,
+    include_observables: bool,
 ) -> tuple[Any, Any, int, dict[str, Any]]:
-    """Deterministically reconstruct `(code, FaultBundleModel, d_eff, sched_meta)` cleanly."""
     from ftqc_non_css.bundle_dem import FaultBundleModel
     from ftqc_non_css.roster import get_code
     from ftqc_non_css.schedules import (
@@ -289,48 +354,107 @@ def reconstruct_non_css_model(
 
     code, _ = get_code(code_name)
     p = Fraction(prior_p_str)
-    p1q = p * Fraction(1, 10)
+    if nr_items is not None:
+        nr_map = {k: Fraction(v) for k, v in nr_items}
+        p2q = nr_map["p_2q"]
+        p1q = nr_map["p_1q"]
+        pid = nr_map["p_idle"]
+        ppr = nr_map["p_prep"]
+        pms = nr_map["p_meas"]
+    else:
+        p2q = p
+        ppr = p
+        pms = p
+        p1q = p * Fraction(1, 10)
+        pid = p * Fraction(1, 10)
+
+    nr_strs = {
+        "p_2q": f"{p2q.numerator}/{p2q.denominator}",
+        "p_1q": f"{p1q.numerator}/{p1q.denominator}",
+        "p_idle": f"{pid.numerator}/{pid.denominator}",
+        "p_prep": f"{ppr.numerator}/{ppr.denominator}",
+        "p_meas": f"{pms.numerator}/{pms.denominator}",
+    }
     d_lb_in = int(d_lb_input)
+
     if model_scope == "static":
-        return code, FaultBundleModel.from_symplectic_code(code, prior_p=p, include_observables=False), d_lb_in, {
+        p_st = p2q if nr_items is not None else p
+        st_strs = {k: f"{p_st.numerator}/{p_st.denominator}" for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")}
+        return code, FaultBundleModel.from_symplectic_code(code, prior_p=p_st, include_observables=include_observables), d_lb_in, {
             "physical_qubits_per_block": code.n,
             "circuit_ticks": 1,
             "exhaustion_penalty": "0/1",
+            "noise_rates": st_strs,
         }
     if model_scope in ("knill_ec", "steane_ec"):
+        af_map = dict(af_items) if af_items is not None else {}
+        rho_str = str(af_map.get("rho_rej", "1/20"))
+        r_max_val = int(af_map.get("r_max", 30))
+        deliv_anc_q = int(af_map.get("delivered_ancilla_qubits", 2 * code.n))
+        d_ver_val = int(af_map.get("d_ver", d_lb_in))
         fn = build_knill_ec_schedule if model_scope == "knill_ec" else build_steane_ec_schedule
         sched = fn(
             code,
             p_1q=p1q,
-            p_2q=p,
-            p_prep=p,
-            p_meas=p,
-            p_idle=p1q,
+            p_2q=p2q,
+            p_prep=ppr,
+            p_meas=pms,
+            p_idle=pid,
             d_lb=d_lb_in,
-            d_ver=d_lb_in,
-            rho_rej="1/20",
-            r_max=30,
-            include_observables=False,
+            d_ver=d_ver_val,
+            rho_rej=rho_str,
+            r_max=r_max_val,
+            include_observables=include_observables,
         )
         exh = sched["exhaustion_penalty"]
         return code, sched["dem"], int(sched["d_circ"]), {
-            "physical_qubits_per_block": 3 * code.n,
+            "physical_qubits_per_block": code.n + deliv_anc_q,
             "circuit_ticks": int(sched["circuit_ticks"]),
             "exhaustion_penalty": f"{exh.numerator}/{exh.denominator}",
-            "rho_rej": "1/20",
-            "r_max": 30,
+            "rho_rej": rho_str,
+            "r_max": r_max_val,
+            "noise_rates": nr_strs,
         }
     if model_scope in ("two_flag_12", "two_flag_16"):
         L = 12 if model_scope == "two_flag_12" else 16
-        tf = build_two_flag_schedule(L, flagged=True, d_loc=d_lb_in, p_gate=p)
+        tf = build_two_flag_schedule(L, flagged=True, d_loc=d_lb_in, p_gate=p2q)
         max_deg = max(code.qubit_degrees(), default=1)
-        p_eff = min(Fraction(1, 2), p * Fraction(3 * max_deg + 1, 1) + p1q * Fraction(max_deg, 1))
-        return code, FaultBundleModel.from_symplectic_code(code, prior_p=p_eff, include_observables=False), int(tf["d_circ"]), {
+        p_eff = min(Fraction(1, 2), p2q * Fraction(3 * max_deg + 1, 1) + pid * Fraction(max_deg, 1))
+        return code, FaultBundleModel.from_symplectic_code(code, prior_p=p_eff, include_observables=include_observables), int(tf["d_circ"]), {
             "physical_qubits_per_block": code.n + 3 * len(code.checks),
             "circuit_ticks": max(1, L + 4),
             "exhaustion_penalty": "0/1",
+            "noise_rates": nr_strs,
         }
     raise ValueError(f"REGISTRY-PARAM-MISMATCH: unknown ftqc_non_css model_scope {model_scope!r}")
+
+
+def reconstruct_non_css_model(
+    code_name: str,
+    model_scope: str,
+    prior_p_str: str,
+    d_lb_input: int,
+    *,
+    noise_rates: dict[str, Any] | None = None,
+    ancilla_factory_params: dict[str, Any] | None = None,
+    include_observables: bool = False,
+) -> tuple[Any, Any, int, dict[str, Any]]:
+    """Deterministically reconstruct `(code, FaultBundleModel, d_eff, sched_meta)` cleanly."""
+    nr_items = None
+    if noise_rates is not None:
+        nr_items = tuple(sorted((str(k), str(Fraction(str(noise_rates[k])))) for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")))
+    af_items = None
+    if ancilla_factory_params is not None:
+        af_items = tuple(sorted((str(k), str(v)) for k, v in ancilla_factory_params.items() if k in ("rho_rej", "r_max", "delivered_ancilla_qubits", "d_ver")))
+    return _reconstruct_non_css_model_cached(
+        str(code_name),
+        str(model_scope),
+        str(prior_p_str),
+        int(d_lb_input),
+        nr_items,
+        af_items,
+        bool(include_observables),
+    )
 
 
 def _decompress_b64(val: Any) -> bytes:
@@ -408,15 +532,32 @@ def verify_registry_distance_entry(
     return res
 
 
+def _unpack_trap_table(raw_tab: Any) -> dict[int, tuple[dict[int, int], int]]:
+    if not isinstance(raw_tab, dict):
+        raise ValueError("UNVERIFIED-STAGE1-COMPLETENESS: trap_table must be a dict")
+    out: dict[int, tuple[dict[int, int], int]] = {}
+    for s_key, pair in raw_tab.items():
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2 or not isinstance(pair[0], dict):
+            raise ValueError("UNVERIFIED-STAGE1-COMPLETENESS: malformed trap_table entry")
+        out[int(s_key)] = ({int(k): int(v) for k, v in pair[0].items()}, int(pair[1]))
+    return out
+
+
 def verify_registry_percolation_term(
     term: dict[str, Any],
     *,
     physical_p: Fraction,
     noise_model: str,
+    require_stage1_lrat: bool = False,
+    pinned_noise_rates: dict[str, Fraction] | None = None,
+    ancilla_factory_params: dict[str, Any] | None = None,
+    require_ancilla_factory: bool = False,
 ) -> dict[str, Any]:
-    """Verify a registered `ftqc_non_css-percolation-1` term with proved distance & live KP replay."""
+    """Verify a registered `ftqc_non_css-percolation-1/-2` term with Stage-I, noise, & KP replay."""
+    from ftqc_non_css.certify import derive_equitable_orbits
     from ftqc_non_css.contraction import StageIConfig, verify_trapping_completeness_lrat
     from ftqc_non_css.percolation_kp import verify_bipartite_perc_witness
+    from ftqc_non_css.symplectic import _apply_local_clifford, verify_local_clifford_automorphism
 
     if _has_forbidden_registry_key(term, ("paper_claims", "verified_component_radius")):
         raise ValueError("CODE-RECEIPT-UNVERIFIED: paper_claims or bare radius forbidden in percolation terms")
@@ -448,7 +589,8 @@ def verify_registry_percolation_term(
     prior_str = str(p_meta.get("physical_p", entry.get("physical_p", "")))
     if not prior_str:
         raise ValueError(f"REGISTRY-PARAM-MISMATCH: {reg_id!r} manifest lacks physical_p")
-    if Fraction(prior_str) < physical_p:
+    p_rec = Fraction(prior_str)
+    if p_rec < physical_p:
         raise ValueError(f"REGISTRY-PARAM-MISMATCH: {reg_id!r} certified p={prior_str} < problem p={physical_p}")
 
     rec_nm = str(claim["noise_model"])
@@ -461,9 +603,47 @@ def verify_registry_percolation_term(
     else:
         raise ValueError(f"REGISTRY-PARAM-MISMATCH: unsupported noise_model {noise_model!r}")
 
-    code, model, d_eff, sched_meta = reconstruct_non_css_model(code_name, scope, prior_str, d_lb_in)
+    raw_nr = diag.get("noise_rates") or claim.get("noise_rates")
+    if isinstance(raw_nr, dict):
+        rec_rates = {
+            k: Fraction(str(raw_nr[k]))
+            for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")
+        }
+    elif scope == "static":
+        rec_rates = {k: p_rec for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")}
+    else:
+        p10 = p_rec * Fraction(1, 10)
+        rec_rates = {
+            "p_2q": p_rec,
+            "p_prep": p_rec,
+            "p_meas": p_rec,
+            "p_1q": p10,
+            "p_idle": p10,
+        }
+
+    if pinned_noise_rates is not None:
+        for rk, pv in pinned_noise_rates.items():
+            if rec_rates[rk] < pv:
+                raise ValueError(
+                    f"NOISE-RATE-MISMATCH: {reg_id!r} ({scope}) {rk}={rec_rates[rk]} < pinned {pv}"
+                )
+
+    code, model, d_eff, sched_meta = reconstruct_non_css_model(
+        code_name,
+        scope,
+        prior_str,
+        d_lb_in,
+        noise_rates={k: f"{v.numerator}/{v.denominator}" for k, v in rec_rates.items()},
+        ancilla_factory_params=ancilla_factory_params,
+        include_observables=require_stage1_lrat,
+    )
     if str(claim.get("code_sha256", "")) != code.canonical_sha256():
         raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} code_sha256 mismatch")
+    if scope == "steane_ec" and (require_stage1_lrat or isinstance(raw_nr, dict)):
+        if str(claim.get("model", "")) != model.name:
+            raise ValueError(
+                f"NOISE-RATE-MISMATCH: steane_ec {reg_id!r} claim.model={claim.get('model')!r} != {model.name!r}"
+            )
 
     verified_dist_recs: list[dict[str, Any]] = []
     require_dist = (rec_schema == "ftqc_non_css-percolation-2") or (d_lb_in > 3 or code.n > 150)
@@ -535,7 +715,11 @@ def verify_registry_percolation_term(
                 raise ValueError(f"REGISTRY-DIGEST-MISMATCH: {reg_id!r} distance_binding metadata disagrees with verified entry")
 
     exh_pen = Fraction(sched_meta["exhaustion_penalty"])
-    if scope in ("knill_ec", "steane_ec"):
+    if scope in ("knill_ec", "steane_ec") and ancilla_factory_params is None:
+        if require_ancilla_factory:
+            raise ValueError(
+                f"UNCOSTED-ANCILLA-SUPPLY: {reg_id!r} ({scope}) requires a scheduled ancilla factory in qldpc_factories"
+            )
         retry_decl = term.get("ancilla_retry", entry.get("ancilla_retry"))
         if not isinstance(retry_decl, dict):
             raise ValueError(f"UNCOSTED-ANCILLA-RETRY: {reg_id!r} ({scope}) requires explicit ancilla_retry contract")
@@ -545,12 +729,80 @@ def verify_registry_percolation_term(
     t_core = int(claim["t_core"])
     cfg = StageIConfig(d_lb=d_eff, t_core=t_core, r_trap=max(1, t_core), r_ball=max(1, (t_core + 1) // 2))
 
+    st1_from_diag = isinstance(diag.get("stage1_trapping"), dict)
+    st1 = diag.get("stage1_trapping") if st1_from_diag else term.get("stage1_trapping")
     s1_rec = None
-    if isinstance(term.get("stage1_trapping"), dict):
-        st1 = term["stage1_trapping"]
-        s1_rec = st1["receipt"]
-        pf = _decompress_b64(st1["lrat_b64_gz"])
-        verify_trapping_completeness_lrat(model, cfg, st1["trap_table"], s1_rec, pf)
+    s1_verified = False
+    claim_s1_sha = str(claim.get("stage1_sha256", ""))
+
+    if require_stage1_lrat and not isinstance(st1, dict):
+        raise ValueError(
+            f"UNVERIFIED-STAGE1-COMPLETENESS: {reg_id!r} (t_core={t_core}) lacks Stage-I LRAT trapping proof"
+        )
+    if isinstance(st1, dict):
+        if st1_from_diag:
+            if not bool(diag.get("stage1_lrat_verified", False)) or not claim_s1_sha:
+                raise ValueError(
+                    f"UNVERIFIED-STAGE1-COMPLETENESS: {reg_id!r} lacks self-describing stage1_lrat_verified/stage1_sha256"
+                )
+        try:
+            trap_tab = _unpack_trap_table(st1["trap_table"])
+            if "orbit_proofs" in st1:
+                opfs = st1["orbit_proofs"]
+                if not isinstance(opfs, list) or not opfs:
+                    raise ValueError("empty orbit_proofs")
+                gens = st1.get("generators")
+                if not isinstance(gens, list) or not gens:
+                    raise ValueError("orbit_proofs requires verified symmetry generators")
+                chk_idx = {c: i for i, c in enumerate(code.checks)}
+                vlp, vdp = [], []
+                mult = 3 if scope == "steane_ec" else (2 if scope == "knill_ec" else 1)
+                for gitem in gens:
+                    perm = [int(x) for x in gitem["perm"]]
+                    cl_raw = gitem.get("cliffords")
+                    verify_local_clifford_automorphism(code, perm, cl_raw)
+                    cl = cl_raw if cl_raw is not None else ["I"] * code.n
+                    vlp.append([mult * perm[i // mult] + (i % mult) for i in range(mult * code.n)])
+                    vdp.append([chk_idx[_apply_local_clifford(ax, az, perm, cl, code.n)] for ax, az in code.checks])
+                lo_exp, _ = derive_equitable_orbits(model.n_locs, model.n_det, vlp, vdp)
+                req_roots = {orb[0] for orb in lo_exp}
+                seen_roots: set[int] = set()
+                orbit_claims = []
+                for op in opfs:
+                    op_rec = op["receipt"]
+                    op_claim = op_rec["claim"]
+                    if str(op_claim.get("model", "")) != model.name:
+                        raise ValueError(f"model {op_claim.get('model')!r} != {model.name!r}")
+                    rl = op_claim.get("root_loc")
+                    if rl is None:
+                        raise ValueError("orbit_proofs entry missing root_loc")
+                    pf = _decompress_b64(op["lrat_b64_gz"])
+                    verify_trapping_completeness_lrat(model, cfg, trap_tab, op_rec, pf)
+                    seen_roots.add(int(rl))
+                    orbit_claims.append(op_claim)
+                if not req_roots.issubset(seen_roots):
+                    raise ValueError(f"missing orbit roots {sorted(req_roots - seen_roots)}")
+                s1_sha_calc = digest({"orbit_proofs": orbit_claims})
+                if claim_s1_sha and claim_s1_sha != s1_sha_calc:
+                    raise ValueError("stage1_sha256 mismatch for orbit_proofs")
+                s1_verified = True
+            else:
+                s1_rec = st1["receipt"]
+                s1_claim = s1_rec.get("claim", {})
+                if s1_claim.get("root_loc") is not None and model.n_locs > 1:
+                    raise ValueError("single root_loc Stage-I proof insufficient; require root_loc=None or orbit_proofs")
+                if str(s1_claim.get("model", "")) != model.name:
+                    raise ValueError(f"Stage-I model {s1_claim.get('model')!r} != {model.name!r}")
+                pf = _decompress_b64(st1["lrat_b64_gz"])
+                verify_trapping_completeness_lrat(model, cfg, trap_tab, s1_rec, pf)
+                s1_sha_calc = digest(s1_claim)
+                if claim_s1_sha and claim_s1_sha != s1_sha_calc:
+                    raise ValueError("stage1_sha256 mismatch")
+                s1_verified = True
+        except Exception as exc:
+            if str(exc).startswith("UNVERIFIED-STAGE1-COMPLETENESS"):
+                raise
+            raise ValueError(f"UNVERIFIED-STAGE1-COMPLETENESS: {reg_id!r} ({exc})") from exc
 
     v = verify_bipartite_perc_witness(model, cfg, payload, stage1_receipt=s1_rec)
     if not v.get("verified"):
@@ -589,5 +841,7 @@ def verify_registry_percolation_term(
         "physical_qubits_per_block": int(sched_meta["physical_qubits_per_block"]),
         "circuit_ticks": int(sched_meta["circuit_ticks"]),
         "distance_sha256s": verified_dist_shas,
-        "stage1_sha256": str(claim.get("stage1_sha256", "")),
+        "stage1_lrat_verified": s1_verified,
+        "stage1_sha256": claim_s1_sha or (digest(s1_rec["claim"]) if s1_rec is not None else ""),
+        "noise_rates": sched_meta["noise_rates"],
     }

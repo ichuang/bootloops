@@ -398,8 +398,6 @@ def iter_gint_connected_faults(
                 lsb = u & -u
                 nxt = lsb.bit_length() - 1
                 u ^= lsb
-                if root_loc is not None and nxt < min_bound:
-                    continue
                 if root_loc is None and nxt < s_loc:
                     continue
                 nm = cur_mask | lsb
@@ -644,11 +642,27 @@ def build_trap_cnf(
             dmask |= model.footprints[q]
         det_list = [c for c in range(model.n_det) if (dmask >> c) & 1]
 
+    obs_locs_mask = 0
+    for q in locs:
+        obs_locs_mask |= 1 << q
+    if root_loc is not None and det_list:
+        dmask_all = 0
+        for c in det_list:
+            dmask_all |= 1 << c
+        for q in candidate_pool(model, dmask_all, cfg.r_ball):
+            obs_locs_mask |= 1 << q
+    for t_corr, _ in trap_table.values():
+        for q in t_corr:
+            obs_locs_mask |= 1 << q
     obs_list: list[int] = []
     omask_all = 0
-    for q in locs:
-        for ov in model.o_table[q]:
+    u_obs = obs_locs_mask
+    while u_obs:
+        lsb_obs = u_obs & -u_obs
+        q_obs = lsb_obs.bit_length() - 1
+        for ov in model.o_table[q_obs]:
             omask_all |= ov
+        u_obs ^= lsb_obs
     obs_list = [k for k in range(model.n_obs) if (omask_all >> k) & 1]
 
     nvars_box = [0]

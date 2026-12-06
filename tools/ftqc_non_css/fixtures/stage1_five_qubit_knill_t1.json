@@ -1,0 +1,51 @@
+{
+  "d_lb": 3,
+  "lrat_b64_gz": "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",
+  "model": "knill_ec_five_qubit_5_1_3_dem",
+  "receipt": {
+    "bootloops": {
+      "dependency_source_sha256": {},
+      "git_branch": "feat/arith-judge-fixes",
+      "git_commit": "2bbfaf3aa15f20468b2615b63aadcbafda411403",
+      "git_dirty": true,
+      "package": "ftqc_non_css",
+      "package_source_sha256": "fd12a507105cded7cbc20c46d876adbddbb5d1ec64952c878304e988271b6328",
+      "python_version": "3.12.14",
+      "version": "1.1.0-dev"
+    },
+    "claim": {
+      "cnf_sha256": "7f0bbc16005c31e2be0cd0e725eca5fae54dbd28f1b793b8e0840073ac4477b2",
+      "d_lb": 3,
+      "lrat_sha256": "be0f070ed010f0bfe92aea3dbe05085f5ef021781230ea1318b5e547764313f4",
+      "model": "knill_ec_five_qubit_5_1_3_dem",
+      "r_ball": 1,
+      "r_comp": 1,
+      "r_int": 2,
+      "r_trap": 1,
+      "root_loc": null,
+      "t_core": 1,
+      "table_size": 0,
+      "w_min_surv": 2
+    },
+    "diagnostics": {
+      "cnf_meta": {
+        "cnf_sha256": "7f0bbc16005c31e2be0cd0e725eca5fae54dbd28f1b793b8e0840073ac4477b2",
+        "nclauses": 233,
+        "nvars": 79,
+        "ok_syns": 15,
+        "root_loc": null
+      },
+      "lrat_stats": {
+        "hints": 1806,
+        "solver_rc": 20,
+        "status": "UNSAT",
+        "steps": 101,
+        "trivially_unsat": false
+      }
+    },
+    "schema": "ftqc_non_css-trapping-1"
+  },
+  "schema": "ftqc_non_css-stage1-fixture-1",
+  "t_core": 1,
+  "trap_table": {}
+}
