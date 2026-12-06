@@ -14,6 +14,7 @@ from functools import lru_cache
 import base64
 import gzip
 import hashlib
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -332,12 +333,17 @@ def reconstruct_non_css_model(
     raise ValueError(f"REGISTRY-PARAM-MISMATCH: unknown ftqc_non_css model_scope {model_scope!r}")
 
 
+def _decompress_b64(val: Any) -> bytes:
+    raw = base64.b64decode(str(val).encode("ascii"))
+    return gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else zlib.decompress(raw)
+
+
 def _decode_gz_b64_map(mapping: Any) -> dict[int, bytes]:
     if not isinstance(mapping, dict) or not mapping:
         raise ValueError("CODE-RECEIPT-UNVERIFIED: missing compressed shard proofs")
     out: dict[int, bytes] = {}
     for k, v in mapping.items():
-        out[int(k)] = gzip.decompress(base64.b64decode(str(v).encode("ascii")))
+        out[int(k)] = _decompress_b64(v)
     return out
 
 
@@ -394,7 +400,7 @@ def verify_registry_distance_entry(
             raw_b = diag.get("lrat_b64_gz")
             if not raw_b:
                 raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} lacks lrat_b64_gz proof")
-            v = verify_distance_lrat_receipt(code, payload, gzip.decompress(base64.b64decode(str(raw_b).encode("ascii"))))
+            v = verify_distance_lrat_receipt(code, payload, _decompress_b64(raw_b))
         else:
             raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} unknown proof_method {pm!r}")
         if not v.get("verified") or int(v.get("d_lb", 0)) < int(min_d_lb):
@@ -518,7 +524,7 @@ def verify_registry_percolation_term(
     if isinstance(term.get("stage1_trapping"), dict):
         st1 = term["stage1_trapping"]
         s1_rec = st1["receipt"]
-        pf = gzip.decompress(base64.b64decode(str(st1["lrat_b64_gz"]).encode("ascii")))
+        pf = _decompress_b64(st1["lrat_b64_gz"])
         verify_trapping_completeness_lrat(model, cfg, st1["trap_table"], s1_rec, pf)
 
     v = verify_bipartite_perc_witness(model, cfg, payload, stage1_receipt=s1_rec)
