@@ -834,6 +834,24 @@ budgets, per-band `magic_routes` corridor verification on every pooled-factory t
 strict `batch_correlated` / `batch_mode` enforcement, `min_spectator_memory_windows`, and
 J3 5-rate `NOISE-RATE-MISMATCH` propagation (`P0`–`P3` and `C53`–`C60`).
 
+
+## Concatenated 2D-Grid Surface Codes (`concat-2d-grid-1`)
+
+`concat_2d_grid.py` integrates `stitched_surface.py` (`[[4t^2, 2, 2t]]`),
+`surface_hamming.py` (`[[15,7,3]]`, `[[31,21,3]]`, `[[63,51,3]]`), and
+`yoked_surface.py` (`[[w^2, w^2-4w+2, 4]]` for `4 | w >= 4`; `yoked1d` retired
+under `C66-RETIRED-YOKED1D`) with hot `surf2d` ALU workspace and pooled
+`surface_magic_factory` distillation under a unified physical-tick clock
+(`clock_unit == "physical_ticks"`, `ticks_per_round == 6`, zero floats, zero `ast.Div`):
+- Enforces QASM3 path-coherent Toffoli depth `>= 6 * d_alu * T_dep` and
+  `reaction_latency_ticks >= 6 * latency_rounds` (`C65`, `validate_concat_2d_grid_lowering`).
+- Recomputes pooled corridor memory windows against `6 * corr_d` with
+  `pool_drain_ticks >= 6 * min_drain`, eliminating `6x` clock inflation cleanly.
+- Requires outer check distance `r_outer_check >= 2 * d_in`, exact rational
+  binomial tails (`C68`), either `r_out >= 3` majority checks or `r_out = 1`
+  universal Markov carryover (`st1_ub_safe`) with outer-EC-confirmed unpack (`C62`),
+  and inner-patch `PatchSpan` unpack mutual exclusion (`C64`), verified by `C61`–`C68`.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

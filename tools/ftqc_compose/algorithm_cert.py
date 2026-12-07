@@ -49,6 +49,7 @@ ENGINE_VERSIONS = {
     "native-runway-adder": "native-runway-adder-1",
     "native-multi-call-runway-adder": "native-multi-call-runway-adder-1",
     "concat-rs-bb": "concat-rs-bb-1",
+    "concat-2d-grid": "concat-2d-grid-1",
 }
 _RATE_KEYS = ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")
 
@@ -2567,6 +2568,21 @@ def _eval_ft_bound(
 
         eff_rates = noise_rates if noise_rates is not None else {k: p for k in NOISE_RATE_KEYS}
         return verify_concat_rs_bb_ft_bound(
+            ft_spec,
+            p,
+            noise_model,
+            sched_info,
+            closed_box,
+            strict=strict,
+            noise_rates=eff_rates,
+            raw_schedule=raw_schedule,
+        )
+
+    if eng == "concat-2d-grid":
+        from .concat_2d_grid import verify_concat_2d_grid_ft_bound
+
+        eff_rates = noise_rates if noise_rates is not None else {k: p for k in NOISE_RATE_KEYS}
+        return verify_concat_2d_grid_ft_bound(
             ft_spec,
             p,
             noise_model,

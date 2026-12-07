@@ -97,7 +97,7 @@
     "cwd": "root"
   },
   "ftqc_decoders": {
-    "cmd": "python3 tools/ftqc_decoders/selftest.py && python3 -m unittest ftqc_decoders.test_automorphisms ftqc_decoders.test_linked_cluster ftqc_decoders.test_web_series ftqc_decoders.test_carry_bound ftqc_decoders.test_carry_readout ftqc_decoders.test_rail_shift_bound ftqc_decoders.test_transported_golay ftqc_decoders.test_packed_transport_replay ftqc_decoders.test_character_basis ftqc_decoders.test_polynomial_symbols ftqc_decoders.test_polynomial_channel_oracle ftqc_decoders.test_window_margin ftqc_decoders.test_window_margin_oracle ftqc_decoders.test_lp_schedules",
+    "cmd": "python3 tools/ftqc_decoders/selftest.py && python3 -m unittest ftqc_decoders.test_automorphisms ftqc_decoders.test_linked_cluster ftqc_decoders.test_web_series ftqc_decoders.test_carry_bound ftqc_decoders.test_carry_readout ftqc_decoders.test_rail_shift_bound ftqc_decoders.test_transported_golay ftqc_decoders.test_packed_transport_replay ftqc_decoders.test_character_basis ftqc_decoders.test_polynomial_symbols ftqc_decoders.test_polynomial_channel_oracle ftqc_decoders.test_window_margin ftqc_decoders.test_window_margin_oracle ftqc_decoders.test_lp_schedules ftqc_decoders.test_stitched_peierls",
     "cwd": "root"
   },
   "ftqc_extractors": {
