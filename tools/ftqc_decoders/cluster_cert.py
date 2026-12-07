@@ -2609,6 +2609,245 @@ def build_css_colored_memory_circuit(
     return Circuit(with_idles(layers, total_q), total_q, detectors=det_records, observables=obs_records, outputs=[], name=tag)
 
 
+
+
+def _bb_round_cnot_layers(code: Any, data_off: int, x_off: int, z_off: int) -> list[list[tuple[str, int, int]]]:
+    """Build 7-tick parallel BB syndrome extraction CNOT layers for one block."""
+    meta = getattr(code, "meta", {}) or {}
+    if meta.get("family") != "bb":
+        raise RefusalError("INVALID-BB-CODE", f"Expected family=='bb', got {meta.get('family')!r}")
+    l = int(meta["l"])
+    m = int(meta["m"])
+    A = list(meta["A"])
+    B = list(meta["B"])
+    half_n = l * m
+    if len(A) == 3 and len(B) == 3:
+        x_order = [None, (0, A[1]), (1, B[1]), (1, B[0]), (1, B[2]), (0, A[0]), (0, A[2])]
+        z_order = [(1, A[0]), (1, A[2]), (0, B[0]), (0, B[1]), (0, B[2]), (1, A[1]), None]
+    else:
+        a_early = [A[1]] if len(A) >= 2 else []
+        a_late = ([A[0]] + A[2:]) if len(A) >= 2 else list(A)
+        k_late = len(a_late)
+        x_early = [None] * max(0, k_late - len(a_early)) + [(0, t) for t in a_early]
+        z_early = [(1, t) for t in a_late]
+        b_x = [(1, t) for t in (([B[1], B[0]] + B[2:]) if len(B) >= 2 else B)]
+        b_z = [(0, t) for t in B]
+        x_late = [(0, t) for t in a_late]
+        z_late = [(1, t) for t in a_early] + [None] * max(0, k_late - len(a_early))
+        x_order = x_early + b_x + x_late
+        z_order = z_early + b_z + z_late
+
+    ticks: list[list[tuple[str, int, int]]] = []
+    for xt, zt in zip(x_order, z_order):
+        tick: list[tuple[str, int, int]] = []
+        if xt is not None:
+            half, term = xt
+            fn = _bb_monomial_fn(l, m, term)
+            for idx in range(half_n):
+                ix, iy = divmod(idx, m)
+                jx, jy = fn(ix, iy)
+                tick.append(("CX", x_off + idx, data_off + half * half_n + jx * m + jy))
+        if zt is not None:
+            half, term = zt
+            fn = _bb_monomial_fn(l, m, term)
+            for idx in range(half_n):
+                ix, iy = divmod(idx, m)
+                jx, jy = fn(ix, iy)
+                tick.append(("CX", data_off + half * half_n + idx, z_off + jx * m + jy))
+        ticks.append(tick)
+    return ticks
+
+
+def build_bb_steane_memory_circuit(
+    code_spec: Any,
+    *,
+    rounds: int = 2,
+    basis: str = "X",
+    cx_dir: str | None = None,
+) -> Any:
+    """Build a 2-block Steane EC BB memory circuit with a 1-tick transversal CNOT layer (RSBB-5).
+
+    `basis == 'X'` constructs `bb_steane_x`: |+_L> ancilla block B coupled via 1-tick
+    transversal CX(B[q], A[q]) + destructive MX(B[q]).
+    `basis == 'Z'` constructs `bb_steane_z`: |0_L> ancilla block B coupled via 1-tick
+    transversal CX(A[q], B[q]) + destructive M(B[q]).
+    """
+    from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
+    from ftqc_faults.audit.circuit import Circuit
+    from ftqc_faults.audit.library import with_idles
+
+    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    b = basis.upper()
+    if b not in ("X", "Z") or rounds < 2:
+        raise RefusalError("INVALID-MEMORY-SPEC", f"Expected X/Z and rounds>=2 for Steane BB, got basis={basis!r}, rounds={rounds}")
+    use_dir = ("B_to_A" if b == "X" else "A_to_B") if cx_dir is None else cx_dir
+    expected_dir = "B_to_A" if b == "X" else "A_to_B"
+    if use_dir != expected_dir:
+        raise RefusalError(
+            "STEANE-SECTOR-MISMATCH",
+            f"Steane basis {b} requires cx_dir={expected_dir!r}, got {use_dir!r}",
+        )
+
+    meta = getattr(code, "meta", {}) or {}
+    if meta.get("family") != "bb":
+        raise RefusalError("INVALID-BB-CODE", f"bb_steane schedule requires BB code, got {getattr(code, 'name', code_spec)!r}")
+
+    l = int(meta["l"])
+    m = int(meta["m"])
+    half_n = l * m
+    n = code.n
+    total_q = 4 * n
+
+    cnots_A = _bb_round_cnot_layers(code, 0, n, n + half_n)
+    cnots_B = _bb_round_cnot_layers(code, 2 * n, 3 * n, 3 * n + half_n)
+
+    ex = gf2.Echelon(code.hx)
+    ez = gf2.Echelon(code.hz)
+    raw_lx = [v for v in gf2.nullspace(code.hz, n) if ex.add(v)]
+    raw_lz = [v for v in gf2.nullspace(code.hx, n) if ez.add(v)]
+    lx, lz = fc_basis.pair_css_representatives(code, raw_lx, raw_lz)
+
+    prep_op, meas_op = ("RX", "MX") if b == "X" else ("R", "M")
+    layers: list[list[tuple[Any, ...]]] = [[(prep_op, q) for q in range(n)] + [(prep_op, 2 * n + q) for q in range(n)]]
+    det_records: list[list[int]] = []
+    mc = 0
+    prev_ax = prev_az = prev_bx = prev_bz = None
+    rounds_pre = rounds
+    rounds_post = rounds
+
+    for rnd in range(rounds_pre):
+        layers.append(
+            [("RX", n + i) for i in range(half_n)]
+            + [("R", n + half_n + i) for i in range(half_n)]
+            + [("RX", 3 * n + i) for i in range(half_n)]
+            + [("R", 3 * n + half_n + i) for i in range(half_n)]
+        )
+        for tA, tB in zip(cnots_A, cnots_B):
+            layers.append(list(tA) + list(tB))
+        layers.append(
+            [("MX", n + i) for i in range(half_n)]
+            + [("M", n + half_n + i) for i in range(half_n)]
+            + [("MX", 3 * n + i) for i in range(half_n)]
+            + [("M", 3 * n + half_n + i) for i in range(half_n)]
+        )
+        ax = [mc + i for i in range(half_n)]
+        az = [mc + half_n + i for i in range(half_n)]
+        bx = [mc + 2 * half_n + i for i in range(half_n)]
+        bz = [mc + 3 * half_n + i for i in range(half_n)]
+        mc += 4 * half_n
+        if rnd == 0:
+            det_records.extend([[r] for r in (ax if b == "X" else az)])
+            det_records.extend([[r] for r in (bx if b == "X" else bz)])
+        else:
+            assert prev_ax is not None and prev_az is not None and prev_bx is not None and prev_bz is not None
+            for i in range(half_n):
+                det_records.extend([[prev_ax[i], ax[i]], [prev_az[i], az[i]], [prev_bx[i], bx[i]], [prev_bz[i], bz[i]]])
+        prev_ax, prev_az, prev_bx, prev_bz = ax, az, bx, bz
+
+    assert prev_ax is not None and prev_az is not None and prev_bx is not None and prev_bz is not None
+    if use_dir == "B_to_A":
+        layers.append([("CX", 2 * n + q, q) for q in range(n)])
+    else:
+        layers.append([("CX", q, 2 * n + q) for q in range(n)])
+    layers.append([(meas_op, 2 * n + q) for q in range(n)])
+    b_meas = [mc + q for q in range(n)]
+    mc += n
+    if b == "X":
+        for idx, chk in enumerate(code.hx):
+            det_records.append([prev_bx[idx], prev_ax[idx]] + [b_meas[q] for q in gf2.supp(chk)])
+    else:
+        for idx, chk in enumerate(code.hz):
+            det_records.append([prev_bz[idx], prev_az[idx]] + [b_meas[q] for q in gf2.supp(chk)])
+
+    for rnd in range(rounds_post):
+        layers.append([("RX", n + i) for i in range(half_n)] + [("R", n + half_n + i) for i in range(half_n)])
+        for tA in cnots_A:
+            layers.append(list(tA))
+        layers.append([("MX", n + i) for i in range(half_n)] + [("M", n + half_n + i) for i in range(half_n)])
+        ax = [mc + i for i in range(half_n)]
+        az = [mc + half_n + i for i in range(half_n)]
+        mc += 2 * half_n
+        if rnd == 0:
+            for i in range(half_n):
+                if use_dir == "B_to_A":
+                    det_records.extend([[prev_ax[i], ax[i]], [prev_az[i], prev_bz[i], az[i]]])
+                else:
+                    det_records.extend([[prev_ax[i], prev_bx[i], ax[i]], [prev_az[i], az[i]]])
+        else:
+            for i in range(half_n):
+                det_records.extend([[prev_ax[i], ax[i]], [prev_az[i], az[i]]])
+        prev_ax, prev_az = ax, az
+
+    layers.append([(meas_op, q) for q in range(n)])
+    final_a = [mc + q for q in range(n)]
+    if b == "X":
+        for idx, chk in enumerate(code.hx):
+            det_records.append([prev_ax[idx]] + [final_a[q] for q in gf2.supp(chk)])
+        obs_records = [[final_a[q] for q in gf2.supp(l_mask)] for l_mask in lx]
+    else:
+        for idx, chk in enumerate(code.hz):
+            det_records.append([prev_az[idx]] + [final_a[q] for q in gf2.supp(chk)])
+        obs_records = [[final_a[q] for q in gf2.supp(l_mask)] for l_mask in lz]
+    tag = f"{code.name}_r{rounds}_{b}_bb_steane_{b.lower()}"
+    return Circuit(with_idles(layers, total_q), total_q, detectors=det_records, observables=obs_records, outputs=[], name=tag)
+
+
+def bb_steane_automorphism_perms(
+    circuit: Any,
+    problem: DecodingProblem,
+    code_spec: Any,
+    sector: str,
+) -> list[list[int]]:
+    """Return diagonal BB translational automorphism mechanism permutations (dx=1, dy=1)."""
+    from ftqc_codes import codes as fc_codes
+
+    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    meta = getattr(code, "meta", {}) or {}
+    if meta.get("family") != "bb":
+        raise RefusalError("INVALID-BB-CODE", f"Expected BB code, got {getattr(code, 'name', code_spec)!r}")
+    l = int(meta["l"])
+    m = int(meta["m"])
+    half_n = l * m
+    n = code.n
+    sec = sector.upper()
+    sel_dets = [i for i, det in enumerate(circuit.detectors) if det and all(circuit.meas[j][3] == sec for j in det)]
+    meas_by_tq = {(t, q): idx for idx, (t, _op, q, _basis) in enumerate(circuit.meas)}
+
+    def shift_q(q: int, dx: int, dy: int) -> int:
+        blk_off = (q // (2 * n)) * (2 * n)
+        loc = q % (2 * n)
+        s_idx = loc // half_n
+        idx = loc % half_n
+        ix, iy = divmod(idx, m)
+        return blk_off + s_idx * half_n + ((ix + dx) % l) * m + ((iy + dy) % m)
+
+    det_only: dict[int, list[int]] = {}
+    for u in range(problem.num_mechanisms):
+        det_only.setdefault(problem.mech_detectors[u], []).append(u)
+
+    perms: list[list[int]] = []
+    for dx, dy in ((1, 0), (0, 1)):
+        dmap = {frozenset(circuit.detectors[d]): i for i, d in enumerate(sel_dets)}
+        sp = [
+            dmap[frozenset(meas_by_tq[(circuit.meas[mm][0], shift_q(circuit.meas[mm][2], dx, dy))] for mm in circuit.detectors[od])]
+            for od in sel_dets
+        ]
+        perm: list[int] = []
+        for u in range(problem.num_mechanisms):
+            ndm = 0
+            cur = problem.mech_detectors[u]
+            while cur:
+                lsb = cur & -cur
+                ndm |= 1 << sp[lsb.bit_length() - 1]
+                cur ^= lsb
+            matches = det_only.get(ndm, [])
+            if len(matches) != 1:
+                raise RefusalError("AUTOMORPHISM-SYM-BROKEN", f"Non-unique shift image at dx={dx}, dy={dy}")
+            perm.append(matches[0])
+        perms.append(perm)
+    return perms
+
+
 def build_qldpc_memory_circuit(
     code_spec: str,
     *,
@@ -2618,10 +2857,18 @@ def build_qldpc_memory_circuit(
     bad_hook: bool = False,
     schedule: str = "flagged",
 ) -> Any:
-    """Build a scheduled CSS memory circuit (`flagged`, `bb_parallel`, or `colored`)."""
+    """Build a scheduled CSS memory circuit (`flagged`, `bb_parallel`, `colored`, `bb_steane_x`, or `bb_steane_z`)."""
     sched = schedule.lower()
     if sched == "bb_parallel":
         return build_bb_parallel_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
+    if sched in ("bb_steane_x", "bb_steane_z"):
+        req_basis = "X" if sched == "bb_steane_x" else "Z"
+        if basis.upper() != req_basis:
+            raise RefusalError(
+                "STEANE-SECTOR-MISMATCH",
+                f"Schedule {schedule!r} requires basis={req_basis!r}, got {basis!r}",
+            )
+        return build_bb_steane_memory_circuit(code_spec, rounds=rounds, basis=req_basis)
     if sched == "colored":
         return build_css_colored_memory_circuit(code_spec, rounds=rounds, basis=basis)
     if sched in ("group_lp", "cpm_pp", "apm_crt"):
@@ -2630,7 +2877,7 @@ def build_qldpc_memory_circuit(
     if sched != "flagged":
         raise RefusalError(
             "INVALID-SCHEDULE",
-            f"Unknown schedule {schedule!r}; expected flagged, bb_parallel, colored, or group_lp",
+            f"Unknown schedule {schedule!r}; expected flagged, bb_parallel, colored, bb_steane_x, bb_steane_z, or group_lp",
         )
     from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
     from ftqc_faults.audit.circuit import Circuit

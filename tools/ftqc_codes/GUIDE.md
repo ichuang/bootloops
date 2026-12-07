@@ -312,6 +312,20 @@ published upper distance bounds under `paper_claims`, distinct from proved `lowe
 and `Z_7` planted-truth constructions, 4 single-defect failure controls (`B1-a`..`B1-d`),
 Leg G vs. SAT/LRAT distance agreement on `gb30`/`gb62`/`na2bga_72`, and catalog commutation.
 
+## Galois Extension Qudits and Quantum Reed--Solomon (`galois_qudits.py`, `quantum_rs.py`)
+
+**What it does:** Implements exact bitmask GF(2^s) field arithmetic (`s = 1..12`), trace-dual and
+self-dual bases (including constructive non-normal self-dual bases when `4 | s` and the Wills
+`s = 11` self-dual normal basis on `t^11 + t^2 + 1` with `97`), plus generalized quantum
+Reed--Solomon codes over GF(2^s) and symplectic binarization into binary CSS codes. Provides exact
+MDS weight enumerators, Theorem 4.4 collision numerators, Tier-1 space and time-like repetition
+tails (failing closed on strict-majority even-`r` ties), exact Fubini-tilde moments, and
+hardened Remark 13 / TLF-3 cat-retry bounds (`RSBB-1`, `RSBB-4`). Zero IEEE-754 floats.
+
+**Acceptance test:** `python3 -m unittest ftqc_codes.test_galois_qudits ftqc_codes.test_quantum_rs`
+verifies `O1` cross-checks against `ftqc_magic.galois.GF2Ext`, small-field `s = 2, 3, 4` exact
+MDS checks (`P0`--`P2`, `P4`), `4 | s` impossibility refusals, and AST zero-float compliance.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

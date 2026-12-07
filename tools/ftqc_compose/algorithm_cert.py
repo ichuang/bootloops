@@ -48,6 +48,7 @@ ENGINE_VERSIONS = {
     "windowed-percolation-cert": "windowed-percolation-cert-1",
     "native-runway-adder": "native-runway-adder-1",
     "native-multi-call-runway-adder": "native-multi-call-runway-adder-1",
+    "concat-rs-bb": "concat-rs-bb-1",
 }
 
 
@@ -2318,6 +2319,21 @@ def _eval_ft_bound(
         if spam_summary is not None:
             res_ft["non_css_spam"] = spam_summary
         return total_ft, res_ft
+
+    if eng == "concat-rs-bb":
+        from .rs_over_bb import verify_concat_rs_bb_ft_bound
+
+        eff_rates = noise_rates if noise_rates is not None else {k: p for k in NOISE_RATE_KEYS}
+        return verify_concat_rs_bb_ft_bound(
+            ft_spec,
+            p,
+            noise_model,
+            sched_info,
+            closed_box,
+            strict=strict,
+            noise_rates=eff_rates,
+            raw_schedule=raw_schedule,
+        )
 
     raise ValueError(f"unknown ft_bound engine {eng!r}")
 

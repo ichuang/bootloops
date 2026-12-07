@@ -190,3 +190,5 @@ The license changes are listed under Changed above.
   Reported by @drdavidglew-afk (BootLoops-ai/feedback#2).
 
 2026-12-02: added an optional full Golay resource-injection candidate and regression checking all logical outcome phases and the physical resource-Z propagation. It has a distinct recipe and receipt. Parity-bus receipts reproduce byte for byte.
+
+2026-12-06: added exact GF(2^s) self-dual qudit basis arithmetic (`galois_qudits.py`), binarized quantum Reed--Solomon codes and exact all-orders MDS/cat-retry bounds (`quantum_rs.py`), `bb_steane_x`/`bb_steane_z` automorphism-reduced memory circuits in `cluster_cert.py`, and the concatenated RS-over-BB composer (`concat-rs-bb` in `rs_over_bb.py`, `rs_over_bb_bicycle.py`) with C69--C76 adversarial exploit controls and zero IEEE-754 floats.
