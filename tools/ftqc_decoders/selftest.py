@@ -922,7 +922,22 @@ def leg_l14_bernoulli_5rate_peierls() -> str:
         )
         assert Fraction(res_up["ler_hi_exact"]) >= b_val
 
-    return "5-rate parity, BERNOULLI-LS-FORBIDDEN, Bernoulli <= Legacy, and fixed-grid monotonicity pass"
+    caught_keys = False
+    try:
+        extract_matching_graph_from_circuit(conn, Fraction(1, 1000), sector="X", noise_rates={"p_2q": Fraction(1, 1000)})
+    except fd.RefusalError as exc:
+        caught_keys = exc.code == "NOISE-RATE-MISMATCH"
+    assert caught_keys, "Expected NOISE-RATE-MISMATCH on missing 5-rate keys"
+
+    idle_only = dict(base_rates, p_idle=Fraction(1, 50))
+    mg_idle = extract_matching_graph_from_circuit(conn, Fraction(1, 50), sector="X", noise_rates=idle_only)
+    assert mg_idle.edge_probs != mg_base.edge_probs, "Expected p_idle bump to modify I-op edge probabilities"
+    res_idle = certify_matching_peierls(
+        mg_idle, mgf_mode="bernoulli", sqrt_t_grid=grid, l_exact=12, auto_l_exact=False, fixed_cw_u=True
+    )
+    assert Fraction(res_idle["ler_hi_exact"]) > b_val, "Expected strict increase when I-op p_idle bumped"
+
+    return "5-rate parity, BERNOULLI-LS-FORBIDDEN, Bernoulli <= Legacy, idle routing, and fixed-grid monotonicity pass"
 
 
 def run_all(argv: list[str] | None = None) -> int:

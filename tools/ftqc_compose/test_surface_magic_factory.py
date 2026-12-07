@@ -315,6 +315,15 @@ class TestSurfaceMagicFactory(unittest.TestCase):
         self.assertEqual(r_bh14_ccz["output_patches_per_delivery"], 6)
         self.assertTrue(r_bh14_ccz["batch_correlated"])
         self.assertGreater(Fraction(r_bh14_ccz["accept_prob_lower_exact"]), 0)
+        self.assertGreater(int(r_bh14_ccz["unit_qubits"]), 16000)
+
+        from ftqc_compose.surface_magic_factory import _build_corner_injection_no_q0_circuit
+        c_inj = _build_corner_injection_no_q0_circuit(5, "Z", 5)
+        q0_cx = [op for tick in c_inj.ticks for op in tick if op.name == "CX" and 0 in op.qubits]
+        self.assertTrue(any(not op.noisy for op in q0_cx) and any(op.noisy for op in q0_cx))
+
+        with self.assertRaisesRegex(ValueError, "NOISE-RATE-MISMATCH"):
+            certify_surface_ppr_factory({"scheme": "surface-bgm36-ccz", "physical_p": "1/10000", "d0": 5, "d_fac": 7, "noise_rates": {"p_2q": "1/10000"}})
 
         # Theorem S1-C INSUFFICIENT-INJECTION-SLOT refusal when 2*d_fac < r_inj*t_ps + d0 (d0=5 has t_ps=2 -> 17 > 14)
         with self.assertRaisesRegex(ValueError, "INSUFFICIENT-INJECTION-SLOT"):
