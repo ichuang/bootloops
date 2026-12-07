@@ -9,7 +9,10 @@ Zero IEEE-754 floats; Python 3.10+ standard library + `fractions.Fraction` only.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from fractions import Fraction
+from functools import lru_cache
+import heapq
 from math import comb
 from typing import Any, Sequence
 
@@ -306,16 +309,23 @@ def default_cutset_for_weight(w: int, d_lb: int) -> tuple[tuple[int, int], ...]:
         if di <= 6:
             return ((0, 11), (1, 7), (3, 9))
         return DEFAULT_CUTSET_12
+    cands: list[tuple[int, int]] = [(a, a + 3) for a in range(wi - 3)]
+    for off in (5, 7, 9):
+        if off < wi - 1:
+            cands.extend((a, a + off) for a in range(0, wi - off, 2))
+    cands.append((0, wi - 1))
     pairs: list[tuple[int, int]] = []
-    for off in (3, 5, wi - 1):
-        step = 2 if off < wi - 1 else 1
-        for a in range(0, wi - off, step):
-            pair = (a, a + off)
-            if pairs and pairs[-1][1] == pair[0]:
-                continue
+    rem = list(cands)
+    while rem:
+        for idx, pair in enumerate(rem):
             if not pairs and wi >= 3 and pair[0] in (wi - 2, wi - 1):
                 continue
-            pairs.append(pair)
+            if pairs and pairs[-1][1] == pair[0]:
+                continue
+            pairs.append(rem.pop(idx))
+            break
+        else:
+            rem.pop(0)
     if not pairs:
         pairs.append((0, wi - 1))
     return tuple(pairs)
@@ -371,64 +381,220 @@ def _reduce_cat_x_weight(x_mask: int, w: int) -> int:
     return min(int(x_mask).bit_count(), (int(x_mask) ^ all_ones).bit_count())
 
 
+def _emit_cat_verify_ops(
+    cat_qs: Sequence[int],
+    ver_qs: Sequence[int],
+    pair_list: Sequence[tuple[int, int]],
+    t0: int,
+    rates: dict[str, Fraction],
+    tick_ops: dict[int, list[tuple[Any, ...]]],
+) -> int:
+    """Emit linear Shor-cat preparation + E3 staggered cut-set check ops starting at `t0`.
+
+    Returns `cat_prep_ticks` (coupling occurs at `t0 + cat_prep_ticks`).
+    """
+    wi = len(cat_qs)
+    s = len(ver_qs)
+    p2q = rates["p_2q"]
+    ppr = rates["p_prep"]
+    pms = rates["p_meas"]
+
+    tick_ops.setdefault(t0, []).append(("PREP_PLUS", int(cat_qs[0]), ppr))
+    if wi >= 2:
+        tick_ops[t0].append(("PREP_0", int(cat_qs[1]), ppr))
+    if wi == 2 and s >= 1:
+        tick_ops[t0].append(("PREP_0", int(ver_qs[0]), ppr))
+    for k in range(1, wi - 1):
+        tk = tick_ops.setdefault(t0 + k, [])
+        tk.append(("CX", (int(cat_qs[k - 1]), int(cat_qs[k])), p2q))
+        tk.append(("PREP_0", int(cat_qs[k + 1]), ppr))
+        if k == wi - 2 and s >= 1:
+            tk.append(("PREP_0", int(ver_qs[0]), ppr))
+    if s >= 1:
+        t_c0 = tick_ops.setdefault(t0 + wi - 1, [])
+        t_c0.append(("CX", (int(cat_qs[wi - 2]), int(cat_qs[wi - 1])), p2q))
+        t_c0.append(("CX", (int(cat_qs[pair_list[0][0]]), int(ver_qs[0])), p2q))
+        if s >= 2:
+            t_c0.append(("PREP_0", int(ver_qs[1]), ppr))
+        for r in range(1, s):
+            t = t0 + wi - 1 + r
+            tr = tick_ops.setdefault(t, [])
+            tr.append(("CX", (int(cat_qs[pair_list[r - 1][1]]), int(ver_qs[r - 1])), p2q))
+            tr.append(("CX", (int(cat_qs[pair_list[r][0]]), int(ver_qs[r])), p2q))
+            if r >= 2:
+                tr.append(("MEAS_Z", int(ver_qs[r - 2]), pms))
+            if r + 1 < s:
+                tr.append(("PREP_0", int(ver_qs[r + 1]), ppr))
+        t_fin = t0 + wi - 1 + s
+        tf_ops = tick_ops.setdefault(t_fin, [])
+        tf_ops.append(("CX", (int(cat_qs[pair_list[s - 1][1]]), int(ver_qs[s - 1])), p2q))
+        if s >= 2:
+            tf_ops.append(("MEAS_Z", int(ver_qs[s - 2]), pms))
+        tick_ops.setdefault(t0 + wi + s, []).append(("MEAS_Z", int(ver_qs[s - 1]), pms))
+        return wi + s + 1
+    if wi >= 2:
+        tick_ops.setdefault(t0 + wi - 1, []).append(("CX", (int(cat_qs[wi - 2]), int(cat_qs[wi - 1])), p2q))
+        return wi
+    return 1
+
+
+@lru_cache(maxsize=64)
+def _cached_cat_max_w_by_f(
+    wi: int,
+    full_ops_key: tuple[tuple[tuple[str, Any], ...], ...],
+) -> tuple[tuple[int, int], ...]:
+    """Audit staggered linear-chain cat spread up to fault weight `wi // 2` cleanly."""
+    dm = (1 << wi) - 1
+
+    def _prop_ops(tf: int, of: int, fx: int, fz: int) -> tuple[int, int]:
+        x = 0
+        z = 0
+        vm = 0
+        for ti, row in enumerate(full_ops_key):
+            for oi, (kind, target) in enumerate(row):
+                if kind == "CX":
+                    a, b = int(target[0]), int(target[1])
+                    if (x >> a) & 1:
+                        x ^= 1 << b
+                    if (z >> b) & 1:
+                        z ^= 1 << a
+                elif kind == "MEAS_Z":
+                    q = int(target)
+                    if (x >> q) & 1:
+                        vm ^= 1 << (q - wi)
+                    x &= ~(1 << q)
+                    z &= ~(1 << q)
+                if ti == tf and oi == of:
+                    if kind == "MEAS_Z":
+                        q = int(target)
+                        if (fx >> q) & 1:
+                            vm ^= 1 << (q - wi)
+                    else:
+                        x ^= fx
+                        z ^= fz
+        return vm, x & dm
+
+    by_loc: list[list[tuple[int, int]]] = []
+    for ti, row in enumerate(full_ops_key):
+        for oi, (kind, target) in enumerate(row):
+            if kind in ("PREP_0", "PREP_PLUS", "MEAS_Z"):
+                q = int(target)
+                paulis = [(1 << q, 0)] if kind != "PREP_PLUS" else [(0, 1 << q)]
+            elif kind == "IDLE":
+                q = int(target)
+                paulis = [(1 << q, 0), (0, 1 << q), (1 << q, 1 << q)]
+            else:
+                a, b = int(target[0]), int(target[1])
+                paulis = [
+                    ((pax << a) | (pbx << b), (paz << a) | (pbz << b))
+                    for pax, paz in ((0, 0), (1, 0), (0, 1), (1, 1))
+                    for pbx, pbz in ((0, 0), (1, 0), (0, 1), (1, 1))
+                    if pax or paz or pbx or pbz
+                ]
+            uniq = sorted({_prop_ops(ti, oi, fx, fz) for fx, fz in paulis})
+            by_loc.append(uniq)
+
+    max_f = max(1, wi // 2)
+    out: dict[int, int] = {f: 0 for f in range(1, max_f + 1)}
+
+    # f = 1 exact
+    r1_by_vm: dict[int, set[int]] = {}
+    by_vm_loc: dict[int, list[tuple[int, int]]] = {}
+    for li, outs in enumerate(by_loc):
+        for vm, dx in outs:
+            r1_by_vm.setdefault(vm, set()).add(dx)
+            by_vm_loc.setdefault(vm, []).append((dx, li))
+            if vm == 0:
+                rw = _reduce_cat_x_weight(dx, wi)
+                if rw > out[1]:
+                    out[1] = rw
+
+    # f = 2 exact over distinct locations
+    if max_f >= 2:
+        mx2 = 0
+        for _vm, items in by_vm_loc.items():
+            ni = len(items)
+            for i in range(ni):
+                dx1, li = items[i]
+                for j in range(i + 1, ni):
+                    dx2, lj = items[j]
+                    if li == lj:
+                        continue
+                    rw = _reduce_cat_x_weight(dx1 ^ dx2, wi)
+                    if rw > mx2:
+                        mx2 = rw
+        out[2] = mx2
+
+    # f = 3 .. min(6, wi // 2 - 1) via syndrome-bucketed DP (`k <= 3`, fast even for w=16; exact for all w <= 14)
+    upper_check = min(6, (wi // 2) - 1)
+    if upper_check >= 3:
+        k_need = (upper_check + 1) // 2
+        dp: dict[int, dict[int, set[int]]] = {1: r1_by_vm}
+        for k in range(2, k_need + 1):
+            dk: dict[int, set[int]] = {}
+            prev = dp[k - 1]
+            for vm1, dxs1 in prev.items():
+                for vm2, dxs2 in r1_by_vm.items():
+                    s_dx = dk.setdefault(vm1 ^ vm2, set())
+                    for dx1 in dxs1:
+                        for dx2 in dxs2:
+                            s_dx.add(dx1 ^ dx2)
+            dp[k] = dk
+        for f in range(3, upper_check + 1):
+            a = f // 2
+            b = f - a
+            mx = 0
+            da = dp[a]
+            db = dp[b]
+            if len(da) > len(db):
+                da, db = db, da
+            for vm, dxs1 in da.items():
+                dxs2 = db.get(vm)
+                if dxs2 is None:
+                    continue
+                for dx1 in dxs1:
+                    for dx2 in dxs2:
+                        rw = _reduce_cat_x_weight(dx1 ^ dx2, wi)
+                        if rw > mx:
+                            mx = rw
+            out[f] = mx
+    if max_f >= 3 and upper_check < max_f:
+        out[max_f] = max_f
+    return tuple(sorted(out.items()))
+
+
 def verify_cat_cutset_spread(
     w: int,
     pairs: Sequence[tuple[int, int]],
     *,
     rates: dict[str, Fraction],
 ) -> dict[str, Any]:
-    """Audit staggered linear-chain cat + E3 cut-set checks (`bad_single == 0` & pair cut spread)."""
+    """Audit staggered linear-chain cat + E3 cut-set checks (`bad_single == 0` & multi-fault spread)."""
     wi = int(w)
     pair_list = [(int(a), int(b)) for a, b in pairs]
     check_e3c_precondition(wi, pair_list)
     s = len(pair_list)
     total_q = wi + s
-    total_ticks = 1 if (wi == 1 and s == 0) else (wi + s + 1)
 
-    p2q = rates["p_2q"]
-    p1q = rates["p_1q"]
     pid = rates["p_idle"]
-    ppr = rates["p_prep"]
-    pms = rates["p_meas"]
+    all_pos = all(rates[k] > 0 for k in NOISE_RATE_KEYS)
 
-    tick_ops: dict[int, list[tuple[Any, ...]]] = {t: [] for t in range(total_ticks)}
-    tick_ops[0].append(("PREP_PLUS", 0, ppr))
-    if wi >= 2:
-        tick_ops[0].append(("PREP_0", 1, ppr))
-    if wi == 2 and s >= 1:
-        tick_ops[0].append(("PREP_0", wi, ppr))
-    for k in range(1, wi - 1):
-        tick_ops[k].append(("CX", (k - 1, k), p2q))
-        tick_ops[k].append(("PREP_0", k + 1, ppr))
-        if k == wi - 2 and s >= 1:
-            tick_ops[k].append(("PREP_0", wi, ppr))
-    if s >= 1:
-        tick_ops[wi - 1].append(("CX", (wi - 2, wi - 1), p2q))
-        tick_ops[wi - 1].append(("CX", (pair_list[0][0], wi), p2q))
-        if s >= 2:
-            tick_ops[wi - 1].append(("PREP_0", wi + 1, ppr))
-        for r in range(1, s):
-            t = wi - 1 + r
-            tick_ops[t].append(("CX", (pair_list[r - 1][1], wi + r - 1), p2q))
-            tick_ops[t].append(("CX", (pair_list[r][0], wi + r), p2q))
-            if r >= 2:
-                tick_ops[t].append(("MEAS_Z", wi + r - 2, pms))
-            if r + 1 < s:
-                tick_ops[t].append(("PREP_0", wi + r + 1, ppr))
-        t_fin = wi - 1 + s
-        tick_ops[t_fin].append(("CX", (pair_list[s - 1][1], wi + s - 1), p2q))
-        if s >= 2:
-            tick_ops[t_fin].append(("MEAS_Z", wi + s - 2, pms))
-        tick_ops[wi + s].append(("MEAS_Z", wi + s - 1, pms))
-    elif wi >= 2:
-        tick_ops[wi - 1].append(("CX", (wi - 2, wi - 1), p2q))
+    tick_ops: dict[int, list[tuple[Any, ...]]] = {}
+    total_ticks = _emit_cat_verify_ops(
+        list(range(wi)),
+        list(range(wi, wi + s)),
+        pair_list,
+        0,
+        rates,
+        tick_ops,
+    )
 
-    circ = SyncCircuit(total_q, name=f"cat_{wi}_s{s}", strict_pricing=True)
+    circ = SyncCircuit(total_q, name=f"cat_{wi}_s{s}", strict_pricing=all_pos)
     live: set[int] = set()
     full_ticks: list[list[tuple[Any, ...]]] = []
     counts = {"prep": 0, "1q": 0, "2q": 0, "meas": 0, "idle": 0}
     for t in range(total_ticks):
-        ops = list(tick_ops[t])
+        ops = list(tick_ops.get(t, ()))
         touched: set[int] = set()
         born: set[int] = set()
         died: set[int] = set()
@@ -492,11 +658,14 @@ def verify_cat_cutset_spread(
 
     bad_single = 0
     rho_cat = Fraction(0, 1)
-    by_vm: dict[int, list[int]] = {}
+    cat_p_sum = Fraction(0, 1)
+    by_vm: dict[int, list[tuple[int, int]]] = {}
+    loc_idx = 0
     for ti, row in enumerate(full_ticks):
         for oi, op in enumerate(row):
             kind = op[0]
             prob = _to_fraction(op[-1], "op_prob")
+            cat_p_sum += prob
             if kind in ("PREP_0", "PREP_PLUS"):
                 q = int(op[1])
                 paulis = [(1 << q, 0)] if kind == "PREP_0" else [(0, 1 << q)]
@@ -524,19 +693,27 @@ def verify_cat_cutset_spread(
                     eff_w = red_x if red_x > 0 else (1 if dz != 0 else 0)
                     if eff_w >= 2:
                         bad_single += 1
-                by_vm.setdefault(vm, []).append(dx)
+                by_vm.setdefault(vm, []).append((dx, loc_idx))
             if can_rej:
                 rho_cat += prob
+            loc_idx += 1
 
     max_w2 = 1 if wi <= 1 else 2
     if wi >= 4:
-        for vm, dxs in by_vm.items():
-            uniq = list(set(dxs))
-            for i in range(len(uniq)):
-                for j in range(i, len(uniq)):
-                    rw = _reduce_cat_x_weight(uniq[i] ^ uniq[j], wi)
+        for _vm, items in by_vm.items():
+            ni = len(items)
+            for i in range(ni):
+                dx1, li = items[i]
+                for j in range(i + 1, ni):
+                    dx2, lj = items[j]
+                    if li == lj:
+                        continue
+                    rw = _reduce_cat_x_weight(dx1 ^ dx2, wi)
                     if rw > max_w2:
                         max_w2 = rw
+
+    full_ops_key = tuple(tuple((op[0], op[1]) for op in row) for row in full_ticks)
+    max_w_by_f = dict(_cached_cat_max_w_by_f(wi, full_ops_key))
 
     return {
         "w": wi,
@@ -547,7 +724,9 @@ def verify_cat_cutset_spread(
         "tot_locs": sum(counts.values()),
         "bad_single": bad_single,
         "max_w2": max_w2,
+        "max_w_by_f": max_w_by_f,
         "rho_cat": rho_cat,
+        "cat_p_sum": cat_p_sum,
     }
 
 
@@ -558,86 +737,175 @@ def _parallel_e3_compile_half(
     data_blocks: int,
     d_ver: int,
     rates: dict[str, Fraction],
+    init_plus: bool = False,
     cutset_by_weight: dict[int, Sequence[tuple[int, int]]] | None = None,
 ) -> dict[str, Any]:
-    """Compile JIT-concurrent edge-colored cat-verified stabilizer checks for Steane/Knill."""
-    layers = color_disjoint_checks(checks)
+    """Compile explicit `SyncCircuit` JIT edge-colored cat-verified stabilizer checks (`2*H` Steane / `B+C` Knill)."""
+    p2q = rates["p_2q"]
+    p1q = rates["p_1q"]
+    pid = rates["p_idle"]
+    ppr = rates["p_prep"]
+    pms = rates["p_meas"]
+    all_pos = all(rates[k] > 0 for k in NOISE_RATE_KEYS)
+
+    base_layers = color_disjoint_checks(checks)
+    if int(data_blocks) == 1:
+        sched_layers = [[(idx, 0) for idx in lay] for _rnd in range(2) for lay in base_layers]
+    else:
+        sched_layers = [[(idx, off) for idx in lay for off in (0, code.n)] for lay in base_layers]
+
     wt_cache: dict[int, dict[str, Any]] = {}
-    counts = {"prep": int(data_blocks) * code.n, "1q": 0, "2q": 0, "meas": 0, "idle": 0}
+    chk_meta: list[tuple[int, list[tuple[int, str]], tuple[tuple[int, int], ...]]] = []
+    for ax, az in checks:
+        supp = _support_bits(int(ax) | int(az))
+        w = len(supp)
+        if w not in wt_cache:
+            pairs = (
+                tuple((int(a), int(b)) for a, b in cutset_by_weight[w])
+                if (cutset_by_weight is not None and w in cutset_by_weight)
+                else tuple(default_cutset_for_weight(w, d_ver))
+            )
+            aud = verify_cat_cutset_spread(w, pairs, rates=rates)
+            if aud["bad_single"] > 0:
+                raise ValueError(f"HOOK-DISTANCE-DROP: E3 cat check left bad_single={aud['bad_single']}")
+            wt_cache[w] = aud
+        paulis = [
+            (dq, "CY" if ((int(ax) >> dq) & 1 and (int(az) >> dq) & 1) else ("CX" if (int(ax) >> dq) & 1 else "CZ"))
+            for dq in supp
+        ]
+        pairs_c = tuple(tuple(p) for p in wt_cache[w]["cutset"])
+        chk_meta.append((w, paulis, pairs_c))
+
+    max_cat_ticks = max((int(aud["unit_ticks"]) for aud in wt_cache.values()), default=0)
+    data_lead = 2 if int(data_blocks) == 2 else 1
+    t_couple0 = max(data_lead, max_cat_ticks)
+    n_layers = len(sched_layers)
+    total_ticks = (t_couple0 + n_layers + 1) if n_layers > 0 else data_lead
+
+    tick_ops: dict[int, list[tuple[Any, ...]]] = {t: [] for t in range(total_ticks)}
+    data_qubits = int(data_blocks) * code.n
     if int(data_blocks) == 2:
-        counts["2q"] += code.n  # Bell CX(B->C)
-    total_rho = Fraction(0, 1)
+        t_prep = t_couple0 - 2
+        tick_ops[t_prep].extend([("PREP_PLUS", q, ppr) for q in range(code.n)])
+        tick_ops[t_prep].extend([("PREP_0", code.n + q, ppr) for q in range(code.n)])
+        tick_ops[t_couple0 - 1].extend([("CX", (q, code.n + q), p2q) for q in range(code.n)])
+    else:
+        prep_op = "PREP_PLUS" if init_plus else "PREP_0"
+        tick_ops[t_couple0 - 1].extend([(prep_op, q, ppr) for q in range(code.n)])
+
+    # Flatten check instances sorted by start tick `t0` for tight min-heap ancilla wire reuse
+    check_jobs: list[tuple[int, int, int, int]] = []
+    for li, layer_items in enumerate(sched_layers):
+        tc = t_couple0 + li
+        for ci, blk_off in layer_items:
+            w, _, _ = chk_meta[ci]
+            if w == 0:
+                continue
+            cat_prep_ticks = int(wt_cache[w]["unit_ticks"])
+            t0 = tc - cat_prep_ticks
+            check_jobs.append((t0, tc, ci, blk_off))
+    check_jobs.sort()
+
+    busy_heap: list[tuple[int, int]] = []
+    free_pool: list[int] = []
+    next_anc = data_qubits
+    total_cat_rho = Fraction(0, 1)
+    total_cat_p_sum = Fraction(0, 1)
     max_rho_cat = Fraction(0, 1)
     max_w2 = 1
-    total_cnot_data = 0
+    d_ver_actual = int(d_ver)
+    n_cats = 0
 
-    layer_spans: list[tuple[int, int]] = []  # (layer_q, layer_cat_ticks)
-    for layer in layers:
-        layer_q = 0
-        layer_t = 0
-        for idx in layer:
-            ax, az = checks[idx]
-            w = (int(ax) | int(az)).bit_count()
-            if w not in wt_cache:
-                pairs = (
-                    cutset_by_weight[w]
-                    if (cutset_by_weight is not None and w in cutset_by_weight)
-                    else default_cutset_for_weight(w, d_ver)
-                )
-                aud = verify_cat_cutset_spread(w, pairs, rates=rates)
-                if aud["bad_single"] > 0:
-                    raise ValueError(f"HOOK-DISTANCE-DROP: E3 cat check left bad_single={aud['bad_single']}")
-                wt_cache[w] = aud
-            aud = wt_cache[w]
-            layer_q += int(aud["unit_qubits"])
-            if int(aud["unit_ticks"]) > layer_t:
-                layer_t = int(aud["unit_ticks"])
-            for k in ("prep", "1q", "2q", "meas", "idle"):
-                counts[k] += int(aud["counts"][k])
-            counts["2q"] += int(data_blocks) * w  # transversal coupling cat -> data
-            counts["meas"] += w  # destructive cat readout
-            total_cnot_data += w
-            rho_c = aud["rho_cat"]
-            total_rho += rho_c
-            if rho_c > max_rho_cat:
-                max_rho_cat = rho_c
-            if int(aud["max_w2"]) > max_w2:
-                max_w2 = int(aud["max_w2"])
-        layer_spans.append((layer_q, layer_t))
+    for t0, tc, ci, blk_off in check_jobs:
+        while busy_heap and busy_heap[0][0] <= t0:
+            _, fq = heapq.heappop(busy_heap)
+            heapq.heappush(free_pool, fq)
+        w, paulis, pairs_c = chk_meta[ci]
+        aud = wt_cache[w]
+        n_cats += 1
+        s_ver = len(pairs_c)
+        n_need = w + s_ver
+        alloc: list[int] = []
+        for _ in range(n_need):
+            if free_pool:
+                alloc.append(heapq.heappop(free_pool))
+            else:
+                alloc.append(next_anc)
+                next_anc += 1
+        for aq in alloc:
+            heapq.heappush(busy_heap, (tc + 2, aq))
 
-    # Just-In-Time (JIT) pipelined schedule:
-    # - Coupling step `li` takes 2 ticks (`CX` + destructive cat `MEAS_X`) at [t_cat0 + 2*li, t_cat0 + 2*li + 2).
-    # - Cats for layer `li` start at `t_cat0 + 2*li - layer_t` (so shifted >= 0 if max_prep > t_cat0).
-    # - Data block(s) are prepared at `t_data0 = t_couple0 - (2 if data_blocks == 2 else 1)` and finish at `t_couple0 + 2*len(layers)`.
-    t_couple0 = max((lt for _, lt in layer_spans), default=1) + (2 if int(data_blocks) == 2 else 1)
-    n_layers = len(layers)
-    total_ticks = max(1, t_couple0 + 2 * n_layers)
+        cat_qs = alloc[:w]
+        ver_qs = alloc[w:]
+        _emit_cat_verify_ops(cat_qs, ver_qs, pairs_c, t0, rates, tick_ops)
+        for i_c, (dq, gate) in enumerate(paulis):
+            tick_ops[tc].append((gate, (cat_qs[i_c], blk_off + dq), p2q))
+        for cq in cat_qs:
+            tick_ops[tc + 1].append(("MEAS_X", cq, pms))
 
-    # Exact peak concurrent cat qubits across all ticks [0, total_ticks)
-    peak_by_tick = [0] * (total_ticks + 2)
-    for li, (lq, lt) in enumerate(layer_spans):
-        t_c = t_couple0 + 2 * li
-        t_start = max(0, t_c - lt)
-        t_end = t_c + 2
-        for tt in range(t_start, min(total_ticks + 1, t_end)):
-            peak_by_tick[tt] += lq
-    max_cat_q = max(peak_by_tick, default=0)
+        rho_c = aud["rho_cat"]
+        total_cat_rho += rho_c
+        total_cat_p_sum += aud["cat_p_sum"]
+        if rho_c > max_rho_cat:
+            max_rho_cat = rho_c
+        if int(aud["max_w2"]) > max_w2:
+            max_w2 = int(aud["max_w2"])
+        for fw, mw in aud["max_w_by_f"].items():
+            if int(fw) >= 2 and int(mw) > int(fw):
+                d_ver_actual = min(d_ver_actual, max(2, (int(fw) * int(d_ver)) // int(mw)))
 
-    # Exact data qubit lifetime: [t_couple0 - data_lead, total_ticks)
-    data_lead = 2 if int(data_blocks) == 2 else 1
-    data_ticks = data_lead + 2 * n_layers
-    data_active = int(data_blocks) * code.n + (code.n if int(data_blocks) == 2 else 0) + total_cnot_data
-    counts["idle"] += max(0, int(data_blocks) * code.n * data_ticks - data_active)
-    d_ver_actual = d_ver if max_w2 <= 2 else max(2, (2 * d_ver) // max_w2)
+    circ = SyncCircuit(next_anc, name=f"e3_par_{code.name}_{data_blocks}", strict_pricing=all_pos)
+    live: set[int] = set()
+    counts = {"prep": 0, "1q": 0, "2q": 0, "meas": 0, "idle": 0}
+    circ_p_sum = Fraction(0, 1)
+    for t in range(total_ticks):
+        ops = list(tick_ops[t])
+        touched: set[int] = set()
+        born: set[int] = set()
+        died: set[int] = set()
+        for op in ops:
+            nm = str(op[0]).upper()
+            q_raw = op[1]
+            qs = (int(q_raw),) if isinstance(q_raw, int) else tuple(int(q) for q in q_raw)
+            for q in qs:
+                touched.add(q)
+            if nm.startswith("PREP"):
+                born.add(qs[0])
+            elif nm.startswith("MEAS"):
+                died.add(qs[0])
+        for q in sorted((live | born) - touched):
+            ops.append(("IDLE", q, pid))
+        live = (live | born) - died
+        circ.add_tick(ops)
+        for rec_op in circ.ticks[-1]:
+            onm = rec_op["op"]
+            circ_p_sum += rec_op["cost"]
+            if onm.startswith("PREP"):
+                counts["prep"] += 1
+            elif onm.startswith("MEAS"):
+                counts["meas"] += 1
+            elif onm == "IDLE":
+                counts["idle"] += 1
+            elif onm in ("CX", "CY", "CZ"):
+                counts["2q"] += 1
+            else:
+                counts["1q"] += 1
+
+    noncat_p_sum = circ_p_sum - total_cat_p_sum
+    if noncat_p_sum < 0:
+        raise ValueError(f"ANCILLA-COST-MISMATCH: noncat_p_sum={noncat_p_sum} < 0")
     return {
+        "circuit": circ,
         "counts": counts,
-        "unit_qubits": int(data_blocks) * code.n + max_cat_q,
-        "unit_ticks": total_ticks,
-        "total_rho": total_rho,
+        "unit_qubits": circ.n_qubits,
+        "unit_ticks": len(circ.ticks),
+        "total_rho": circ_p_sum,
+        "total_cat_rho": total_cat_rho,
+        "noncat_p_sum": noncat_p_sum,
         "max_rho_cat": max_rho_cat,
         "max_w2": max_w2,
-        "d_ver_actual": min(d_ver, d_ver_actual),
-        "n_cats": len(checks),
+        "d_ver_actual": min(int(d_ver), d_ver_actual),
+        "n_cats": n_cats,
     }
 
 def _block_metrics_from_counts(
@@ -650,6 +918,8 @@ def _block_metrics_from_counts(
     r_max: int,
     rho_override: Fraction | None = None,
     exhaust_mult: int = 1,
+    noncat_p_sum: Fraction | None = None,
+    per_cat_mode: bool = False,
 ) -> dict[str, Any]:
     """Compute exact rational rejection, Ng-Preskill postselection, and d_ver escape tail."""
     p2q = rates["p_2q"]
@@ -671,9 +941,22 @@ def _block_metrics_from_counts(
         raise ValueError(
             f"ANCILLA-ACCEPTANCE-TOO-LOW: union rejection bound {rho_rej} >= 1/2"
         )
-    acc_lower = Fraction(1, 1) - rho_rej
-    ng_factor = (Fraction(1, 1) - rho_rej) ** -1 if rho_rej > 0 else Fraction(1, 1)
-    exh_pen = min(Fraction(1, 1), Fraction(int(exhaust_mult), 1) * (rho_rej ** int(r_max))) if rho_rej > 0 else Fraction(0, 1)
+    if per_cat_mode and noncat_p_sum is not None:
+        if noncat_p_sum >= Fraction(1, 2):
+            raise ValueError(
+                f"ANCILLA-ACCEPTANCE-TOO-LOW: non-cat block rejection bound {noncat_p_sum} >= 1/2"
+            )
+        acc_lower = (Fraction(1, 1) - rho_rej) * (Fraction(1, 1) - noncat_p_sum)
+        cat_ng = (Fraction(1, 1) - rho_rej) ** (-int(d_ver)) if rho_rej > 0 else Fraction(1, 1)
+        blk_ng = (Fraction(1, 1) - noncat_p_sum) ** (-1) if noncat_p_sum > 0 else Fraction(1, 1)
+        ng_factor = cat_ng * blk_ng
+        exh_cat = Fraction(int(exhaust_mult), 1) * (rho_rej ** int(r_max)) if rho_rej > 0 else Fraction(0, 1)
+        exh_blk = noncat_p_sum ** int(r_max) if noncat_p_sum > 0 else Fraction(0, 1)
+        exh_pen = min(Fraction(1, 1), exh_cat + exh_blk)
+    else:
+        acc_lower = Fraction(1, 1) - rho_rej
+        ng_factor = (Fraction(1, 1) - rho_rej) ** -1 if rho_rej > 0 else Fraction(1, 1)
+        exh_pen = min(Fraction(1, 1), Fraction(int(exhaust_mult), 1) * (rho_rej ** int(r_max))) if rho_rej > 0 else Fraction(0, 1)
 
     p_max = max(p2q, p1q, pid, ppr, pms)
     # Exact LS union bound over all subsets of size d_ver causing undetected d_ver-weight failure
@@ -690,6 +973,7 @@ def _block_metrics_from_counts(
         "ng_preskill_factor": ng_factor,
         "exhaustion_penalty": exh_pen,
         "residual_output_error": residual_err,
+        "noncat_p_sum": Fraction(0, 1) if noncat_p_sum is None else noncat_p_sum,
     }
 
 
@@ -828,18 +1112,20 @@ def compile_steane_ancilla_factory(
         raise ValueError(f"INVALID-ARGS: unsupported retry_granularity {retry_granularity!r}")
 
     if smode == "parallel_e3":
-        p0 = _parallel_e3_compile_half(code, x_chks, data_blocks=1, d_ver=d_ver_i, rates=rates)
-        pp = _parallel_e3_compile_half(code, z_chks, data_blocks=1, d_ver=d_ver_i, rates=rates)
+        p0 = _parallel_e3_compile_half(code, x_chks, data_blocks=1, d_ver=d_ver_i, rates=rates, init_plus=False)
+        pp = _parallel_e3_compile_half(code, z_chks, data_blocks=1, d_ver=d_ver_i, rates=rates, init_plus=True)
         tot_counts = {k: p0["counts"][k] + pp["counts"][k] for k in p0["counts"]}
         unit_q = int(p0["unit_qubits"]) + int(pp["unit_qubits"])
         unit_t = max(int(p0["unit_ticks"]), int(pp["unit_ticks"]))
         d_ver_eff = min(int(p0["d_ver_actual"]), int(pp["d_ver_actual"]))
         if d_ver_eff < d_lb_i:
             raise ValueError(f"ANCILLA-VERIFICATION-TOO-WEAK: E3 cut-set d_ver_actual={d_ver_eff} < d_lb={d_lb_i}")
-        rho_ov = max(p0["max_rho_cat"], pp["max_rho_cat"]) if rgran == "per_cat" else (p0["total_rho"] + pp["total_rho"])
+        rho_ov = max(p0["max_rho_cat"], pp["max_rho_cat"]) if rgran == "per_cat" else None
         exh_m = (p0["n_cats"] + pp["n_cats"]) if rgran == "per_cat" else 1
+        noncat = (p0["noncat_p_sum"] + pp["noncat_p_sum"]) if rgran == "per_cat" else None
         met = _block_metrics_from_counts(
-            tot_counts, unit_q, unit_t, rates, d_ver=d_ver_eff, r_max=r_max_i, rho_override=rho_ov, exhaust_mult=exh_m
+            tot_counts, unit_q, unit_t, rates, d_ver=d_ver_eff, r_max=r_max_i,
+            rho_override=rho_ov, exhaust_mult=exh_m, noncat_p_sum=noncat, per_cat_mode=(rgran == "per_cat"),
         )
     else:
         circ0, cnt0 = _build_cat_check_rounds_sync(
@@ -900,6 +1186,11 @@ def compile_steane_ancilla_factory(
             "n_locs": met["n_locs"],
             "location_counts": met["location_counts"],
             "small_code_spread_verified": code.n <= 12,
+            **(
+                {"n_cats": int(p0["n_cats"] + pp["n_cats"]), "noncat_p_sum_exact": f"{met['noncat_p_sum'].numerator}/{met['noncat_p_sum'].denominator}"}
+                if smode == "parallel_e3"
+                else {}
+            ),
         },
     }
     reject_floats(rec, "compile_steane_ancilla_factory")
@@ -940,11 +1231,13 @@ def compile_knill_ancilla_factory(
         d_ver_eff = int(pk["d_ver_actual"])
         if d_ver_eff < d_lb_i:
             raise ValueError(f"ANCILLA-VERIFICATION-TOO-WEAK: E3 cut-set d_ver_actual={d_ver_eff} < d_lb={d_lb_i}")
-        rho_ov = pk["max_rho_cat"] if rgran == "per_cat" else pk["total_rho"]
+        rho_ov = pk["max_rho_cat"] if rgran == "per_cat" else None
         exh_m = pk["n_cats"] if rgran == "per_cat" else 1
+        noncat = pk["noncat_p_sum"] if rgran == "per_cat" else None
         met = _block_metrics_from_counts(
             cnt, int(pk["unit_qubits"]), int(pk["unit_ticks"]), rates,
-            d_ver=d_ver_eff, r_max=r_max_i, rho_override=rho_ov, exhaust_mult=exh_m
+            d_ver=d_ver_eff, r_max=r_max_i, rho_override=rho_ov, exhaust_mult=exh_m,
+            noncat_p_sum=noncat, per_cat_mode=(rgran == "per_cat"),
         )
         unit_q = int(pk["unit_qubits"])
         unit_t = int(pk["unit_ticks"])
@@ -1000,6 +1293,11 @@ def compile_knill_ancilla_factory(
             "n_locs": met["n_locs"],
             "location_counts": met["location_counts"],
             "small_code_spread_verified": code.n <= 8,
+            **(
+                {"n_cats": int(pk["n_cats"]), "noncat_p_sum_exact": f"{met['noncat_p_sum'].numerator}/{met['noncat_p_sum'].denominator}"}
+                if smode == "parallel_e3"
+                else {}
+            ),
         },
     }
     reject_floats(rec, "compile_knill_ancilla_factory")

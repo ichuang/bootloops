@@ -614,13 +614,18 @@ def check_p8_uhr_d2_e3() -> None:
     aud8 = verify_cat_cutset_spread(8, ((0, 3), (2, 5), (4, 7), (1, 6), (0, 7)), rates=p_map)
     assert aud8["bad_single"] == 0 and aud8["max_w2"] <= 2
 
-    # Parallel E3 Steane & Knill factories + two_round zero-factory schedule
+    # Parallel E3 Steane & Knill factories (`whole_block` + `per_cat`) and two_round zero-factory schedule
     af_e3 = compile_knill_ancilla_factory(c_pp, noise_rates=p_map, d_lb=7, d_ver=7, r_max=6, schedule_mode="parallel_e3", retry_granularity="per_cat")
     assert verify_ancilla_factory_receipt(c_pp, af_e3)["verified"]
-    assert Fraction(af_e3["claim"]["exhaustion_penalty_exact"]) == len(c_pp.checks) * (Fraction(af_e3["claim"]["rho_rej_upper_exact"]) ** 6)
+    nc_k = Fraction(af_e3["diagnostics"]["noncat_p_sum_exact"])
+    assert Fraction(af_e3["claim"]["exhaustion_penalty_exact"]) == (2 * len(c_pp.checks)) * (Fraction(af_e3["claim"]["rho_rej_upper_exact"]) ** 6) + (nc_k ** 6)
+    af_wb = compile_knill_ancilla_factory(c_pp, noise_rates=p_map, d_lb=7, d_ver=7, r_max=8, schedule_mode="parallel_e3", retry_granularity="whole_block")
+    assert verify_ancilla_factory_receipt(c_pp, af_wb)["verified"]
+    assert Fraction(af_wb["claim"]["exhaustion_penalty_exact"]) == Fraction(af_wb["claim"]["rho_rej_upper_exact"]) ** 8
     af_st_e3 = compile_steane_ancilla_factory(st, noise_rates=p_map, d_lb=3, d_ver=3, r_max=6, schedule_mode="parallel_e3", retry_granularity="per_cat")
     assert verify_ancilla_factory_receipt(st, af_st_e3)["verified"]
-    assert Fraction(af_st_e3["claim"]["exhaustion_penalty_exact"]) == len(st.checks) * (Fraction(af_st_e3["claim"]["rho_rej_upper_exact"]) ** 6)
+    nc_s = Fraction(af_st_e3["diagnostics"]["noncat_p_sum_exact"])
+    assert Fraction(af_st_e3["claim"]["exhaustion_penalty_exact"]) == (2 * len(st.checks)) * (Fraction(af_st_e3["claim"]["rho_rej_upper_exact"]) ** 6) + (nc_s ** 6)
     tr = build_two_round_percolation_schedule(st, p_1q="1/200000", p_2q="1/200000", p_prep="1/200000", p_meas="1/200000", p_idle="1/200000", d_lb=3, rounds=2)
     assert tr["exhaustion_penalty"] == Fraction(0, 1) and tr["d_circ"] == 3
 
