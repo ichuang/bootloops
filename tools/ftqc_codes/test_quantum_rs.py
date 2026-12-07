@@ -91,6 +91,7 @@ class TestQuantumRS(unittest.TestCase):
         widened = qrs.hardened_remark13_bound(3, 1, p_cons, p_cat)
         old = qrs.binom_tail_exact(3, 2, p_cons) + (1 - (1 - p_cons) ** 2) * (1 - (1 - p_cat) ** 2)
         self.assertGreater(widened, old)
+        self.assertEqual(qrs.hardened_remark13_bound(3, 1, p_cons, Fraction(0, 1)), qrs.binom_tail_exact(3, 2, p_cons))
 
     def test_zero_float_ast(self) -> None:
         root = Path(__file__).resolve().parent
