@@ -179,6 +179,15 @@ class LPMittenTests(unittest.TestCase):
         for g in m150_gens:
             symmetry.verify_code_automorphism(m150, g)
 
+    def test_def010_abelian_lp560_uniform_weight9_and_adjoint(self) -> None:
+        """DEF-010: Table 13 abelian_lp560 has constant check weight 9 and B = A^*."""
+        c = codes.load("abelian_lp560")
+        self.assertEqual(c.n, 560)
+        self.assertTrue(c.commutes())
+        self.assertEqual(c.n - gf2.rank(c.hx) - gf2.rank(c.hz), 112)
+        self.assertEqual({r.bit_count() for r in c.hx}, {9})
+        self.assertEqual({r.bit_count() for r in c.hz}, {9})
+
 
 if __name__ == "__main__":
     unittest.main()

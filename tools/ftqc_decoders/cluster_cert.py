@@ -1001,14 +1001,16 @@ def require_local_decoder(decoder_spec: str | dict[str, Any]) -> tuple[str | dic
 
     alg = str(decoder_spec.get("algorithm", "")).strip()
     if alg in ("localized", "equivariant_localized"):
-        r = int(decoder_spec.get("detector_range", 1))
+        default_r = 2 if alg == "equivariant_localized" else 1
+        r = int(decoder_spec.get("detector_range", default_r))
         if r < 1:
             raise RefusalError(
                 "INVALID-DETECTOR-RANGE",
                 f"Hypergraph cluster certification requires detector_range >= 1, got {r}",
             )
         base = decoder_spec.get("base", {"algorithm": "bp_osd", "osd_order": 2})
-        return (decoder_spec if alg == "equivariant_localized" else base), r
+        norm_eq = {**decoder_spec, "detector_range": r}
+        return (norm_eq if alg == "equivariant_localized" else base), r
 
     if alg == "cluster_grow":
         h = int(decoder_spec.get("max_hops", 1))
@@ -1017,15 +1019,14 @@ def require_local_decoder(decoder_spec: str | dict[str, Any]) -> tuple[str | dic
         return decoder_spec, 2 * h
 
     if alg == "local_bp_lsd":
-        t_bp = int(decoder_spec.get("bp_iters", 3))
-        h = int(decoder_spec.get("max_hops", 2))
-        if t_bp < 0 or h < 1:
-            raise RefusalError("INVALID-DETECTOR-RANGE", "local_bp_lsd requires bp_iters >= 0 and max_hops >= 1")
-        return decoder_spec, 2 * (t_bp + h)
+        raise RefusalError(
+            "NON-ADDITIVE-DECODER-REFUSED",
+            "Top-level 'local_bp_lsd' is non-additive across G^(r+1)-components; wrap inside 'localized' or 'equivariant_localized'",
+        )
 
     raise RefusalError(
         "NON-LOCAL-DECODER-REFUSED",
-        f"Decoder algorithm {alg!r} is not provably cluster-local; require 'localized', 'equivariant_localized', 'cluster_grow', or 'local_bp_lsd'",
+        f"Decoder algorithm {alg!r} is not provably cluster-local; require 'localized', 'equivariant_localized', or 'cluster_grow'",
     )
 
 
@@ -1048,11 +1049,23 @@ def verify_problem_orbits(
         if seen != set(range(n)):
             raise RefusalError("FORGED-ORBIT-PERMUTATION", f"Permutation {idx} is not a bijection on 0..{n-1}")
         inv = [0] * n
+        dep_m = (problem.source_meta or {}).get("dep_multiplicities")
+        loc_m = (problem.source_meta or {}).get("location_multiplicities")
         for src, dst in enumerate(perm):
             if problem.priors[src] != problem.priors[dst]:
                 raise RefusalError(
                     "FORGED-ORBIT-PERMUTATION",
                     f"Permutation {idx} alters prior at mechanism {src} -> {dst}",
+                )
+            if isinstance(dep_m, list) and len(dep_m) == n and str(dep_m[src]) != str(dep_m[dst]):
+                raise RefusalError(
+                    "FORGED-ORBIT-PERMUTATION",
+                    f"Permutation {idx} alters dep_multiplicity at mechanism {src} -> {dst}",
+                )
+            if isinstance(loc_m, list) and len(loc_m) == n and int(loc_m[src]) != int(loc_m[dst]):
+                raise RefusalError(
+                    "FORGED-ORBIT-PERMUTATION",
+                    f"Permutation {idx} alters location_multiplicity at mechanism {src} -> {dst}",
                 )
             inv[dst] = src
         try:
@@ -1176,7 +1189,6 @@ def eval_cluster_shard(
     direct_dispatch = isinstance(base_dec, dict) and str(base_dec.get("algorithm", "")).strip() in (
         "equivariant_localized",
         "cluster_grow",
-        "local_bp_lsd",
     )
     syn_cache: dict[int, tuple[bool, int]] = {}
 
@@ -1223,9 +1235,12 @@ def eval_cluster_shard(
                     "converged": syn_ok,
                 }
 
+    p_parsed = parse_exact_probability(physical_p, allow_zero=True, allow_one=False, max_half=True) if physical_p is not None else None
+    p_str = f"{p_parsed.numerator}/{p_parsed.denominator}" if p_parsed is not None else None
     return {
         "schema": "ftqc_decoders-cluster-shard-1",
         "problem_sha256": problem.canonical_sha256(),
+        "physical_p": p_str,
         "root_start": r_lo,
         "root_end": r_hi,
         "detector_range": det_range,
@@ -1415,9 +1430,30 @@ def aggregate_cluster_shards(
     first_failure: dict[str, Any] | None = None
     total_enum = 0
 
+    weights_ref, _mm_ref, noise_norm = _mechanism_weights(problem, physical_p, noise)
+    meta_s = problem.source_meta or {}
+    has_mults = isinstance(meta_s.get("dep_multiplicities"), list) or isinstance(meta_s.get("location_multiplicities"), list)
+    priors_match_weights = (
+        all(Fraction(problem.priors[i]) == weights_ref[i] for i in range(n))
+        if has_mults
+        else (sum(Fraction(x) for x in problem.priors) == sum(weights_ref))
+    )
     for sh in ordered:
         if sh.get("problem_sha256") != p_sha:
             raise RefusalError("SHARD-PROBLEM-MISMATCH", "Shard problem_sha256 does not match problem")
+        if str(sh.get("noise", "")).lower() != noise_norm:
+            raise RefusalError("SHARD-CONFIG-MISMATCH", f"Shard noise {sh.get('noise')!r} != {noise_norm!r}")
+        if bool(sh.get("decode_failures_only", False)) != rem_only_at_max:
+            raise RefusalError("SHARD-CONFIG-MISMATCH", "Shard decode_failures_only mismatch")
+        sh_p = sh.get("physical_p")
+        if sh_p is not None:
+            if Fraction(str(sh_p)) != p:
+                raise RefusalError("SHARD-PHYSICAL-P-MISMATCH", f"Shard physical_p={sh_p!r} != {p}")
+        elif not priors_match_weights:
+            raise RefusalError(
+                "SHARD-PHYSICAL-P-MISMATCH",
+                "Shard omitted physical_p and problem.priors does not match physical_p mechanism weights",
+            )
         if int(sh["detector_range"]) != det_range or int(sh["max_cluster_size"]) != max_s:
             raise RefusalError("SHARD-CONFIG-MISMATCH", "Shard detector_range or max_cluster_size mismatch")
         rs, re = int(sh["root_start"]), int(sh["root_end"])
@@ -1831,9 +1867,12 @@ def eval_cluster_orbit_shard(
                             if max_witnesses_per_size > 0:
                                 _record_witness(s, g_cl, g_obs, g_ok, True)
 
+    p_parsed = parse_exact_probability(physical_p, allow_zero=True, allow_one=False, max_half=True) if physical_p is not None else None
+    p_str = f"{p_parsed.numerator}/{p_parsed.denominator}" if p_parsed is not None else None
     out_dict: dict[str, Any] = {
         "schema": "ftqc_decoders-cluster-orbit-shard-1",
         "problem_sha256": problem.canonical_sha256(),
+        "physical_p": p_str,
         "orbit_start": o_lo,
         "orbit_end": o_hi,
         "num_orbits": n_orb,
@@ -1898,9 +1937,28 @@ def aggregate_cluster_orbit_shards(
     first_failure: dict[str, Any] | None = None
     total_raw = 0
 
+    weights_ref, _mm_ref, noise_norm = _mechanism_weights(problem, physical_p, noise)
+    meta_s = problem.source_meta or {}
+    has_mults = isinstance(meta_s.get("dep_multiplicities"), list) or isinstance(meta_s.get("location_multiplicities"), list)
+    priors_match_weights = (
+        all(Fraction(problem.priors[i]) == weights_ref[i] for i in range(n))
+        if has_mults
+        else (sum(Fraction(x) for x in problem.priors) == sum(weights_ref))
+    )
     for sh in ordered:
         if sh.get("problem_sha256") != p_sha:
             raise RefusalError("SHARD-PROBLEM-MISMATCH", "Orbit shard problem_sha256 mismatch")
+        if str(sh.get("noise", "")).lower() != noise_norm:
+            raise RefusalError("SHARD-CONFIG-MISMATCH", f"Orbit shard noise {sh.get('noise')!r} != {noise_norm!r}")
+        sh_p = sh.get("physical_p")
+        if sh_p is not None:
+            if Fraction(str(sh_p)) != p:
+                raise RefusalError("SHARD-PHYSICAL-P-MISMATCH", f"Orbit shard physical_p={sh_p!r} != {p}")
+        elif not priors_match_weights:
+            raise RefusalError(
+                "SHARD-PHYSICAL-P-MISMATCH",
+                "Orbit shard omitted physical_p and problem.priors does not match physical_p mechanism weights",
+            )
         if (
             int(sh["detector_range"]) != det_range
             or int(sh["max_cluster_size"]) != max_s
@@ -2387,14 +2445,15 @@ def build_bb_parallel_memory_circuit(
     #   len(A_late) ticks: Z touches (1, A_late[t]), X touches (0, A_early) on last tick (others None)
     #   len(B) ticks:      X touches (1, B_ord[t]), Z touches (0, B[t])
     #   len(A_late) ticks: Z touches (1, A_early) on first tick (others None), X touches (0, A_late[t])
-    if len(A) == 3 and len(B) == 3:
-        if not bad_hook:
-            x_order = [None, (0, A[1]), (1, B[1]), (1, B[0]), (1, B[2]), (0, A[0]), (0, A[2])]
-            z_order = [(1, A[0]), (1, A[2]), (0, B[0]), (0, B[1]), (0, B[2]), (1, A[1]), None]
-        else:
-            # Bad hook alignment: execute all X(A), X(B) in naive order matching Z
-            x_order = [(0, A[0]), (0, A[1]), (0, A[2]), (1, B[0]), (1, B[1]), (1, B[2])]
-            z_order = [(0, B[0]), (0, B[1]), (0, B[2]), (1, A[0]), (1, A[1]), (1, A[2])]
+    if bad_hook:
+        # Bad hook alignment: sequential un-interleaved X(A), X(B) then Z(B), Z(A) without intra-tick collision
+        x_terms = [(0, t) for t in A] + [(1, t) for t in B]
+        z_terms = [(0, t) for t in B] + [(1, t) for t in A]
+        x_order = x_terms + [None] * len(z_terms)
+        z_order = [None] * len(x_terms) + z_terms
+    elif len(A) == 3 and len(B) == 3:
+        x_order = [None, (0, A[1]), (1, B[1]), (1, B[0]), (1, B[2]), (0, A[0]), (0, A[2])]
+        z_order = [(1, A[0]), (1, A[2]), (0, B[0]), (0, B[1]), (0, B[2]), (1, A[1]), None]
     else:
         a_early = [A[1]] if len(A) >= 2 else []
         a_late = ([A[0]] + A[2:]) if len(A) >= 2 else list(A)
@@ -3262,7 +3321,12 @@ def eval_cluster_orbit_shard_cpp(
         if proc.returncode != 0:
             raise RefusalError("CPP-ACCEL-FAILED", f"rc={proc.returncode}: {proc.stderr.strip()}")
         raw = json.loads(op.read_text(encoding="utf-8"))
-        return normalize_cpp_shard(raw) if "normalize_cpp_shard" in globals() else normalize_cpp_orbit_shard(raw)
+        res = normalize_cpp_shard(raw) if "normalize_cpp_shard" in globals() else normalize_cpp_orbit_shard(raw)
+        p_parsed = parse_exact_probability(physical_p, allow_zero=True, allow_one=False, max_half=True) if physical_p is not None else None
+        res["physical_p"] = f"{p_parsed.numerator}/{p_parsed.denominator}" if p_parsed is not None else None
+        res["noise"] = spec["noise"]
+        res["decode_failures_only"] = bool(decode_failures_only)
+        return res
     finally:
         if tmp_created is not None:
             shutil.rmtree(tmp_created, ignore_errors=True)

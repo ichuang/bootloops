@@ -381,6 +381,8 @@ def _round_layers_cyclic_lp(
         return layers
 
     # General fallback (or bad_hook sequential grouping): emit per-(block_row, block_col, monomial) bijections
+    x_layers: list[list[tuple[str, int, int]]] = []
+    z_layers: list[list[tuple[str, int, int]]] = []
     for i in range(m):
         for u in range(na):
             for e in a_exps[i][u]:
@@ -389,7 +391,7 @@ def _round_layers_cyclic_lp(
                     cell = u * r + j
                     for t in range(lift):
                         tick.append(("CX", x_anc0 + (i * r + j) * lift + t, cell * lift + fib_x(t, e)))
-                layers.append(tick)
+                x_layers.append(tick)
     for j in range(r):
         for v in range(kb):
             for e in b_exps[j][v]:
@@ -398,13 +400,13 @@ def _round_layers_cyclic_lp(
                     cell = na * r + i * kb + v
                     for t in range(lift):
                         tick.append(("CX", x_anc0 + (i * r + j) * lift + t, cell * lift + fib_x(t, e)))
-                layers.append(tick)
+                x_layers.append(tick)
     for u in range(na):
         for j in range(r):
             for v in range(kb):
                 for e in b_exps[j][v]:
                     cell = u * r + j
-                    layers.append(
+                    z_layers.append(
                         [("CX", cell * lift + fib_z(t, e), z_anc0 + (u * kb + v) * lift + t) for t in range(lift)]
                     )
     for u in range(na):
@@ -412,10 +414,12 @@ def _round_layers_cyclic_lp(
             for i in range(m):
                 for e in a_exps[i][u]:
                     cell = na * r + i * kb + v
-                    layers.append(
+                    z_layers.append(
                         [("CX", cell * lift + fib_z(t, e), z_anc0 + (u * kb + v) * lift + t) for t in range(lift)]
                     )
-    return layers
+    if bad_hook:
+        return list(reversed(z_layers)) + list(reversed(x_layers))
+    return x_layers + z_layers
 
 
 def _round_layers_group_lp(
@@ -503,6 +507,8 @@ def _round_layers_group_lp(
         return layers
 
     # Generic Group-LP (or bad_hook un-interleaved sequential layers)
+    x_layers_g: list[list[tuple[str, int, int]]] = []
+    z_layers_g: list[list[tuple[str, int, int]]] = []
     for i in range(m):
         for j in range(r):
             for u in range(na):
@@ -510,13 +516,13 @@ def _round_layers_group_lp(
                 for g in a_supp[i][u]:
                     gg = inv[g] if inv_on_hx else g
                     pm = L[gg]
-                    layers.append([("CX", x_anc0 + (i * r + j) * G + t, cell * G + pm[t]) for t in range(G)])
+                    x_layers_g.append([("CX", x_anc0 + (i * r + j) * G + t, cell * G + pm[t]) for t in range(G)])
             for v in range(kb):
                 cell = na * r + i * kb + v
                 for g in b_supp[j][v]:
                     gg = inv[g] if inv_on_hx else g
                     pm = R[gg]
-                    layers.append([("CX", x_anc0 + (i * r + j) * G + t, cell * G + pm[t]) for t in range(G)])
+                    x_layers_g.append([("CX", x_anc0 + (i * r + j) * G + t, cell * G + pm[t]) for t in range(G)])
     for u in range(na):
         for v in range(kb):
             for j in range(r):
@@ -524,14 +530,16 @@ def _round_layers_group_lp(
                 for g in b_supp[j][v]:
                     gg = g if inv_on_hx else inv[g]
                     pm = R[gg]
-                    layers.append([("CX", cell * G + pm[t], z_anc0 + (u * kb + v) * G + t) for t in range(G)])
+                    z_layers_g.append([("CX", cell * G + pm[t], z_anc0 + (u * kb + v) * G + t) for t in range(G)])
             for i in range(m):
                 cell = na * r + i * kb + v
                 for g in a_supp[i][u]:
                     gg = g if inv_on_hx else inv[g]
                     pm = L[gg]
-                    layers.append([("CX", cell * G + pm[t], z_anc0 + (u * kb + v) * G + t) for t in range(G)])
-    return layers
+                    z_layers_g.append([("CX", cell * G + pm[t], z_anc0 + (u * kb + v) * G + t) for t in range(G)])
+    if bad_hook:
+        return list(reversed(z_layers_g)) + list(reversed(x_layers_g))
+    return x_layers_g + z_layers_g
 
 
 def _round_layers_cpm_pp(
@@ -754,7 +762,7 @@ def build_group_lp_memory_circuit(
     else:
         raise RefusalError(
             "UNSUPPORTED-LP-CODE",
-            f"Code {getattr(code, name, code_spec)!r} lacks two_block_ga or lifted_product metadata",
+            f"Code {getattr(code, 'name', code_spec)!r} lacks two_block_ga or lifted_product metadata",
         )
 
     if schedule_variant:

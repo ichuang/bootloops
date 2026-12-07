@@ -345,5 +345,19 @@ class TestLPSchedulesAndPhase2Controls(unittest.TestCase):
         with self.assertRaisesRegex(RefusalError, "INVALID-SCHEDULE"):
             cluster_cert.build_qldpc_memory_circuit("bb72", rounds=2, basis="Z", schedule="group_lp_uhr")
 
+    def test_def005_and_def009_unsupported_and_bad_hook_distinct(self) -> None:
+        """DEF-005 raises UNSUPPORTED-LP-CODE (not NameError); DEF-009 bad_hook!=clean without collision."""
+        with self.assertRaisesRegex(RefusalError, "UNSUPPORTED-LP-CODE"):
+            lp_schedules.build_group_lp_memory_circuit(codes.load("steane"), rounds=2, basis="Z")
+        for cid in ("bb72", "bb70", "gb54"):
+            cg = cluster_cert.build_bb_parallel_memory_circuit(cid, rounds=2, basis="Z", bad_hook=False)
+            cb = cluster_cert.build_bb_parallel_memory_circuit(cid, rounds=2, basis="Z", bad_hook=True)
+            self.assertNotEqual(cg.canonical(), cb.canonical(), cid)
+        for cid in ("bb144_lp3x3", "abelian_lp560", "lp6_2"):
+            cg = lp_schedules.build_group_lp_memory_circuit(cid, rounds=2, basis="Z", bad_hook=False)
+            cb = lp_schedules.build_group_lp_memory_circuit(cid, rounds=2, basis="Z", bad_hook=True)
+            self.assertNotEqual(cg.canonical(), cb.canonical(), cid)
+
+
 if __name__ == "__main__":
     unittest.main()
