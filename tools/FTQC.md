@@ -947,6 +947,15 @@ ticks. Magic-state cultivation (`msc3_z_flagged`) is refused in closed-box
 mode (`CULTIVATION-ESCAPE-GAP`): its distance-3 check is exact, but the escape
 to a large patch has no all-order bound yet.
 
+Strengthened surface-code competition pipelines extend this framework with
+Theorem S1-C corner-postselected injection and expansion (`certify_surface_t_injection_and_growth`),
+eleven compiled recycled-PPR and two-stage factories verified by exact $\mathbb{Z}[\omega]$
+replay (`certify_surface_ppr_factory`, `certify_surface_two_stage_ccz_factory`),
+exact binomial pooled retry banks with corridor mux/drain and spectator `surface_memory`
+accounting (`retry_mode="pooled"`, `min_spectator_memory_windows`), and J3 5-rate
+exact Bernoulli Peierls bounds (`matching_peierls`, `mgf_mode="bernoulli"`),
+guarded by controls `C53`–`C60`.
+
 ```sh
 python3 -m unittest ftqc_compose.test_surface_magic_factory
 ```

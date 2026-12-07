@@ -99,6 +99,13 @@ def validate_grid_floorplan(
     if not isinstance(bands, list) or not bands:
         raise ValueError("INVALID-GRID-FLOORPLAN: grid_floorplan requires non-empty tick_bands")
 
+    pooled_ranges = [
+        (int(b["t_start"]), int(b["t_end"]))
+        for b in sched.get("boxes", [])
+        if b.get("kind") == "factory"
+        and isinstance(b.get("produces"), dict)
+        and b["produces"].get("retry_mode") == "pooled"
+    ]
     covered_bands: list[tuple[int, int]] = []
     peak_band_sites = 0
     seam_count = 0
@@ -174,6 +181,8 @@ def validate_grid_floorplan(
             seam_count += 1
 
         # Verify connected magic-delivery / bridge routes along adjacent regions
+        band_routes = 0
+        band_fac_routes = 0
         for rt_idx, route in enumerate(band.get("magic_routes", [])):
             path = route.get("path")
             if not isinstance(path, list) or len(path) < 2:
@@ -187,6 +196,14 @@ def validate_grid_floorplan(
                         f"INVALID-GRID-FLOORPLAN: magic_routes[{rt_idx}] hop {u!r}->{v!r} is not Manhattan-adjacent"
                     )
             route_count += 1
+            band_routes += 1
+            if any(role_by_name.get(str(x)) == "factory" for x in path):
+                band_fac_routes += 1
+        if strict and pooled_ranges and any(max(ts, ps) < min(te, pe) for ps, pe in pooled_ranges):
+            if band_routes == 0 or ("factory" in role_by_name.values() and band_fac_routes == 0):
+                raise ValueError(
+                    "INVALID-GRID-FLOORPLAN: pooled factory tick_band requires verified factory-connected magic_routes corridor"
+                )
 
     # Check tick coverage of all active schedule boxes
     covered_bands.sort()
@@ -204,6 +221,9 @@ def validate_grid_floorplan(
                 f"INVALID-GRID-FLOORPLAN: box {b.get('name', '?')!r} tick {cursor} "
                 "uncovered by grid_floorplan.tick_bands"
             )
+
+    if strict and any(fb.get("retry_mode") == "pooled" for fb in sched_info.get("factories", [])) and route_count == 0:
+        raise ValueError("INVALID-GRID-FLOORPLAN: pooled factory requires verified magic_routes corridor")
 
     return {
         "validated": True,

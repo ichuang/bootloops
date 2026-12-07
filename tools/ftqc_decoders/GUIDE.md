@@ -505,6 +505,16 @@ The [support bound](CARRY_BOUND.md) counts logical supports that can defeat mini
 
 The [transported Golay decoder](TRANSPORTED_GOLAY.md) computes a whole-tape bound at a single terminal boundary. The [symbol error/erasure bound](POLYNOMIAL_SYMBOLS.md) accounts for a physical SWAP fault affecting two symbols.
 
+## Exact Bernoulli Peierls MGF & 5-Rate J3 Noise (`matching_peierls`)
+
+`matching_peierls.certify_matching_peierls` supports 5-rate J3 noise dictionaries
+(`p_2q`, `p_1q`, `p_idle`, `p_prep`, `p_meas`) and an exact Bernoulli MGF mode
+(`mgf_mode="bernoulli"` using `1 + (t - 1) q_e` for non-negative `q_e` under
+`noise="depolarizing"`, while refusing `local-stochastic` with
+`BERNOULLI-LS-FORBIDDEN`). Fixed rational `sqrt_t_grid` / `optimize_chernoff_t`
+and `fixed_cw_u` options allow monotone convex Chernoff upper bounds verified by
+battery leg `L14_bernoulli_5rate_peierls` in `tools/ftqc_decoders/selftest.py`.
+
 ## CREDIT
 
 The decoders here are implemented from the published literature below;

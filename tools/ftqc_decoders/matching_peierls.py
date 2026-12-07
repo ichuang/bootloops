@@ -40,6 +40,11 @@ _FIX = 10 ** 40
 _U_SCALE = 10 ** 12
 
 
+def _frac_div(num: Fraction, den: Fraction) -> Fraction:
+    """Exact rational division num / den without ast.Div."""
+    return Fraction(num.numerator * den.denominator, num.denominator * den.numerator)
+
+
 def _to_fix_up(val: Fraction) -> int:
     """Smallest integer `k` with `k / _FIX >= val`."""
     if val <= 0:
@@ -88,6 +93,51 @@ class MatchingGraph:
     sector: str
     obs_index: int
     circuit_sha256: str | None = None
+    noise_rates: tuple[tuple[str, Fraction], ...] | None = None
+
+
+_RATE_KEYS = ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")
+_DEFAULT_CHERNOFF_SQRT_T_GRID = (
+    Fraction(8, 1),
+    Fraction(15, 1),
+    Fraction(25, 1),
+    Fraction(38, 1),
+    Fraction(55, 1),
+    Fraction(80, 1),
+)
+
+
+def _parse_noise_rates_map(noise_rates: dict[str, Any] | None) -> dict[str, Fraction] | None:
+    """Validate optional 5-class J3 noise_rates dict into exact Fractions."""
+    if noise_rates is None:
+        return None
+    if not isinstance(noise_rates, dict):
+        raise RefusalError("NOISE-RATE-MISMATCH", "noise_rates must be a dict")
+    missing = [k for k in _RATE_KEYS if k not in noise_rates]
+    extra = [k for k in noise_rates if k not in _RATE_KEYS]
+    if missing or extra:
+        raise RefusalError(
+            "NOISE-RATE-MISMATCH",
+            f"noise_rates keys must match {_RATE_KEYS}; missing={missing}, extra={extra}",
+        )
+    return {
+        k: parse_exact_probability(noise_rates[k], allow_zero=True, allow_one=False, max_half=True)
+        for k in _RATE_KEYS
+    }
+
+
+def _loc_op_rate_class(op: Any) -> str:
+    """Map a RecordModel circuit operation to its 5-class physical rate key."""
+    name = getattr(op, "name", "")
+    if name == "I":
+        return "p_idle"
+    if name in ("R", "RX"):
+        return "p_prep"
+    if name in ("M", "MX"):
+        return "p_meas"
+    if len(getattr(op, "qs", ())) >= 2:
+        return "p_2q"
+    return "p_1q"
 
 
 def extract_matching_graph_from_circuit(
@@ -97,11 +147,13 @@ def extract_matching_graph_from_circuit(
     sector: str = "Z",
     noise: str = "depolarizing",
     obs_index: int = 0,
+    noise_rates: dict[str, str | int | Fraction] | None = None,
 ) -> MatchingGraph:
     """Extract a strict graphlike sector matching graph from an `ftqc_faults.audit.Circuit`."""
     from ftqc_faults.audit.record_model import RecordModel
 
     p = parse_exact_probability(physical_p, allow_zero=True, allow_one=False, max_half=True)
+    rates_map = _parse_noise_rates_map(noise_rates)
     sec = sector.upper()
     if sec not in ("X", "Z", "ALL"):
         raise RefusalError("INVALID-SECTOR", f"sector must be X, Z, or ALL, got {sector!r}")
@@ -129,15 +181,18 @@ def extract_matching_graph_from_circuit(
 
     edge_locs: dict[tuple[int, int, int], set[int]] = {}
     edge_dep_mult: dict[tuple[int, int, int], Fraction] = {}
+    edge_ls_prob: dict[tuple[int, int, int], Fraction] = {}
     edge_wit: dict[tuple[int, int, int], tuple[int, str]] = {}
     undet_locs: set[int] = set()
     undet_dep_mult = Fraction(0, 1)
+    undet_ls_prob = Fraction(0, 1)
     undet_wit: list[tuple[int, str]] = []
 
     for loc, group in enumerate(rm.groups):
         k_modes = len(group)
         if k_modes == 0:
             continue
+        loc_p = rates_map[_loc_op_rate_class(rm.locations[loc][2])] if rates_map is not None else Fraction(1, 1)
         loc_edge_counts: dict[tuple[int, int, int], int] = {}
         loc_undet_count = 0
         for label in sorted(group):
@@ -180,22 +235,25 @@ def extract_matching_graph_from_circuit(
                 edge_wit[key] = (loc, label)
 
         for key, cnt in loc_edge_counts.items():
-            edge_dep_mult[key] = edge_dep_mult.get(key, Fraction(0, 1)) + Fraction(cnt, k_modes)
+            edge_dep_mult[key] = edge_dep_mult.get(key, Fraction(0, 1)) + Fraction(cnt, k_modes) * loc_p
+            edge_ls_prob[key] = edge_ls_prob.get(key, Fraction(0, 1)) + loc_p
         if loc_undet_count:
-            undet_dep_mult += Fraction(loc_undet_count, k_modes)
+            undet_dep_mult += Fraction(loc_undet_count, k_modes) * loc_p
+            undet_ls_prob += loc_p
 
+    scale_p = Fraction(1, 1) if rates_map is not None else p
     edge_probs: dict[tuple[int, int, int], Fraction] = {}
     for key in sorted(edge_locs):
         if noise_norm == "depolarizing":
-            q = edge_dep_mult[key] * p
+            q = edge_dep_mult[key] * scale_p
         else:
-            q = Fraction(len(edge_locs[key]), 1) * p
+            q = edge_ls_prob[key] * scale_p
         edge_probs[key] = min(Fraction(1, 1), q)
 
     if noise_norm == "depolarizing":
-        undet_prob = min(Fraction(1, 1), undet_dep_mult * p)
+        undet_prob = min(Fraction(1, 1), undet_dep_mult * scale_p)
     else:
-        undet_prob = min(Fraction(1, 1), Fraction(len(undet_locs), 1) * p)
+        undet_prob = min(Fraction(1, 1), undet_ls_prob * scale_p)
 
     circ_name = getattr(circuit, "name", None) or "circuit"
     return MatchingGraph(
@@ -210,6 +268,7 @@ def extract_matching_graph_from_circuit(
         sector=sec,
         obs_index=obs_index,
         circuit_sha256=circuit.sha256(),
+        noise_rates=tuple((k, rates_map[k]) for k in _RATE_KEYS) if rates_map is not None else None,
     )
 
 
@@ -381,8 +440,40 @@ def certify_matching_peierls(
     tail_ratio_target: Fraction = Fraction(1, 100),
     max_l_exact: int = 120,
     digits: int = 30,
+    mgf_mode: str = "legacy",
+    optimize_chernoff_t: bool = False,
+    sqrt_t_grid: tuple[Fraction | int | str, ...] | None = None,
+    fixed_cw_u: bool = False,
 ) -> dict[str, Any]:
-    """Compute a zero-float certified Peierls upper bound on equal-weight MWPM failure."""
+    """Compute a zero-float certified Peierls upper bound on equal-weight MWPM failure.
+
+    When `mgf_mode == "bernoulli"` (strictly limited to `depolarizing` graphs, else refused with
+    `BERNOULLI-LS-FORBIDDEN`), uses the exact Bernoulli MGF edge factor `(1 + (t - 1) q_e) / sqrt(t)`
+    via the monotone OR-dominator proof. Passing `optimize_chernoff_t=True` or `sqrt_t_grid` evaluates
+    a fixed p-independent finite rational grid of Chernoff scales and returns the sharpest valid upper bound.
+    """
+    mgf_norm = str(mgf_mode).lower()
+    if mgf_norm not in ("legacy", "bernoulli"):
+        raise RefusalError("INVALID-MGF-MODE", f"Unsupported mgf_mode {mgf_mode!r}; expected legacy or bernoulli")
+    if mgf_norm == "bernoulli" and mg.noise_model != "depolarizing":
+        raise RefusalError(
+            "BERNOULLI-LS-FORBIDDEN",
+            f"Bernoulli MGF requires depolarizing noise_model, got {mg.noise_model!r}",
+        )
+    parsed_grid: tuple[Fraction, ...] | None = None
+    if sqrt_t_grid is not None:
+        if not sqrt_t_grid:
+            raise RefusalError("INVALID-CHERNOFF-GRID", "sqrt_t_grid must be non-empty")
+        pts: list[Fraction] = []
+        for g_pt in sqrt_t_grid:
+            r_pt = g_pt if isinstance(g_pt, Fraction) else Fraction(g_pt)
+            if r_pt < Fraction(1, 1):
+                raise RefusalError("INVALID-CHERNOFF-GRID", f"sqrt_t point {r_pt} must be >= 1")
+            pts.append(r_pt)
+        parsed_grid = tuple(pts)
+    elif optimize_chernoff_t:
+        parsed_grid = _DEFAULT_CHERNOFF_SQRT_T_GRID
+
     has_bulk_odd = _check_bulk_odd_cycle(mg.num_detectors, mg.edge_probs)
     d_circ, witness_path = shortest_logical_path(mg, has_bulk_odd=has_bulk_odd)
 
@@ -430,186 +521,192 @@ def certify_matching_peierls(
             "witness": [mg.edge_witness[k] for k in witness_path] if witness_path else mg.undetectable_witness,
         }
 
-    q_mean = sum(active_probs, Fraction(0, 1)) / len(active_probs) if active_probs else Fraction(1, 10_000)
-    # Choose Chernoff parameter sqrt_t >= 1 near 1 / sqrt(q_mean)
-    sqrt_t = max(Fraction(1, 1), _ceil_sqrt_fraction(Fraction(1, 1) / max(q_mean, Fraction(1, 10 ** 12))))
-    t_rat = sqrt_t * sqrt_t
-    inv_sqrt_t = Fraction(1, 1) / sqrt_t
-
-    def edge_weight_fix(key: tuple[int, int, int]) -> int:
-        q_e = mg.edge_probs[key]
-        w_rat = (Fraction(1, 1) + t_rat * q_e) * inv_sqrt_t
-        return _to_fix_up(w_rat)
-
     nd = mg.num_detectors
-    # Build directed bulk edges in 2-sheet covering graph
-    # Entry: (src_sheet, dst_sheet, base_u, base_v, w_fix, edge_key)
-    dir_edges: list[tuple[int, int, int, int, int, tuple[int, int, int]]] = []
-    start_vec: list[tuple[int, int]] = []  # (dst_sheet, w_fix)
-    end_map: dict[int, int] = {}  # src_sheet -> summed boundary w_fix
-
-    for key in sorted(mg.edge_probs):
+    # Precompute 2-sheet directed graph topology once across any Chernoff grid candidates
+    sorted_keys = sorted(mg.edge_probs)
+    dir_meta: list[tuple[int, int, int, int, tuple[int, int, int]]] = []
+    start_keys: list[tuple[int, tuple[int, int, int]]] = []
+    end_keys: dict[int, list[tuple[int, int, int]]] = {}
+    for key in sorted_keys:
         u, v, obs = key
-        wf = edge_weight_fix(key)
         if u == -1:
-            start_vec.append((2 * v + obs, wf))
+            start_keys.append((2 * v + obs, key))
             sh_end = 2 * v + (1 ^ obs)
-            end_map[sh_end] = end_map.get(sh_end, 0) + wf
+            end_keys.setdefault(sh_end, []).append(key)
         else:
             for par in (0, 1):
-                dir_edges.append((2 * u + par, 2 * v + (par ^ obs), u, v, wf, key))
-                dir_edges.append((2 * v + par, 2 * u + (par ^ obs), v, u, wf, key))
+                dir_meta.append((2 * u + par, 2 * v + (par ^ obs), u, v, key))
+                dir_meta.append((2 * v + par, 2 * u + (par ^ obs), v, u, key))
 
-    m = len(dir_edges)
+    m = len(dir_meta)
     out_of: list[list[int]] = [[] for _ in range(2 * nd)]
-    for idx, (su, _dv, _bu, _bv, _wf, _ek) in enumerate(dir_edges):
+    for idx, (su, _dv, _bu, _bv, _ek) in enumerate(dir_meta):
         out_of[su].append(idx)
 
     # Non-backtracking predecessor lists: forbid immediately traversing the same undirected edge_key backwards
     pred_nb: list[list[int]] = [[] for _ in range(m)]
     adj_nb: list[list[int]] = [[] for _ in range(m)]
-    for i, (_su1, dv1, _bu1, _bv1, _wf1, ek1) in enumerate(dir_edges):
+    for i, (_su1, dv1, _bu1, _bv1, ek1) in enumerate(dir_meta):
         for j in out_of[dv1]:
-            if dir_edges[j][5] != ek1:
+            if dir_meta[j][4] != ek1:
                 adj_nb[i].append(j)
                 pred_nb[j].append(i)
-
-    # Exact rational Collatz-Wielandt spectral-radius bound for transition operator T:
-    # (T x)[j] = (w_j / _FIX) * sum_{i in pred_nb[j]} x[i]
-    if m == 0:
-        u_vec: list[int] = []
-        rho_ub = Fraction(0, 1)
-    else:
-        u_vec = [_U_SCALE] * m
-        for _ in range(60):
-            nxt_u = [0] * m
-            for j in range(m):
-                wj = dir_edges[j][4]
-                s = sum(u_vec[i] for i in pred_nb[j])
-                nxt_u[j] = (wj * s) // _FIX
-            mx = max(nxt_u)
-            if mx == 0:
-                break
-            u_vec = [max(1, (x * _U_SCALE) // mx) for x in nxt_u]
-        rho_ub = Fraction(0, 1)
-        for j in range(m):
-            wj = dir_edges[j][4]
-            s = sum(u_vec[i] for i in pred_nb[j])
-            r_j = Fraction(wj * s, _FIX * u_vec[j])
-            if r_j > rho_ub:
-                rho_ub = r_j
 
     target_l_exact = l_exact if l_exact is not None else max(40, d_circ + 15)
     if target_l_exact < d_circ + 2:
         target_l_exact = d_circ + 2
-
     use_auto = (l_exact is None) and auto_l_exact
     l_cap = max(target_l_exact, max_l_exact) if use_auto else target_l_exact
 
-    total_ub = mg.undetectable_logical_prob
-    # Length 2 boundary-to-boundary: (B, 0) -> (v, obs) -> (B, 1)
-    l2_num = sum(wf * end_map.get(sh, 0) for sh, wf in start_vec)
-    if l2_num > 0:
-        total_ub += Fraction(l2_num, _FIX * _FIX)
+    def _eval_for_sqrt_t(sqrt_t_val: Fraction) -> tuple[Fraction, Fraction, Fraction, int, bool, Fraction, int]:
+        t_rat = sqrt_t_val * sqrt_t_val
+        inv_sqrt_t = Fraction(sqrt_t_val.denominator, sqrt_t_val.numerator)
 
-    # Boundary-to-boundary walk DP for L = 3 .. l_actual
-    state = [0] * m
-    for sh, wf in start_vec:
-        for idx in out_of[sh]:
-            state[idx] += _mul_fix_up(wf, dir_edges[idx][4])
+        key_wf: dict[tuple[int, int, int], int] = {}
+        for key in sorted_keys:
+            q_e = mg.edge_probs[key]
+            if mgf_norm == "bernoulli":
+                w_rat = (Fraction(1, 1) + (t_rat - Fraction(1, 1)) * q_e) * inv_sqrt_t
+            else:
+                w_rat = (Fraction(1, 1) + t_rat * q_e) * inv_sqrt_t
+            key_wf[key] = _to_fix_up(w_rat)
 
-    subthreshold = rho_ub < Fraction(1, 1)
-    end_dot_u = (
-        sum(
+        dir_edges = [(su, dv, bu, bv, key_wf[ek], ek) for (su, dv, bu, bv, ek) in dir_meta]
+        start_vec = [(dst_sh, key_wf[ek]) for (dst_sh, ek) in start_keys]
+        end_map = {sh: sum(key_wf[ek] for ek in eks) for sh, eks in end_keys.items()}
+
+        if m == 0:
+            u_vec: list[int] = []
+            rho_ub = Fraction(0, 1)
+        else:
+            u_vec = [_U_SCALE] * m
+            if not fixed_cw_u:
+                for _ in range(60):
+                    nxt_u = [0] * m
+                    for j in range(m):
+                        wj = dir_edges[j][4]
+                        s = sum(u_vec[i] for i in pred_nb[j])
+                        nxt_u[j] = (wj * s) // _FIX
+                    mx = max(nxt_u)
+                    if mx == 0:
+                        break
+                    u_vec = [max(1, (x * _U_SCALE) // mx) for x in nxt_u]
+            rho_ub = Fraction(0, 1)
+            for j in range(m):
+                wj = dir_edges[j][4]
+                s = sum(u_vec[i] for i in pred_nb[j])
+                r_j = Fraction(wj * s, _FIX * u_vec[j])
+                if r_j > rho_ub:
+                    rho_ub = r_j
+
+        total_ub = mg.undetectable_logical_prob
+        l2_num = sum(wf * end_map.get(sh, 0) for sh, wf in start_vec)
+        if l2_num > 0:
+            total_ub += Fraction(l2_num, _FIX * _FIX)
+
+        state = [0] * m
+        for sh, wf in start_vec:
+            for idx in out_of[sh]:
+                state[idx] += _mul_fix_up(wf, dir_edges[idx][4])
+
+        subthreshold = rho_ub < Fraction(1, 1)
+        if not subthreshold:
+            return Fraction(1, 1), rho_ub, Fraction(1, 1), target_l_exact, False, t_rat, len(u_vec)
+        end_dot_u = sum(
             (Fraction(u_vec[j] * end_map.get(dir_edges[j][1], 0), _FIX) for j in range(m)),
             Fraction(0, 1),
         )
-        if subthreshold
-        else Fraction(0, 1)
-    )
-    rho_factor = (rho_ub / (Fraction(1, 1) - rho_ub)) if subthreshold else Fraction(0, 1)
+        rho_factor = _frac_div(rho_ub, Fraction(1, 1) - rho_ub)
 
-    l_actual = target_l_exact
-    tail_ub = Fraction(0, 1)
+        l_actual = target_l_exact
+        tail_ub = Fraction(0, 1)
 
-    for step in range(1, l_cap - 1):
-        length = step + 2
-        val_num = sum(state[j] * end_map.get(dir_edges[j][1], 0) for j in range(m))
-        val_fix = -((-val_num) // _FIX)
-        if val_fix > 0:
-            term = Fraction(val_fix, _FIX)
-            if length % 2 == 1:
-                term *= inv_sqrt_t
-            total_ub += term
+        for step in range(1, l_cap - 1):
+            length = step + 2
+            val_num = sum(state[j] * end_map.get(dir_edges[j][1], 0) for j in range(m))
+            val_fix = -((-val_num) // _FIX)
+            if val_fix > 0:
+                term = Fraction(val_fix, _FIX)
+                if length % 2 == 1:
+                    term *= inv_sqrt_t
+                total_ub += term
 
-        if length >= target_l_exact:
-            l_actual = length
-            if not subthreshold or not use_auto or has_bulk_odd or length >= l_cap:
-                break
-            c_u_cur = max(
+            if length >= target_l_exact:
+                l_actual = length
+                if not subthreshold or not use_auto or has_bulk_odd or length >= l_cap:
+                    break
+                c_u_cur = max(
+                    (Fraction(state[j], _FIX * u_vec[j]) for j in range(m) if state[j] > 0),
+                    default=Fraction(0, 1),
+                )
+                cur_tail = c_u_cur * end_dot_u * rho_factor
+                if cur_tail <= tail_ratio_target * max(total_ub, Fraction(1, 10 ** 30)):
+                    break
+
+            nxt_s = [0] * m
+            for i in range(m):
+                si = state[i]
+                if si:
+                    for j in adj_nb[i]:
+                        nxt_s[j] += _mul_fix_up(si, dir_edges[j][4])
+            state = nxt_s
+
+        if not subthreshold:
+            total_ub = Fraction(1, 1)
+        else:
+            c_u = max(
                 (Fraction(state[j], _FIX * u_vec[j]) for j in range(m) if state[j] > 0),
                 default=Fraction(0, 1),
             )
-            cur_tail = c_u_cur * end_dot_u * rho_factor
-            if cur_tail <= tail_ratio_target * max(total_ub, Fraction(1, 10 ** 30)):
-                break
+            tail_ub += c_u * end_dot_u * rho_factor
 
-        nxt_s = [0] * m
-        for i in range(m):
-            si = state[i]
-            if si:
-                for j in adj_nb[i]:
-                    nxt_s[j] += _mul_fix_up(si, dir_edges[j][4])
-        state = nxt_s
+            if has_bulk_odd:
+                for v0 in range(nd):
+                    src_sheet = 2 * v0
+                    dst_sheet = 2 * v0 + 1
+                    cyc_state = [0] * m
+                    for idx in out_of[src_sheet]:
+                        if dir_edges[idx][3] >= v0:
+                            cyc_state[idx] = dir_edges[idx][4]
+                    for step in range(1, l_actual + 1):
+                        val_fix = sum(cyc_state[j] for j in range(m) if dir_edges[j][1] == dst_sheet)
+                        if val_fix > 0:
+                            term = Fraction(val_fix, _FIX)
+                            if step % 2 == 1:
+                                term *= inv_sqrt_t
+                            total_ub += term
+                        if step < l_actual:
+                            nxt_c = [0] * m
+                            for i in range(m):
+                                si = cyc_state[i]
+                                if si:
+                                    for j in adj_nb[i]:
+                                        if dir_edges[j][3] >= v0:
+                                            nxt_c[j] += _mul_fix_up(si, dir_edges[j][4])
+                            cyc_state = nxt_c
+                    c_v0 = max(
+                        (Fraction(cyc_state[j], _FIX * u_vec[j]) for j in range(m) if cyc_state[j] > 0),
+                        default=Fraction(0, 1),
+                    )
+                    end_v0_u = sum(
+                        (Fraction(u_vec[j], 1) for j in range(m) if dir_edges[j][1] == dst_sheet),
+                        Fraction(0, 1),
+                    )
+                    tail_ub += c_v0 * end_v0_u * rho_factor
 
-    # At end of loop, `state` holds exact-or-upper walks of total length `l_actual`.
-    # If rho_ub < 1, T^r(state) <= c_u * rho_ub^r * u_vec for all r >= 1.
-    if not subthreshold:
-        total_ub = Fraction(1, 1)
+            total_ub = min(Fraction(1, 1), total_ub + tail_ub)
+
+        return total_ub, rho_ub, tail_ub, l_actual, subthreshold, t_rat, len(u_vec)
+
+    if parsed_grid is not None:
+        cand_results = [_eval_for_sqrt_t(pt) for pt in parsed_grid]
+        best = min(cand_results, key=lambda r: (r[0], r[1], r[5]))
     else:
-        c_u = max(
-            (Fraction(state[j], _FIX * u_vec[j]) for j in range(m) if state[j] > 0),
-            default=Fraction(0, 1),
-        )
-        tail_ub += c_u * end_dot_u * rho_factor
+        q_mean = _frac_div(sum(active_probs, Fraction(0, 1)), Fraction(len(active_probs), 1)) if active_probs else Fraction(1, 10_000)
+        sqrt_t_def = max(Fraction(1, 1), _ceil_sqrt_fraction(_frac_div(Fraction(1, 1), max(q_mean, Fraction(1, 10 ** 12)))))
+        best = _eval_for_sqrt_t(sqrt_t_def)
 
-        # If bulk odd-observable cycles exist (e.g. toric/periodic boundary), bound v0-rooted cycles too
-        if has_bulk_odd:
-            for v0 in range(nd):
-                src_sheet = 2 * v0
-                dst_sheet = 2 * v0 + 1
-                cyc_state = [0] * m
-                for idx in out_of[src_sheet]:
-                    # Allowed if destination >= v0
-                    if dir_edges[idx][3] >= v0:
-                        cyc_state[idx] = dir_edges[idx][4]
-                for step in range(1, l_actual + 1):
-                    val_fix = sum(cyc_state[j] for j in range(m) if dir_edges[j][1] == dst_sheet)
-                    if val_fix > 0:
-                        term = Fraction(val_fix, _FIX)
-                        if step % 2 == 1:
-                            term *= inv_sqrt_t
-                        total_ub += term
-                    if step < l_actual:
-                        nxt_c = [0] * m
-                        for i in range(m):
-                            si = cyc_state[i]
-                            if si:
-                                for j in adj_nb[i]:
-                                    if dir_edges[j][3] >= v0:
-                                        nxt_c[j] += _mul_fix_up(si, dir_edges[j][4])
-                        cyc_state = nxt_c
-                c_v0 = max(
-                    (Fraction(cyc_state[j], _FIX * u_vec[j]) for j in range(m) if cyc_state[j] > 0),
-                    default=Fraction(0, 1),
-                )
-                end_v0_u = sum(
-                    (Fraction(u_vec[j], 1) for j in range(m) if dir_edges[j][1] == dst_sheet),
-                    Fraction(0, 1),
-                )
-                tail_ub += c_v0 * end_v0_u * rho_factor
-
-        total_ub = min(Fraction(1, 1), total_ub + tail_ub)
+    total_ub, rho_ub, tail_ub, l_actual, subthreshold, t_rat, u_len = best
 
     _, rho_str = fraction_to_outward_strs(rho_ub, digits=digits)
     _, hi_str = fraction_to_outward_strs(total_ub, digits=digits)
@@ -632,6 +729,8 @@ def certify_matching_peierls(
         "name": mg.name,
         "sector": mg.sector,
         "noise_model": mg.noise_model,
+        "mgf_mode": mgf_norm,
+        "optimize_chernoff_t": bool(parsed_grid is not None),
         "obs_index": mg.obs_index,
         "circuit_sha256": mg.circuit_sha256,
         "num_detectors": mg.num_detectors,
@@ -649,7 +748,7 @@ def certify_matching_peierls(
         "ler_hi": hi_str,
         "ler_hi_exact": f"{total_ub.numerator}/{total_ub.denominator}",
         "witness_d_circ": wit_out,
-        "u_vector_len": len(u_vec),
+        "u_vector_len": u_len,
     }
 
 
@@ -664,10 +763,10 @@ def verify_collatz_wielandt_witness(
     active_probs = [q for q in mg.edge_probs.values() if q > 0]
     if not active_probs:
         return rho_claimed >= 0
-    q_mean = sum(active_probs, Fraction(0, 1)) / len(active_probs)
-    sqrt_t = max(Fraction(1, 1), _ceil_sqrt_fraction(Fraction(1, 1) / max(q_mean, Fraction(1, 10 ** 12))))
+    q_mean = _frac_div(sum(active_probs, Fraction(0, 1)), Fraction(len(active_probs), 1))
+    sqrt_t = max(Fraction(1, 1), _ceil_sqrt_fraction(_frac_div(Fraction(1, 1), max(q_mean, Fraction(1, 10 ** 12)))))
     t_rat = sqrt_t * sqrt_t
-    inv_sqrt_t = Fraction(1, 1) / sqrt_t
+    inv_sqrt_t = _frac_div(Fraction(1, 1), sqrt_t)
 
     nd = mg.num_detectors
     dir_edges: list[tuple[int, int, int, int, int, tuple[int, int, int]]] = []

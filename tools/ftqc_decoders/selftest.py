@@ -854,6 +854,92 @@ def leg_surface_memory():
     return "both hook orders replayed against sector matching in X and Z"
 
 
+
+
+def leg_l14_bernoulli_5rate_peierls() -> str:
+    from ftqc_decoders.matching_peierls import (
+        certify_matching_peierls,
+        extract_matching_graph_from_circuit,
+    )
+    from ftqc_faults.audit.circuit import Circuit, Op
+    from ftqc_faults.audit.library import surface as build_surface_memory
+
+    # 1. Uniform 5-rate == scalar physical_p bit-exactness + Bernoulli <= Legacy on surface_memory(3,3)
+    p_u = Fraction(1, 10000)
+    rates_unif = {k: p_u for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")}
+    circ3 = build_surface_memory(3, 3, "z", bad=False)
+    mg_scalar = extract_matching_graph_from_circuit(circ3, p_u, sector="Z", noise="depolarizing")
+    mg_5u = extract_matching_graph_from_circuit(
+        circ3, p_u, sector="Z", noise="depolarizing", noise_rates=rates_unif
+    )
+    assert mg_scalar.edge_probs == mg_5u.edge_probs
+    assert mg_scalar.undetectable_logical_prob == mg_5u.undetectable_logical_prob
+    r_leg = certify_matching_peierls(mg_scalar, mgf_mode="legacy")
+    r_bern = certify_matching_peierls(mg_5u, mgf_mode="bernoulli")
+    assert Fraction(r_bern["ler_hi_exact"]) <= Fraction(r_leg["ler_hi_exact"])
+
+    # 2. BERNOULLI-LS-FORBIDDEN refusal under local-stochastic
+    mg_ls = extract_matching_graph_from_circuit(circ3, p_u, sector="Z", noise="local-stochastic")
+    caught_ls = False
+    try:
+        certify_matching_peierls(mg_ls, mgf_mode="bernoulli")
+    except fd.RefusalError as exc:
+        caught_ls = exc.code == "BERNOULLI-LS-FORBIDDEN"
+    assert caught_ls
+
+    # 3. Fixed-grid + fixed_cw_u componentwise 5-rate monotonicity on connected 6q 2-round CSS circuit
+    conn = Circuit(
+        ticks=[
+            [Op("RX", (q,)) for q in range(3)] + [Op("RX", (q,)) for q in range(3, 6)],
+            [Op("CX", (3, 0)), Op("CX", (4, 1)), Op("I", (2,)), Op("I", (5,))],
+            [Op("CX", (3, 1)), Op("CX", (4, 2)), Op("I", (0,)), Op("I", (5,))],
+            [Op("MX", (3,)), Op("MX", (4,)), Op("CX", (5, 0)), Op("I", (1,)), Op("I", (2,))],
+            [Op("RX", (3,)), Op("RX", (4,)), Op("CX", (5, 2)), Op("I", (0,)), Op("I", (1,))],
+            [Op("CX", (3, 0)), Op("CX", (4, 1)), Op("MX", (5,)), Op("I", (2,))],
+            [Op("CX", (3, 1)), Op("CX", (4, 2)), Op("I", (0,)), Op("I", (5,))],
+            [Op("MX", (3,)), Op("MX", (4,)), Op("I", (0,)), Op("I", (1,)), Op("I", (2,)), Op("I", (5,))],
+            [Op("MX", (q,)) for q in range(3)] + [Op("I", (q,)) for q in range(3, 6)],
+        ],
+        n=6,
+        detectors=[[0], [1], [2], [0, 3], [1, 4], [3, 5, 6], [4, 6, 7], [2, 5, 7]],
+        observables=[[5, 6, 7]],
+        name="rep3_connected_selftest",
+    )
+    base_rates = {k: Fraction(1, 1000) for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")}
+    mg_base = extract_matching_graph_from_circuit(conn, Fraction(1, 1000), sector="X", noise_rates=base_rates)
+    grid = (Fraction(5, 1), Fraction(10, 1), Fraction(20, 1), Fraction(40, 1))
+    res_base = certify_matching_peierls(
+        mg_base, mgf_mode="bernoulli", sqrt_t_grid=grid, l_exact=12, auto_l_exact=False, fixed_cw_u=True
+    )
+    b_val = Fraction(res_base["ler_hi_exact"])
+    assert b_val < Fraction(1, 1)
+    for k_bump in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas"):
+        bumped = dict(base_rates)
+        bumped[k_bump] = Fraction(1, 200)
+        mg_up = extract_matching_graph_from_circuit(conn, Fraction(1, 200), sector="X", noise_rates=bumped)
+        res_up = certify_matching_peierls(
+            mg_up, mgf_mode="bernoulli", sqrt_t_grid=grid, l_exact=12, auto_l_exact=False, fixed_cw_u=True
+        )
+        assert Fraction(res_up["ler_hi_exact"]) >= b_val
+
+    caught_keys = False
+    try:
+        extract_matching_graph_from_circuit(conn, Fraction(1, 1000), sector="X", noise_rates={"p_2q": Fraction(1, 1000)})
+    except fd.RefusalError as exc:
+        caught_keys = exc.code == "NOISE-RATE-MISMATCH"
+    assert caught_keys, "Expected NOISE-RATE-MISMATCH on missing 5-rate keys"
+
+    idle_only = dict(base_rates, p_idle=Fraction(1, 50))
+    mg_idle = extract_matching_graph_from_circuit(conn, Fraction(1, 50), sector="X", noise_rates=idle_only)
+    assert mg_idle.edge_probs != mg_base.edge_probs, "Expected p_idle bump to modify I-op edge probabilities"
+    res_idle = certify_matching_peierls(
+        mg_idle, mgf_mode="bernoulli", sqrt_t_grid=grid, l_exact=12, auto_l_exact=False, fixed_cw_u=True
+    )
+    assert Fraction(res_idle["ler_hi_exact"]) > b_val, "Expected strict increase when I-op p_idle bumped"
+
+    return "5-rate parity, BERNOULLI-LS-FORBIDDEN, Bernoulli <= Legacy, idle routing, and fixed-grid monotonicity pass"
+
+
 def run_all(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--quick" in args:
@@ -878,6 +964,7 @@ def run_all(argv: list[str] | None = None) -> int:
         ("L13_orbit_depth4_witnesses_and_pilot", leg_l13_orbit_depth4_witnesses_and_pilot),
         ("N1_N6_sabotage_controls", leg_n1_n6_sabotage_controls),
         ("M1_M4_mutant_kills", leg_m1_m4_mutant_kills),
+        ("L14_bernoulli_5rate_peierls", leg_l14_bernoulli_5rate_peierls),
     ]
 
     t_start = time.monotonic_ns()
