@@ -26,8 +26,8 @@ FORWARD_1Q_CLIFFORD: dict[str, tuple[tuple[int, int], tuple[int, int]]] = {
     "H": ((0, 1), (1, 0)),
     "S": ((1, 1), (0, 1)),
     "SDG": ((1, 1), (0, 1)),
-    "HS": ((0, 1), (1, 1)),
-    "SH": ((1, 1), (1, 0)),
+    "HS": ((1, 1), (1, 0)),
+    "SH": ((0, 1), (1, 1)),
     "HSH": ((1, 0), (1, 1)),
 }
 
@@ -644,8 +644,14 @@ class SyncCircuit:
                             obs_px[o_i] ^= mx_bit << q
                             obs_pz[o_i] ^= mz_bit << q
 
-            # Faults injected AFTER non-MEAS ops (and BEFORE MEAS ops) see current Heisenberg frames!
+            # Faults injected AFTER non-MEAS ops (classical MEAS_* readout flips toggle meas bit only)
             for op_rec in tick_ops:
+                op_nm = op_rec["op"]
+                if op_nm.startswith("MEAS_"):
+                    q = op_rec["qubits"][0]
+                    m_idx = m_lookup[(t_idx, q)]
+                    loc_records.append((1, [meas_det[m_idx]], [meas_obs[m_idx]], op_rec["cost"]))
+                    continue
                 ml, gens = self._gate_pauli_masks(t_idx, op_rec)
                 gen_s = [0] * ml
                 gen_o = [0] * ml
@@ -680,6 +686,13 @@ class SyncCircuit:
                         det_px[d_i] &= ~(1 << q)
                         det_pz[d_i] &= ~(1 << q)
                     for o_i in range(n_obs):
+                        ox = (obs_px[o_i] >> q) & 1
+                        oz = (obs_pz[o_i] >> q) & 1
+                        if ((ox & prep_z) ^ (oz & prep_x)) & 1:
+                            if not allow_nondet_checks:
+                                raise ValueError(
+                                    f"NON-DETERMINISTIC-OBSERVABLE: observable {o_i} anticommutes with {op}({q}) at tick {t_idx}"
+                                )
                         obs_px[o_i] &= ~(1 << q)
                         obs_pz[o_i] &= ~(1 << q)
                 elif not op.startswith("MEAS_") and op != "IDLE":

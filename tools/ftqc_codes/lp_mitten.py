@@ -521,8 +521,8 @@ def mitten_code(
 def load_named_mitten(key: str) -> codes.CSSCode:
     """Instantiate a Table XIII mitten or structured mitten code by catalog key."""
     if key == "abelian_lp560":
-        a = [[[10, 11], [26], [2, 19], [6]], [[1, 13], [15], [15, 27], [0, 10]]]
-        b = [[a[j][i] for j in range(2)] for i in range(4)]
+        a = [[[10, 11], [26], [2, 19], [6]], [[13], [15, 27], [15], [0, 10]]]
+        b = [[[(28 - e) % 28 for e in a[j][i]] for j in range(2)] for i in range(4)]
         c = constructions.lifted_product(a, b, 28, coeff_encoding="exponents", name="AbelianLP-560")
         c.meta["subfamily"] = "abelian_poly_lp"
         c.meta["paper_claims"] = {"n": 560, "k": 112, "d_upper": 14, "arxiv": "2607.28795"}

@@ -445,9 +445,15 @@ def generate_check_automorphism_group(
         if not isinstance(perm, list) or len(perm) != n or set(perm) != set(range(n)):
             raise RefusalError("FORGED-ORBIT-PERMUTATION", f"Generator {idx} is not a bijection on 0..{n - 1}")
         inv = [0] * n
+        dep_m = (problem.source_meta or {}).get("dep_multiplicities")
+        loc_m = (problem.source_meta or {}).get("location_multiplicities")
         for src, dst in enumerate(perm):
             if problem.priors[src] != problem.priors[dst] or problem.weights[src] != problem.weights[dst]:
                 raise RefusalError("FORGED-ORBIT-PERMUTATION", f"Generator {idx} alters prior/weight at {src}->{dst}")
+            if isinstance(dep_m, list) and len(dep_m) == n and str(dep_m[src]) != str(dep_m[dst]):
+                raise RefusalError("FORGED-ORBIT-PERMUTATION", f"Generator {idx} alters dep_multiplicity at {src}->{dst}")
+            if isinstance(loc_m, list) and len(loc_m) == n and int(loc_m[src]) != int(loc_m[dst]):
+                raise RefusalError("FORGED-ORBIT-PERMUTATION", f"Generator {idx} alters location_multiplicity at {src}->{dst}")
             inv[dst] = src
         try:
             row_transform(problem.check_rows, tuple(inv))

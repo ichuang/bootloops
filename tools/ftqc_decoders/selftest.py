@@ -940,6 +940,84 @@ def leg_l14_bernoulli_5rate_peierls() -> str:
     return "5-rate parity, BERNOULLI-LS-FORBIDDEN, Bernoulli <= Legacy, idle routing, and fixed-grid monotonicity pass"
 
 
+def leg_l15_def003_006_008_regression() -> str:
+    from fractions import Fraction
+    from ftqc_decoders.cluster_cert import (
+        aggregate_cluster_shards,
+        aggregate_cluster_orbit_shards,
+        eval_cluster_orbit_shard,
+        eval_cluster_shard,
+        require_local_decoder,
+        verify_problem_orbits,
+    )
+    from ftqc_decoders.local_cluster_decoders import generate_check_automorphism_group
+
+    # DEF-006: top-level local_bp_lsd refused; wrapped allowed
+    try:
+        require_local_decoder({"algorithm": "local_bp_lsd", "bp_iters": 2, "max_hops": 1})
+        raise AssertionError("Top-level local_bp_lsd was not refused")
+    except fd.RefusalError as exc:
+        assert exc.code == "NON-ADDITIVE-DECODER-REFUSED"
+    base_w, r_w = require_local_decoder({"algorithm": "localized", "base": {"algorithm": "local_bp_lsd"}, "detector_range": 1})
+    assert base_w["algorithm"] == "local_bp_lsd" and r_w == 1
+
+    # DEF-008: equivariant_localized defaults detector_range=2 consistently
+    norm_eq, r_eq = require_local_decoder({"algorithm": "equivariant_localized", "base": "local_mwd"})
+    assert r_eq == 2 and norm_eq["detector_range"] == 2
+
+    # DEF-003/008: physical_p & noise stamped and enforced on shards; saturated priors mismatch refused
+    prob_sat = fd.DecodingProblem.from_matrices(
+        [0b11],
+        [0b11],
+        2,
+        name="sat_test",
+        priors=["1/2", "1/2"],
+        source_meta={"dep_multiplicities": ["10", "20"], "location_multiplicities": [10, 20]},
+    )
+    sh_ok = eval_cluster_shard(prob_sat, {"algorithm": "localized", "base": "local_mwd", "detector_range": 1}, "1/10", max_cluster_size=1)
+    assert sh_ok["physical_p"] == "1/10" and sh_ok["noise"] == "depolarizing"
+    sh_r0 = eval_cluster_shard(prob_sat, {"algorithm": "localized", "base": "local_mwd", "detector_range": 1}, "1/10", max_cluster_size=1, root_start=0, root_end=1, decode_failures_only=False)
+    sh_r1_dfo = eval_cluster_shard(prob_sat, {"algorithm": "localized", "base": "local_mwd", "detector_range": 1}, "1/10", max_cluster_size=1, root_start=1, root_end=2, decode_failures_only=True)
+    for bad_list, code_exp in (
+        ([dict(sh_ok, physical_p="1/100")], "SHARD-PHYSICAL-P-MISMATCH"),
+        ([dict(sh_ok, noise="local-stochastic")], "SHARD-CONFIG-MISMATCH"),
+        ([sh_r0, sh_r1_dfo], "SHARD-CONFIG-MISMATCH"),
+        ([dict(sh_ok, physical_p=None)], "SHARD-PHYSICAL-P-MISMATCH"),
+    ):
+        try:
+            aggregate_cluster_shards(prob_sat, bad_list, physical_p="1/10")
+            raise AssertionError(f"Expected {code_exp}")
+        except fd.RefusalError as exc:
+            assert exc.code == code_exp
+
+    # DEF-006: forged permutation altering dep_multiplicities behind 1/2-saturated priors must fail
+    swap = [1, 0]
+    for fn in (verify_problem_orbits, generate_check_automorphism_group):
+        try:
+            fn(prob_sat, [swap])
+            raise AssertionError("Swap of unequal dep_multiplicities was not refused")
+        except fd.RefusalError as exc:
+            assert exc.code == "FORGED-ORBIT-PERMUTATION"
+
+    # Orbit shard noise mismatch check
+    prob_rep = fd.repetition_problem(3, prior="1/1000")
+    orb_sh = eval_cluster_orbit_shard(
+        prob_rep,
+        {"algorithm": "equivariant_localized", "base": "local_mwd", "detector_range": 2},
+        [[2, 1, 0]],
+        "1/1000",
+        max_cluster_size=1,
+        noise="depolarizing",
+    )
+    assert orb_sh["physical_p"] == "1/1000" and orb_sh["noise"] == "depolarizing"
+    try:
+        aggregate_cluster_orbit_shards(prob_rep, [orb_sh], physical_p="1/1000", noise="local-stochastic")
+        raise AssertionError("Mismatched orbit shard noise not refused")
+    except fd.RefusalError as exc:
+        assert exc.code == "SHARD-CONFIG-MISMATCH"
+    return "DEF-003, DEF-006, and DEF-008 regressions pass"
+
+
 def run_all(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--quick" in args:
@@ -965,6 +1043,7 @@ def run_all(argv: list[str] | None = None) -> int:
         ("N1_N6_sabotage_controls", leg_n1_n6_sabotage_controls),
         ("M1_M4_mutant_kills", leg_m1_m4_mutant_kills),
         ("L14_bernoulli_5rate_peierls", leg_l14_bernoulli_5rate_peierls),
+        ("L15_def003_006_008_regression", leg_l15_def003_006_008_regression),
     ]
 
     t_start = time.monotonic_ns()

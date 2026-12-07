@@ -677,6 +677,40 @@ def check_p8_uhr_d2_e3() -> None:
     kp_bad["claim"]["stage1_sha256"] = "0" * 64
     _must_fail("P9 KP embedded D2 sha", lambda: verify_bipartite_perc_witness(m_st, cfg1, kp_bad), "STAGE1-KP-BINDING-MISMATCH")
 
+def check_p9_bundle_dem_defects() -> None:
+    # DEF-001: HS and SH conjugation in backward Heisenberg trace
+    sc_hs = SyncCircuit(1, strict_pricing=True)
+    sc_hs.add_tick([("PREP_0", 0, "1/1000")])
+    sc_hs.add_tick([("HS", 0, "1/1000")])
+    sc_hs.add_tick([("MEAS_X", 0, "1/1000")])
+    fbm_hs = sc_hs.compile_fault_bundle_model([[0]], [])
+    assert fbm_hs.n_det == 1
+
+    sc_sh = SyncCircuit(1, strict_pricing=True)
+    sc_sh.add_tick([("PREP_PLUS", 0, "1/1000")])
+    sc_sh.add_tick([("SH", 0, "1/1000")])
+    sc_sh.add_tick([("MEAS_Z", 0, "1/1000")])
+    fbm_sh = sc_sh.compile_fault_bundle_model([[0]], [])
+    assert fbm_sh.n_det == 1
+
+    # DEF-002: PREP determinism must also check observables
+    sc_obs = SyncCircuit(1, strict_pricing=True)
+    sc_obs.add_tick([("PREP_0", 0, "1/1000")])
+    sc_obs.add_tick([("MEAS_X", 0, "1/1000")])
+    _must_fail("P9 DEF-002 nondet obs", lambda: sc_obs.compile_fault_bundle_model([], [[0]]), "NON-DETERMINISTIC-OBSERVABLE")
+
+    # DEF-007: Classical MEAS_* readout flip does not toggle downstream un-reset wire detectors
+    sc_reuse = SyncCircuit(1, strict_pricing=True)
+    sc_reuse.add_tick([("PREP_0", 0, "1/1000")])
+    sc_reuse.add_tick([("MEAS_Z", 0, "1/1000")])
+    sc_reuse.add_tick([("H", 0, "1/1000")])
+    sc_reuse.add_tick([("MEAS_X", 0, "1/1000")])
+    fbm_r = sc_reuse.compile_fault_bundle_model([[0], [1]], [])
+    # loc 0 = PREP_0 X fault hits both D0 and D1 (0b11); loc 1 = MEAS_Z readout flip hits ONLY D0 (0b01)
+    assert fbm_r.s_table[0][1] == 3
+    assert fbm_r.s_table[1][1] == 1
+
+
 def main() -> int:
     t0 = time.monotonic_ns()
     check_hygiene()
@@ -687,6 +721,7 @@ def main() -> int:
     check_p7_distance_binding()
     check_p8_ancilla_factory_and_stage1_fixtures()
     check_p8_uhr_d2_e3()
+    check_p9_bundle_dem_defects()
     elapsed_ms = (time.monotonic_ns() - t0) // 1000000
     note = f", {len(SKIPS)} named skips" if SKIPS else ""
     print(f"ftqc_non_css selftest PASS ({elapsed_ms}ms{note})")
