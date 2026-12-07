@@ -177,7 +177,7 @@ def audit_lowering(
     )
 
     covered_magic_units = 0
-    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert"):
+    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-bb"):
         cons_res = ftb.get("consumed_resources", {})
         res_equiv = lmap.get("resource_to_magic_units", {})
         for rkind, rcnt in cons_res.items():
@@ -247,7 +247,7 @@ def audit_lowering(
                 raise ValueError(
                     f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < n_blocks({n_blk}) * physical_qubits_per_block({req_phys_blk})"
                 )
-    elif strict and ft_eng == "windowed-cluster-cert":
+    elif strict and ft_eng in ("windowed-cluster-cert", "concat-rs-bb"):
         total_cluster_wins = sum(int(c.get("count", 1)) for c in ftb.get("certified_cluster_terms", []))
         if "qldpc_study" in ftb:
             total_cluster_wins += int(lmap.get("live_qldpc_windows", 1))

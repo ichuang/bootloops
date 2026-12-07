@@ -805,6 +805,17 @@ single-output vs. batch correlation tags (`BATCH-CORRELATION-MISMATCH`). Passing
 exports non-certified `parametric_cultivation_estimate` figures strictly segregated from
 closed-box certificates.
 
+### Concatenated Quantum RS over BB (`rs_over_bb.py`, `rs_over_bb_bicycle.py`)
+
+`rs_over_bb.py` integrates the `concat-rs-bb` engine (`ENGINE_VERSIONS["concat-rs-bb"] =
+"concat-rs-bb-1"`) into `algorithm_cert.py` and `lowering_audit.py`. It composes live certified
+inner Bivariate Bicycle `cluster_cert` memory and Steane-EC (`bb_steane_x`, `bb_steane_z`) window
+terms with exact `Fraction` outer quantum RS Tier-1/Tier-2 bounds, finite retry-bank deadlines
+(`RSBB-2`, `RSBB-3`), and closed-box magic factories (`oratomic-5block-ccz`, `surface-ccz`,
+`surface-rm15`), refusing adversarial cheats `C69`--`C76` and insufficient window coverage.
+`rs_over_bb_bicycle.py` implements the faithful Wills `arXiv:2605.21898v2` Mode B `s = 11` pivot
+verifier with explicit pivot-qubit bandwidth pricing (`C74`). Zero IEEE-754 floats.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
