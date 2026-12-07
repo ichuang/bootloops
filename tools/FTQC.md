@@ -947,6 +947,15 @@ ticks. Magic-state cultivation (`msc3_z_flagged`) is refused in closed-box
 mode (`CULTIVATION-ESCAPE-GAP`): its distance-3 check is exact, but the escape
 to a large patch has no all-order bound yet.
 
+Strengthened surface-code competition pipelines extend this framework with
+Theorem S1-C corner-postselected injection and expansion (`certify_surface_t_injection_and_growth`),
+eleven compiled recycled-PPR and two-stage factories verified by exact $\mathbb{Z}[\omega]$
+replay (`certify_surface_ppr_factory`, `certify_surface_two_stage_ccz_factory`),
+exact binomial pooled retry banks with corridor mux/drain and spectator `surface_memory`
+accounting (`retry_mode="pooled"`, `min_spectator_memory_windows`), and J3 5-rate
+exact Bernoulli Peierls bounds (`matching_peierls`, `mgf_mode="bernoulli"`),
+guarded by controls `C53`–`C60`.
+
 ```sh
 python3 -m unittest ftqc_compose.test_surface_magic_factory
 ```
@@ -1363,11 +1372,13 @@ earlier entries still lose eight benchmarks, by 1.33–2.15×, and win the
 
 ### Conditions to read before quoting a bound
 
-- **Strict competition judging enforces Stage-I LRAT completeness.**
-  Entries under `windowed-percolation-cert` without a verified Stage-I LRAT
-  trapping proof are refused (`UNVERIFIED-STAGE1-COMPLETENESS`). Under
-  stand-alone `ftqc_non_css certify`, `t_core >= 3` bounds remain
-  conditional (`stage1_sha256` empty).
+- **Strict competition judging enforces Stage-I completeness (LRAT or Theorem D2).**
+  Entries under `windowed-percolation-cert` require either a verified Stage-I
+  LRAT trapping proof or a Theorem D2 `stage1_d2_cert` (`r_ball >= t_core`,
+  unbounded-footprint `local_mwd_stage1_solve`, zero-spill commit) and are
+  otherwise refused (`UNVERIFIED-STAGE1-COMPLETENESS`). Opt-in
+  `schedule_mode="parallel_e3"` with `retry_granularity="per_cat"` provides
+  verified concurrent cut-set ancilla factories (Theorem E3).
 - **On `--trust-d-lb` (`-1`) receipts only, the distance is an unproved
   hypothesis** (`CONDITIONAL: d_lb unproved` in `claim` mode, refused in
   `sound` mode); default `certify` emits `ftqc_non_css-percolation-2`

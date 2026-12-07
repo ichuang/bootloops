@@ -50,6 +50,39 @@ ENGINE_VERSIONS = {
     "native-multi-call-runway-adder": "native-multi-call-runway-adder-1",
     "concat-rs-bb": "concat-rs-bb-1",
 }
+_RATE_KEYS = ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")
+
+
+def _parse_5rate_dict(raw: dict, label: str) -> dict[str, Fraction]:
+    """Parse and range-check an exact 5-class J3 noise_rates dict."""
+    if not isinstance(raw, dict):
+        raise ValueError(f"NOISE-RATE-MISMATCH: {label} noise_rates must be a dict")
+    missing = [k for k in _RATE_KEYS if k not in raw]
+    extra = [k for k in raw if k not in _RATE_KEYS]
+    if missing or extra:
+        raise ValueError(f"NOISE-RATE-MISMATCH: {label} missing={missing} extra={extra}")
+    return {k: probability(raw[k]) for k in _RATE_KEYS}
+
+
+def _validate_pinned_noise_rates(
+    scalar_p: Fraction,
+    pinned_rates: dict[str, Fraction] | None,
+    sub_raw: dict | None,
+    label: str,
+) -> dict[str, Fraction] | None:
+    """Enforce J3 componentwise noise_rates >= pinned floor, returning effective rates."""
+    if pinned_rates is None and sub_raw is None:
+        return None
+    floors = pinned_rates if pinned_rates is not None else {k: scalar_p for k in _RATE_KEYS}
+    if sub_raw is None:
+        return dict(floors)
+    parsed = _parse_5rate_dict(sub_raw, label)
+    for k in _RATE_KEYS:
+        if parsed[k] < floors[k]:
+            raise ValueError(
+                f"NOISE-RATE-MISMATCH: {label} {k}={parsed[k]} < pinned {floors[k]}"
+            )
+    return parsed
 
 
 def _is_strict_v3(spec: dict) -> bool:
@@ -701,20 +734,87 @@ def _validate_macro_boxes(
             retry_mode = prod_spec.get("retry_mode", "parallel")
             unit_q = _pos_int(prod_spec["unit_qubits"], f"boxes[{idx}].unit_qubits")
             unit_t = _pos_int(prod_spec["unit_ticks"], f"boxes[{idx}].unit_ticks")
+            pool_meta: dict[str, int] = {}
             if retry_mode == "parallel":
                 if (qe - qs) < deliveries * retry_cap * unit_q or (te - ts) < unit_t:
                     raise ValueError(f"boxes[{idx}] footprint too small for parallel retry_cap={retry_cap}")
             elif retry_mode == "sequential":
                 if (qe - qs) < unit_q or (te - ts) < deliveries * retry_cap * unit_t:
                     raise ValueError(f"boxes[{idx}] footprint too small for sequential retry_cap={retry_cap}")
+            elif retry_mode == "pooled":
+                if "pool_size" not in prod_spec:
+                    raise ValueError(f"INVALID-POOL-CONFIG: boxes[{idx}] pooled requires pool_size")
+                pool_size = _pos_int(prod_spec["pool_size"], f"boxes[{idx}].pool_size")
+                if pool_size < deliveries:
+                    raise ValueError(
+                        f"INVALID-POOL-CONFIG: boxes[{idx}] pool_size={pool_size} < deliveries={deliveries}"
+                    )
+                if "pool_mux_qubits" not in prod_spec:
+                    raise ValueError(f"POOL-CORRIDOR-UNDERALLOCATED: boxes[{idx}] requires pool_mux_qubits")
+                if "pool_drain_ticks" not in prod_spec:
+                    raise ValueError(f"POOL-DRAIN-UNDERALLOCATED: boxes[{idx}] requires pool_drain_ticks")
+                if "corridor_distance" not in prod_spec:
+                    raise ValueError(f"POOL-CORRIDOR-UNDERALLOCATED: boxes[{idx}] requires corridor_distance")
+                pool_mux_qubits = _pos_int(prod_spec["pool_mux_qubits"], f"boxes[{idx}].pool_mux_qubits")
+                pool_drain_ticks = _pos_int(prod_spec["pool_drain_ticks"], f"boxes[{idx}].pool_drain_ticks")
+                corr_width = _pos_int(prod_spec.get("corr_width", 1), f"boxes[{idx}].corr_width")
+                corr_length = _pos_int(prod_spec.get("corr_length", 1), f"boxes[{idx}].corr_length")
+                corr_d = _pos_int(prod_spec["corridor_distance"], f"boxes[{idx}].corridor_distance")
+                if corr_d < 3 or corr_d % 2 == 0:
+                    raise ValueError(f"boxes[{idx}].corridor_distance must be odd >= 3, got {corr_d}")
+                k_out = _pos_int(
+                    prod_spec.get("output_patches_per_delivery", out_per),
+                    f"boxes[{idx}].output_patches_per_delivery",
+                )
+                if k_out < out_per:
+                    raise ValueError(
+                        f"POOL-CORRIDOR-UNDERALLOCATED: boxes[{idx}] output_patches_per_delivery={k_out} < outputs_per_delivery={out_per}"
+                    )
+                min_mux = corr_width * corr_length * (2 * corr_d * corr_d)
+                if pool_mux_qubits < min_mux:
+                    raise ValueError(
+                        f"POOL-CORRIDOR-UNDERALLOCATED: boxes[{idx}] pool_mux_qubits={pool_mux_qubits} < min_mux={min_mux}"
+                    )
+                min_drain = ((deliveries * k_out + corr_width - 1) // corr_width) * corr_d
+                if pool_drain_ticks < min_drain:
+                    raise ValueError(
+                        f"POOL-DRAIN-UNDERALLOCATED: boxes[{idx}] pool_drain_ticks={pool_drain_ticks} < min_drain={min_drain}"
+                    )
+                if (qe - qs) < pool_size * unit_q + pool_mux_qubits or (te - ts) < unit_t + pool_drain_ticks:
+                    raise ValueError(
+                        f"POOL-FOOTPRINT-TOO-SMALL: boxes[{idx}] ({qe - qs}x{te - ts}) < pooled static requirement "
+                        f"({pool_size * unit_q + pool_mux_qubits}x{unit_t + pool_drain_ticks})"
+                    )
+                pool_meta = {
+                    "pool_size": pool_size,
+                    "pool_mux_qubits": pool_mux_qubits,
+                    "pool_drain_ticks": pool_drain_ticks,
+                    "corr_width": corr_width,
+                    "corr_length": corr_length,
+                    "corridor_distance": corr_d,
+                    "output_patches_per_delivery": k_out,
+                    "pool_corridor_mem_windows": deliveries * k_out * ((pool_drain_ticks + corr_d - 1) // corr_d),
+                    "pool_corridor_surg_windows": deliveries * k_out * corr_length,
+                }
             else:
-                raise ValueError(f"boxes[{idx}]: retry_mode must be parallel or sequential")
+                raise ValueError(f"boxes[{idx}]: retry_mode must be parallel, sequential, or pooled")
             if p_acc < 1 and not bool(prod_spec.get("account_rejection", True)):
                 raise ValueError(
                     f"boxes[{idx}]: postselection-conditioned error omits rejection / retry exhaustion probability"
                 )
             p_rej = Fraction(1) - p_acc
-            exhaust = deliveries * (p_rej ** retry_cap)
+            if retry_mode == "pooled":
+                exhaust = sum(
+                    (
+                        Fraction(comb(pool_meta["pool_size"], j), 1)
+                        * (p_acc ** j)
+                        * (p_rej ** (pool_meta["pool_size"] - j))
+                        for j in range(deliveries)
+                    ),
+                    Fraction(0, 1),
+                )
+            else:
+                exhaust = deliveries * (p_rej ** retry_cap)
             retry_exhaustion += exhaust
             batch_corr = bool(prod_spec.get("batch_correlated", out_per > 1))
             if out_per > 1 and not batch_corr:
@@ -734,7 +834,7 @@ def _validate_macro_boxes(
                 elif not prod_spec.get("decoupling_receipt_sha256"):
                     raise ValueError(f"boxes[{idx}]: multi-output batch requires batch_correlated=True or decoupling receipt")
             produced_events.append((te, rkind, deliveries * out_per, batch_corr))
-            factories_out.append({
+            f_entry = {
                 "name": b.get("name", f"factory_{idx}"),
                 "resource": rkind,
                 "q_span": qe - qs,
@@ -749,7 +849,10 @@ def _validate_macro_boxes(
                 "accept_prob_lower": str(p_acc),
                 "retry_exhaustion_upper": str(exhaust),
                 "batch_correlated": batch_corr,
-            })
+            }
+            if pool_meta:
+                f_entry.update(pool_meta)
+            factories_out.append(f_entry)
 
         for cspec in b.get("consumes", []):
             ckind = str(cspec["kind"])
@@ -1385,9 +1488,17 @@ def _eval_ft_bound(
 
     if eng == "windowed-matching-peierls":
         from .surface_magic_factory import (
+            _PPR_CATALOG_SCHEMES,
+            _TWO_STAGE_SCHEMES,
+            _cached_surface_memory_ler,
+            _cached_surface_surgery_ler,
+            _canonical_peierls_tuple,
+            _canonical_rates_tuple,
             audit_msc3_cultivation_gap,
             certify_surface_ccz_factory,
+            certify_surface_ppr_factory,
             certify_surface_rm15_factory,
+            certify_surface_two_stage_ccz_factory,
             get_cached_window_ler,
             load_bound_cache_receipts,
         )
@@ -1410,6 +1521,21 @@ def _eval_ft_bound(
             raise ValueError("HEURISTIC-SURFACE-FORBIDDEN: unverified 0.1(100p)^((d+1)/2) formulas are prohibited")
 
         dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
+        wmp_floor = (
+            None
+            if (noise_rates is not None and dec_noise == "local-stochastic" and _PINNED_NOISE_RATES is None and all(v == p for v in noise_rates.values()))
+            else noise_rates
+        )
+        eff_ft_rates = _validate_pinned_noise_rates(p, wmp_floor, ft_spec.get("noise_rates"), "ft_bound")
+        peierls_opts = ft_spec.get("peierls_options")
+        if peierls_opts is not None:
+            if not isinstance(peierls_opts, dict):
+                raise ValueError("ft_bound.peierls_options must be a dict")
+            if str(peierls_opts.get("mgf_mode", "legacy")).lower() == "bernoulli" and dec_noise != "depolarizing":
+                raise ValueError(
+                    f"BERNOULLI-LS-FORBIDDEN: Bernoulli Peierls mode requires depolarizing noise, got {noise_model!r}"
+                )
+        ft_po_key = _canonical_peierls_tuple(peierls_opts)
         d = _pos_int(ft_spec["distance"], "ft_bound.distance")
         buffer_rounds = _nonneg_int(ft_spec.get("buffer_rounds", d), "ft_bound.buffer_rounds")
         if buffer_rounds < d:
@@ -1429,33 +1555,84 @@ def _eval_ft_bound(
         surf_facs = ft_spec.get("surface_factories", {})
         derived_factories = {}
         distill_err = Fraction(0)
+        pool_corr_err = Fraction(0)
         for rkind, fspec in surf_facs.items():
             scheme = fspec.get("scheme")
             if scheme == "msc3_z_flagged":
                 msc = audit_msc3_cultivation_gap()
                 raise ValueError(f"{msc['refusal_code']}: {msc['gap_reason']}")
+            fac_rates = _validate_pinned_noise_rates(
+                p, eff_ft_rates, fspec.get("noise_rates"), f"surface_factories.{rkind}"
+            )
+            fac_rates_str = (
+                None
+                if (fac_rates is None or (dec_noise == "depolarizing" and all(v == p for v in fac_rates.values())))
+                else {k: f"{v.numerator}/{v.denominator}" for k, v in fac_rates.items()}
+            )
+            fac_po = fspec["peierls_options"] if ("peierls_options" in fspec and fspec["peierls_options"] is not None) else peierls_opts
+            if fac_po is not None and str(fac_po.get("mgf_mode", "legacy")).lower() == "bernoulli" and dec_noise != "depolarizing":
+                raise ValueError(
+                    f"BERNOULLI-LS-FORBIDDEN: surface_factories.{rkind} Bernoulli requires depolarizing noise"
+                )
             if scheme == "surface-rm15":
-                der = certify_surface_rm15_factory(
-                    {
-                        "physical_p": str(p),
-                        "noise": dec_noise,
-                        "d0": _pos_int(fspec.get("d0", 9), f"{rkind}.d0"),
-                        "d1": _pos_int(fspec.get("d1", 13), f"{rkind}.d1"),
-                        "d2": _pos_int(fspec.get("d2", d), f"{rkind}.d2"),
-                        "stages": _pos_int(fspec.get("stages", 2), f"{rkind}.stages"),
-                    }
-                )
+                rm_spec = {
+                    "physical_p": str(p),
+                    "noise": dec_noise,
+                    "d0": _pos_int(fspec.get("d0", 9), f"{rkind}.d0"),
+                    "d1": _pos_int(fspec.get("d1", 13), f"{rkind}.d1"),
+                    "d2": _pos_int(fspec.get("d2", d), f"{rkind}.d2"),
+                    "stages": _pos_int(fspec.get("stages", 2), f"{rkind}.stages"),
+                }
+                if fac_rates_str is not None:
+                    rm_spec["noise_rates"] = fac_rates_str
+                if fac_po is not None:
+                    rm_spec["peierls_options"] = fac_po
+                der = certify_surface_rm15_factory(rm_spec)
             elif scheme == "surface-ccz":
-                der = certify_surface_ccz_factory(
-                    {
-                        "physical_p": str(p),
-                        "noise": dec_noise,
-                        "d0": _pos_int(fspec.get("d0", 9), f"{rkind}.d0"),
-                        "d1": _pos_int(fspec.get("d1", 15), f"{rkind}.d1"),
-                        "d2": _pos_int(fspec.get("d2", d), f"{rkind}.d2"),
-                        "output_kind": rkind,
-                    }
-                )
+                ccz_spec = {
+                    "physical_p": str(p),
+                    "noise": dec_noise,
+                    "d0": _pos_int(fspec.get("d0", 9), f"{rkind}.d0"),
+                    "d1": _pos_int(fspec.get("d1", 15), f"{rkind}.d1"),
+                    "d2": _pos_int(fspec.get("d2", d), f"{rkind}.d2"),
+                    "output_kind": rkind,
+                }
+                if fac_rates_str is not None:
+                    ccz_spec["noise_rates"] = fac_rates_str
+                if fac_po is not None:
+                    ccz_spec["peierls_options"] = fac_po
+                der = certify_surface_ccz_factory(ccz_spec)
+            elif scheme in _PPR_CATALOG_SCHEMES:
+                ppr_spec = {
+                    "scheme": scheme,
+                    "physical_p": str(p),
+                    "noise": dec_noise,
+                    "d0": _pos_int(fspec.get("d0", 7), f"{rkind}.d0"),
+                    "d_fac": _pos_int(fspec.get("d_fac", fspec.get("d2", fspec.get("d1", d))), f"{rkind}.d_fac"),
+                    "r_inj": _pos_int(fspec.get("r_inj", 6), f"{rkind}.r_inj"),
+                    "output_kind": rkind,
+                }
+                if fac_rates_str is not None:
+                    ppr_spec["noise_rates"] = fac_rates_str
+                if fac_po is not None:
+                    ppr_spec["peierls_options"] = fac_po
+                der = certify_surface_ppr_factory(ppr_spec)
+            elif scheme in _TWO_STAGE_SCHEMES:
+                ts_spec = {
+                    "scheme": scheme,
+                    "physical_p": str(p),
+                    "noise": dec_noise,
+                    "d0": _pos_int(fspec.get("d0", 7), f"{rkind}.d0"),
+                    "d1": _pos_int(fspec.get("d1", 11), f"{rkind}.d1"),
+                    "d2": _pos_int(fspec.get("d2", d), f"{rkind}.d2"),
+                    "r_inj": _pos_int(fspec.get("r_inj", 6), f"{rkind}.r_inj"),
+                    "output_kind": rkind,
+                }
+                if fac_rates_str is not None:
+                    ts_spec["noise_rates"] = fac_rates_str
+                if fac_po is not None:
+                    ts_spec["peierls_options"] = fac_po
+                der = certify_surface_two_stage_ccz_factory(ts_spec)
             else:
                 raise ValueError(f"unknown surface_factories scheme {scheme!r} for {rkind!r}")
             derived_factories[rkind] = {
@@ -1472,6 +1649,35 @@ def _eval_ft_bound(
                 if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
                     raise ValueError(
                         f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}"
+                    )
+                if int(fb.get("outputs_per_delivery", 1)) > int(der.get("outputs_per_delivery", 1)):
+                    raise ValueError(
+                        f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} overstates outputs_per_delivery"
+                    )
+                if bool(der.get("batch_correlated", False)) and not bool(fb.get("batch_correlated", False)):
+                    raise ValueError(
+                        f"FACTORY-BATCH-CORRELATION-MISMATCH: factory {fb['name']!r} must preserve batch_correlated=True"
+                    )
+                if fb.get("retry_mode") == "pooled":
+                    cd = int(fb["corridor_distance"])
+                    req_patches = int(der.get("output_patches_per_delivery", der.get("outputs_per_delivery", 1)))
+                    if int(fb.get("output_patches_per_delivery", 0)) < req_patches:
+                        raise ValueError(
+                            f"POOL-CORRIDOR-UNDERALLOCATED: factory {fb['name']!r} output_patches_per_delivery={fb.get('output_patches_per_delivery', 0)} < derived {req_patches}"
+                        )
+                    der_dists = der.get("distances", {})
+                    req_cd = int(der_dists.get("d_fac", der_dists.get("d2", der_dists.get("d1", d))))
+                    if cd < req_cd:
+                        raise ValueError(
+                            f"POOL-CORRIDOR-UNDERALLOCATED: factory {fb['name']!r} corridor_distance={cd} < factory output distance {req_cd}"
+                        )
+                    fac_nr_k = _canonical_rates_tuple(fac_rates_str)
+                    fac_po_k = _canonical_peierls_tuple(fac_po)
+                    pool_corr_err += int(fb["pool_corridor_mem_windows"]) * _cached_surface_memory_ler(
+                        cd, cd, str(p), dec_noise, fac_nr_k, fac_po_k
+                    )
+                    pool_corr_err += int(fb["pool_corridor_surg_windows"]) * _cached_surface_surgery_ler(
+                        cd, cd, str(p), dec_noise, fac_nr_k, fac_po_k
                     )
                 if strict:
                     if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
@@ -1496,42 +1702,62 @@ def _eval_ft_bound(
                     )
 
         # Evaluate Clifford surgery & memory windows strictly via matching_peierls
-        cliff_err = Fraction(0)
+        cliff_err = pool_corr_err
         win_summaries = []
         for idx, wspec in enumerate(ft_spec.get("clifford_windows", [])):
             wkind = str(wspec["kind"])
             wd = _pos_int(wspec.get("distance", d), f"clifford_windows[{idx}].distance")
             wr = _pos_int(wspec.get("rounds", wd), f"clifford_windows[{idx}].rounds")
             wcnt = _pos_int(wspec.get("count", 1), f"clifford_windows[{idx}].count")
+            if wd > d:
+                raise ValueError(
+                    f"WINDOW-DISTANCE-MISMATCH: clifford_windows[{idx}] distance={wd} > ft_bound.distance={d}"
+                )
             if wr < wd:
                 raise ValueError(f"INSUFFICIENT-BUFFER: clifford_windows[{idx}] rounds={wr} < distance={wd}")
-            cached = get_cached_window_ler(wkind, wd, wr, str(p), dec_noise)
+            win_rates = _validate_pinned_noise_rates(
+                p, eff_ft_rates, wspec.get("noise_rates"), f"clifford_windows[{idx}]"
+            )
+            win_po = wspec.get("peierls_options", peierls_opts)
+            if win_po is not None and str(win_po.get("mgf_mode", "legacy")).lower() == "bernoulli" and dec_noise != "depolarizing":
+                raise ValueError(
+                    f"BERNOULLI-LS-FORBIDDEN: clifford_windows[{idx}] Bernoulli requires depolarizing noise"
+                )
+            win_po_key = _canonical_peierls_tuple(win_po)
+            win_nr_str = (
+                None
+                if (win_rates is None or (dec_noise == "depolarizing" and all(v == p for v in win_rates.values())))
+                else {k: f"{v.numerator}/{v.denominator}" for k, v in win_rates.items()}
+            )
+            cached = (
+                get_cached_window_ler(wkind, wd, wr, str(p), dec_noise)
+                if (win_nr_str is None and win_po_key is None)
+                else None
+            )
             if cached is not None:
                 w_ler = cached
                 prov = "verified_peierls_receipt_cache"
             elif wkind == "surface_memory":
-                w_ler = Fraction(0)
-                for sec in ("Z", "X"):
-                    circ = build_surface_memory(wd, wr, sec.lower(), bad=False)
-                    mg = extract_matching_graph_from_circuit(circ, str(p), sector=sec, noise=dec_noise)
-                    res_m = certify_matching_peierls(mg)
-                    w_ler += Fraction(res_m["ler_hi_exact"])
-                w_ler = min(Fraction(1), w_ler)
+                win_nr_key = _canonical_rates_tuple(win_nr_str)
+                w_ler = _cached_surface_memory_ler(wd, wr, str(p), dec_noise, win_nr_key, win_po_key)
                 prov = "live_matching_peierls"
             elif wkind in ("patch_pair", "zz_xx"):
-                sub = certify_windowed_matching_peierls(
-                    {
-                        "circuit_kind": wkind,
-                        "distance": wd,
-                        "rounds": wr,
-                        "merge_rounds": wr,
-                        "buffer_rounds": wr,
-                        "axis": wspec.get("axis", "Z"),
-                        "physical_p": str(p),
-                        "noise": dec_noise,
-                        "require_buffer_ge_d": True,
-                    }
-                )
+                w_call = {
+                    "circuit_kind": wkind,
+                    "distance": wd,
+                    "rounds": wr,
+                    "merge_rounds": wr,
+                    "buffer_rounds": wr,
+                    "axis": wspec.get("axis", "Z"),
+                    "physical_p": str(p),
+                    "noise": dec_noise,
+                    "require_buffer_ge_d": True,
+                }
+                if win_nr_str is not None:
+                    w_call["noise_rates"] = win_nr_str
+                if win_po is not None:
+                    w_call["peierls_options"] = win_po
+                sub = certify_windowed_matching_peierls(w_call)
                 w_ler = Fraction(sub["ler_hi_exact"])
                 prov = "live_windowed_matching_peierls"
             else:
@@ -1552,6 +1778,7 @@ def _eval_ft_bound(
             "engine": "windowed-matching-peierls",
             "distance": d,
             "buffer_rounds": buffer_rounds,
+            "pool_corridor_error_upper": str(up(pool_corr_err, SIG)),
             "clifford_error_upper": str(up(cliff_err, SIG)),
             "distill_error_upper": str(up(distill_err, SIG)),
             "retry_exhaustion_upper": str(retry_tail),
@@ -1977,13 +2204,28 @@ def _eval_ft_bound(
             d_ver_a = int(aqf.get("d_ver", d_lb_a))
             r_max_a = _pos_int(aqf.get("r_max", 30), f"{ark}.r_max")
             fn = compile_steane_ancilla_factory if ascheme == "steane-ancilla-factory" else compile_knill_ancilla_factory
-            anc_rec = fn(acode, noise_rates=eff_rates, d_lb=d_lb_a, d_ver=d_ver_a, r_max=r_max_a)
+            smode_a = str(aqf.get("schedule_mode", "sequential"))
+            rgran_a = str(aqf.get("retry_granularity", "whole_block"))
+            anc_rec = fn(
+                acode,
+                noise_rates=eff_rates,
+                d_lb=d_lb_a,
+                d_ver=d_ver_a,
+                r_max=r_max_a,
+                schedule_mode=smode_a,
+                retry_granularity=rgran_a,
+            )
             ac = anc_rec["claim"]
             af_params = {
                 "rho_rej": ac["rho_rej_upper_exact"],
                 "r_max": ac["r_max"],
                 "delivered_ancilla_qubits": ac["delivered_ancilla_qubits"],
                 "d_ver": ac["d_ver"],
+                **(
+                    {"schedule_mode": smode_a, "retry_granularity": rgran_a}
+                    if (smode_a != "sequential" or rgran_a != "whole_block")
+                    else {}
+                ),
             }
             return ark, anc_rec, af_params
 
@@ -2543,7 +2785,16 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
         else:
             raise ValueError(f"unknown schedule mode {smode!r}")
         eff_noise_rates = _resolve_effective_noise_rates(spec, p)
-        eps_ft, ft_info = _eval_ft_bound(spec["ft_bound"], p, noise_model, sched_info, closed_box, strict=strict, noise_rates=eff_noise_rates, raw_schedule=sched)
+        eps_ft, ft_info = _eval_ft_bound(
+            spec["ft_bound"],
+            p,
+            noise_model,
+            sched_info,
+            closed_box,
+            strict=strict,
+            noise_rates=eff_noise_rates,
+            raw_schedule=sched,
+        )
         from .lowering_audit import audit_lowering
 
         lowering_summary = audit_lowering(spec, logical_out, sched_info, ft_info, strict=strict)

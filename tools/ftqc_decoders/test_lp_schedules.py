@@ -317,5 +317,33 @@ class TestLPSchedulesAndPhase2Controls(unittest.TestCase):
         lp_schedules.verify_round_pullback(layers, c_apm, c_apm.n, c_apm.n + nx, c_apm.n + nx + nz)
 
 
+    def test_pullback_refuses_non_commuting_schedule(self) -> None:
+        """P9 M17: verify_round_pullback must refuse a corrupted non-commuting schedule."""
+        c_gb = codes.load("gb30")
+        layers = lp_schedules._round_layers_2bga(c_gb, c_gb.n, c_gb.n + len(c_gb.hx))
+        bad_layers = [list(r) for r in layers]
+        bad_layers[0] = []  # drop first tick of CNOTs -> pullback no longer preserves checks
+        with self.assertRaisesRegex(RefusalError, "LP-CYCLE-COMMUTATION-FAILED"):
+            lp_schedules.verify_round_pullback(bad_layers, c_gb, c_gb.n, c_gb.n + len(c_gb.hx), c_gb.n + len(c_gb.hx) + len(c_gb.hz))
+
+    def test_group_lp_uhr_schedule_dispatch(self) -> None:
+        """Verify group_lp_uhr reproduces strengthened Perlmutter problem digests while preserving cpm_pp/group_lp."""
+        exp_uhr = {
+            ("pp104", "X"): "875e586f6d429b57d06e3c23c72f97cde179d6b21323bbb87dc5c26e8c386529",
+            ("pp104", "Z"): "257e80e0dcf588c02d6d042f8215e15865592427d5b72820a7a9c122cca2a437",
+            ("na2bga_60", "X"): "b00e306e2d990320c54409db96a3d74759c9dd31ee46ea038ca288bf7c8c09b3",
+            ("na2bga_60", "Z"): "25188864b2ec04c5ef31c851697e3367de39d1506a4e4e936f70b2a9726f4540",
+        }
+        for (cname, basis), want_sha in exp_uhr.items():
+            circ_uhr = cluster_cert.build_qldpc_memory_circuit(cname, rounds=2, basis=basis, schedule="group_lp_uhr")
+            prob_uhr = cluster_cert.problem_from_circuit_for_cluster(circ_uhr, prior="1/200000", sector=basis)
+            self.assertEqual(prob_uhr.canonical_sha256(), want_sha)
+            old_sched = "cpm_pp" if cname == "pp104" else "group_lp"
+            circ_old = cluster_cert.build_qldpc_memory_circuit(cname, rounds=2, basis=basis, schedule=old_sched)
+            prob_old = cluster_cert.problem_from_circuit_for_cluster(circ_old, prior="1/200000", sector=basis)
+            self.assertNotEqual(prob_old.canonical_sha256(), want_sha)
+        with self.assertRaisesRegex(RefusalError, "INVALID-SCHEDULE"):
+            cluster_cert.build_qldpc_memory_circuit("bb72", rounds=2, basis="Z", schedule="group_lp_uhr")
+
 if __name__ == "__main__":
     unittest.main()

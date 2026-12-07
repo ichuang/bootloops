@@ -816,6 +816,24 @@ terms with exact `Fraction` outer quantum RS Tier-1/Tier-2 bounds, finite retry-
 `rs_over_bb_bicycle.py` implements the faithful Wills `arXiv:2605.21898v2` Mode B `s = 11` pivot
 verifier with explicit pivot-qubit bandwidth pricing (`C74`). Zero IEEE-754 floats.
 
+### Strengthened 2D surface PPR/two-stage magic factories and pooled corridor certification
+
+`surface_magic_factory.py` implements Theorem S1-C corner postselection
+(`certify_surface_t_injection_and_growth`), exact $\mathbb{Z}[\omega]$ logical
+state-vector replay and `3 x C_tiles` recycled-PPR footprint auditing
+(`certify_surface_ppr_factory` across `surface-recycled-rm15-t`, `surface-bh14-2t`,
+`surface-bh49-t`, `surface-cube8-ccz`, `surface-msc24-ccz`, `surface-bgm36-ccz`,
+`surface-bgm48-ccz`, `surface-jvbs48-ccz`, and `surface-gprw64-2ccz`), and two-stage
+CCZ pipelines (`certify_surface_two_stage_ccz_factory`: `surface-recycled-rm15-ccz`,
+`surface-bh14-ccz`), alongside an explicit `CULTIVATION-ESCAPE-GAP` audit helper
+(`audit_soft_cultivation_vs_surface_ppr`).
+
+`algorithm_cert.py`, `grid_layout.py`, and `lowering_audit.py` support `retry_mode="pooled"`
+with exact rational binomial tail exhaustion, mux/corridor spatial accounting and drain-tick
+budgets, per-band `magic_routes` corridor verification on every pooled-factory tick band,
+strict `batch_correlated` / `batch_mode` enforcement, `min_spectator_memory_windows`, and
+J3 5-rate `NOISE-RATE-MISMATCH` propagation (`P0`–`P3` and `C53`–`C60`).
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;

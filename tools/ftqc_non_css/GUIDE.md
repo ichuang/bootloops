@@ -333,6 +333,10 @@ From the campaign that built the package (December 2026; the monographs
 
 ## Change log
 
+- 2026-12-06. Ultra-high-rate competition strengthening (Theorem D2 & Theorem E3):
+  - **Theorem D2 (`local_mwd_cert`, schema `ftqc_non_css-stage1-d2-1`)**: added `require_complete_ball` on `StageIConfig` (`r_ball >= t_core`), `local_mwd_stage1_solve` (unbounded-footprint Stage-I decode over `candidate_pool`), `certify_stage1_local_mwd_completeness` (checking zero-spill commit and enumerating all ball clusters `<= t_core`), and `verify_stage1_d2_completeness`. Both `certify_code_percolation` (`stage1_completeness_mode="local_mwd_cert"`) and `ftqc.registry` accept verified Theorem D2 certificates for arbitrary `t_core` alongside Stage-I LRAT proofs.
+  - **Theorem E3 (`parallel_e3` & `per_cat` retries)**: extended `ancilla_factory.py` with edge-colored parallel cut-set verification (`DEFAULT_CUTSET_12`, `default_cutset_for_weight` using a 5-cut for `w=8` so `max_w[k] <= k` for all `k <= 4`, `check_e3c_precondition`, `verify_cat_cutset_spread`) and JIT-pipelined `schedule_mode="parallel_e3"` / `retry_granularity="per_cat"` compilation for Steane and Knill ancilla factories.
+  - **Two-round unflagged control (`build_two_round_percolation_schedule`)**: added `model_scope="two_round"` in `schedules.py`, `certify.py`, and `ftqc/registry.py` with zero ancilla contract (`rho_rej = 0`).
 - 2026-12-06. Competition judge hardening (J1-J4): fixed Theorem A Stage-I
   connected-fault symmetry & full trap-observable clauses in
   `contraction.py`; separated CSS 4-tick `build_steane_ec_schedule`

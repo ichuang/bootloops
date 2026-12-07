@@ -13,6 +13,7 @@ from .bundle_dem import FaultBundleModel
 from .contraction import (
     StageIConfig,
     build_trapping_table,
+    certify_stage1_local_mwd_completeness,
     prove_trapping_completeness_lrat,
 )
 from .distance_lrat import build_and_verify_distance_binding, serialize_receipt_bytes
@@ -86,6 +87,10 @@ def certify_code_percolation(
     loc_orbits: Sequence[Sequence[int]] | None = None,
     det_orbits: Sequence[Sequence[int]] | None = None,
     verify_lrat_trap: bool = False,
+    stage1_completeness_mode: str = "none",
+    model_scope: str = "static",
+    noise_rates: dict[str, Any] | None = None,
+    ancilla_factory_params: dict[str, Any] | None = None,
     distance_receipts: Sequence[dict[str, Any] | str | Path] = (),
     trust_d_lb: bool = False,
 ) -> dict[str, Any]:
@@ -121,17 +126,68 @@ def certify_code_percolation(
             "(or trust_d_lb=True for a conditional ftqc_non_css-percolation-1 receipt)"
         )
 
-    model = FaultBundleModel.from_symplectic_code(code, prior_p=prior_p, include_observables=(verify_lrat_trap or code.n <= 256))
-    cfg = StageIConfig(d_lb=d_lb, t_core=t_core, r_trap=int(r_trap), r_ball=int(r_ball))
+    s1_mode = str(stage1_completeness_mode).strip()
+    if s1_mode not in ("none", "lrat", "local_mwd_cert"):
+        raise ValueError(f"INVALID-ARGS: unsupported stage1_completeness_mode {stage1_completeness_mode!r}")
+    if verify_lrat_trap and s1_mode == "none":
+        s1_mode = "lrat"
+    if s1_mode == "local_mwd_cert" and binding is None:
+        raise ValueError(
+            "UNVERIFIED-STAGE1-COMPLETENESS: Theorem D2 local_mwd_cert requires verified distance_receipts (trust_d_lb forbidden)"
+        )
+    req_complete = s1_mode in ("lrat", "local_mwd_cert")
+    eff_r_ball = (max(1, t_core) if int(r_ball) == 0 else int(r_ball)) if req_complete else int(r_ball)
+
+    p_q_in = Fraction(prior_p)
+    scope_norm = str(model_scope).strip()
+    if scope_norm == "static" and noise_rates is None:
+        model = FaultBundleModel.from_symplectic_code(
+            code, prior_p=prior_p, include_observables=(s1_mode == "lrat" or code.n <= 256)
+        )
+        d_eff = d_lb
+        p_str_q = f"{p_q_in.numerator}/{p_q_in.denominator}"
+        scope_meta = {
+            "scope": "static",
+            "d_lb_input": d_lb,
+            "physical_qubits_per_block": code.n,
+            "circuit_ticks": 1,
+            "exhaustion_penalty": "0/1",
+            "noise_rates": {k: p_str_q for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")},
+        }
+    else:
+        from ftqc.registry import reconstruct_non_css_model
+
+        if roster_name is None:
+            raise ValueError("INVALID-ARGS: non-static model_scope or custom noise_rates requires roster code")
+        _rc, model, d_eff, _sm = reconstruct_non_css_model(
+            roster_name,
+            scope_norm,
+            f"{p_q_in.numerator}/{p_q_in.denominator}",
+            d_lb,
+            noise_rates=noise_rates,
+            ancilla_factory_params=ancilla_factory_params,
+            include_observables=(s1_mode == "lrat"),
+        )
+        scope_meta = dict(_sm)
+        scope_meta["scope"] = scope_norm
+        scope_meta["d_lb_input"] = d_lb
+        if ancilla_factory_params is not None:
+            scope_meta["ancilla_factory_params"] = dict(ancilla_factory_params)
+
+    cfg = StageIConfig(
+        d_lb=d_eff, t_core=t_core, r_trap=int(r_trap), r_ball=eff_r_ball, require_complete_ball=req_complete
+    )
 
     lo_orbs = loc_orbits
     dt_orbs = det_orbits
     stage1_receipt: dict[str, Any] | None = None
-    if verify_lrat_trap:
+    if s1_mode == "lrat":
         roots = [grp[0] for grp in lo_orbs] if lo_orbs else None
         tab = build_trapping_table(model, cfg, root_locs=roots)
         rl0 = roots[0] if (roots and model.n_locs > 64) else None
         stage1_receipt, _, _ = prove_trapping_completeness_lrat(model, cfg, tab, root_loc=rl0)
+    elif s1_mode == "local_mwd_cert":
+        stage1_receipt = certify_stage1_local_mwd_completeness(model, cfg, zero_spill_commit=True)
 
     receipt = solve_orbit_bipartite_kp(
         model,
@@ -151,28 +207,28 @@ def certify_code_percolation(
     receipt["claim"]["code_sha256"] = code.canonical_sha256()
     receipt["claim"]["verified_replay"] = ver["verified"]
     if roster_name is not None:
-        # Enough to rebuild the static model, so `python3 -m ftqc verify` can replay the witness.
         p_q = Fraction(prior_p)
         receipt["diagnostics"] = {
             "code": roster_name,
             "n": code.n,
             "k": code.k,
             "prior_p": f"{p_q.numerator}/{p_q.denominator}",
-            "r_trap": int(r_trap),
-            "r_ball": int(r_ball),
+            "noise_rates": scope_meta.get("noise_rates"),
+            "r_trap": int(cfg.r_trap),
+            "r_ball": int(cfg.r_ball),
             "stage1_lrat_verified": stage1_receipt is not None,
+            "stage1_completeness_mode": s1_mode,
             "d_lb_verified": binding is not None,
-            "scope_meta": {
-                "scope": "static",
-                "d_lb_input": d_lb,
-                "physical_qubits_per_block": code.n,
-                "circuit_ticks": 1,
-                "exhaustion_penalty": "0/1",
-            },
+            "scope_meta": scope_meta,
         }
     else:
         receipt["diagnostics"] = {
+            "r_trap": int(cfg.r_trap),
+            "r_ball": int(cfg.r_ball),
+            "stage1_lrat_verified": stage1_receipt is not None,
+            "stage1_completeness_mode": s1_mode,
             "d_lb_verified": binding is not None,
+            "scope_meta": scope_meta,
         }
     reject_floats(receipt, "certify_code_percolation")
     return receipt

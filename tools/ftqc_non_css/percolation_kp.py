@@ -21,7 +21,13 @@ from typing import Any, Sequence
 from ftqc.provenance import bootloops_provenance, digest, reject_floats
 
 from .bundle_dem import FaultBundleModel, _to_fraction
-from .contraction import StageIConfig, _compose_update, stage1_contract
+from .contraction import (
+    SCHEMA_STAGE1_D2,
+    StageIConfig,
+    _compose_update,
+    stage1_contract,
+    verify_stage1_d2_completeness,
+)
 
 SCHEMA_PERCOLATION = "ftqc_non_css-percolation-1"
 SCHEMA_PERCOLATION_V2 = "ftqc_non_css-percolation-2"
@@ -78,10 +84,14 @@ def _local_mwd_solve(
     comp_det_mask: int,
     target_syn: int,
     t_mwd: int,
+    *,
+    require_footprint_subset: bool = True,
 ) -> dict[int, int] | None:
-    """Exact bounded-weight local MWD solver over interior_locs matching target_syn with 0 spill."""
-    # Exact DFS by weight w=1..t_mwd over interior_locs whose entire footprint lies in comp_det_mask
-    valid_locs = [l for l in interior_locs if (model.footprints[l] & ~comp_det_mask) == 0]
+    """Exact bounded-weight local MWD solver over interior_locs matching target_syn."""
+    if require_footprint_subset:
+        valid_locs = [l for l in interior_locs if (model.footprints[l] & ~comp_det_mask) == 0]
+    else:
+        valid_locs = list(interior_locs)
     m = len(valid_locs)
     for w_lim in range(1, int(t_mwd) + 1):
         # Meet-in-the-middle when m large & w_lim >= 4, or direct DFS up to t_mwd
@@ -988,6 +998,8 @@ def solve_orbit_bipartite_kp(
     r_int = cfg.r_int
 
     if stage1_receipt is not None:
+        if stage1_receipt.get("schema") == SCHEMA_STAGE1_D2:
+            verify_stage1_d2_completeness(model, cfg, stage1_receipt)
         s1_claim = stage1_receipt.get("claim", stage1_receipt)
         if int(s1_claim.get("w_min_surv", -1)) != w_fail or int(s1_claim.get("r_int", -1)) != r_int:
             raise ValueError("STAGE1-KP-BINDING-MISMATCH: Stage-I w_min_surv/r_int diverges from KP")
@@ -1202,6 +1214,8 @@ def solve_orbit_bipartite_kp(
             "d_lb": cfg.d_lb,
             "t_core": cfg.t_core,
             "w_fail": w_fail,
+            "r_trap": cfg.r_trap,
+            "r_ball": cfg.r_ball,
             "r_comp": cfg.r_comp,
             "r_int": r_int,
             "theta": f"{best_payload['theta'].numerator}/{best_payload['theta'].denominator}",
@@ -1211,6 +1225,11 @@ def solve_orbit_bipartite_kp(
             "ler_hi_dec60": format_outward_decimal(u_val, 60),
             "exhaustion_budget": f"{model.exhaustion_budget.numerator}/{model.exhaustion_budget.denominator}",
             "stage1_sha256": digest(stage1_receipt["claim"]) if stage1_receipt is not None else "",
+            **(
+                {"stage1_d2_cert": stage1_receipt}
+                if (stage1_receipt is not None and stage1_receipt.get("schema") == SCHEMA_STAGE1_D2)
+                else {}
+            ),
         },
         "witness": {
             "loc_orbits": lo_orbs,
@@ -1262,9 +1281,16 @@ def verify_bipartite_perc_witness(
     if w_fail != cfg.w_min_surv(model) or r_int != cfg.r_int or t_core_cl != cfg.t_core:
         raise ValueError("FORGED-BIPARTITE-KP-WITNESS: w_fail/r_int/t_core fails Stage-I invariant")
     if stage1_receipt is not None:
+        if stage1_receipt.get("schema") == SCHEMA_STAGE1_D2:
+            verify_stage1_d2_completeness(model, cfg, stage1_receipt)
         s1_sha = digest(stage1_receipt["claim"])
         if claim.get("stage1_sha256") != s1_sha:
             raise ValueError("STAGE1-KP-BINDING-MISMATCH: Stage-I receipt sha256 mismatch")
+    elif isinstance(claim.get("stage1_d2_cert"), dict):
+        d2c = claim["stage1_d2_cert"]
+        verify_stage1_d2_completeness(model, cfg, d2c)
+        if claim.get("stage1_sha256") != digest(d2c["claim"]):
+            raise ValueError("STAGE1-KP-BINDING-MISMATCH: embedded stage1_d2_cert sha256 mismatch")
 
     theta = _to_fraction(claim["theta"], "theta")
     if theta < 1:

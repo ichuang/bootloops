@@ -69,6 +69,7 @@ def build_knill_ec_schedule(
     d_ver: int | None = None,
     rho_rej: Fraction | int | str = Fraction(0, 1),
     r_max: int | None = None,
+    exhaust_mult: int = 1,
     allow_nondet_checks: bool = False,
     include_observables: bool = True,
 ) -> dict[str, Any]:
@@ -152,7 +153,7 @@ def build_knill_ec_schedule(
     J_max = max(code.qubit_degrees(), default=0)
     # Ng-Preskill scaling for ancilla locations
     anc_factor = (Fraction(1, 1) - rho) ** -1 if rho > 0 else Fraction(1, 1)
-    exh_pen = (rho ** int(r_max)) if rho > 0 else Fraction(0, 1)
+    exh_pen = min(Fraction(1, 1), Fraction(int(exhaust_mult), 1) * (rho ** int(r_max))) if rho > 0 else Fraction(0, 1)
 
     # Build explicit location-bundle model for the extraction gadget cleanly (n data idle + n ancilla Bell locs):
     ind_checks = list(code.checks)
@@ -270,6 +271,7 @@ def build_steane_ec_schedule(
     d_ver: int | None = None,
     rho_rej: Fraction | int | str = Fraction(0, 1),
     r_max: int | None = None,
+    exhaust_mult: int = 1,
     include_observables: bool = True,
 ) -> dict[str, Any]:
     """Compile CSS-only 1-to-1 Steane ancilla-block EC (`steane_ec_<code>_dem`); refuse non-CSS codes."""
@@ -350,7 +352,7 @@ def build_steane_ec_schedule(
         oz_l = [0] * n
 
     anc_factor = (Fraction(1, 1) - rho) ** -1 if rho > 0 else Fraction(1, 1)
-    exh_pen = (rho ** int(r_max)) if rho > 0 else Fraction(0, 1)
+    exh_pen = min(Fraction(1, 1), Fraction(int(exhaust_mult), 1) * (rho ** int(r_max))) if rho > 0 else Fraction(0, 1)
     s_tab: list[tuple[int, int, int, int]] = []
     o_tab: list[tuple[int, int, int, int]] = []
     probs: list[Fraction] = []
@@ -673,4 +675,151 @@ def build_closed_box_spam(
         "d_spam": min(d_lb, eff_ver),
         "per_qubit_prep_budget": per_qubit_prep_budget,
         "per_qubit_read_budget": per_qubit_read_budget,
+    }
+
+
+def build_two_round_percolation_schedule(
+    code: SymplecticCode,
+    *,
+    p_1q: Fraction | int | str = Fraction(1, 200000),
+    p_2q: Fraction | int | str = Fraction(1, 200000),
+    p_prep: Fraction | int | str = Fraction(1, 200000),
+    p_meas: Fraction | int | str = Fraction(1, 200000),
+    p_idle: Fraction | int | str = Fraction(1, 200000),
+    d_lb: int = 3,
+    rounds: int = 2,
+    flagged: bool = True,
+    m_split: int = 4,
+    include_observables: bool = True,
+) -> dict[str, Any]:
+    """Zero-ancilla-contract two-round syndrome-extraction schedule for CSS or non-CSS codes."""
+    from .ancilla_factory import color_disjoint_checks
+
+    n = int(code.n)
+    c1 = _to_fraction(p_1q, "p_1q")
+    c2 = _to_fraction(p_2q, "p_2q")
+    cp = _to_fraction(p_prep, "p_prep")
+    cm = _to_fraction(p_meas, "p_meas")
+    ci = _to_fraction(p_idle, "p_idle")
+    di = int(d_lb)
+    rnds = int(rounds)
+    if rnds < 1:
+        raise ValueError("INVALID-ROUNDS: two_round schedule requires rounds >= 1")
+    if min(c1, c2, cp, cm, ci) <= 0:
+        raise ValueError("UNCOSTED-NOISE: all location rates (1q, 2q, prep, meas, idle) must be > 0")
+
+    layers = color_disjoint_checks(code.checks)
+    max_par_chks = max((len(layer) for layer in layers), default=1)
+    chk_weights = code.check_weights()
+    w_max = max(chk_weights, default=1)
+
+    layer_ticks = []
+    for layer in layers:
+        wl = max(((int(code.checks[i][0]) | int(code.checks[i][1])).bit_count() for i in layer), default=1)
+        layer_ticks.append(wl + 2 + (2 if flagged and wl >= 4 else 0))
+    ticks_per_round = sum(layer_ticks)
+    circuit_ticks = max(1, rnds * ticks_per_round)
+
+    if flagged and w_max >= 4:
+        w_hook = max(1, _ceil_div(w_max, int(m_split)))
+        d_circ = certify_2flag_circuit_distance(di, 1, 1, w_hook)
+        anc_per_chk = int(m_split)
+    elif flagged:
+        w_hook = max(1, w_max // 2)
+        d_circ = certify_2flag_circuit_distance(di, 1, 1, w_hook)
+        anc_per_chk = 2
+    else:
+        w_hook = max(1, w_max // 2)
+        d_circ = max(1, _ceil_div(di, w_hook))
+        anc_per_chk = 1
+
+    degs = code.qubit_degrees()
+    ind_checks = list(code.checks)
+    n_det = len(ind_checks)
+    sx_l = [0] * n
+    sz_l = [0] * n
+    for r, (ax, az) in enumerate(ind_checks):
+        rb = 1 << r
+        u = az
+        while u:
+            lsb = u & -u
+            sx_l[lsb.bit_length() - 1] |= rb
+            u ^= lsb
+        u = ax
+        while u:
+            lsb = u & -u
+            sz_l[lsb.bit_length() - 1] |= rb
+            u ^= lsb
+
+    if include_observables:
+        pairs = code.logical_pairs(reduce_weight=False)
+        n_obs = 2 * len(pairs)
+        ox_l = [0] * n
+        oz_l = [0] * n
+        for j, (xl, zl) in enumerate(pairs):
+            b0 = 1 << (2 * j)
+            b1 = 1 << (2 * j + 1)
+            for mask, ob in ((zl[1], b0), (xl[1], b1)):
+                u = mask
+                while u:
+                    lsb = u & -u
+                    ox_l[lsb.bit_length() - 1] |= ob
+                    u ^= lsb
+            for mask, ob in ((zl[0], b0), (xl[0], b1)):
+                u = mask
+                while u:
+                    lsb = u & -u
+                    oz_l[lsb.bit_length() - 1] |= ob
+                    u ^= lsb
+    else:
+        n_obs = 0
+        ox_l = [0] * n
+        oz_l = [0] * n
+
+    s_tab: list[tuple[int, int, int, int]] = []
+    o_tab: list[tuple[int, int, int, int]] = []
+    probs: list[Fraction] = []
+    max_anc_share = anc_per_chk * (cp + cm + c2 + c1 + ci)
+    for q in range(n):
+        dq = int(degs[q]) if q < len(degs) else 1
+        idle_t = max(0, ticks_per_round - dq)
+        q_round_cost = dq * (c2 + c1) + idle_t * ci + max_anc_share
+        sx, sz = sx_l[q], sz_l[q]
+        ox, oz = ox_l[q], oz_l[q]
+        s_tab.append((0, sx, sz, sx ^ sz))
+        o_tab.append((0, ox, oz, ox ^ oz))
+        probs.append(min(Fraction(1, 2), Fraction(rnds, 1) * q_round_cost))
+
+    dem = FaultBundleModel(
+        f"two_round_{code.name}_dem",
+        n,
+        n_det,
+        n_obs,
+        [2] * n,
+        s_tab,
+        o_tab,
+        probs,
+        exhaustion_budget=Fraction(0, 1),
+        meta={
+            "schedule": "two_round",
+            "flagged": bool(flagged),
+            "m_split": int(m_split),
+            "rounds": rnds,
+            "num_layers": len(layers),
+            "w_hook": w_hook,
+            "d_lb": di,
+            "d_circ": d_circ,
+        },
+    )
+    phys_per_block = n + anc_per_chk * max_par_chks
+    return {
+        "schedule": "two_round",
+        "code": code.name,
+        "d_circ": d_circ,
+        "w_hook": w_hook,
+        "exhaustion_penalty": Fraction(0, 1),
+        "physical_qubits_per_block": phys_per_block,
+        "circuit_ticks": circuit_ticks,
+        "num_layers": len(layers),
+        "dem": dem,
     }

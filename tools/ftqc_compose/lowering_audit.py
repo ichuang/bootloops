@@ -215,6 +215,17 @@ def audit_lowering(
             raise ValueError(
                 f"LOWERING-MISSING: clifford_windows total count {total_windows} < lowered requirement {min_windows}"
             )
+        min_spec_mem = int(lmap.get("min_spectator_memory_windows", 0))
+        if min_spec_mem > 0:
+            spec_mem = sum(
+                int(w.get("count", 1))
+                for w in ftb.get("clifford_windows", [])
+                if str(w.get("kind")) == "surface_memory"
+            )
+            if spec_mem < min_spec_mem:
+                raise ValueError(
+                    f"SPECTATOR-MEMORY-MISSING: surface_memory windows {spec_mem} < required {min_spec_mem}"
+                )
     elif strict and ft_eng == "windowed-percolation-cert":
         total_perc_wins = sum(int(c.get("count", 1)) for c in ftb.get("certified_percolation_terms", []))
         min_windows = int(lmap.get("min_percolation_windows", lmap.get("min_cluster_windows", 1)))
