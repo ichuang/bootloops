@@ -63,7 +63,7 @@ from ftqc_non_css.ancilla_factory import (
     check_e3c_precondition,
     verify_cat_cutset_spread,
 )
-from ftqc_non_css.roster import get_code, get_cyclic_symmetry
+from ftqc_non_css.roster import get_code, get_cyclic_symmetry, get_distance_symmetry_roots
 from ftqc_non_css.schedules import (
     build_cat_split_schedule,
     build_closed_box_spam,
@@ -71,6 +71,19 @@ from ftqc_non_css.schedules import (
     build_steane_ec_schedule,
     build_two_flag_schedule,
     certify_2flag_circuit_distance,
+    compile_verified_s2_spam_circuit,
+)
+from ftqc_non_css.symplectic_cluster import (
+    aggregate_symplectic_cluster_shards,
+    build_symplectic_cluster_receipt,
+    eval_symplectic_cluster_shard,
+    evaluate_symplectic_cluster_polynomial,
+    run_cpp_symplectic_cluster_shard,
+    verify_symplectic_cluster_receipt,
+)
+from ftqc_non_css.two_round_symplectic import (
+    audit_two_round_hooks,
+    build_two_round_symplectic_circuit,
 )
 from ftqc_non_css.symplectic import SymplecticCode, pauli_weight, verify_local_clifford_automorphism
 
@@ -711,6 +724,88 @@ def check_p9_bundle_dem_defects() -> None:
     assert fbm_r.s_table[1][1] == 1
 
 
+def check_p9_symplectic_cluster_and_two_round() -> None:
+    """P0-P4 tests for Track 1 symplectic_cluster, two_round_flagged, Mode S2, & symmetry roots."""
+    c5, _ = get_code("five_qubit_5_1_3")
+    m5 = FaultBundleModel.from_symplectic_code(c5, prior_p=Fraction(1, 1000))
+    py5 = eval_symplectic_cluster_shard(m5, w_max=2, shard_idx=0, num_shards=1)
+    cpp5 = run_cpp_symplectic_cluster_shard(m5, w_max=2, shard_idx=0, num_shards=1, threads=2)
+    assert py5 == cpp5
+    rec5 = build_symplectic_cluster_receipt(c5, m5, py5["monomial_counts_by_size"], model_scope="static", w_max=2)
+
+    # Brute-force 4^5 dominance check (Theorem N1) for IID-Dep and LS
+    import json
+    from ftqc_non_css.symplectic_cluster import localized_symplectic_mwd
+    for p_test in (Fraction(1, 10000), Fraction(1, 1000)):
+        exact_4n = Fraction(0, 1)
+        p_br = p_test * Fraction(1, 3)
+        p_id = Fraction(1, 1) - p_test
+        for mask in range(1 << 10):
+            s = 0
+            o = 0
+            prob_cfg = Fraction(1, 1)
+            tmp = mask
+            for l in range(5):
+                b = tmp & 3
+                tmp >>= 2
+                if b:
+                    s ^= m5.s_table[l][b]
+                    o ^= m5.o_table[l][b]
+                    prob_cfg *= p_br
+                else:
+                    prob_cfg *= p_id
+            if localized_symplectic_mwd(m5, s, det_range=1, r_ball=1) != o:
+                exact_4n += prob_cfg
+        ev_d = evaluate_symplectic_cluster_polynomial(m5, rec5, [p_test], noise="depolarizing", replay_full=True)[0]
+        ev_l = evaluate_symplectic_cluster_polynomial(m5, rec5, [p_test], noise="local-stochastic")[0]
+        assert exact_4n <= Fraction(ev_d["ler_hi_exact"]) <= Fraction(ev_l["ler_hi_exact"])
+
+    # Radius & tamper refusals
+    bad_r = json.loads(json.dumps(rec5))
+    bad_r["claim"]["det_range"] = 2
+    bad_r["claim"]["r_ball"] = 2
+    _must_fail("P9 cluster R<2r", lambda: verify_symplectic_cluster_receipt(m5, bad_r), "SYMPLECTIC-CLUSTER-RADIUS-TOO-SMALL")
+    bad_w = json.loads(json.dumps(rec5))
+    bad_w["claim"]["monomial_counts_by_size"]["1"][0]["checked"] = 999
+    _must_fail("P9 tampered s1", lambda: verify_symplectic_cluster_receipt(m5, bad_w), "FORGED-CLUSTER-WEIGHT")
+
+    # P5 partial shard parity on halved_pp52 w_max=3 (< 2s)
+    h52, _ = get_code("halved_pp52")
+    m52 = FaultBundleModel.from_symplectic_code(h52, prior_p=Fraction(1, 10000))
+    py52_s0 = eval_symplectic_cluster_shard(m52, w_max=3, shard_idx=0, num_shards=52)
+    cpp52_s0 = run_cpp_symplectic_cluster_shard(m52, w_max=3, shard_idx=0, num_shards=52, threads=4)
+    assert py52_s0 == cpp52_s0
+
+    # Two-round flagged SyncCircuit + noisy boundary hook audit
+    sc5 = build_two_round_symplectic_circuit(c5, noise_rates="1/200000")
+    assert audit_two_round_hooks(sc5["dem"])["d_circ_ge3"]
+    sc52 = build_two_round_symplectic_circuit(h52, noise_rates="1/200000")
+    assert audit_two_round_hooks(sc52["dem"])["d_circ_ge3"]
+    sc52_neg = build_two_round_symplectic_circuit(h52, noise_rates="1/200000", include_terminal_boundary=False)
+    assert not audit_two_round_hooks(sc52_neg["dem"])["d_circ_ge3"]
+    _must_fail(
+        "P9 2r zero idle",
+        lambda: build_two_round_symplectic_circuit(c5, noise_rates={"p_2q": "1/10000", "p_1q": "1/10000", "p_prep": "1/10000", "p_meas": "1/10000", "p_idle": "0/1"}),
+        "UNCOSTED-NOISE",
+    )
+
+    # Mode S2 SPAM pass + halved_pp1038 refusal
+    sp52 = compile_verified_s2_spam_circuit(h52, d_ver_chk=7, k_used=15, noise_rates="1/200000")
+    assert sp52["eps_spam_1blk"] < Fraction(1, 1000000)
+    h1038, _ = get_code("halved_pp1038")
+    _must_fail(
+        "P9 pp1038 spam",
+        lambda: compile_verified_s2_spam_circuit(h1038, d_ver_chk=9, k_used=17, noise_rates="1/10000"),
+        "ANCILLA-ACCEPTANCE-TOO-LOW",
+    )
+
+    # Symmetry roots + honest reversing-fold fallback
+    gens52, roots52 = get_distance_symmetry_roots("halved_pp52")
+    assert len(gens52) >= 1 and len(roots52) == 4
+    gens90, roots90 = get_distance_symmetry_roots("halved_pp90")
+    assert gens90 == [] and len(roots90) == 90
+
+
 def main() -> int:
     t0 = time.monotonic_ns()
     check_hygiene()
@@ -722,6 +817,7 @@ def main() -> int:
     check_p8_ancilla_factory_and_stage1_fixtures()
     check_p8_uhr_d2_e3()
     check_p9_bundle_dem_defects()
+    check_p9_symplectic_cluster_and_two_round()
     elapsed_ms = (time.monotonic_ns() - t0) // 1000000
     note = f", {len(SKIPS)} named skips" if SKIPS else ""
     print(f"ftqc_non_css selftest PASS ({elapsed_ms}ms{note})")

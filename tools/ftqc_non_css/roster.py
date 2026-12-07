@@ -326,3 +326,41 @@ def get_cyclic_symmetry(
             roots.append(min(orb))
         return [(perm, cliffs)], sorted(roots)
     raise ValueError(f"NO-REGISTERED-SYMMETRY: cyclic_symmetry not defined for {code.name}")
+def get_distance_symmetry_roots(code_name: str) -> tuple[list[tuple[list[int], list[str] | None]], list[int]]:
+    """Return `(verified_generators, orbit_roots)` for distance proofs with honest fallback.
+
+    For plain folds or CSS/folded codes with verified weight-preserving fold
+    automorphisms, returns the generating symmetries and minimum orbit representatives.
+    For asymmetric reversing folds, returns `([], list(range(code.n)))`.
+    """
+    from .symplectic import find_verified_fold_automorphisms
+
+    code, aux = get_code(code_name)
+    try:
+        return get_cyclic_symmetry(code, aux)
+    except ValueError:
+        pass
+    gens = find_verified_fold_automorphisms(code, aux)
+    if not gens:
+        return [], list(range(code.n))
+    parent = list(range(code.n))
+
+    def find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    for perm, _ in gens:
+        for i, dst in enumerate(perm):
+            union(i, dst)
+    roots = sorted({find(i) for i in range(code.n)})
+    return [(p, list(c)) for p, c in gens], roots

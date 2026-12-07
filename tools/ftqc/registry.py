@@ -111,6 +111,12 @@ def _record_hit(hit: dict[str, Any]) -> None:
         _REGISTRY_HITS.append(hit)
 
 
+def get_registry_entry(reg_id: str) -> dict[str, Any]:
+    """Return manifest entry metadata for `reg_id` after verifying its SHA-256 digest."""
+    entry, _payload, _sha = _verify_entry_digest(reg_id, None)
+    return entry
+
+
 def _classify_entry_provenance(payload: dict[str, Any], kind: str) -> dict[str, Any]:
     """Classify BootLoops provenance metadata on a registry entry payload."""
     bl = payload.get("bootloops")
@@ -360,6 +366,7 @@ def _reconstruct_non_css_model_cached(
         build_two_flag_schedule,
         build_two_round_percolation_schedule,
     )
+    from ftqc_non_css.two_round_symplectic import audit_two_round_hooks, build_two_round_symplectic_circuit
 
     code, _ = get_code(code_name)
     p = Fraction(prior_p_str)
@@ -426,6 +433,21 @@ def _reconstruct_non_css_model_cached(
             "rho_rej": rho_str,
             "r_max": r_max_val,
             "noise_rates": nr_strs,
+        }
+    if model_scope == "two_round_flagged":
+        sched = build_two_round_symplectic_circuit(
+            code,
+            noise_rates=nr_strs,
+            include_observables=True,
+        )
+        aud = audit_two_round_hooks(sched["dem"])
+        if not aud["d_circ_ge3"]:
+            raise ValueError(f"HOOK-DISTANCE-TOO-WEAK: two_round_flagged {code_name} has w1_log={aud['w1_log']}, w2_log={aud['w2_log']}")
+        return code, sched["dem"], min(d_lb_in, 3), {
+            "physical_qubits_per_block": int(sched["physical_qubits_per_block"]),
+            "circuit_ticks": int(sched["circuit_ticks"]),
+            "exhaustion_penalty": "0/1",
+            "noise_rates": sched["noise_rates"],
         }
     if model_scope == "two_round":
         sched = build_two_round_percolation_schedule(
@@ -894,4 +916,142 @@ def verify_registry_percolation_term(
         "stage1_lrat_verified": s1_verified,
         "stage1_sha256": claim_s1_sha or (digest(s1_rec["claim"]) if s1_rec is not None else ""),
         "noise_rates": sched_meta["noise_rates"],
+    }
+def verify_registry_symplectic_cluster_term(
+    term: dict[str, Any],
+    *,
+    physical_p: Fraction,
+    noise_model: str,
+    decoder_cfg: Any,
+    pinned_noise_rates: dict[str, Fraction] | None = None,
+) -> dict[str, Any]:
+    """Verify a registered `ftqc_non_css-cluster-1` term with radius law, distance binding, & KP replay."""
+    from ftqc_decoders.cluster_cert import RefusalError as ClusterRefusal, require_local_decoder
+    from ftqc_non_css.symplectic_cluster import (
+        SCHEMA_SYMPLECTIC_CLUSTER,
+        evaluate_symplectic_cluster_polynomial,
+        validate_interaction_radius,
+    )
+
+    if _has_forbidden_registry_key(term, ("paper_claims", "verified_component_radius")):
+        raise ValueError("CODE-RECEIPT-UNVERIFIED: paper_claims or bare radius forbidden in symplectic cluster terms")
+
+    reg_id = term.get("registry_id")
+    if not isinstance(reg_id, str) or not reg_id:
+        raise ValueError("CLUSTER-UNVERIFIED: certified_symplectic_cluster_terms requires registered 'registry_id'")
+    entry, payload, sha = _verify_entry_digest(reg_id, term.get("registry_sha256"))
+    if entry.get("kind") != "symplectic_cluster_cert":
+        raise ValueError(
+            f"REGISTRY-PARAM-MISMATCH: {reg_id!r} has kind {entry.get('kind')!r}, expected 'symplectic_cluster_cert'"
+        )
+    if payload.get("schema") != SCHEMA_SYMPLECTIC_CLUSTER:
+        raise ValueError(
+            f"CLUSTER-UNVERIFIED: {reg_id!r} schema {payload.get('schema')!r} != {SCHEMA_SYMPLECTIC_CLUSTER!r}"
+        )
+    if _has_forbidden_registry_key(payload, ("paper_claims",)):
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} contains forbidden paper_claims")
+
+    try:
+        require_local_decoder(decoder_cfg)
+    except ClusterRefusal as exc:
+        raise ValueError(f"{exc.code}: {exc}") from exc
+
+    claim = payload["claim"]
+    diag = payload["diagnostics"]
+    code_name = str(claim["code"])
+    scope = str(claim["model_scope"])
+    d_lb_in = int(diag.get("d_lb_input", 3))
+    if d_lb_in < 1:
+        raise ValueError(f"DISTANCE-UNVERIFIED: {reg_id!r} d_lb_input must be >= 1")
+
+    validate_interaction_radius(
+        int(claim["det_range"]),
+        int(claim["r_ball"]),
+        int(claim["interaction_radius"]),
+    )
+
+    want_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
+    p_str = f"{physical_p.numerator}/{physical_p.denominator}"
+    if pinned_noise_rates is not None:
+        rate_arg: dict[str, Any] = {
+            k: f"{v.numerator}/{v.denominator}" for k, v in pinned_noise_rates.items()
+        }
+    else:
+        rate_arg = {k: p_str for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")}
+
+    code, model, d_eff, sched_meta = reconstruct_non_css_model(
+        code_name,
+        scope,
+        p_str,
+        d_lb_in,
+        noise_rates=rate_arg,
+        include_observables=True,
+    )
+    if str(claim.get("code_sha256", "")) != code.canonical_sha256():
+        raise ValueError(f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} code_sha256 mismatch")
+
+    verified_dist_shas: list[str] = []
+    if d_lb_in > 3:
+        dref = term.get("distance_registry_id") or entry.get("distance_registry_id")
+        if not dref:
+            raise ValueError(
+                f"CODE-RECEIPT-UNVERIFIED: {reg_id!r} with d_lb={d_lb_in} requires registered distance_registry_id"
+            )
+        vd = verify_registry_distance_entry(
+            str(dref),
+            term.get("distance_registry_sha256") or entry.get("distance_registry_sha256"),
+            code_name=code_name,
+            min_d_lb=d_lb_in,
+            css_sector=None,
+        )
+        verified_dist_shas.append(str(vd["sha256"]))
+        dbind = diag.get("distance_binding")
+        if isinstance(dbind, dict):
+            b_shas = [str(x.get("sha256", "")).lower() for x in dbind.get("receipts", [])]
+            if sorted(b_shas) != sorted(verified_dist_shas):
+                raise ValueError(f"REGISTRY-DIGEST-MISMATCH: {reg_id!r} distance_binding digests mismatch")
+
+    eval_row = evaluate_symplectic_cluster_polynomial(
+        model,
+        payload,
+        [rate_arg],
+        noise=want_noise,
+        replay_full=False,
+    )[0]
+    ler_exact = Fraction(eval_row["ler_hi_exact"])
+    w_max = int(claim["w_max"])
+
+    claimed_r = term.get("certified_component_radius")
+    if claimed_r is not None and int(claimed_r) > w_max:
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: claimed r_cert={claimed_r} > verified w_max={w_max}")
+    claimed_ler = term.get("ler_hi")
+    if claimed_ler is not None and Fraction(str(claimed_ler)) < ler_exact:
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: claimed ler_hi={claimed_ler} < live-evaluated {ler_exact}")
+
+    _record_hit({
+        "registry_id": reg_id,
+        "kind": "symplectic_cluster_cert",
+        "sha256": sha,
+        "code": code_name,
+        "model_scope": scope,
+        "w_max": w_max,
+        "ler_hi_exact": f"{ler_exact.numerator}/{ler_exact.denominator}",
+    })
+    return {
+        "registry_id": reg_id,
+        "sha256": sha,
+        "code": code_name,
+        "n": code.n,
+        "k": code.k,
+        "is_css": code.is_css,
+        "model_scope": scope,
+        "d_lb_input": d_lb_in,
+        "d_eff": d_eff,
+        "w_max": w_max,
+        "ler_exact": ler_exact,
+        "physical_qubits_per_block": int(sched_meta["physical_qubits_per_block"]),
+        "circuit_ticks": int(sched_meta["circuit_ticks"]),
+        "distance_sha256s": verified_dist_shas,
+        "noise_rates": sched_meta["noise_rates"],
+        "asymptotic_subthreshold": bool(eval_row["asymptotic_subthreshold_at_p"]),
     }
