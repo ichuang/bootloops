@@ -1760,6 +1760,7 @@ def verify_arithmetic_qasm3(
     workdir: str | None = None,
     timeout: int = 600,
     max_monomials: int = 8192,
+    include_dag_summary: bool = False,
 ) -> dict[str, Any]:
     """Parse OpenQASM 3.0 submission text and verify cleanliness + arithmetic equivalence."""
     try:
@@ -1771,7 +1772,7 @@ def verify_arithmetic_qasm3(
             "findings": [{"code": "QASM3-PARSE-ERROR", "message": str(exc)}],
             "timing_ms": 0,
         }
-    return verify_arithmetic_kmx(
+    res = verify_arithmetic_kmx(
         circuit,
         metadata,
         problem_spec,
@@ -1780,6 +1781,15 @@ def verify_arithmetic_qasm3(
         timeout=timeout,
         max_monomials=max_monomials,
     )
+    if include_dag_summary and res.get("valid", False):
+        from ftqc_compose.qasm_dag import analyze_qasm3_dag
+
+        dag = analyze_qasm3_dag(qasm_text)
+        res["dag_summary"] = dag
+        op_counts = dict(res.get("op_counts", {}))
+        op_counts["COND_FIXUP"] = int(dag["op_counts"]["COND_FIXUP"])
+        res["op_counts"] = op_counts
+    return res
 
 
 CHANNEL_PROFILE = "ftqc-arithmetic-channel-1"

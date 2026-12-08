@@ -109,6 +109,220 @@ def verify_schedule_causality(sched: dict[str, Any], *, require_zero_wait: bool 
     return {"checked": True, "mode": "macro-boxes", "resources": kinds}
 
 
+def _audit_lowering_v4(
+    spec: dict[str, Any],
+    logical_out: list[dict[str, Any]],
+    sched_info: dict[str, Any],
+    ft_info: dict[str, Any],
+    lmap: dict[str, Any],
+    req: dict[str, int],
+    delta_lat: int,
+) -> dict[str, Any]:
+    """Enforce Theorem J7-1-v2 and Theorem J9-1-v2 strict lowering checks for `ftqc_algo_cert-4`."""
+    from .qasm_dag import compute_min_active_depth, compute_min_active_depth_from_pairs
+    from .qldpc_magic_factories import SURFACE_ROUND_FACTORY_SCHEMES
+
+    sched = spec.get("schedule", {})
+    ftb = spec.get("ft_bound", {})
+    ft_eng = str(ftb.get("engine", ""))
+
+    # 1. Theorem J9-1-v2 clock unit & universal mixed-clock prohibition
+    clock_unit = sched.get("clock_unit")
+    if clock_unit not in ("surface_rounds", "physical_ticks"):
+        raise ValueError(
+            "CLOCK-UNIT-MISSING: ftqc_algo_cert-4 requires schedule.clock_unit in ('surface_rounds', 'physical_ticks')"
+        )
+    clock_kappa = 6 if clock_unit == "surface_rounds" else 1
+    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-bb"):
+        if clock_unit != "physical_ticks":
+            raise ValueError(
+                f"CLOCK-UNIT-MISSING: engine {ft_eng!r} requires clock_unit='physical_ticks', got {clock_unit!r}"
+            )
+        qldpc_facs = ftb.get("qldpc_factories", {})
+        der_facs = ft_info.get("qldpc_factories", {})
+        for rkind, qf in qldpc_facs.items():
+            qscheme = str(qf.get("scheme", ""))
+            if qscheme in SURFACE_ROUND_FACTORY_SCHEMES:
+                der_entry = der_facs.get(rkind, {})
+                der_rounds = int(der_entry.get("unit_rounds", der_entry.get("unit_ticks", 0)))
+                for fb in sched_info.get("factories", []):
+                    if fb.get("resource") == rkind:
+                        if fb.get("factory_clock_unit") == "surface_rounds_unconverted" or (
+                            der_rounds > 0 and int(fb["unit_ticks"]) < 6 * der_rounds
+                        ):
+                            raise ValueError(
+                                f"MIXED-CLOCK-FACTORY-UNIT: factory {fb.get('name', rkind)!r} declares "
+                                f"unit_ticks={fb['unit_ticks']} < 6 * {der_rounds} = {6 * der_rounds} physical ticks"
+                            )
+
+    # 2. Theorem J7-1-v2 DAG critical-path lower bound & space-paid pipelining
+    dag_summaries = [
+        chk["dag_summary"]
+        for chk in logical_out
+        if chk.get("kind") == "qasm3-arith" and isinstance(chk.get("dag_summary"), dict)
+    ]
+    has_qasm = any(chk.get("kind") == "qasm3-arith" for chk in logical_out)
+    if has_qasm and not dag_summaries:
+        raise ValueError("LOWERING-MISSING: ftqc_algo_cert-4 requires qasm3-arith dag_summary")
+
+    k_pipe = _pos_int(lmap.get("pipeline_depth", 1), "lowering_map.pipeline_depth")
+    tau_op_raw = lmap.get("nonclifford_op_ticks")
+    if dag_summaries and tau_op_raw is None:
+        raise ValueError("LOWERING-MISSING: ftqc_algo_cert-4 requires lowering_map.nonclifford_op_ticks")
+    tau_op = _pos_int(1 if tau_op_raw is None else tau_op_raw, "lowering_map.nonclifford_op_ticks")
+    if k_pipe > tau_op:
+        raise ValueError(
+            f"UNPAID-PIPELINING-BUFFER: pipeline_depth k_pipe={k_pipe} exceeds nonclifford_op_ticks tau_op={tau_op}"
+        )
+
+    b_pipe = _nonneg_int(lmap.get("pipeline_buffer_qubits", 0), "lowering_map.pipeline_buffer_qubits")
+    a_contend = _pos_int(lmap.get("contended_buffer_qubits_per_stage", 1), "lowering_map.contended_buffer_qubits_per_stage")
+    if k_pipe >= 2 and b_pipe < a_contend * (k_pipe - 1):
+        raise ValueError(
+            f"UNPAID-PIPELINING-BUFFER: pipeline_depth={k_pipe} requires pipeline_buffer_qubits >= {a_contend * (k_pipe - 1)}, got {b_pipe}"
+        )
+
+    boxes = sched.get("boxes", []) if sched.get("mode") == "macro-boxes" else []
+    active_boxes = [b for b in boxes if b.get("kind") == "active"]
+    t_first_active = min((int(b["t_start"]) for b in active_boxes), default=0)
+    t_last_active = max((int(b["t_end"]) for b in active_boxes), default=int(sched_info["D_ticks"]))
+    active_span = (t_last_active - t_first_active) if active_boxes else int(sched_info["D_ticks"])
+
+    min_d_v2 = 0
+    if dag_summaries:
+        dag0 = dag_summaries[0]
+        min_d_v2 = compute_min_active_depth(dag0, tau_op, delta_lat, k_pipe)
+        if int(sched_info["D_ticks"]) < min_d_v2 or active_span < min_d_v2:
+            raise ValueError(
+                f"DEPTH-BELOW-LOGICAL-DAG: schedule D_ticks={sched_info['D_ticks']} active_span={active_span} < D_v2={min_d_v2}"
+            )
+
+        # 3. Theorem J7-1-v2 conditional dependency anchor rule
+        cond_fixups = int(dag0.get("op_counts", {}).get("COND_FIXUP", 0))
+        m_cond_comm = int(dag0.get("M_cond_comm", 0))
+        meas_prefixes = dag0.get("measurement_prefixes", [])
+        deps = lmap.get("conditional_dependencies", [])
+        res_equiv = lmap.get("resource_to_magic_units", {})
+        magic_map = lmap.get("magic_resource_weights", {"T": 1, "TDG": 1, "AND": 1, "CCX": 1, "CCZ": 1})
+        cons_timeline: list[tuple[int, int]] = []
+        for ab in active_boxes:
+            c_units = 0
+            for c_spec in ab.get("consumes", []):
+                rk = str(c_spec.get("kind", ""))
+                mult = int(res_equiv.get(rk, 1))
+                c_units += int(c_spec.get("count", 0)) * mult
+            if c_units > 0:
+                cons_timeline.append((int(ab["t_start"]), c_units))
+        if cond_fixups > 0:
+            if m_cond_comm > 0 and len(deps) < m_cond_comm:
+                raise ValueError(
+                    f"UNANCHORED-CONDITIONAL-DEP: DAG requires >= {m_cond_comm} conditional dependencies, got {len(deps)}"
+                )
+            for idx, dep in enumerate(deps):
+                t_m = _nonneg_int(dep["t_meas"], f"conditional_dependencies[{idx}].t_meas")
+                t_f = _nonneg_int(dep["t_fix"], f"conditional_dependencies[{idx}].t_fix")
+                if t_f > t_last_active:
+                    raise ValueError(
+                        f"UNANCHORED-CONDITIONAL-DEP: dep[{idx}] t_fix={t_f} > last active tick {t_last_active}"
+                    )
+                if meas_prefixes:
+                    mp = meas_prefixes[idx] if idx < len(meas_prefixes) else meas_prefixes[-1]
+                    d_pref = compute_min_active_depth_from_pairs(mp["prefix_pareto"], tau_op, delta_lat, k_pipe)
+                    if t_m < t_first_active + d_pref:
+                        raise ValueError(
+                            f"UNANCHORED-CONDITIONAL-DEP: dep[{idx}] t_meas={t_m} < causal prefix bound {t_first_active + d_pref}"
+                        )
+                    need_nc = int(mp.get("min_prefix_nc", 0))
+                    if cons_timeline and need_nc > 0:
+                        started_nc = sum(cnt for tb, cnt in cons_timeline if tb <= t_m)
+                        if started_nc < need_nc:
+                            raise ValueError(
+                                f"UNANCHORED-CONDITIONAL-DEP: dep[{idx}] t_meas={t_m} sees only {started_nc} < {need_nc} causal non-Clifford consumptions"
+                            )
+
+    # 4. Per-sector Window Wall & pipeline qubit reservation on qLDPC windowed engines
+    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert"):
+        bp = lmap.get("block_packing")
+        if not isinstance(bp, dict):
+            raise ValueError("LOWERING-MISSING: ftqc_algo_cert-4 qLDPC engine requires lowering_map.block_packing")
+        req_k = _pos_int(bp["required_logical_qubits"], "block_packing.required_logical_qubits")
+        k_blk = _pos_int(bp["k_block"], "block_packing.k_block")
+        n_blk = _pos_int(bp["n_blocks"], "block_packing.n_blocks")
+        dag_w = int(dag_summaries[0]["width"]) if dag_summaries else 0
+        if dag_w > 0 and req_k < dag_w:
+            raise ValueError(f"LOWERING-PACKING-INSUFFICIENT: required_logical_qubits={req_k} < QASM width={dag_w}")
+
+        rb = ft_info.get("resource_breakdown", {})
+        q_peak = int(rb.get("Q_peak", sched_info.get("Q_peak", 0)))
+        fac_q = int(rb.get("factory_qubits", 0))
+        bridge_q = int(ftb.get("surgery_bridge_qubits", rb.get("surgery_bridge_qubits", 0)))
+        non_fac_q = q_peak - fac_q
+        blocks = ft_info.get("blocks", [])
+        req_phys_blk = max((int(blk.get("physical_qubits_per_block", 0)) for blk in blocks), default=0)
+
+        if k_pipe >= 2:
+            logical_capacity_ok = (n_blk * k_blk >= max(req_k, dag_w) + b_pipe)
+            phys_buffer_ok = (req_phys_blk > 0 and non_fac_q >= n_blk * req_phys_blk + bridge_q + b_pipe)
+            if not (logical_capacity_ok or phys_buffer_ok):
+                raise ValueError(
+                    f"UNPAID-PIPELINING-BUFFER: pipeline_buffer_qubits={b_pipe} not covered by logical capacity "
+                    f"({n_blk * k_blk} vs {max(req_k, dag_w) + b_pipe}) or non-factory physical budget"
+                )
+        if req_phys_blk > 0 and non_fac_q < n_blk * req_phys_blk + bridge_q:
+            raise ValueError(
+                f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < n_blocks({n_blk}) * {req_phys_blk} + bridge({bridge_q})"
+            )
+
+        d_live = _pos_int(lmap.get("live_duration_ticks", sched_info["D_ticks"]), "lowering_map.live_duration_ticks")
+        if d_live < int(sched_info["D_ticks"]) or (min_d_v2 > 0 and d_live < min_d_v2):
+            raise ValueError(
+                f"WINDOW-WALL-UNDERCOUNT: live_duration_ticks={d_live} < max(D_ticks={sched_info['D_ticks']}, D_v2={min_d_v2})"
+            )
+
+        x_wins = 0
+        z_wins = 0
+        win_ticks_x = 0
+        win_ticks_z = 0
+        for blk in blocks:
+            cnt = int(blk.get("count", 1))
+            sec = str(blk.get("sector", "XZ")).upper()
+            wt = int(blk.get("window_ticks", lmap.get("window_ticks", 20)))
+            if blk.get("source") == "live_windowed_qldpc_cluster":
+                x_wins += cnt
+                z_wins += cnt
+                win_ticks_x = max(win_ticks_x, wt)
+                win_ticks_z = max(win_ticks_z, wt)
+                continue
+            if sec in ("X", "XZ"):
+                x_wins += cnt
+                win_ticks_x = max(win_ticks_x, wt)
+            if sec in ("Z", "XZ"):
+                z_wins += cnt
+                win_ticks_z = max(win_ticks_z, wt)
+
+        if x_wins == 0 or z_wins == 0 or win_ticks_x <= 0 or win_ticks_z <= 0:
+            raise ValueError(
+                f"WINDOW-WALL-UNDERCOUNT: missing certified memory windows in X ({x_wins}) or Z ({z_wins}) sector"
+            )
+        min_nw_x = n_blk * ((d_live + win_ticks_x - 1) // win_ticks_x)
+        min_nw_z = n_blk * ((d_live + win_ticks_z - 1) // win_ticks_z)
+        if x_wins < min_nw_x or z_wins < min_nw_z:
+            raise ValueError(
+                f"WINDOW-WALL-UNDERCOUNT: (X={x_wins}, Z={z_wins}) < required per-sector Window Wall ({min_nw_x}, {min_nw_z}) "
+                f"for n_blk={n_blk}, d_live={d_live}, T_win=({win_ticks_x}, {win_ticks_z})"
+            )
+
+    return {
+        "strict_v4": True,
+        "clock_unit": clock_unit,
+        "clock_kappa": clock_kappa,
+        "min_logical_depth_v2": min_d_v2,
+        "pipeline_depth": k_pipe,
+        "pipeline_buffer_qubits": b_pipe,
+        "active_span_ticks": active_span,
+    }
+
+
 def audit_lowering(
     spec: dict[str, Any],
     logical_out: list[dict[str, Any]],
@@ -116,6 +330,7 @@ def audit_lowering(
     ft_info: dict[str, Any],
     *,
     strict: bool = True,
+    strict_v4: bool = False,
 ) -> dict[str, Any]:
     """Audit binding between verified `logical_checks`, `lowering_map`, `schedule`, and `ft_bound`."""
     if strict and not logical_out:
@@ -316,7 +531,7 @@ def audit_lowering(
                 if isinstance(qf, dict) and str(qf.get("scheme", "")) != "two-tier-rs-ccz":
                     raise ValueError(f"C79-INVALID-PATH2-MAGIC: {rk!r} uses {qf.get('scheme')!r}")
 
-    return {
+    out = {
         "validated": True,
         "reaction_latency_ticks": delta_lat,
         "required_logical_counts": req,
@@ -324,3 +539,6 @@ def audit_lowering(
         "covered_magic_units": covered_magic_units,
         "causality": causality_summary,
     }
+    if strict_v4:
+        out["v4_audit"] = _audit_lowering_v4(spec, logical_out, sched_info, ft_info, lmap, req, delta_lat)
+    return out

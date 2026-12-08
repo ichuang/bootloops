@@ -168,13 +168,15 @@ def audit_registry_provenance(
 
 
 @lru_cache(maxsize=64)
-def _cached_qldpc_problem(
+def _cached_qldpc_problem_with_meta(
     code_name: str,
     model_scope: str,
     sector: str,
     rounds: int,
     schedule: str,
     prior: str,
+    circuit_kind: str = "memory",
+    direction: str = "A_to_B",
 ):
     from ftqc_decoders.cluster_cert import (
         build_bb_fold_h_circuit,
@@ -184,16 +186,52 @@ def _cached_qldpc_problem(
     )
     from ftqc_decoders.dem import DecodingProblem
 
+    def _load_target_code(cname: str):
+        if cname.startswith("tri_L") and "_fanX" in cname:
+            from ftqc_compose.transversal_ccz_verify import load_swapped_tricycle_css
+
+            rest = cname[len("tri_L"):]
+            l_str, m_str = rest.split("_fanX", 1)
+            L_val, m_val = int(l_str), int(m_str)
+            return load_swapped_tricycle_css(L_val, L_val, L_val, fanout_m=m_val)["css_code"]
+        from ftqc_codes import codes as fcodes
+
+        return fcodes.load(cname)
+
     if model_scope in ("circuit", "tcx", "fold_h"):
+        c_obj = _load_target_code(code_name)
+        phys_q = c_obj.n + len(c_obj.hx) + len(c_obj.hz)
         if schedule == "bb_fold_h" or model_scope == "fold_h":
             circ = build_bb_fold_h_circuit(code_name, basis=sector, rounds=rounds)
-            return problem_from_audit_model_for_cluster(circ, prior=prior, sector=sector)
-        circ = build_qldpc_memory_circuit(code_name, basis=sector, rounds=rounds, schedule=schedule)
-        return problem_from_circuit_for_cluster(circ, prior=prior, sector=sector)
-    from ftqc_codes import codes as fcodes
+            return problem_from_audit_model_for_cluster(circ, prior=prior, sector=sector), 20, phys_q
+        if circuit_kind == "two_block_cnot":
+            from ftqc_compose.qldpc_magic_factories import build_two_block_transversal_cnot_circuit
 
-    c_obj = fcodes.load(code_name)
-    return DecodingProblem.from_css_code(c_obj, sector=sector.upper(), prior=prior)
+            circ, nticks = build_two_block_transversal_cnot_circuit(
+                c_obj, rounds=rounds, basis=sector, schedule=schedule, direction=direction
+            )
+            prob = problem_from_circuit_for_cluster(circ, prior=prior, sector=sector)
+            phys_q = c_obj.n + len(c_obj.hx) + len(c_obj.hz)
+            return prob, nticks, phys_q
+        circ = build_qldpc_memory_circuit(c_obj, basis=sector, rounds=rounds, schedule=schedule)
+        prob = problem_from_circuit_for_cluster(circ, prior=prior, sector=sector)
+        phys_q = c_obj.n + len(c_obj.hx) + len(c_obj.hz)
+        return prob, len(circ.ticks), phys_q
+
+    c_obj = _load_target_code(code_name)
+    phys_q = c_obj.n + len(c_obj.hx) + len(c_obj.hz)
+    return DecodingProblem.from_css_code(c_obj, sector=sector.upper(), prior=prior), 1, phys_q
+
+
+def _cached_qldpc_problem(
+    code_name: str,
+    model_scope: str,
+    sector: str,
+    rounds: int,
+    schedule: str,
+    prior: str,
+):
+    return _cached_qldpc_problem_with_meta(code_name, model_scope, sector, rounds, schedule, prior)[0]
 
 
 def verify_registry_cluster_term(
@@ -240,18 +278,22 @@ def verify_registry_cluster_term(
         raise ValueError(f"CLUSTER-UNVERIFIED: registry {reg_id!r} lacks polynomial failing_weights_by_size_exact")
 
     prob: DecodingProblem | None = None
+    _win_ticks = int(entry.get("window_ticks", cert_body.get("window_ticks", 0)))
+    _phys_blk_q = int(entry.get("physical_qubits_per_block", cert_body.get("physical_qubits_per_block", 0)))
     if isinstance(payload.get("stim_dem_text"), str):
         prob = DecodingProblem.from_stim_dem_text(payload["stim_dem_text"])
     elif isinstance(entry.get("qldpc_study"), dict):
         qs = entry["qldpc_study"]
         prior_str = str(cert_body.get("physical_p", qs.get("physical_p", "1/10000")))
-        prob = _cached_qldpc_problem(
+        prob, _win_ticks, _phys_blk_q = _cached_qldpc_problem_with_meta(
             str(qs["code"]),
             str(qs.get("model_scope", "static")),
             str(qs.get("sector", qs.get("basis", "Z"))),
             int(qs.get("rounds", 2)),
             str(qs.get("schedule", qs.get("layout", "flagged"))),
             prior_str,
+            str(qs.get("circuit_kind", "memory")),
+            str(qs.get("direction", "A_to_B")),
         )
 
     if prob is not None:
@@ -286,10 +328,14 @@ def verify_registry_cluster_term(
         "ler_hi_exact": f"{ler_exact.numerator}/{ler_exact.denominator}",
     })
     code_name = str(entry.get("qldpc_study", {}).get("code", "")) if isinstance(entry.get("qldpc_study"), dict) else ""
+    sec_str = str(entry.get("qldpc_study", {}).get("sector", entry.get("qldpc_study", {}).get("basis", "XZ"))).upper() if isinstance(entry.get("qldpc_study"), dict) else "XZ"
     return {
         "registry_id": reg_id,
         "sha256": sha,
         "code": code_name,
+        "sector": sec_str,
+        "window_ticks": _win_ticks if _win_ticks > 0 else 20,
+        "physical_qubits_per_block": _phys_blk_q,
         "model_scope": model_scope,
         "r_cert": r_cert,
         "ler_exact": ler_exact,
