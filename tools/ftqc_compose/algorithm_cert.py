@@ -47,6 +47,7 @@ ENGINE_VERSIONS = {
     "windowed-matching-peierls": "windowed-matching-peierls-2",
     "windowed-cluster-cert": "windowed-cluster-cert-2",
     "windowed-percolation-cert": "windowed-percolation-cert-1",
+    "windowed-symplectic-cluster-cert": "windowed-symplectic-cluster-cert-1",
     "native-runway-adder": "native-runway-adder-1",
     "native-multi-call-runway-adder": "native-multi-call-runway-adder-1",
     "concat-rs-bb": "concat-rs-bb-2",
@@ -2317,6 +2318,7 @@ def _eval_ft_bound(
                                 physical_p=p,
                                 noise_model=noise_model,
                                 decoder_cfg=dec_cfg,
+                                pinned_noise_rates=noise_rates,
                             )
                             if vcr.get("code") and vcr["code"] != bcode_req:
                                 raise ValueError(
@@ -2497,7 +2499,7 @@ def _eval_ft_bound(
             compile_steane_ancilla_factory,
         )
         from ftqc_non_css.roster import get_code as non_css_get_code
-        from ftqc_non_css.schedules import build_closed_box_spam, pure_z_stabilizer_rank
+        from ftqc_non_css.schedules import compile_verified_s2_spam_circuit, pure_z_stabilizer_rank
 
         eff_rates = noise_rates if noise_rates is not None else {k: p for k in NOISE_RATE_KEYS}
         qldpc_facs = ft_spec.get("qldpc_factories", {})
@@ -2685,7 +2687,10 @@ def _eval_ft_bound(
                 _wpc_bs["window_ticks"] = int(pt.get("window_ticks", vpr.get("window_ticks", 20)))
             block_summaries.append(_wpc_bs)
 
-        # C32: Closed-box Verified Mode S2 non-CSS SPAM check
+        # C32 + Theorem N3: Closed-box compiled offline-per_cat Verified Mode S2 non-CSS SPAM
+        n_blocks_decl = _pos_int(ft_spec.get("n_blocks", 1), "ft_bound.n_blocks") if "n_blocks" in ft_spec else 1
+        max_data_n = max((non_css_get_code(cn)[0].n for cn in verified_codes), default=0)
+        spam_err = Fraction(0)
         spam_summary = None
         if closed_box and has_non_css_block:
             scfg = ft_spec.get("non_css_spam")
@@ -2693,30 +2698,44 @@ def _eval_ft_bound(
                 raise ValueError("UNCOSTED-NONCSS-SPAM: non-CSS / mixed-SPAM block requires non_css_spam.spam_mode == 'verified_s2'")
             ref_code, _ = non_css_get_code(verified_codes[0])
             d_req = int(min_d_eff or 3)
-            spam_res = build_closed_box_spam(
-                ref_code,
-                spam_mode="verified_s2",
-                d_lb=d_req,
-                d_ver_chk=_pos_int(scfg.get("d_ver_chk", 0), "non_css_spam.d_ver_chk"),
-                p_prep=eff_rates["p_prep"],
-                p_meas=eff_rates["p_meas"],
-                p_gate=eff_rates["p_2q"],
-                p_idle=eff_rates["p_idle"],
-                enc_depth=_pos_int(scfg.get("enc_depth", max(4, max(ref_code.check_weights()))), "non_css_spam.enc_depth"),
-            )
-            rho_sp = probability(scfg.get("rho_rej", "1/20"))
-            if rho_sp <= 0:
-                raise ValueError("UNCOSTED-NONCSS-SPAM: SPAM verification requires finite positive rho_rej retry model")
+            d_ver_chk_req = _pos_int(scfg.get("d_ver_chk", 0), "non_css_spam.d_ver_chk")
+            if d_ver_chk_req < d_req:
+                raise ValueError(f"UNVERIFIED-NONCSS-SPAM: Mode S2 requires d_ver_chk={d_ver_chk_req} >= d_eff={d_req}")
             r_max_sp = _pos_int(scfg.get("r_max", 30), "non_css_spam.r_max")
+            r_max_cat_sp = _pos_int(scfg.get("r_max_cat", min(12, r_max_sp)), "non_css_spam.r_max_cat")
+            r_max_blk_sp = _pos_int(scfg.get("r_max_blk", r_max_sp), "non_css_spam.r_max_blk")
             n_blk_spam = _pos_int(scfg.get("blocks", 1), "non_css_spam.blocks")
-            spam_exh = n_blk_spam * (rho_sp ** r_max_sp)
-            cluster_err += spam_exh
+            if n_blk_spam < n_blocks_decl:
+                raise ValueError(f"UNCOSTED-NONCSS-SPAM: non_css_spam.blocks={n_blk_spam} < n_blocks={n_blocks_decl}")
+            k_used_sp = _pos_int(scfg["k_used"], "non_css_spam.k_used") if "k_used" in scfg else None
+            spam_res = compile_verified_s2_spam_circuit(
+                ref_code,
+                d_ver_chk=d_ver_chk_req,
+                k_used=k_used_sp,
+                r_max_cat=r_max_cat_sp,
+                r_max_blk=r_max_blk_sp,
+                noise_rates=eff_rates,
+            )
+            if "rho_rej" in scfg:
+                rho_sp = probability(scfg["rho_rej"])
+                if rho_sp <= 0:
+                    raise ValueError("UNCOSTED-NONCSS-SPAM: SPAM verification requires finite positive rho_rej retry model")
+                if rho_sp < spam_res["noncat_p_sum"]:
+                    raise ValueError(
+                        f"UNCOSTED-NONCSS-SPAM: declared rho_rej={rho_sp} < compiled noncat_p_sum={spam_res['noncat_p_sum']}"
+                    )
+            spam_err = n_blk_spam * spam_res["eps_spam_1blk"]
+            cluster_err += spam_err
             spam_summary = {
                 "spam_mode": "verified_s2",
                 "d_spam": int(spam_res["d_spam"]),
                 "d_ver_chk": int(spam_res["d_ver_chk"]),
+                "k_used": int(spam_res["k_used"]),
                 "blocks": n_blk_spam,
-                "spam_retry_exhaustion_upper": f"{spam_exh.numerator}/{spam_exh.denominator}",
+                "max_rho_cat": spam_res["max_rho_cat_exact"],
+                "noncat_p_sum": spam_res["noncat_p_sum_exact"],
+                "eps_spam_1blk": spam_res["eps_spam_1blk_exact"],
+                "spam_error_upper": str(up(spam_err, SIG)),
             }
 
         # Magic resource accounting (`surface-ccz`, `surface-rm15`, `pinnacle-inblock-distill`, `oratomic-5block-ccz`, `audited-magic-transfer`)
@@ -2727,9 +2746,11 @@ def _eval_ft_bound(
             certify_surface_rm15_factory,
             load_bound_cache_receipts,
         )
-        from ftqc.registry import verify_registry_bound, verify_registry_percolation_term as _vpr_fac
+        from ftqc.registry import get_registry_entry, verify_registry_bound, verify_registry_cluster_term as _vcr_fac, verify_registry_percolation_term as _vpr_fac
 
         dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
+        cross_required_min_bridge = 0
+        cross_required_ccz_wins = 0
         for rkind, need_cnt in consumed_res.items():
             if rkind in verified_ancilla_facs:
                 continue
@@ -2754,41 +2775,81 @@ def _eval_ft_bound(
                     derived_qldpc_facs[rkind] = _info
                     magic_err += _add_err
                 elif qscheme in ("pinnacle-inblock-distill", "oratomic-5block-ccz"):
+                    from ftqc_codes import codes as fcodes, gf2 as fgf2
                     bcode_req = qf.get("code")
                     if not isinstance(bcode_req, str) or not bcode_req:
                         raise ValueError(f"{rkind}: {qscheme} requires qldpc_factories[{rkind!r}].code")
-                    rid = qf.get("block_registry_id") or qf.get("registry_id")
-                    if not isinstance(rid, str) or not rid:
-                        raise ValueError(f"CLUSTER-UNVERIFIED: {qscheme} requires registered percolation block_registry_id")
-                    _ark_f, _arec_f, _afp_f = _resolve_and_check_ancilla_factory(qf, code_hint=bcode_req)
-                    vcr = _vpr_fac(
-                        {"registry_id": rid, "registry_sha256": qf.get("block_registry_sha256") or qf.get("registry_sha256"), "distance_registry_id": qf.get("distance_registry_id"), "distance_registry_id_x": qf.get("distance_registry_id_x"), "distance_registry_id_z": qf.get("distance_registry_id_z"), "ancilla_retry": qf.get("ancilla_retry"), "stage1_trapping": qf.get("stage1_trapping")},
-                        physical_p=p,
-                        noise_model=noise_model,
-                        require_stage1_lrat=strict,
-                        pinned_noise_rates=eff_rates,
-                        ancilla_factory_params=_afp_f,
-                        require_ancilla_factory=strict,
-                    )
-                    if strict and vcr["model_scope"] in ("steane_ec", "knill_ec") and _arec_f is None:
-                        raise ValueError(
-                            f"UNCOSTED-ANCILLA-SUPPLY: magic factory {rkind!r} block {rid!r} ({vcr['model_scope']}) requires a scheduled ancilla factory"
+                    css_cluster_rids: list[tuple[str, str | None]] = []
+                    if qf.get("block_registry_id_z"):
+                        css_cluster_rids.append((str(qf["block_registry_id_z"]), qf.get("block_registry_sha256_z")))
+                    if qf.get("block_registry_id_x"):
+                        css_cluster_rids.append((str(qf["block_registry_id_x"]), qf.get("block_registry_sha256_x")))
+                    rid_single = qf.get("block_registry_id") or qf.get("registry_id")
+                    if not css_cluster_rids and isinstance(rid_single, str) and rid_single:
+                        if get_registry_entry(rid_single).get("kind") == "cluster_cert":
+                            css_cluster_rids.append((rid_single, qf.get("block_registry_sha256") or qf.get("registry_sha256")))
+
+                    if css_cluster_rids:
+                        fac_ler = Fraction(0)
+                        for cl_rid, cl_sha in css_cluster_rids:
+                            vcl = _vcr_fac(
+                                {"registry_id": cl_rid, "registry_sha256": cl_sha},
+                                physical_p=p,
+                                noise_model=noise_model,
+                                decoder_cfg={"algorithm": "localized", "r": 1, "r_ball": 1},
+                                pinned_noise_rates=eff_rates,
+                            )
+                            if vcl.get("code") and vcl["code"] != bcode_req:
+                                raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode_req!r} != {vcl['code']!r}")
+                            fac_ler += vcl["ler_exact"]
+                        c_fac = fcodes.load(bcode_req)
+                        fc_is_css = True
+                        fc_n = c_fac.n
+                        fc_k = c_fac.n - fgf2.rank(c_fac.hx) - fgf2.rank(c_fac.hz)
+                        fc_blk_n = max(2 * c_fac.n, c_fac.n + len(c_fac.hx) + len(c_fac.hz))
+                    else:
+                        if not isinstance(rid_single, str) or not rid_single:
+                            raise ValueError(f"CLUSTER-UNVERIFIED: {qscheme} requires registered block_registry_id")
+                        _ark_f, _arec_f, _afp_f = _resolve_and_check_ancilla_factory(qf, code_hint=bcode_req)
+                        vcr = _vpr_fac(
+                            {"registry_id": rid_single, "registry_sha256": qf.get("block_registry_sha256") or qf.get("registry_sha256"), "distance_registry_id": qf.get("distance_registry_id"), "distance_registry_id_x": qf.get("distance_registry_id_x"), "distance_registry_id_z": qf.get("distance_registry_id_z"), "ancilla_retry": qf.get("ancilla_retry"), "stage1_trapping": qf.get("stage1_trapping")},
+                            physical_p=p,
+                            noise_model=noise_model,
+                            require_stage1_lrat=strict,
+                            pinned_noise_rates=eff_rates,
+                            ancilla_factory_params=_afp_f,
+                            require_ancilla_factory=strict,
                         )
-                    if vcr["code"] != bcode_req:
-                        raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode_req!r} != {vcr['code']!r}")
-                    fc_obj, _ = non_css_get_code(bcode_req)
+                        if strict and vcr["model_scope"] in ("steane_ec", "knill_ec") and _arec_f is None:
+                            raise ValueError(
+                                f"UNCOSTED-ANCILLA-SUPPLY: magic factory {rkind!r} block {rid_single!r} ({vcr['model_scope']}) requires a scheduled ancilla factory"
+                            )
+                        if vcr["code"] != bcode_req:
+                            raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode_req!r} != {vcr['code']!r}")
+                        fc_obj, _ = non_css_get_code(bcode_req)
+                        fc_is_css = bool(fc_obj.is_css)
+                        fc_n = fc_obj.n
+                        fc_k = fc_obj.k
+                        fc_blk_n = int(vcr["physical_qubits_per_block"])
+                        fac_ler = vcr["ler_exact"]
+
                     if strict_v4:
                         _enforce_oratomic_pinnacle_v4(qscheme, qf, rkind, bcode_req, (min_order - 1) if min_order is not None else None)
-                    elif qscheme == "oratomic-5block-ccz" and (not fc_obj.is_css) and not qf.get("transversal_ccz_receipt_sha256"):
+                    elif qscheme == "oratomic-5block-ccz" and (not fc_is_css) and not qf.get("transversal_ccz_receipt_sha256"):
                         raise ValueError("NON-CSS-REQUIRES-KNILL: oratomic-5block-ccz requires CSS or proved transversal CCZ")
+
+                    if has_non_css_block and fc_is_css and qscheme == "oratomic-5block-ccz":
+                        req_min_cross_bridge = max(2 * max_data_n, fc_n)
+                        cross_required_min_bridge = max(cross_required_min_bridge, req_min_cross_bridge)
+                        cross_required_ccz_wins += ncnt
                     ib_spec = dict(qf)
                     ib_spec["physical_p"] = f"{p.numerator}/{p.denominator}"
                     ib_spec["noise"] = dec_noise
                     der = certify_inblock_distillation_factory(
                         ib_spec,
-                        block_cluster_ler_exact=vcr["ler_exact"],
-                        block_n=int(vcr["physical_qubits_per_block"]),
-                        block_k=fc_obj.k,
+                        block_cluster_ler_exact=fac_ler,
+                        block_n=fc_blk_n,
+                        block_k=fc_k,
                         block_ticks_per_round=_pos_int(qf.get("block_ticks_per_round", 20), f"{rkind}.block_ticks_per_round"),
                         strict=True,
                     )
@@ -2848,15 +2909,67 @@ def _eval_ft_bound(
         if not fac_q:
             fac_q = sum(int(fb.get("q_span", 0)) for fb in sched_info.get("factories", []))
         bridge_q = _nonneg_int(ft_spec.get("surgery_bridge_qubits", 0), "ft_bound.surgery_bridge_qubits")
+        bridge_err = Fraction(0)
+        bridge_summary = None
+        if cross_required_min_bridge > 0:
+            if bridge_q < cross_required_min_bridge:
+                raise ValueError(
+                    f"SURGERY-BRIDGE-UNDERPRICED: cross-code bridge {bridge_q} < max(2*n_data, n_fac)={cross_required_min_bridge}"
+                )
+            cb = ft_spec.get("cross_code_bridge")
+            if not isinstance(cb, dict):
+                raise ValueError("UNCOSTED-BRIDGE-ERROR: cross-code CSS magic factory requires ft_bound.cross_code_bridge")
+            cb_wins = _pos_int(cb.get("bridge_windows", 0), "cross_code_bridge.bridge_windows")
+            if cb_wins < cross_required_ccz_wins:
+                raise ValueError(
+                    f"UNCOSTED-BRIDGE-ERROR: bridge_windows={cb_wins} < consumed_ccz={cross_required_ccz_wins}"
+                )
+            bmode = str(cb.get("bridge_mode", ""))
+            if bmode == "surface_lattice_surgery":
+                from .windowed_cluster import certify_windowed_matching_peierls
+                d_br = _pos_int(cb.get("d_bridge", 0), "cross_code_bridge.d_bridge")
+                if 2 * d_br * d_br > bridge_q:
+                    raise ValueError(f"SURGERY-BRIDGE-UNDERPRICED: 2*d_bridge^2={2*d_br*d_br} > bridge_q={bridge_q}")
+                mr_br = _pos_int(cb.get("merge_rounds", d_br), "cross_code_bridge.merge_rounds")
+                br_br = _pos_int(cb.get("buffer_rounds", d_br), "cross_code_bridge.buffer_rounds")
+                if mr_br < d_br or br_br < d_br:
+                    raise ValueError(f"UNCOSTED-BRIDGE-ERROR: merge/buffer rounds ({mr_br},{br_br}) < d_bridge={d_br}")
+                w_res = certify_windowed_matching_peierls({
+                    "circuit_kind": "patch_pair",
+                    "distance": d_br,
+                    "rounds": mr_br + br_br,
+                    "physical_p": f"{p.numerator}/{p.denominator}",
+                    "noise": dec_noise,
+                    "noise_rates": {k: f"{v.numerator}/{v.denominator}" for k, v in eff_rates.items()},
+                })
+                unit_br_err = Fraction(w_res["ler_hi_exact"])
+            elif bmode == "registry_symplectic_cluster":
+                from ftqc.registry import verify_registry_symplectic_cluster_term
+                vbr = verify_registry_symplectic_cluster_term(cb, physical_p=p, noise_model=noise_model, decoder_cfg={"algorithm": "localized", "r": 1, "r_ball": 1}, pinned_noise_rates=eff_rates)
+                if int(vbr["physical_qubits_per_block"]) > bridge_q:
+                    raise ValueError(f"SURGERY-BRIDGE-UNDERPRICED: bridge cert requires {vbr['physical_qubits_per_block']} > {bridge_q}")
+                unit_br_err = vbr["ler_exact"]
+            elif bmode == "registry_cluster":
+                vbr = _vcr_fac(cb, physical_p=p, noise_model=noise_model, decoder_cfg={"algorithm": "localized", "r": 1, "r_ball": 1}, pinned_noise_rates=eff_rates)
+                unit_br_err = vbr["ler_exact"]
+            else:
+                raise ValueError(f"UNCOSTED-BRIDGE-ERROR: unknown bridge_mode {bmode!r}")
+            bridge_err = cb_wins * unit_br_err
+            bridge_summary = {
+                "bridge_mode": bmode,
+                "bridge_windows": cb_wins,
+                "unit_bridge_error_upper": str(up(unit_br_err, SIG)),
+                "bridge_error_upper": str(up(bridge_err, SIG)),
+            }
+
         data_q = max(0, q_peak - fac_q - bridge_q)
-        n_blocks_decl = _pos_int(ft_spec.get("n_blocks", 1), "ft_bound.n_blocks") if "n_blocks" in ft_spec else 1
-        # C36: Active + bridge region must cover all physical qubits (including Knill/Steane 3n ancillas)
-        if strict and (q_peak - fac_q) < n_blocks_decl * max_phys_per_block:
+        # C36 + Theorem N3: Data+ancilla region (excluding factory & bridge) must cover n_blocks * phys_per_block
+        if strict and (q_peak - fac_q - bridge_q) < n_blocks_decl * max_phys_per_block:
             raise ValueError(
-                f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {q_peak - fac_q} < {n_blocks_decl} * {max_phys_per_block}"
+                f"UNCOSTED-ANCILLA-RETRY: non-factory/non-bridge qubits {q_peak - fac_q - bridge_q} < {n_blocks_decl} * {max_phys_per_block}"
             )
         fac_share = Fraction(fac_q, max(1, q_peak))
-        total_ft = min(Fraction(1), cluster_err + magic_err + ancilla_err + retry_tail)
+        total_ft = min(Fraction(1), cluster_err + magic_err + ancilla_err + bridge_err + retry_tail)
         res_ft = {
             "engine": "windowed-percolation-cert",
             "decoder": dec_cfg,
@@ -2876,8 +2989,407 @@ def _eval_ft_bound(
             "retry_exhaustion_upper": str(retry_tail),
             "effective_fault_order": min_order if min_order is not None else 2,
         }
+        if bridge_summary is not None:
+            res_ft["cross_code_bridge"] = bridge_summary
+            res_ft["bridge_error_upper"] = str(up(bridge_err, SIG))
         if spam_summary is not None:
             res_ft["non_css_spam"] = spam_summary
+            res_ft["spam_error_upper"] = str(up(spam_err, SIG))
+        return total_ft, res_ft
+
+    if eng == "windowed-symplectic-cluster-cert":
+        from ftqc_decoders.cluster_cert import RefusalError as ClusterRefusal, require_local_decoder
+        from ftqc.registry import (
+            get_registry_entry,
+            verify_registry_bound,
+            verify_registry_cluster_term as _vcr_fac,
+            verify_registry_percolation_term as _vpr_fac,
+            verify_registry_symplectic_cluster_term,
+        )
+        from ftqc_non_css.roster import get_code as non_css_get_code
+        from ftqc_non_css.schedules import compile_verified_s2_spam_circuit, pure_z_stabilizer_rank
+        from .inblock_factory import certify_inblock_distillation_factory
+        from .surface_magic_factory import (
+            audit_msc3_cultivation_gap,
+            certify_surface_ccz_factory,
+            certify_surface_rm15_factory,
+            load_bound_cache_receipts,
+        )
+        from .windowed_cluster import certify_windowed_matching_peierls
+
+        def _has_forbidden_key_sc(obj, banned_keys):
+            if isinstance(obj, dict):
+                for k, v in obj.items():
+                    if k in banned_keys or _has_forbidden_key_sc(v, banned_keys):
+                        return True
+                return False
+            if isinstance(obj, list):
+                return any(_has_forbidden_key_sc(v, banned_keys) for v in obj)
+            return False
+
+        if _has_forbidden_key_sc(ft_spec, ("verified_component_radius",)):
+            raise ValueError("UNVERIFIED-RADIUS-FORBIDDEN: symplectic cluster bounds require live-replayed witnesses")
+        if _has_forbidden_key_sc(ft_spec, ("paper_claims",)):
+            raise ValueError("CODE-RECEIPT-UNVERIFIED: paper_claims smuggled into windowed-symplectic-cluster-cert")
+
+        dec_cfg = ft_spec.get("decoder")
+        try:
+            require_local_decoder(dec_cfg)
+        except ClusterRefusal as exc:
+            raise ValueError(f"{exc.code}: {exc}") from exc
+
+        terms = ft_spec.get("certified_symplectic_cluster_terms", [])
+        if not isinstance(terms, list) or not terms:
+            raise ValueError("CLUSTER-UNVERIFIED: windowed-symplectic-cluster-cert requires certified_symplectic_cluster_terms")
+
+        eff_rates = noise_rates if noise_rates is not None else {k: p for k in NOISE_RATE_KEYS}
+        dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
+
+        cluster_err = Fraction(0)
+        magic_err = Fraction(0)
+        min_order = None
+        min_d_eff = None
+        max_phys_per_block = 0
+        block_summaries = []
+        verified_codes: list[str] = []
+        has_non_css_block = False
+
+        for idx, st_term in enumerate(terms):
+            mult = _pos_int(st_term.get("count", 1), f"certified_symplectic_cluster_terms[{idx}].count")
+            vst = verify_registry_symplectic_cluster_term(
+                st_term,
+                physical_p=p,
+                noise_model=noise_model,
+                decoder_cfg=dec_cfg,
+                pinned_noise_rates=eff_rates,
+            )
+            c_obj, _ = non_css_get_code(vst["code"])
+            pz_rank = pure_z_stabilizer_rank(c_obj)
+            if (not c_obj.is_css) or (pz_rank == 0):
+                has_non_css_block = True
+            verified_codes.append(vst["code"])
+            d_eff_here = int(vst["d_eff"])
+            min_d_eff = d_eff_here if min_d_eff is None else min(min_d_eff, d_eff_here)
+            max_phys_per_block = max(max_phys_per_block, int(vst["physical_qubits_per_block"]))
+            c_ler = vst["ler_exact"]
+            cluster_err += mult * c_ler
+            ord_here = int(vst["w_max"]) + 1
+            min_order = ord_here if min_order is None else min(min_order, ord_here)
+            block_summaries.append({
+                "source": "registry_symplectic_cluster_cert",
+                "registry_id": vst["registry_id"],
+                "registry_sha256": vst["sha256"],
+                "code": vst["code"],
+                "model_scope": vst["model_scope"],
+                "label": st_term.get("label", vst["registry_id"]),
+                "w_max": vst["w_max"],
+                "count": mult,
+                "unit_ler_hi": str(up(c_ler, SIG)),
+                "physical_qubits_per_block": vst["physical_qubits_per_block"],
+                "distance_sha256s": list(vst.get("distance_sha256s", [])),
+            })
+
+        n_blocks_decl = _pos_int(ft_spec.get("n_blocks", 1), "ft_bound.n_blocks") if "n_blocks" in ft_spec else 1
+        max_data_n = max((non_css_get_code(cn)[0].n for cn in verified_codes), default=0)
+
+        spam_err = Fraction(0)
+        spam_summary = None
+        if closed_box and has_non_css_block:
+            scfg = ft_spec.get("non_css_spam")
+            if not isinstance(scfg, dict) or scfg.get("spam_mode") != "verified_s2":
+                raise ValueError("UNCOSTED-NONCSS-SPAM: non-CSS / mixed-SPAM block requires non_css_spam.spam_mode == 'verified_s2'")
+            ref_code, _ = non_css_get_code(verified_codes[0])
+            d_req = int(min_d_eff or 3)
+            d_ver_chk_req = _pos_int(scfg.get("d_ver_chk", 0), "non_css_spam.d_ver_chk")
+            if d_ver_chk_req < d_req:
+                raise ValueError(f"UNVERIFIED-NONCSS-SPAM: Mode S2 requires d_ver_chk={d_ver_chk_req} >= d_eff={d_req}")
+            r_max_sp = _pos_int(scfg.get("r_max", 30), "non_css_spam.r_max")
+            r_max_cat_sp = _pos_int(scfg.get("r_max_cat", min(12, r_max_sp)), "non_css_spam.r_max_cat")
+            r_max_blk_sp = _pos_int(scfg.get("r_max_blk", r_max_sp), "non_css_spam.r_max_blk")
+            n_blk_spam = _pos_int(scfg.get("blocks", 1), "non_css_spam.blocks")
+            if n_blk_spam < n_blocks_decl:
+                raise ValueError(f"UNCOSTED-NONCSS-SPAM: non_css_spam.blocks={n_blk_spam} < n_blocks={n_blocks_decl}")
+            k_used_sp = _pos_int(scfg["k_used"], "non_css_spam.k_used") if "k_used" in scfg else None
+            spam_res = compile_verified_s2_spam_circuit(
+                ref_code,
+                d_ver_chk=d_ver_chk_req,
+                k_used=k_used_sp,
+                r_max_cat=r_max_cat_sp,
+                r_max_blk=r_max_blk_sp,
+                noise_rates=eff_rates,
+            )
+            if "rho_rej" in scfg:
+                rho_sp = probability(scfg["rho_rej"])
+                if rho_sp <= 0:
+                    raise ValueError("UNCOSTED-NONCSS-SPAM: SPAM verification requires finite positive rho_rej retry model")
+                if rho_sp < spam_res["noncat_p_sum"]:
+                    raise ValueError(
+                        f"UNCOSTED-NONCSS-SPAM: declared rho_rej={rho_sp} < compiled noncat_p_sum={spam_res['noncat_p_sum']}"
+                    )
+            spam_err = n_blk_spam * spam_res["eps_spam_1blk"]
+            cluster_err += spam_err
+            spam_summary = {
+                "spam_mode": "verified_s2",
+                "d_spam": int(spam_res["d_spam"]),
+                "d_ver_chk": int(spam_res["d_ver_chk"]),
+                "k_used": int(spam_res["k_used"]),
+                "blocks": n_blk_spam,
+                "max_rho_cat": spam_res["max_rho_cat_exact"],
+                "noncat_p_sum": spam_res["noncat_p_sum_exact"],
+                "eps_spam_1blk": spam_res["eps_spam_1blk_exact"],
+                "spam_error_upper": str(up(spam_err, SIG)),
+            }
+
+        qldpc_facs = ft_spec.get("qldpc_factories", {})
+        consumed_res = ft_spec.get("consumed_resources", {})
+        derived_qldpc_facs = {}
+        cross_required_min_bridge = 0
+        cross_required_ccz_wins = 0
+
+        for rkind, need_cnt in consumed_res.items():
+            ncnt = _nonneg_int(need_cnt, f"consumed_resources.{rkind}")
+            if ncnt == 0:
+                continue
+            if closed_box and rkind not in qldpc_facs:
+                raise ValueError(f"closed-box violation: consumes {rkind!r} without verified qldpc_factories entry")
+            if rkind in qldpc_facs:
+                qf = qldpc_facs[rkind]
+                qscheme = qf.get("scheme")
+                if qscheme == "msc3_z_flagged":
+                    msc = audit_msc3_cultivation_gap()
+                    raise ValueError(f"{msc['refusal_code']}: {msc['gap_reason']}")
+                if qscheme in ("surface-ccz", "surface-rm15"):
+                    if qf.get("receipt_cache_paths") is not None:
+                        _CACHE_RECORDS.extend(load_bound_cache_receipts(qf["receipt_cache_paths"]))
+                    if qscheme == "surface-rm15":
+                        der = certify_surface_rm15_factory({
+                            "physical_p": str(p),
+                            "noise": dec_noise,
+                            "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
+                            "d1": _pos_int(qf.get("d1", 13), f"{rkind}.d1"),
+                            "d2": _pos_int(qf.get("d2", 17), f"{rkind}.d2"),
+                            "stages": _pos_int(qf.get("stages", 2), f"{rkind}.stages"),
+                        })
+                    else:
+                        der = certify_surface_ccz_factory({
+                            "physical_p": str(p),
+                            "noise": dec_noise,
+                            "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
+                            "d1": _pos_int(qf.get("d1", 15), f"{rkind}.d1"),
+                            "d2": _pos_int(qf.get("d2", 19), f"{rkind}.d2"),
+                            "output_kind": rkind,
+                        })
+                    m_unit = Fraction(der["output_error_exact"])
+                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    for fb in matching_boxes:
+                        if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
+                            raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
+                        if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
+                            raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} < derived")
+                    derived_qldpc_facs[rkind] = {
+                        "scheme": qscheme,
+                        "output_error_upper": der["output_error_upper"],
+                        "accept_prob_lower": der["accept_prob_lower"],
+                        "unit_qubits": der["unit_qubits"],
+                        "unit_ticks": der["unit_ticks"],
+                    }
+                    magic_err += ncnt * m_unit
+                elif qscheme in ("pinnacle-inblock-distill", "oratomic-5block-ccz"):
+                    from ftqc_codes import codes as fcodes, gf2 as fgf2
+                    bcode_req = qf.get("code")
+                    if not isinstance(bcode_req, str) or not bcode_req:
+                        raise ValueError(f"{rkind}: {qscheme} requires qldpc_factories[{rkind!r}].code")
+                    css_cluster_rids: list[tuple[str, str | None]] = []
+                    if qf.get("block_registry_id_z"):
+                        css_cluster_rids.append((str(qf["block_registry_id_z"]), qf.get("block_registry_sha256_z")))
+                    if qf.get("block_registry_id_x"):
+                        css_cluster_rids.append((str(qf["block_registry_id_x"]), qf.get("block_registry_sha256_x")))
+                    rid_single = qf.get("block_registry_id") or qf.get("registry_id")
+                    if not css_cluster_rids and isinstance(rid_single, str) and rid_single:
+                        if get_registry_entry(rid_single).get("kind") == "cluster_cert":
+                            css_cluster_rids.append((rid_single, qf.get("block_registry_sha256") or qf.get("registry_sha256")))
+                    if css_cluster_rids:
+                        fac_ler = Fraction(0)
+                        for cl_rid, cl_sha in css_cluster_rids:
+                            vcl = _vcr_fac(
+                                {"registry_id": cl_rid, "registry_sha256": cl_sha},
+                                physical_p=p,
+                                noise_model=noise_model,
+                                decoder_cfg={"algorithm": "localized", "r": 1, "r_ball": 1},
+                                pinned_noise_rates=eff_rates,
+                            )
+                            if vcl.get("code") and vcl["code"] != bcode_req:
+                                raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode_req!r} != {vcl['code']!r}")
+                            fac_ler += vcl["ler_exact"]
+                        c_fac = fcodes.load(bcode_req)
+                        fc_is_css = True
+                        fc_n = c_fac.n
+                        fc_k = c_fac.n - fgf2.rank(c_fac.hx) - fgf2.rank(c_fac.hz)
+                        fc_blk_n = max(2 * c_fac.n, c_fac.n + len(c_fac.hx) + len(c_fac.hz))
+                    else:
+                        if not isinstance(rid_single, str) or not rid_single:
+                            raise ValueError(f"CLUSTER-UNVERIFIED: {qscheme} requires registered block_registry_id(_x/_z)")
+                        vcr = _vpr_fac(
+                            {"registry_id": rid_single, "registry_sha256": qf.get("block_registry_sha256") or qf.get("registry_sha256")},
+                            physical_p=p,
+                            noise_model=noise_model,
+                            require_stage1_lrat=strict,
+                            pinned_noise_rates=eff_rates,
+                            require_ancilla_factory=False,
+                        )
+                        fc_obj, _ = non_css_get_code(bcode_req)
+                        fc_is_css = bool(fc_obj.is_css)
+                        fc_n = fc_obj.n
+                        fc_k = fc_obj.k
+                        fc_blk_n = int(vcr["physical_qubits_per_block"])
+                        fac_ler = vcr["ler_exact"]
+                        if qscheme == "oratomic-5block-ccz" and (not fc_is_css) and not qf.get("transversal_ccz_receipt_sha256"):
+                            raise ValueError("NON-CSS-REQUIRES-KNILL: oratomic-5block-ccz requires CSS or proved transversal CCZ")
+
+                    if has_non_css_block and fc_is_css and qscheme == "oratomic-5block-ccz":
+                        cross_required_min_bridge = max(cross_required_min_bridge, max(2 * max_data_n, fc_n))
+                        cross_required_ccz_wins += ncnt
+
+                    ib_spec = dict(qf)
+                    ib_spec["physical_p"] = f"{p.numerator}/{p.denominator}"
+                    ib_spec["noise"] = dec_noise
+                    der = certify_inblock_distillation_factory(
+                        ib_spec,
+                        block_cluster_ler_exact=fac_ler,
+                        block_n=fc_blk_n,
+                        block_k=fc_k,
+                        block_ticks_per_round=_pos_int(qf.get("block_ticks_per_round", 20), f"{rkind}.block_ticks_per_round"),
+                        strict=True,
+                    )
+                    m_unit = Fraction(der["output_error_exact"])
+                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    for fb in matching_boxes:
+                        if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
+                            raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
+                        if int(fb.get("outputs_per_delivery", 1)) != int(der["outputs_per_batch"]) or int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
+                            raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} vs derived")
+                    derived_qldpc_facs[rkind] = {
+                        "scheme": qscheme,
+                        "code": bcode_req,
+                        "evidence_kind": der["evidence_kind"],
+                        "output_error_upper": der["output_error_upper"],
+                        "accept_prob_lower": der["accept_prob_lower"],
+                        "unit_qubits": der["unit_qubits"],
+                        "unit_ticks": der["unit_ticks"],
+                        "outputs_per_batch": der["outputs_per_batch"],
+                        "distill_windows": der["distill_windows"],
+                    }
+                    magic_err += ncnt * m_unit
+                elif qscheme == "audited-magic-transfer":
+                    reg_id = qf.get("registry_id")
+                    if not isinstance(reg_id, str) or not reg_id:
+                        raise ValueError(f"ENVELOPE-UNVERIFIED: {rkind}: requires registered registry_id")
+                    _e, reg_payload, _sha = verify_registry_bound(
+                        kind="magic_factory",
+                        reg_id=reg_id,
+                        expected_sha256=qf.get("registry_sha256") or qf.get("source_sha256"),
+                    )
+                    reg_res = reg_payload.get("result", reg_payload)
+                    verified_err = _nonneg_rat(reg_res.get("output_error_exact", reg_res.get("output_error_upper", "1")), f"registry[{reg_id}].output_error_upper")
+                    m_unit = max(verified_err, _nonneg_rat(qf["unit_error_upper"], f"{rkind}.unit_error_upper"))
+                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    magic_err += ncnt * m_unit
+                else:
+                    raise ValueError(f"unknown qldpc_factories scheme {qscheme!r}")
+
+        q_peak = int(sched_info.get("Q_peak", 0))
+        fac_q = int(sched_info.get("peak_factory_qubits", 0))
+        if not fac_q:
+            fac_q = sum(int(fb.get("q_span", 0)) for fb in sched_info.get("factories", []))
+        bridge_q = _nonneg_int(ft_spec.get("surgery_bridge_qubits", 0), "ft_bound.surgery_bridge_qubits")
+        bridge_err = Fraction(0)
+        bridge_summary = None
+        if cross_required_min_bridge > 0:
+            if bridge_q < cross_required_min_bridge:
+                raise ValueError(
+                    f"SURGERY-BRIDGE-UNDERPRICED: cross-code bridge {bridge_q} < max(2*n_data, n_fac)={cross_required_min_bridge}"
+                )
+            cb = ft_spec.get("cross_code_bridge")
+            if not isinstance(cb, dict):
+                raise ValueError("UNCOSTED-BRIDGE-ERROR: cross-code CSS magic factory requires ft_bound.cross_code_bridge")
+            cb_wins = _pos_int(cb.get("bridge_windows", 0), "cross_code_bridge.bridge_windows")
+            if cb_wins < cross_required_ccz_wins:
+                raise ValueError(
+                    f"UNCOSTED-BRIDGE-ERROR: bridge_windows={cb_wins} < consumed_ccz={cross_required_ccz_wins}"
+                )
+            bmode = str(cb.get("bridge_mode", ""))
+            if bmode == "surface_lattice_surgery":
+                d_br = _pos_int(cb.get("d_bridge", 0), "cross_code_bridge.d_bridge")
+                if 2 * d_br * d_br > bridge_q:
+                    raise ValueError(f"SURGERY-BRIDGE-UNDERPRICED: 2*d_bridge^2={2*d_br*d_br} > bridge_q={bridge_q}")
+                mr_br = _pos_int(cb.get("merge_rounds", d_br), "cross_code_bridge.merge_rounds")
+                br_br = _pos_int(cb.get("buffer_rounds", d_br), "cross_code_bridge.buffer_rounds")
+                if mr_br < d_br or br_br < d_br:
+                    raise ValueError(f"UNCOSTED-BRIDGE-ERROR: merge/buffer rounds ({mr_br},{br_br}) < d_bridge={d_br}")
+                w_res = certify_windowed_matching_peierls({
+                    "circuit_kind": "patch_pair",
+                    "distance": d_br,
+                    "rounds": mr_br + br_br,
+                    "physical_p": f"{p.numerator}/{p.denominator}",
+                    "noise": dec_noise,
+                    "noise_rates": {k: f"{v.numerator}/{v.denominator}" for k, v in eff_rates.items()},
+                })
+                unit_br_err = Fraction(w_res["ler_hi_exact"])
+            elif bmode == "registry_symplectic_cluster":
+                vbr = verify_registry_symplectic_cluster_term(cb, physical_p=p, noise_model=noise_model, decoder_cfg=dec_cfg, pinned_noise_rates=eff_rates)
+                if int(vbr["physical_qubits_per_block"]) > bridge_q:
+                    raise ValueError(f"SURGERY-BRIDGE-UNDERPRICED: bridge cert requires {vbr['physical_qubits_per_block']} > {bridge_q}")
+                unit_br_err = vbr["ler_exact"]
+            elif bmode == "registry_cluster":
+                vbr = _vcr_fac(cb, physical_p=p, noise_model=noise_model, decoder_cfg=dec_cfg, pinned_noise_rates=eff_rates)
+                unit_br_err = vbr["ler_exact"]
+            else:
+                raise ValueError(f"UNCOSTED-BRIDGE-ERROR: unknown bridge_mode {bmode!r}")
+            bridge_err = cb_wins * unit_br_err
+            bridge_summary = {
+                "bridge_mode": bmode,
+                "bridge_windows": cb_wins,
+                "unit_bridge_error_upper": str(up(unit_br_err, SIG)),
+                "bridge_error_upper": str(up(bridge_err, SIG)),
+            }
+
+        data_q = max(0, q_peak - fac_q - bridge_q)
+        if strict and (q_peak - fac_q - bridge_q) < n_blocks_decl * max_phys_per_block:
+            raise ValueError(
+                f"UNCOSTED-ANCILLA-RETRY: non-factory/non-bridge qubits {q_peak - fac_q - bridge_q} < {n_blocks_decl} * {max_phys_per_block}"
+            )
+        fac_share = Fraction(fac_q, max(1, q_peak))
+        total_ft = min(Fraction(1), cluster_err + magic_err + bridge_err + retry_tail)
+        res_ft = {
+            "engine": "windowed-symplectic-cluster-cert",
+            "decoder": dec_cfg,
+            "blocks": block_summaries,
+            "qldpc_factories": derived_qldpc_facs,
+            "noise_rates": {k: f"{v.numerator}/{v.denominator}" for k, v in eff_rates.items()},
+            "resource_breakdown": {
+                "Q_peak": q_peak,
+                "data_qubits": data_q,
+                "surgery_bridge_qubits": bridge_q,
+                "factory_qubits": fac_q,
+                "factory_share_exact": f"{fac_share.numerator}/{fac_share.denominator}",
+            },
+            "cluster_error_upper": str(up(cluster_err, SIG)),
+            "magic_error_upper": str(up(magic_err, SIG)),
+            "retry_exhaustion_upper": str(retry_tail),
+            "effective_fault_order": min_order if min_order is not None else 2,
+        }
+        if bridge_summary is not None:
+            res_ft["cross_code_bridge"] = bridge_summary
+            res_ft["bridge_error_upper"] = str(up(bridge_err, SIG))
+        if spam_summary is not None:
+            res_ft["non_css_spam"] = spam_summary
+            res_ft["spam_error_upper"] = str(up(spam_err, SIG))
         return total_ft, res_ft
 
     if eng == "concat-rs-bb":

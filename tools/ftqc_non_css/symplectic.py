@@ -669,6 +669,62 @@ def cyclic_fold_automorphism(
     return perm
 
 
+def find_verified_fold_automorphisms(
+    code: SymplecticCode,
+    aux: dict[str, Any] | None,
+) -> list[tuple[list[int], list[str]]]:
+    """Search & verify weight-preserving dihedral/involution symmetries of a folded code.
+
+    Tests `(t, b) -> ((sign * t + shift) mod P, b)` across `sign in (+1, -1)` and
+    `shift in 0..P-1`, keeping only nontrivial generators that pass
+    `verify_local_clifford_automorphism(..., bundle_invariant=True)`.
+    """
+    if aux is None or code.meta.get("fold_type") not in ("plain_fold", "reversing_fold"):
+        return []
+    L = int(code.meta.get("L", 0))
+    P = int(code.meta.get("P", 0))
+    reps = aux.get("fold_representatives")
+    pi = aux.get("pi")
+    if not reps or not pi or L <= 0 or P <= 0:
+        return []
+    rep_idx = {q: idx for idx, q in enumerate(reps)}
+    part_idx = {pi[q]: idx for idx, q in enumerate(reps)}
+    ident = list(range(code.n))
+    found: list[tuple[list[int], list[str]]] = []
+    seen: set[tuple[tuple[int, ...], tuple[str, ...]]] = set()
+    for sign in (1, -1):
+        for shift in range(P):
+            if sign == 1 and shift == 0:
+                continue
+            perm = [0] * code.n
+            cliffs = ["I"] * code.n
+            ok = True
+            for i, pq in enumerate(reps):
+                t, b = divmod(pq, L)
+                nq = ((sign * t + shift) % P) * L + b
+                if nq in rep_idx:
+                    perm[i] = rep_idx[nq]
+                    cliffs[i] = "I"
+                elif nq in part_idx:
+                    perm[i] = part_idx[nq]
+                    cliffs[i] = "H"
+                else:
+                    ok = False
+                    break
+            if not ok or perm == ident:
+                continue
+            key = (tuple(perm), tuple(cliffs))
+            if key in seen:
+                continue
+            try:
+                verify_local_clifford_automorphism(code, perm, cliffs, bundle_invariant=True)
+            except ValueError:
+                continue
+            seen.add(key)
+            found.append((perm, cliffs))
+    return found
+
+
 def half_shifted_plain_fold_nullspace(J: int, L: int, P: int) -> dict[str, Any]:
     """Compute exact GF(P) nullspace basis for half-shifted Latin plain-fold (E, B).
 

@@ -1327,7 +1327,7 @@ python3 -m ftqc verify "$out/pp52.json" --dep-dir "$out" --mode sound
 
 For the non-CSS [[52,15]] code at p = 10⁻⁴ this proves `d >= 7` into a
 standalone `ftqc_non_css-distance-1` receipt and binds it into a
-`ftqc_non_css-percolation-2` receipt (`9.23 × 10⁻⁷` per window at `t_core = 2`,
+`ftqc_non_css-percolation-2`, `ftqc_non_css-cluster-1` (`windowed-symplectic-cluster-cert`) receipt (`9.23 × 10⁻⁷` per window at `t_core = 2`,
 and `1.29 × 10⁻⁸` at `t_core = 3`). `ftqc verify` replays both the KP witness
 and the cited distance proof(s); unbound `--trust-d-lb` (`-1`) receipts are
 flagged `CONDITIONAL: d_lb unproved` and refused under `--mode sound`.
