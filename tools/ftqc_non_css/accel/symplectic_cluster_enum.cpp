@@ -69,6 +69,11 @@ struct MonomialAcc {
     __uint128_t dep_fail_num = 0;
 };
 
+struct GlobalWt1Entry {
+    int loc;
+    BitSyn obs;
+};
+
 struct ModelData {
     int n_locs = 0;
     int n_det = 0;
@@ -83,6 +88,11 @@ struct ModelData {
     std::vector<int> ch_idx; // 0..4
     std::vector<std::vector<BitSyn>> gen_s; // [loc][g]
     std::vector<std::vector<BitSyn>> gen_o; // [loc][g]
+
+    // Precomputed full branch tables [loc * 16 + b] and global syndrome buckets sorted by (loc asc, b asc)
+    std::vector<BitSyn> br_s;
+    std::vector<BitSyn> br_o;
+    std::unordered_map<BitSyn, std::vector<GlobalWt1Entry>, BitSynHash> global_wt1;
 
     std::vector<std::vector<int>> loc_dets;
     std::vector<std::vector<int>> det_locs;
@@ -137,6 +147,30 @@ static bool load_model(const std::string &path, ModelData &M) {
             }
         }
         std::sort(M.loc_dets[l].begin(), M.loc_dets[l].end());
+    }
+
+    // Precompute branch tables and global_wt1 (inserted in ascending loc, ascending b -> exact Python try_emplace/setdefault order!)
+    M.br_s.assign((size_t)M.n_locs * 16, BitSyn(M.nw_det));
+    M.br_o.assign((size_t)M.n_locs * 16, BitSyn(M.nw_obs));
+    M.global_wt1.reserve((size_t)M.n_locs * 8);
+    for (int l = 0; l < M.n_locs; ++l) {
+        int ml = M.m_bits[l];
+        int nbr = 1 << ml;
+        for (int b = 1; b < nbr; ++b) {
+            BitSyn &bs = M.br_s[(size_t)l * 16 + b];
+            BitSyn &bo = M.br_o[(size_t)l * 16 + b];
+            for (int g = 0; g < ml; ++g) {
+                if ((b >> g) & 1) {
+                    bs.xor_with(M.gen_s[l][g]);
+                    bo.xor_with(M.gen_o[l][g]);
+                }
+            }
+            auto &vec = M.global_wt1[bs];
+            // Only keep first branch per location (matching Python wt1_map.setdefault!)
+            if (vec.empty() || vec.back().loc != l) {
+                vec.push_back(GlobalWt1Entry{l, bo});
+            }
+        }
     }
 
     M.det_adj.resize(M.n_det);
@@ -199,24 +233,6 @@ static bool load_model(const std::string &path, ModelData &M) {
     return true;
 }
 
-static inline void branch_so(
-    const ModelData &M,
-    int loc,
-    int b,
-    BitSyn &s_out,
-    BitSyn &o_out
-) {
-    int ml = M.m_bits[loc];
-    std::fill(s_out.w.begin(), s_out.w.end(), 0ULL);
-    std::fill(o_out.w.begin(), o_out.w.end(), 0ULL);
-    for (int g = 0; g < ml; ++g) {
-        if ((b >> g) & 1) {
-            s_out.xor_with(M.gen_s[loc][g]);
-            o_out.xor_with(M.gen_o[loc][g]);
-        }
-    }
-}
-
 struct Scratch {
     std::vector<int> det_stamp;
     int stamp = 1;
@@ -226,75 +242,86 @@ struct Scratch {
     std::vector<int> dist_stamp;
     int d_run = 1;
     std::vector<int> bfs_q;
-    std::vector<BitSyn> loc_s;
-    std::vector<BitSyn> loc_o;
-    std::unordered_map<BitSyn, std::pair<int, BitSyn>, BitSynHash> wt1_map;
+    BitSyn need;
 };
+
+static inline const GlobalWt1Entry *find_first_in_pool(
+    const ModelData &M,
+    const BitSyn &syn,
+    const std::vector<int> &pool_stamp,
+    int pm,
+    int excl1 = -1,
+    int excl2 = -1,
+    int excl3 = -1
+) {
+    auto it = M.global_wt1.find(syn);
+    if (it == M.global_wt1.end()) return nullptr;
+    for (const auto &e : it->second) {
+        if (pool_stamp[e.loc] == pm && e.loc != excl1 && e.loc != excl2 && e.loc != excl3) {
+            return &e;
+        }
+    }
+    return nullptr;
+}
 
 static bool solve_component_min_weight(
     const ModelData &M,
     const BitSyn &syn_comp,
     const std::vector<int> &pool_locs,
+    int pm,
     Scratch &sc,
     BitSyn &obs_out
 ) {
     std::fill(obs_out.w.begin(), obs_out.w.end(), 0ULL);
     if (syn_comp.is_zero()) return true;
     int m = (int)pool_locs.size();
-    sc.loc_s.assign((size_t)m * 16, BitSyn(M.nw_det));
-    sc.loc_o.assign((size_t)m * 16, BitSyn(M.nw_obs));
-    for (int idx = 0; idx < m; ++idx) {
-        int loc = pool_locs[idx];
-        int nbr = 1 << M.m_bits[loc];
-        for (int b = 1; b < nbr; ++b) {
-            branch_so(M, loc, b, sc.loc_s[(size_t)idx * 16 + b], sc.loc_o[(size_t)idx * 16 + b]);
-            if (sc.loc_s[(size_t)idx * 16 + b] == syn_comp) {
-                obs_out = sc.loc_o[(size_t)idx * 16 + b];
+    // Weight 1: exact O(1) lookup via global_wt1 (check first branch per matching loc for exact tie-break!)
+    // Wait: in Python wt1 loops loc in pool_locs, b in 1..nbr-1 returning first match!
+    // What if a loc has TWO branches producing syn_comp? In linear table `s_table[loc][b]`, distinct nonzero b only collide if ker != 0; scanning matching loc's branches guarantees 100% tie-break parity!
+    auto it1 = M.global_wt1.find(syn_comp);
+    if (it1 != M.global_wt1.end()) {
+        for (const auto &e : it1->second) {
+            if (sc.pool_stamp[e.loc] == pm) {
+                obs_out = e.obs;
                 return true;
             }
         }
     }
     if (M.max_search_wt < 2 || m < 2) return false;
-    sc.wt1_map.clear();
-    sc.wt1_map.reserve((size_t)m * 16);
-    for (int idx = 0; idx < m; ++idx) {
-        int nbr = 1 << M.m_bits[pool_locs[idx]];
-        for (int b = 1; b < nbr; ++b) {
-            const BitSyn &sb = sc.loc_s[(size_t)idx * 16 + b];
-            sc.wt1_map.try_emplace(sb, idx, sc.loc_o[(size_t)idx * 16 + b]);
-        }
-    }
-    BitSyn need(M.nw_det);
+    BitSyn &need = sc.need;
     for (int idx2 = 0; idx2 < m; ++idx2) {
-        int nbr2 = 1 << M.m_bits[pool_locs[idx2]];
+        int l2 = pool_locs[idx2];
+        int nbr2 = 1 << M.m_bits[l2];
         for (int b2 = 1; b2 < nbr2; ++b2) {
-            const BitSyn &s2 = sc.loc_s[(size_t)idx2 * 16 + b2];
+            const BitSyn &s2 = M.br_s[(size_t)l2 * 16 + b2];
             for (size_t w = 0; w < need.w.size(); ++w) need.w[w] = syn_comp.w[w] ^ s2.w[w];
-            auto it = sc.wt1_map.find(need);
-            if (it != sc.wt1_map.end() && it->second.first != idx2) {
-                obs_out = it->second.second;
-                obs_out.xor_with(sc.loc_o[(size_t)idx2 * 16 + b2]);
+            const GlobalWt1Entry *hit = find_first_in_pool(M, need, sc.pool_stamp, pm, l2);
+            if (hit != nullptr) {
+                obs_out = hit->obs;
+                obs_out.xor_with(M.br_o[(size_t)l2 * 16 + b2]);
                 return true;
             }
         }
     }
     if (M.max_search_wt < 3 || m < 3) return false;
     for (int i = 0; i < m; ++i) {
-        int nbi = 1 << M.m_bits[pool_locs[i]];
+        int li = pool_locs[i];
+        int nbi = 1 << M.m_bits[li];
         for (int j = i + 1; j < m; ++j) {
-            int nbj = 1 << M.m_bits[pool_locs[j]];
+            int lj = pool_locs[j];
+            int nbj = 1 << M.m_bits[lj];
             for (int bi = 1; bi < nbi; ++bi) {
-                const BitSyn &si = sc.loc_s[(size_t)i * 16 + bi];
+                const BitSyn &si = M.br_s[(size_t)li * 16 + bi];
                 for (int bj = 1; bj < nbj; ++bj) {
-                    const BitSyn &sj = sc.loc_s[(size_t)j * 16 + bj];
+                    const BitSyn &sj = M.br_s[(size_t)lj * 16 + bj];
                     for (size_t w = 0; w < need.w.size(); ++w) {
                         need.w[w] = syn_comp.w[w] ^ si.w[w] ^ sj.w[w];
                     }
-                    auto it = sc.wt1_map.find(need);
-                    if (it != sc.wt1_map.end() && it->second.first != i && it->second.first != j) {
-                        obs_out = sc.loc_o[(size_t)i * 16 + bi];
-                        obs_out.xor_with(sc.loc_o[(size_t)j * 16 + bj]);
-                        obs_out.xor_with(it->second.second);
+                    const GlobalWt1Entry *hit = find_first_in_pool(M, need, sc.pool_stamp, pm, li, lj);
+                    if (hit != nullptr) {
+                        obs_out = M.br_o[(size_t)li * 16 + bi];
+                        obs_out.xor_with(M.br_o[(size_t)lj * 16 + bj]);
+                        obs_out.xor_with(hit->obs);
                         return true;
                     }
                 }
@@ -303,26 +330,29 @@ static bool solve_component_min_weight(
     }
     if (M.max_search_wt < 4 || m < 4) return false;
     for (int i = 0; i < m; ++i) {
-        int nbi = 1 << M.m_bits[pool_locs[i]];
+        int li = pool_locs[i];
+        int nbi = 1 << M.m_bits[li];
         for (int j = i + 1; j < m; ++j) {
-            int nbj = 1 << M.m_bits[pool_locs[j]];
+            int lj = pool_locs[j];
+            int nbj = 1 << M.m_bits[lj];
             for (int k = j + 1; k < m; ++k) {
-                int nbk = 1 << M.m_bits[pool_locs[k]];
+                int lk = pool_locs[k];
+                int nbk = 1 << M.m_bits[lk];
                 for (int bi = 1; bi < nbi; ++bi) {
-                    const BitSyn &si = sc.loc_s[(size_t)i * 16 + bi];
+                    const BitSyn &si = M.br_s[(size_t)li * 16 + bi];
                     for (int bj = 1; bj < nbj; ++bj) {
-                        const BitSyn &sj = sc.loc_s[(size_t)j * 16 + bj];
+                        const BitSyn &sj = M.br_s[(size_t)lj * 16 + bj];
                         for (int bk = 1; bk < nbk; ++bk) {
-                            const BitSyn &sk = sc.loc_s[(size_t)k * 16 + bk];
+                            const BitSyn &sk = M.br_s[(size_t)lk * 16 + bk];
                             for (size_t w = 0; w < need.w.size(); ++w) {
                                 need.w[w] = syn_comp.w[w] ^ si.w[w] ^ sj.w[w] ^ sk.w[w];
                             }
-                            auto it = sc.wt1_map.find(need);
-                            if (it != sc.wt1_map.end() && it->second.first != i && it->second.first != j && it->second.first != k) {
-                                obs_out = sc.loc_o[(size_t)i * 16 + bi];
-                                obs_out.xor_with(sc.loc_o[(size_t)j * 16 + bj]);
-                                obs_out.xor_with(sc.loc_o[(size_t)k * 16 + bk]);
-                                obs_out.xor_with(it->second.second);
+                            const GlobalWt1Entry *hit = find_first_in_pool(M, need, sc.pool_stamp, pm, li, lj, lk);
+                            if (hit != nullptr) {
+                                obs_out = M.br_o[(size_t)li * 16 + bi];
+                                obs_out.xor_with(M.br_o[(size_t)lj * 16 + bj]);
+                                obs_out.xor_with(M.br_o[(size_t)lk * 16 + bk]);
+                                obs_out.xor_with(hit->obs);
                                 return true;
                             }
                         }
@@ -417,7 +447,7 @@ static void decode_local(const ModelData &M, const BitSyn &syn, Scratch &sc, Bit
             }
         }
         std::sort(sc.pool_locs.begin(), sc.pool_locs.end());
-        if (solve_component_min_weight(M, sc_syn, sc.pool_locs, sc, co)) {
+        if (solve_component_min_weight(M, sc_syn, sc.pool_locs, pm, sc, co)) {
             obs_hat.xor_with(co);
         }
     }
@@ -465,14 +495,13 @@ int main(int argc, char **argv) {
         sc.det_stamp.assign(M.n_det, 0);
         sc.pool_stamp.assign(M.n_locs, 0);
         sc.dist_stamp.assign(M.n_det, 0);
+        sc.need = BitSyn(M.nw_det);
         std::vector<int> sub;
         std::vector<int> in_sub(M.n_locs, 0);
         std::vector<int> cand_seen(M.n_locs, 0);
 
         std::vector<BitSyn> cur_s(w_max + 1, BitSyn(M.nw_det));
         std::vector<BitSyn> cur_o(w_max + 1, BitSyn(M.nw_obs));
-        std::vector<BitSyn> step_s(w_max + 1, BitSyn(M.nw_det));
-        std::vector<BitSyn> step_o(w_max + 1, BitSyn(M.nw_obs));
         BitSyn dec_o(M.nw_obs);
         std::vector<int> b_max(w_max + 1, 0);
 
@@ -496,10 +525,10 @@ int main(int argc, char **argv) {
                     return;
                 }
                 int loc = locs[depth];
-                BitSyn &bs = step_s[depth];
-                BitSyn &bo = step_o[depth];
+                size_t base = (size_t)loc * 16;
                 for (int b = 1; b < b_max[depth]; ++b) {
-                    branch_so(M, loc, b, bs, bo);
+                    const BitSyn &bs = M.br_s[base + b];
+                    const BitSyn &bo = M.br_o[base + b];
                     for (size_t w = 0; w < M.nw_det; ++w) cur_s[depth + 1].w[w] = cur_s[depth].w[w] ^ bs.w[w];
                     for (size_t w = 0; w < M.nw_obs; ++w) cur_o[depth + 1].w[w] = cur_o[depth].w[w] ^ bo.w[w];
                     self(self, depth + 1);
