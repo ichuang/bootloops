@@ -1034,7 +1034,11 @@ Closed-box qLDPC bundles can also distil magic states inside the code blocks
 `certify_inblock_distillation_factory`). A third receipt version,
 `ftqc_algo_cert-3`, adds the engine `windowed-percolation-cert`, which takes
 its memory bounds from the companion package
-([section 10](#10-non-css-and-rate-one-half-codes-ftqc_non_css)).
+([section 10](#10-non-css-and-rate-one-half-codes-ftqc_non_css)). A fourth schema version, `ftqc_algo_cert-4`, enforces
+QASM3 causal DAG depth (`qasm_dag.py`), space-paid pipelining, anchored conditional
+dependencies, per-sector Window Walls, unified physical-tick clock conservation (`clock_kappa`),
+GF(2) transversal-CCZ verification (`transversal_ccz_verify.py`), and circuit-certified
+qLDPC magic-state factories (`qldpc_magic_factories.py`).
 
 ---
 

@@ -37,6 +37,7 @@ from .tails import SIG, binomial_tail, cone_bound_result, local_stochastic_tail,
 
 CERT_SCHEMA = "ftqc_algo_cert-2"
 CERT_SCHEMA_V3 = "ftqc_algo_cert-3"
+CERT_SCHEMA_V4 = "ftqc_algo_cert-4"
 ENGINE_VERSIONS = {
     "cone-tail": "cone-tail-1",
     "composed-cone-stages": "composed-cone-stages-1",
@@ -86,11 +87,18 @@ def _validate_pinned_noise_rates(
     return parsed
 
 
+def _is_strict_v4(spec: dict) -> bool:
+    return bool(
+        spec.get("schema_version") == 4
+        or spec.get("cert_schema") == CERT_SCHEMA_V4
+    )
+
+
 def _is_strict_v3(spec: dict) -> bool:
     return bool(
         spec.get("strict_competition", False)
-        or spec.get("schema_version") == 3
-        or spec.get("cert_schema") == CERT_SCHEMA_V3
+        or spec.get("schema_version") in (3, 4)
+        or spec.get("cert_schema") in (CERT_SCHEMA_V3, CERT_SCHEMA_V4)
     )
 
 
@@ -306,7 +314,7 @@ def _block_op_counts(program: dict) -> dict[str, int]:
     return counts
 
 
-def _run_logical_checks(checks: list, ft_program: dict | None = None) -> list[dict]:
+def _run_logical_checks(checks: list, ft_program: dict | None = None, *, strict_v4: bool = False) -> list[dict]:
     if not isinstance(checks, list):
         raise ValueError("logical_checks must be a list")
     out = []
@@ -392,12 +400,13 @@ def _run_logical_checks(checks: list, ft_program: dict | None = None) -> list[di
                 solver=chk.get("solver"),
                 timeout=int(chk.get("timeout", 600)),
                 max_monomials=int(chk.get("max_monomials", 8192)),
+                include_dag_summary=strict_v4,
             )
             if not ares.get("valid", False):
                 raise ValueError(
                     f"logical_checks[{idx}] qasm3-arith failed verification: {ares.get('findings')}"
                 )
-            out.append({
+            q_entry = {
                 "kind": "qasm3-arith",
                 "name": chk.get("name", f"qasm3_{idx}"),
                 "task": ares["task"],
@@ -408,7 +417,10 @@ def _run_logical_checks(checks: list, ft_program: dict | None = None) -> list[di
                 "lrat_verified": bool(ares.get("lrat_verified", False)),
                 "op_counts": ares["op_counts"],
                 "valid": True,
-            })
+            }
+            if strict_v4 and isinstance(ares.get("dag_summary"), dict):
+                q_entry["dag_summary"] = ares["dag_summary"]
+            out.append(q_entry)
         elif ck == "pebbling":
             from ftqc_uncompute.pebbling import PebbleDAG, PebbleStep, validate_pebbling_schedule
 
@@ -1093,6 +1105,345 @@ def _verify_code_params(code_spec: dict, where: str, *, strict: bool = False) ->
     raise ValueError(f"{where}: code parameters must reference a verified builtin or proved receipt")
 
 
+def _enforce_oratomic_pinnacle_v4(
+    qscheme: str,
+    qf: dict,
+    rkind: str,
+    bcode_req: str,
+    min_tcl: int | None,
+) -> None:
+    """Enforce J8-1-v2 transversal-CCZ & compiled inblock checks in `ftqc_algo_cert-4`."""
+    from .transversal_ccz_verify import audit_code_transversal_ccz, verify_css_transversal_ccz
+
+    if qscheme == "oratomic-5block-ccz":
+        wit = qf.get("transversal_ccz_witness")
+        if isinstance(wit, dict) and "triples" in wit and "hx1" in wit:
+            res = verify_css_transversal_ccz(
+                wit["hx1"], wit["hz1"], wit["lx1"], wit["lz1"], int(wit["n1"]),
+                wit["hx2"], wit["hz2"], wit["lx2"], wit["lz2"], int(wit["n2"]),
+                wit["hx3"], wit["hz3"], wit["lx3"], wit["lz3"], int(wit["n3"]),
+                [tuple(t) for t in wit["triples"]],
+                require_complete=True,
+                require_depth1=True,
+                raise_on_fail=False,
+            )
+            if not res["valid"]:
+                raise ValueError(f"{res['error_code']}: {rkind}: invalid J8 transversal CCZ witness")
+        else:
+            aud = audit_code_transversal_ccz(
+                bcode_req,
+                triples=[tuple(t) for t in wit["triples"]] if (isinstance(wit, dict) and "triples" in wit) else None,
+                require_depth1=True,
+            )
+            if not aud["has_transversal_ccz"]:
+                raise ValueError(
+                    f"{aud['error_code']}: {rkind}: code {bcode_req!r} fails Theorem J8-1-v2 transversal CCZ check"
+                )
+        if min_tcl is None or min_tcl < 1:
+            raise ValueError(
+                f"INSUFFICIENT-CIRCUIT-TCL: {rkind}: J8-1-v2 requires circuit-level t_cl >= 1, got {min_tcl}"
+            )
+    elif qscheme == "pinnacle-inblock-distill":
+        cw = qf.get("compiled_inblock_witness")
+        if not isinstance(cw, dict):
+            raise ValueError(
+                f"UNCOMPILED-INBLOCK-FACTORY: {rkind}: pinnacle-inblock-distill requires compiled_inblock_witness under ftqc_algo_cert-4"
+            )
+        sha = str(cw.get("circuit_sha256", ""))
+        cticks = int(cw.get("compiled_ticks", 0))
+        ctcl = int(cw.get("t_cl", 0))
+        if len(sha) != 64 or cticks < 1 or ctcl < 1:
+            raise ValueError(
+                f"UNCOMPILED-INBLOCK-FACTORY: {rkind}: compiled_inblock_witness requires valid circuit_sha256, compiled_ticks>=1, and t_cl>=1"
+            )
+
+
+def _certify_surface_in_qldpc_slot(
+    qscheme: str,
+    qf: dict,
+    rkind: str,
+    p: Fraction,
+    dec_noise: str,
+    sched_info: dict,
+    ncnt: int,
+    closed_box: bool,
+    *,
+    strict_v4: bool,
+) -> tuple[Fraction, dict]:
+    """Certify any SURFACE_ROUND_FACTORY_SCHEMES entry cleanly inside qLDPC engines (enforcing 6x clock in v4)."""
+    from .surface_magic_factory import (
+        _PPR_CATALOG_SCHEMES,
+        _TWO_STAGE_SCHEMES,
+        certify_surface_ccz_factory,
+        certify_surface_ppr_factory,
+        certify_surface_rm15_factory,
+        certify_surface_two_stage_ccz_factory,
+        load_bound_cache_receipts,
+    )
+
+    if qf.get("receipt_cache_paths") is not None:
+        _CACHE_RECORDS.extend(load_bound_cache_receipts(qf["receipt_cache_paths"]))
+
+    base_spec = {"physical_p": str(p), "noise": dec_noise}
+    if qscheme == "surface-rm15":
+        der = certify_surface_rm15_factory({
+            **base_spec,
+            "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
+            "d1": _pos_int(qf.get("d1", 13), f"{rkind}.d1"),
+            "d2": _pos_int(qf.get("d2", 17), f"{rkind}.d2"),
+            "stages": _pos_int(qf.get("stages", 2), f"{rkind}.stages"),
+        })
+    elif qscheme == "surface-ccz":
+        der = certify_surface_ccz_factory({
+            **base_spec,
+            "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
+            "d1": _pos_int(qf.get("d1", 15), f"{rkind}.d1"),
+            "d2": _pos_int(qf.get("d2", 19), f"{rkind}.d2"),
+            "output_kind": rkind,
+        })
+    elif qscheme in _PPR_CATALOG_SCHEMES:
+        der = certify_surface_ppr_factory({
+            **base_spec,
+            "scheme": qscheme,
+            "d0": _pos_int(qf.get("d0", 3), f"{rkind}.d0"),
+            "d_fac": _pos_int(qf.get("d_fac", qf.get("d1", 15)), f"{rkind}.d_fac"),
+        })
+    elif qscheme in _TWO_STAGE_SCHEMES:
+        der = certify_surface_two_stage_ccz_factory({
+            **base_spec,
+            "scheme": qscheme,
+            "d0": _pos_int(qf.get("d0", 3), f"{rkind}.d0"),
+            "d1": _pos_int(qf.get("d1", 9), f"{rkind}.d1"),
+            "d2": _pos_int(qf.get("d2", 15), f"{rkind}.d2"),
+        })
+    else:
+        raise ValueError(f"Unknown surface scheme {qscheme!r}")
+
+    m_unit = Fraction(der["output_error_exact"])
+    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+
+    der_rounds = int(der["unit_ticks"])
+    req_phys_ticks = 6 * der_rounds if strict_v4 else der_rounds
+    der_out = int(der.get("outputs_per_delivery", 1))
+    der_corr = bool(der.get("batch_correlated", False))
+
+    for fb in matching_boxes:
+        if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
+            raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
+        if int(fb["unit_qubits"]) < int(der["unit_qubits"]):
+            raise ValueError(
+                f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} unit_qubits={fb['unit_qubits']} < {der['unit_qubits']}"
+            )
+        if int(fb["unit_ticks"]) < req_phys_ticks:
+            if strict_v4:
+                raise ValueError(
+                    f"MIXED-CLOCK-FACTORY-UNIT: factory {fb['name']!r} unit_ticks={fb['unit_ticks']} < 6*{der_rounds}={req_phys_ticks} physical ticks"
+                )
+            raise ValueError(
+                f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) < derived ({der['unit_qubits']}x{der['unit_ticks']})"
+            )
+        if strict_v4:
+            if int(fb.get("outputs_per_delivery", 1)) != der_out:
+                raise ValueError(
+                    f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} outputs_per_delivery != {der_out}"
+                )
+            if der_corr and not bool(fb.get("batch_correlated", False)):
+                raise ValueError(
+                    f"FACTORY-BATCH-CORRELATION-MISMATCH: factory {fb['name']!r} must set batch_correlated=True"
+                )
+
+    info = {
+        "scheme": qscheme,
+        "output_error_upper": der["output_error_upper"],
+        "accept_prob_lower": der["accept_prob_lower"],
+        "unit_qubits": der["unit_qubits"],
+        "unit_ticks": req_phys_ticks,
+        "unit_rounds": der_rounds,
+    }
+    return ncnt * m_unit, info
+
+
+def _certify_v4_qldpc_factory_slot(
+    qscheme: str,
+    qf: dict,
+    rkind: str,
+    p: Fraction,
+    noise_model: str,
+    dec_noise: str,
+    dec_cfg: Any,
+    sched_info: dict,
+    ncnt: int,
+    closed_box: bool,
+    pinned_noise_rates: dict[str, Fraction] | None,
+) -> tuple[Fraction, dict]:
+    """Certify Tracks F1, F2, F3 legitimate qLDPC factories inside `ftqc_algo_cert-4`."""
+    from ftqc.registry import verify_registry_cluster_term
+    from ftqc_codes import codes as fcodes, gf2 as fgf2
+    from .qldpc_magic_factories import (
+        build_two_block_transversal_cnot_circuit,
+        certify_qldpc_3d_tricycle_factory,
+        certify_qldpc_transversal_cnot_distill,
+    )
+
+    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+
+    if qscheme in ("qldpc-transversal-cnot-distill", "qldpc-triorth-ag-ccz"):
+        bcode = str(qf["code"])
+        c_obj = fcodes.load(bcode)
+        blk_k = c_obj.n - fgf2.rank(c_obj.hx) - fgf2.rank(c_obj.hz)
+        blk_n = _pos_int(qf.get("physical_qubits_per_block", c_obj.n + len(c_obj.hx) + len(c_obj.hz)), f"{rkind}.physical_qubits_per_block")
+        sched_name = str(qf.get("schedule", "group_lp"))
+        if p == 0:
+            cnot2_ler = None
+            mem_ler = Fraction(0, 1)
+            _, cnot2_ticks = build_two_block_transversal_cnot_circuit(c_obj, rounds=2, basis="Z", schedule=sched_name)
+            mem_ticks = _pos_int(qf.get("mem_ticks", cnot2_ticks - 1), f"{rkind}.mem_ticks")
+        else:
+            if not qf.get("cnot2_registry_id"):
+                raise ValueError(
+                    f"NAIVE-2X-CNOT-FORBIDDEN: {rkind} ({qscheme}) requires registered cnot2_registry_id"
+                )
+            cnot2_ids: list[tuple[str, str | None]] = [(str(qf["cnot2_registry_id"]), qf.get("cnot2_registry_sha256"))]
+            if qf.get("cnot2_registry_id_x"):
+                cnot2_ids.append((str(qf["cnot2_registry_id_x"]), qf.get("cnot2_registry_sha256_x")))
+            cnot2_ler = Fraction(0, 1)
+            cnot2_ticks = 0
+            for rid, rsha in cnot2_ids:
+                vcr = verify_registry_cluster_term(
+                    {"registry_id": rid, "registry_sha256": rsha},
+                    physical_p=p,
+                    noise_model=noise_model,
+                    decoder_cfg=dec_cfg,
+                    pinned_noise_rates=pinned_noise_rates,
+                )
+                if vcr.get("code") and vcr["code"] != bcode:
+                    raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode!r} != {vcr['code']!r}")
+                if int(vcr["r_cert"]) < 1:
+                    raise ValueError(f"INSUFFICIENT-CIRCUIT-TCL: 2-block CNOT {rid!r} has t_cl={vcr['r_cert']} < 1")
+                cnot2_ler += vcr["ler_exact"]
+                cnot2_ticks = max(cnot2_ticks, int(vcr.get("window_ticks", 21)))
+                if int(vcr.get("physical_qubits_per_block", 0)) > 0:
+                    blk_n = max(blk_n, int(vcr["physical_qubits_per_block"]))
+
+            mem_ids: list[tuple[str, str | None]] = []
+            if qf.get("mem_registry_id_z"):
+                mem_ids.append((str(qf["mem_registry_id_z"]), qf.get("mem_registry_sha256_z")))
+            if qf.get("mem_registry_id_x"):
+                mem_ids.append((str(qf["mem_registry_id_x"]), qf.get("mem_registry_sha256_x")))
+            if not mem_ids and qf.get("mem_registry_id"):
+                mem_ids.append((str(qf["mem_registry_id"]), qf.get("mem_registry_sha256")))
+            if not mem_ids:
+                raise ValueError(f"CLUSTER-UNVERIFIED: {rkind} requires mem_registry_id(_z/_x)")
+            mem_ler = Fraction(0, 1)
+            mem_ticks = 0
+            for rid, rsha in mem_ids:
+                vm = verify_registry_cluster_term(
+                    {"registry_id": rid, "registry_sha256": rsha},
+                    physical_p=p,
+                    noise_model=noise_model,
+                    decoder_cfg=dec_cfg,
+                    pinned_noise_rates=pinned_noise_rates,
+                )
+                mem_ler += vm["ler_exact"]
+                mem_ticks = max(mem_ticks, int(vm.get("window_ticks", 20)))
+
+        spec_in = dict(qf)
+        spec_in["scheme"] = qscheme
+        spec_in["physical_p"] = f"{p.numerator}/{p.denominator}"
+        spec_in["noise"] = dec_noise
+        der = certify_qldpc_transversal_cnot_distill(
+            spec_in,
+            cnot2_ler_exact=cnot2_ler,
+            mem_ler_exact=mem_ler,
+            block_n=blk_n,
+            block_k=blk_k,
+            cnot2_ticks=cnot2_ticks,
+            mem_ticks=mem_ticks,
+            strict=True,
+        )
+    elif qscheme == "qldpc-3d-tricycle-ccz":
+        fkind = str(qf.get("factory_kind", "tricycle_3d"))
+        if p == 0:
+            wx = Fraction(0, 1)
+            wz = Fraction(0, 1)
+            tcl_x = 1
+            tcl_z = 1
+            wt_x = _pos_int(qf.get("window_ticks_x", 44), f"{rkind}.window_ticks_x")
+            wt_z = _pos_int(qf.get("window_ticks_z", 32), f"{rkind}.window_ticks_z")
+            b_ler = Fraction(0, 1)
+        else:
+            vx = verify_registry_cluster_term(
+                {"registry_id": str(qf.get("window_registry_id_x", "")), "registry_sha256": qf.get("window_registry_sha256_x")},
+                physical_p=p,
+                noise_model=noise_model,
+                decoder_cfg=dec_cfg,
+                pinned_noise_rates=pinned_noise_rates,
+            )
+            vz = verify_registry_cluster_term(
+                {"registry_id": str(qf.get("window_registry_id_z", "")), "registry_sha256": qf.get("window_registry_sha256_z")},
+                physical_p=p,
+                noise_model=noise_model,
+                decoder_cfg=dec_cfg,
+                pinned_noise_rates=pinned_noise_rates,
+            )
+            wx, wz = vx["ler_exact"], vz["ler_exact"]
+            tcl_x, tcl_z = int(vx["r_cert"]), int(vz["r_cert"])
+            wt_x, wt_z = int(vx.get("window_ticks", 44)), int(vz.get("window_ticks", 32))
+            if qf.get("bridge_registry_id"):
+                vb = verify_registry_cluster_term(
+                    {"registry_id": str(qf["bridge_registry_id"]), "registry_sha256": qf.get("bridge_registry_sha256")},
+                    physical_p=p,
+                    noise_model=noise_model,
+                    decoder_cfg=dec_cfg,
+                    pinned_noise_rates=pinned_noise_rates,
+                )
+                b_ler = vb["ler_exact"]
+            else:
+                b_ler = _nonneg_rat(qf.get("bridge_error_exact", "0"), f"{rkind}.bridge_error_exact")
+        spec_in = dict(qf)
+        spec_in["physical_p"] = f"{p.numerator}/{p.denominator}"
+        spec_in["noise"] = dec_noise
+        der = certify_qldpc_3d_tricycle_factory(
+            spec_in,
+            window_ler_x=wx,
+            window_ler_z=wz,
+            t_cl_x=tcl_x,
+            t_cl_z=tcl_z,
+            window_ticks_x=wt_x,
+            window_ticks_z=wt_z,
+            bridge_ler_exact=b_ler,
+            bridge_qubits=_nonneg_int(qf.get("bridge_qubits", 0), f"{rkind}.bridge_qubits"),
+            bridge_ticks=_nonneg_int(qf.get("bridge_ticks", 0), f"{rkind}.bridge_ticks"),
+            strict=True,
+        )
+    else:
+        raise ValueError(f"Unknown v4 qLDPC factory scheme {qscheme!r}")
+
+    m_unit = Fraction(der["output_error_exact"])
+    out_per = int(der["outputs_per_batch"])
+    for fb in matching_boxes:
+        if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
+            raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
+        if (
+            int(fb["unit_qubits"]) < int(der["unit_qubits"])
+            or int(fb["unit_ticks"]) < int(der["unit_ticks"])
+            or int(fb.get("outputs_per_delivery", 1)) != out_per
+        ):
+            raise ValueError(
+                f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}, out={fb.get('outputs_per_delivery', 1)}) "
+                f"vs derived ({der['unit_qubits']}x{der['unit_ticks']}, out={out_per})"
+            )
+        if not bool(fb.get("batch_correlated", False)):
+            raise ValueError(f"FACTORY-BATCH-CORRELATION-MISMATCH: factory {fb['name']!r} must set batch_correlated=True")
+
+    n_batches = sum(int(fb["deliveries"]) for fb in matching_boxes) if matching_boxes else ((ncnt + out_per - 1) // out_per)
+    return n_batches * m_unit, der
+
+
 def _eval_ft_bound(
     ft_spec: dict,
     p: Fraction,
@@ -1101,6 +1452,7 @@ def _eval_ft_bound(
     closed_box: bool,
     *,
     strict: bool = False,
+    strict_v4: bool = False,
     noise_rates: dict[str, Fraction] | None = None,
     raw_schedule: dict | None = None,
 ) -> tuple[Fraction, dict]:
@@ -1681,10 +2033,16 @@ def _eval_ft_bound(
                         cd, cd, str(p), dec_noise, fac_nr_k, fac_po_k
                     )
                 if strict:
-                    if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
+                    _wmp_scale = 6 if (strict_v4 and isinstance(raw_schedule, dict) and raw_schedule.get("clock_unit") == "physical_ticks") else 1
+                    _req_ticks = _wmp_scale * int(der["unit_ticks"])
+                    if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < _req_ticks:
+                        if strict_v4 and _wmp_scale == 6 and int(fb["unit_ticks"]) < _req_ticks:
+                            raise ValueError(
+                                f"MIXED-CLOCK-FACTORY-UNIT: factory {fb['name']!r} unit_ticks={fb['unit_ticks']} < 6*{der['unit_ticks']}={_req_ticks}"
+                            )
                         raise ValueError(
                             f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) "
-                            f"< derived ({der['unit_qubits']}x{der['unit_ticks']})"
+                            f"< derived ({der['unit_qubits']}x{_req_ticks})"
                         )
             need_cnt = _nonneg_int(consumed_res.get(rkind, 0), f"consumed_resources.{rkind}")
             if closed_box:
@@ -1859,7 +2217,7 @@ def _eval_ft_bound(
                 cluster_err += mult * c_ler
                 ord_here = t_cl + 1
                 min_order = ord_here if min_order is None else min(min_order, ord_here)
-                block_summaries.append({
+                bs_entry = {
                     "source": "registry_cluster_cert",
                     "registry_id": vcr["registry_id"],
                     "registry_sha256": vcr["sha256"],
@@ -1868,7 +2226,18 @@ def _eval_ft_bound(
                     "r_cert": t_cl,
                     "count": mult,
                     "unit_ler_hi": str(up(c_ler, SIG)),
-                })
+                }
+                if strict_v4:
+                    bs_entry["sector"] = str(cr.get("sector", vcr.get("sector", "XZ"))).upper()
+                    bs_entry["window_ticks"] = int(cr.get("window_ticks", vcr.get("window_ticks", 20)))
+                    _pq = int(cr.get("physical_qubits_per_block", vcr.get("physical_qubits_per_block", 0)))
+                    if _pq == 0 and vcr.get("code"):
+                        from ftqc_codes import codes as _fc_tmp
+                        _co = _fc_tmp.load(vcr["code"])
+                        _pq = _co.n + len(_co.hx) + len(_co.hz)
+                    if _pq > 0:
+                        bs_entry["physical_qubits_per_block"] = _pq
+                block_summaries.append(bs_entry)
                 continue
             # Legacy v1/v2 audited exhaustive cluster receipt term
             if "certified_component_radius" not in cr or "num_mechanisms" not in cr:
@@ -1911,59 +2280,13 @@ def _eval_ft_bound(
                     from .surface_magic_factory import audit_msc3_cultivation_gap
                     msc = audit_msc3_cultivation_gap()
                     raise ValueError(f"{msc['refusal_code']}: {msc['gap_reason']}")
-                if qscheme in ("surface-ccz", "surface-rm15"):
-                    from .surface_magic_factory import (
-                        certify_surface_ccz_factory,
-                        certify_surface_rm15_factory,
-                        load_bound_cache_receipts,
+                from .qldpc_magic_factories import SURFACE_ROUND_FACTORY_SCHEMES
+                if qscheme in SURFACE_ROUND_FACTORY_SCHEMES:
+                    _add_err, _info = _certify_surface_in_qldpc_slot(
+                        qscheme, qf, rkind, p, dec_noise, sched_info, ncnt, closed_box, strict_v4=strict_v4
                     )
-                    if qf.get("receipt_cache_paths") is not None:
-                        _CACHE_RECORDS.extend(load_bound_cache_receipts(qf["receipt_cache_paths"]))
-                    if qscheme == "surface-rm15":
-                        der = certify_surface_rm15_factory(
-                            {
-                                "physical_p": str(p),
-                                "noise": dec_noise,
-                                "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
-                                "d1": _pos_int(qf.get("d1", 13), f"{rkind}.d1"),
-                                "d2": _pos_int(qf.get("d2", 17), f"{rkind}.d2"),
-                                "stages": _pos_int(qf.get("stages", 2), f"{rkind}.stages"),
-                            }
-                        )
-                    else:
-                        der = certify_surface_ccz_factory(
-                            {
-                                "physical_p": str(p),
-                                "noise": dec_noise,
-                                "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
-                                "d1": _pos_int(qf.get("d1", 15), f"{rkind}.d1"),
-                                "d2": _pos_int(qf.get("d2", 19), f"{rkind}.d2"),
-                                "output_kind": rkind,
-                            }
-                        )
-                    m_unit = Fraction(der["output_error_exact"])
-                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
-                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
-                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
-                    for fb in matching_boxes:
-                        if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
-                            raise ValueError(
-                                f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}"
-                            )
-                        if strict:
-                            if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
-                                raise ValueError(
-                                    f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) "
-                                    f"< derived ({der['unit_qubits']}x{der['unit_ticks']})"
-                                )
-                    derived_qldpc_facs[rkind] = {
-                        "scheme": qscheme,
-                        "output_error_upper": der["output_error_upper"],
-                        "accept_prob_lower": der["accept_prob_lower"],
-                        "unit_qubits": der["unit_qubits"],
-                        "unit_ticks": der["unit_ticks"],
-                    }
-                    magic_err += ncnt * m_unit
+                    derived_qldpc_facs[rkind] = _info
+                    magic_err += _add_err
                 elif qscheme in ("pinnacle-inblock-distill", "oratomic-5block-ccz"):
                     from .inblock_factory import certify_inblock_distillation_factory
                     from ftqc_codes import codes as fcodes, gf2 as fgf2
@@ -2004,6 +2327,8 @@ def _eval_ft_bound(
                         bcode_req = str(qf.get("code", "bb72"))
                         block_ler = _nonneg_rat(qf.get("block_cluster_ler_upper", "0"), f"{rkind}.block_cluster_ler_upper")
 
+                    if strict_v4:
+                        _enforce_oratomic_pinnacle_v4(qscheme, qf, rkind, bcode_req, (min_order - 1) if min_order is not None else None)
                     c_obj = fcodes.load(bcode_req)
                     blk_k = c_obj.n - fgf2.rank(c_obj.hx) - fgf2.rank(c_obj.hz)
                     blk_n_phys = max(2 * c_obj.n, c_obj.n + len(c_obj.hx) + len(c_obj.hz))
@@ -2030,10 +2355,15 @@ def _eval_ft_bound(
                                 f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}"
                             )
                         if strict:
+                            _out_mismatch = (
+                                int(fb.get("outputs_per_delivery", 1)) != int(der["outputs_per_batch"])
+                                if strict_v4
+                                else int(fb.get("outputs_per_delivery", 1)) > int(der["outputs_per_batch"])
+                            )
                             if (
                                 int(fb["unit_qubits"]) < int(der["unit_qubits"])
                                 or int(fb["unit_ticks"]) < int(der["unit_ticks"])
-                                or int(fb.get("outputs_per_delivery", 1)) > int(der["outputs_per_batch"])
+                                or _out_mismatch
                             ):
                                 raise ValueError(
                                     f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} "
@@ -2052,6 +2382,12 @@ def _eval_ft_bound(
                         "distill_windows": der["distill_windows"],
                     }
                     magic_err += ncnt * m_unit
+                elif strict_v4 and qscheme in ("qldpc-transversal-cnot-distill", "qldpc-triorth-ag-ccz", "qldpc-3d-tricycle-ccz"):
+                    _add_err, _info = _certify_v4_qldpc_factory_slot(
+                        qscheme, qf, rkind, p, noise_model, dec_noise, dec_cfg, sched_info, ncnt, closed_box, noise_rates
+                    )
+                    derived_qldpc_facs[rkind] = _info
+                    magic_err += _add_err
                 elif qscheme == "audited-magic-transfer":
                     if strict:
                         reg_id = qf.get("registry_id")
@@ -2329,7 +2665,7 @@ def _eval_ft_bound(
             cluster_err += mult * c_ler
             ord_here = t_cl + 1
             min_order = ord_here if min_order is None else min(min_order, ord_here)
-            block_summaries.append({
+            _wpc_bs = {
                 "source": "registry_percolation_cert",
                 "registry_id": vpr["registry_id"],
                 "registry_sha256": vpr["sha256"],
@@ -2343,7 +2679,11 @@ def _eval_ft_bound(
                 "distance_sha256s": list(vpr.get("distance_sha256s", [])),
                 "stage1_lrat_verified": bool(vpr.get("stage1_lrat_verified", False)),
                 "stage1_sha256": str(vpr.get("stage1_sha256", "")),
-            })
+            }
+            if strict_v4:
+                _wpc_bs["sector"] = str(pt.get("sector", vpr.get("sector", "XZ"))).upper()
+                _wpc_bs["window_ticks"] = int(pt.get("window_ticks", vpr.get("window_ticks", 20)))
+            block_summaries.append(_wpc_bs)
 
         # C32: Closed-box Verified Mode S2 non-CSS SPAM check
         spam_summary = None
@@ -2406,44 +2746,13 @@ def _eval_ft_bound(
                 if qscheme == "msc3_z_flagged":
                     msc = audit_msc3_cultivation_gap()
                     raise ValueError(f"{msc['refusal_code']}: {msc['gap_reason']}")
-                if qscheme in ("surface-ccz", "surface-rm15"):
-                    if qf.get("receipt_cache_paths") is not None:
-                        _CACHE_RECORDS.extend(load_bound_cache_receipts(qf["receipt_cache_paths"]))
-                    if qscheme == "surface-rm15":
-                        der = certify_surface_rm15_factory({
-                            "physical_p": str(p),
-                            "noise": dec_noise,
-                            "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
-                            "d1": _pos_int(qf.get("d1", 13), f"{rkind}.d1"),
-                            "d2": _pos_int(qf.get("d2", 17), f"{rkind}.d2"),
-                            "stages": _pos_int(qf.get("stages", 2), f"{rkind}.stages"),
-                        })
-                    else:
-                        der = certify_surface_ccz_factory({
-                            "physical_p": str(p),
-                            "noise": dec_noise,
-                            "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
-                            "d1": _pos_int(qf.get("d1", 15), f"{rkind}.d1"),
-                            "d2": _pos_int(qf.get("d2", 19), f"{rkind}.d2"),
-                            "output_kind": rkind,
-                        })
-                    m_unit = Fraction(der["output_error_exact"])
-                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
-                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
-                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
-                    for fb in matching_boxes:
-                        if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
-                            raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
-                        if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
-                            raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} < derived")
-                    derived_qldpc_facs[rkind] = {
-                        "scheme": qscheme,
-                        "output_error_upper": der["output_error_upper"],
-                        "accept_prob_lower": der["accept_prob_lower"],
-                        "unit_qubits": der["unit_qubits"],
-                        "unit_ticks": der["unit_ticks"],
-                    }
-                    magic_err += ncnt * m_unit
+                from .qldpc_magic_factories import SURFACE_ROUND_FACTORY_SCHEMES
+                if qscheme in SURFACE_ROUND_FACTORY_SCHEMES:
+                    _add_err, _info = _certify_surface_in_qldpc_slot(
+                        qscheme, qf, rkind, p, dec_noise, sched_info, ncnt, closed_box, strict_v4=strict_v4
+                    )
+                    derived_qldpc_facs[rkind] = _info
+                    magic_err += _add_err
                 elif qscheme in ("pinnacle-inblock-distill", "oratomic-5block-ccz"):
                     bcode_req = qf.get("code")
                     if not isinstance(bcode_req, str) or not bcode_req:
@@ -2468,7 +2777,9 @@ def _eval_ft_bound(
                     if vcr["code"] != bcode_req:
                         raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode_req!r} != {vcr['code']!r}")
                     fc_obj, _ = non_css_get_code(bcode_req)
-                    if qscheme == "oratomic-5block-ccz" and (not fc_obj.is_css) and not qf.get("transversal_ccz_receipt_sha256"):
+                    if strict_v4:
+                        _enforce_oratomic_pinnacle_v4(qscheme, qf, rkind, bcode_req, (min_order - 1) if min_order is not None else None)
+                    elif qscheme == "oratomic-5block-ccz" and (not fc_obj.is_css) and not qf.get("transversal_ccz_receipt_sha256"):
                         raise ValueError("NON-CSS-REQUIRES-KNILL: oratomic-5block-ccz requires CSS or proved transversal CCZ")
                     ib_spec = dict(qf)
                     ib_spec["physical_p"] = f"{p.numerator}/{p.denominator}"
@@ -2518,6 +2829,12 @@ def _eval_ft_bound(
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
                     magic_err += ncnt * m_unit
+                elif strict_v4 and qscheme in ("qldpc-transversal-cnot-distill", "qldpc-triorth-ag-ccz", "qldpc-3d-tricycle-ccz"):
+                    _add_err, _info = _certify_v4_qldpc_factory_slot(
+                        qscheme, qf, rkind, p, noise_model, dec_noise, dec_cfg, sched_info, ncnt, closed_box, eff_rates
+                    )
+                    derived_qldpc_facs[rkind] = _info
+                    magic_err += _add_err
                 elif qscheme in ("steane-ancilla-factory", "knill-ancilla-factory"):
                     _ark_c, _arec_c, _ = _resolve_and_check_ancilla_factory({"ancilla_factory_resource": rkind})
                     if _arec_c is None or _ark_c is None:
@@ -2640,6 +2957,7 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
     if not isinstance(spec, dict) or spec.get("kind") != "algorithm-cert":
         raise ValueError("expected kind == 'algorithm-cert'")
     strict = _is_strict_v3(spec)
+    strict_v4 = _is_strict_v4(spec)
 
     algorithm = str(spec["algorithm"])
     interface = str(spec["interface"])
@@ -2731,7 +3049,7 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
                 "study_sha256": _digest(nstudy),
                 "effective_fault_order": 5,
             }
-            logical_out = _run_logical_checks(spec.get("logical_checks", []), spec.get("ft_bound", {}).get("program"))
+            logical_out = _run_logical_checks(spec.get("logical_checks", []), spec.get("ft_bound", {}).get("program"), strict_v4=strict_v4)
         elif skind == "multi-call-runway-adder":
             from .multi_call_runway import certify_multi_call_runway
 
@@ -2783,12 +3101,16 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
                 "study_sha256": _digest(nstudy),
                 "effective_fault_order": 5,
             }
-            logical_out = _run_logical_checks(spec.get("logical_checks", []), spec.get("ft_bound", {}).get("program"))
+            logical_out = _run_logical_checks(spec.get("logical_checks", []), spec.get("ft_bound", {}).get("program"), strict_v4=strict_v4)
         else:
             raise ValueError(f"unsupported native-study kind {skind!r}")
     else:
         eps_alg, intrinsic_info = _eval_intrinsic(spec["intrinsic"], strict=strict)
-        logical_out = _run_logical_checks(spec.get("logical_checks", []), spec.get("ft_bound", {}).get("program"))
+        logical_out = _run_logical_checks(
+            spec.get("logical_checks", []),
+            spec.get("ft_bound", {}).get("program"),
+            strict_v4=strict_v4,
+        )
         grid_fp_summary = None
         if smode == "explicit-ticks":
             sched_info = _validate_explicit_ticks(sched, interface, hardware, connectivity)
@@ -2808,12 +3130,13 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
             sched_info,
             closed_box,
             strict=strict,
+            strict_v4=strict_v4,
             noise_rates=eff_noise_rates,
             raw_schedule=sched,
         )
         from .lowering_audit import audit_lowering
 
-        lowering_summary = audit_lowering(spec, logical_out, sched_info, ft_info, strict=strict)
+        lowering_summary = audit_lowering(spec, logical_out, sched_info, ft_info, strict=strict, strict_v4=strict_v4)
 
     if smode == "native-study":
         grid_fp_summary = None
@@ -2821,7 +3144,7 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
         if strict:
             from .lowering_audit import audit_lowering
 
-            lowering_summary = audit_lowering(spec, logical_out, sched_info, ft_info, strict=True)
+            lowering_summary = audit_lowering(spec, logical_out, sched_info, ft_info, strict=True, strict_v4=strict_v4)
 
     if ft_info.get("effective_fault_order", 0) < 2:
         raise ValueError(f"fault-tolerance order {ft_info.get('effective_fault_order')} < 2 is unencoded/non-FT")
@@ -2850,7 +3173,7 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
 
     res_out = {
         "status": "certified" if closed_box else "conditional-certified",
-        "cert_schema": CERT_SCHEMA_V3 if strict else CERT_SCHEMA,
+        "cert_schema": CERT_SCHEMA_V4 if strict_v4 else (CERT_SCHEMA_V3 if strict else CERT_SCHEMA),
         "algorithm": algorithm,
         "interface": interface,
         "calls": calls,
@@ -2889,6 +3212,13 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
         res_out["lowering_summary"] = lowering_summary
     if grid_fp_summary is not None:
         res_out["grid_floorplan_summary"] = grid_fp_summary
+    if strict_v4 and isinstance(lowering_summary, dict) and isinstance(lowering_summary.get("v4_audit"), dict):
+        v4a = lowering_summary["v4_audit"]
+        kappa = int(v4a["clock_kappa"])
+        res_out["clock_unit"] = v4a["clock_unit"]
+        res_out["clock_kappa"] = kappa
+        res_out["D_phys_ticks"] = kappa * int(sched_info["D_ticks"])
+        res_out["V_phys"] = kappa * int(sched_info["V_QxD"])
     return res_out
 
 

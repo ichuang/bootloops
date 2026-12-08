@@ -43,6 +43,12 @@ SCHEMA_REGISTRY: dict[str, dict[str, Any]] = {
         "superseded_by": None,
         "description": "Competition-hardened algorithm certification with verified lowering, planar grid layout, and bound sub-receipts",
     },
+    "ftqc_algo_cert-4": {
+        "tool": "ftqc_compose",
+        "version": 4,
+        "superseded_by": None,
+        "description": "Depth-anchored & circuit-certified factory competition schema (J7/J8/J9 + Tracks F1-F4)",
+    },
     "ftqc_registry-1": {"tool": "ftqc", "version": 1, "superseded_by": None},
     "ftqc_codes-receipt-1": {"tool": "ftqc_codes", "version": 1, "superseded_by": None},
     "ftqc_codes-action-1": {"tool": "ftqc_codes", "version": 1, "superseded_by": None},
@@ -143,6 +149,10 @@ def extract_algo_claim_from_result(result: dict[str, Any]) -> dict[str, Any]:
     for k in DECISIVE_ALGO_FIELDS:
         if k in result:
             claim[k] = result[k]
+    if result.get("cert_schema") == "ftqc_algo_cert-4":
+        for k4 in ("clock_unit", "clock_kappa", "D_phys_ticks", "V_phys"):
+            if k4 in result:
+                claim[k4] = result[k4]
     ft_sum = result.get("ft_bound_summary", {})
     if isinstance(ft_sum, dict):
         if "engine" in ft_sum:
@@ -189,7 +199,7 @@ def extract_claim(receipt: dict[str, Any], *, verify_claim_sha: bool = True) -> 
             return extract_algo_claim_from_result(res)
         return {"kind": "compose-study", "study_kind": None, "result": res}
 
-    if schema in ("ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3"):
+    if schema in ("ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3", "ftqc_algo_cert-4"):
         return extract_algo_claim_from_result(receipt)
 
     # Other 7 ftqc_* packages: strip non-normative provenance/tool headers
