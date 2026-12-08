@@ -11,8 +11,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 from ftqc.compat import compare_claims, extract_claim
+from ftqc_compose import algorithm_cert, lowering_audit
 from ftqc.registry import registry_scope
 from ftqc_compose.__main__ import evaluate, receipt
 from ftqc_compose.algorithm_cert import CERT_SCHEMA_V3, CERT_SCHEMA_V4
@@ -610,6 +612,224 @@ class TestDepthAndFactoryControls(unittest.TestCase):
                 t_cl_x=0, t_cl_z=1, window_ticks_x=44, window_ticks_z=32,
                 bridge_ler_exact="1/1000000", bridge_qubits=20, bridge_ticks=18,
             )
+
+
+    def test_p9_isolated_guard_pins(self):
+        """P9: Isolated guard assertions pinning single-line certifier invariants."""
+        from ftqc_compose.test_competition_exploits import _build_v3_surface_spec
+
+        # M05: require_complete=True rejects incomplete CSS block (k < n - rk_x - rk_z)
+        rm15_c = fc_codes.load("rm15")
+        with self.assertRaisesRegex(ValueError, "INCOMPLETE-CSS-CODE"):
+            transversal_ccz_verify._validate_single_css_block(
+                "rm15_inc",
+                [int(r) for r in rm15_c.hx],
+                [int(r) for r in rm15_c.hz],
+                [],
+                [],
+                rm15_c.n,
+                require_complete=True,
+            )
+
+        # M07: L_X anticommuting with H_Z while L_Z commutes with H_X and L_X . L_Z == delta_ab
+        with self.assertRaisesRegex(ValueError, "INVALID-CSS-LOGICAL"):
+            transversal_ccz_verify._validate_single_css_block(
+                "bad_lx_hz",
+                [],
+                [0b011],
+                [0b100, 0b001],
+                [0b100, 0b011],
+                3,
+                require_complete=True,
+            )
+
+        # M08: audit_code_transversal_ccz sets require_complete=True
+        orig_c8 = transversal_ccz_verify.load_cube8_css()
+        with mock.patch.object(
+            transversal_ccz_verify,
+            "load_cube8_css",
+            return_value={**orig_c8, "n": 9},
+        ):
+            with self.assertRaisesRegex(ValueError, "INCOMPLETE-CSS-CODE"):
+                transversal_ccz_verify.audit_code_transversal_ccz("cube_8_3_2")
+
+        # M09: bayes_batch_contract applies ** k_blk acceptance exponent
+        p_acc_m09, _ = qldpc_magic_factories.bayes_batch_contract(
+            p_acc_dist_1=Fraction(1, 2),
+            eps_dist_1=Fraction(0, 1),
+            eps_cliff=Fraction(0, 1),
+            k_blk=3,
+        )
+        self.assertEqual(p_acc_m09, Fraction(1, 8))
+
+        # M10: stage0_seed_contract rejects uncosted stage0 handoff at p > 0
+        with self.assertRaisesRegex(ValueError, "STAGE0-HANDOFF-UNCOSTED"):
+            qldpc_magic_factories.stage0_seed_contract(
+                {"mode": "d0_injection", "d0": 3, "handoff_qubits": 0, "handoff_ticks": 0},
+                Fraction(1, 200000),
+            )
+
+        # M11: cnot2_ler term enters F1/F3 certified output infidelity
+        der_m11 = qldpc_magic_factories.certify_qldpc_transversal_cnot_distill(
+            {
+                "physical_p": "1/200000",
+                "catalog_name": "cube_8_3_2_ccz",
+                "bridge_qubits": 20,
+                "bridge_ticks": 18,
+                "bridge_error_exact": "0",
+                "stage0_seed": {
+                    "mode": "d0_injection",
+                    "d0": 3,
+                    "handoff_qubits": 10,
+                    "handoff_ticks": 10,
+                    "handoff_error_exact": "0",
+                },
+            },
+            cnot2_ler_exact="1/1000",
+            mem_ler_exact="0",
+            block_n=62,
+            block_k=10,
+            cnot2_ticks=21,
+            mem_ticks=20,
+        )
+        self.assertGreater(Fraction(der_m11["output_error_exact"]), Fraction(1, 1000))
+
+        # M13: 3D tricycle rejects L < 3 even when circuit t_cl >= 1
+        with self.assertRaisesRegex(ValueError, "INSUFFICIENT-CIRCUIT-TCL"):
+            qldpc_magic_factories.certify_qldpc_3d_tricycle_factory(
+                {"physical_p": "1/200000", "factory_kind": "tricycle_3d", "L": 2, "fanout_m": 2},
+                window_ler_x="1/1000",
+                window_ler_z="1/1000",
+                t_cl_x=1,
+                t_cl_z=1,
+                window_ticks_x=44,
+                window_ticks_z=32,
+                bridge_ler_exact="1/1000000",
+                bridge_qubits=20,
+                bridge_ticks=18,
+            )
+
+        # M14: surface_rounds clock_unit sets clock_kappa = 6 in _audit_lowering_v4
+        v4a_m14 = lowering_audit._audit_lowering_v4(
+            {"schedule": {"clock_unit": "surface_rounds"}, "ft_bound": {"engine": "windowed-matching-peierls"}},
+            [],
+            {"D_ticks": 10, "V_QxD": 100, "factories": []},
+            {},
+            {"nonclifford_op_ticks": 1},
+            {},
+            0,
+        )
+        self.assertEqual(v4a_m14["clock_kappa"], 6)
+
+        # M15: _audit_lowering_v4 rejects unconverted surface-round factory unit_ticks
+        with self.assertRaisesRegex(ValueError, "MIXED-CLOCK-FACTORY-UNIT"):
+            lowering_audit._audit_lowering_v4(
+                {
+                    "schedule": {"clock_unit": "physical_ticks"},
+                    "ft_bound": {"engine": "windowed-cluster-cert", "qldpc_factories": {"ccz": {"scheme": "surface-rm15"}}},
+                },
+                [],
+                {"D_ticks": 20, "V_QxD": 2000, "Q_peak": 100, "factories": [{"name": "f0", "resource": "ccz", "unit_ticks": 50}]},
+                {
+                    "qldpc_factories": {"ccz": {"unit_rounds": 50, "unit_ticks": 50}},
+                    "resource_breakdown": {"Q_peak": 100, "factory_qubits": 0},
+                    "blocks": [
+                        {"count": 1, "sector": "X", "window_ticks": 20, "physical_qubits_per_block": 10},
+                        {"count": 1, "sector": "Z", "window_ticks": 20, "physical_qubits_per_block": 10},
+                    ],
+                },
+                {
+                    "nonclifford_op_ticks": 1,
+                    "live_duration_ticks": 20,
+                    "block_packing": {"required_logical_qubits": 4, "k_block": 4, "n_blocks": 1},
+                },
+                {},
+                0,
+            )
+
+        # M16: t_fix > t_last_active triggers UNANCHORED-CONDITIONAL-DEP
+        with self.assertRaisesRegex(ValueError, "UNANCHORED-CONDITIONAL-DEP"):
+            lowering_audit._audit_lowering_v4(
+                {
+                    "schedule": {
+                        "clock_unit": "surface_rounds",
+                        "mode": "macro-boxes",
+                        "boxes": [{"kind": "active", "t_start": 0, "t_end": 10, "q_start": 0, "q_end": 10, "locations": 100}],
+                    },
+                    "ft_bound": {"engine": "windowed-matching-peierls"},
+                },
+                [{"kind": "qasm3-arith", "dag_summary": {"pareto_pairs": [[1, 1]], "op_counts": {"COND_FIXUP": 1}, "M_cond_comm": 1, "measurement_prefixes": [], "width": 3}}],
+                {"D_ticks": 20, "V_QxD": 200, "factories": []},
+                {},
+                {"nonclifford_op_ticks": 1, "pipeline_depth": 1, "conditional_dependencies": [{"t_meas": 2, "t_fix": 15}]},
+                {},
+                0,
+            )
+
+        # M18: live_duration_ticks < D_ticks triggers WINDOW-WALL-UNDERCOUNT
+        with self.assertRaisesRegex(ValueError, "WINDOW-WALL-UNDERCOUNT"):
+            lowering_audit._audit_lowering_v4(
+                {"schedule": {"clock_unit": "physical_ticks"}, "ft_bound": {"engine": "windowed-cluster-cert"}},
+                [],
+                {"D_ticks": 100, "V_QxD": 10000, "Q_peak": 100, "factories": []},
+                {
+                    "resource_breakdown": {"Q_peak": 100, "factory_qubits": 0},
+                    "blocks": [
+                        {"count": 1, "sector": "X", "window_ticks": 20, "physical_qubits_per_block": 10},
+                        {"count": 1, "sector": "Z", "window_ticks": 20, "physical_qubits_per_block": 10},
+                    ],
+                },
+                {
+                    "nonclifford_op_ticks": 1,
+                    "live_duration_ticks": 10,
+                    "block_packing": {"required_logical_qubits": 4, "k_block": 4, "n_blocks": 1},
+                },
+                {},
+                0,
+            )
+
+        # M19: oratomic-5block-ccz on valid CCZ code still enforces circuit t_cl >= 1
+        with self.assertRaisesRegex(ValueError, "INSUFFICIENT-CIRCUIT-TCL"):
+            algorithm_cert._enforce_oratomic_pinnacle_v4("oratomic-5block-ccz", {}, "ccz", "rm15", min_tcl=0)
+
+        # M21: _certify_surface_in_qldpc_slot enforces 6x physical ticks in strict_v4
+        with self.assertRaisesRegex(ValueError, "MIXED-CLOCK-FACTORY-UNIT"):
+            algorithm_cert._certify_surface_in_qldpc_slot(
+                "surface-rm15",
+                {"scheme": "surface-rm15", "d0": 3, "d1": 5, "d2": 3, "stages": 1},
+                "ccz",
+                Fraction(1, 200000),
+                "depolarizing",
+                {
+                    "factories": [
+                        {
+                            "name": "f0",
+                            "resource": "ccz",
+                            "unit_qubits": 10**6,
+                            "unit_ticks": 1,
+                            "accept_prob_lower": "1/1000",
+                            "outputs_per_delivery": 1,
+                            "total_outputs": 10,
+                            "batch_correlated": False,
+                        }
+                    ]
+                },
+                1,
+                True,
+                strict_v4=True,
+            )
+
+        # M22: surface_rounds v4 evaluate outputs V_phys = 6 * V_QxD
+        s4_m22 = copy.deepcopy(_build_v3_surface_spec())
+        s4_m22["schema_version"] = 4
+        s4_m22["cert_schema"] = CERT_SCHEMA_V4
+        s4_m22["schedule"]["clock_unit"] = "surface_rounds"
+        s4_m22["lowering_map"]["nonclifford_op_ticks"] = 1
+        res_m22 = evaluate(s4_m22)
+        self.assertEqual(res_m22["status"], "certified")
+        self.assertEqual(res_m22["clock_kappa"], 6)
+        self.assertEqual(res_m22["D_phys_ticks"], 6 * int(res_m22["schedule_summary"]["D_ticks"]))
+        self.assertEqual(res_m22["V_phys"], 6 * int(res_m22["schedule_summary"]["V_QxD"]))
 
 
 if __name__ == "__main__":
