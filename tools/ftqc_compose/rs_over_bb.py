@@ -83,24 +83,50 @@ def _verify_magic_factories_for_rsbb(
                 }
             else:
                 fac_p = max(p, max(eff_rates.values()))
-                if qscheme == "surface-ccz":
-                    der = certify_surface_ccz_factory({
+                po_fac = qf.get("peierls_options") if qf.get("peierls_options") is not None else ft_spec.get("peierls_options")
+                req_d0 = int(qf.get("d0", 3))
+                req_d1 = int(qf.get("d1", 9))
+                req_d2 = int(qf.get("d2", 15))
+                if isinstance(qf.get("registry_id"), str) and qf.get("registry_id"):
+                    _fe, fpay, _fsha = verify_registry_bound(
+                        kind="magic_factory",
+                        reg_id=str(qf["registry_id"]),
+                        expected_sha256=qf.get("registry_sha256"),
+                    )
+                    fpar = _fe.get("parameters", {})
+                    if str(fpar.get("scheme", "")) != qscheme:
+                        raise ValueError(f"C79-FACTORY-REGISTRY-MISMATCH: scheme {fpar.get('scheme')!r} != {qscheme!r}")
+                    if int(fpar.get("d0", 0)) != req_d0 or int(fpar.get("d1", 0)) != req_d1 or int(fpar.get("d2", 0)) != req_d2:
+                        raise ValueError(f"C79-FACTORY-REGISTRY-MISMATCH: distances mismatch for {rkind!r}")
+                    if qscheme == "surface-rm15" and int(fpar.get("stages", 0)) != int(qf.get("stages", 2)):
+                        raise ValueError(f"C79-FACTORY-REGISTRY-MISMATCH: stages mismatch for {rkind!r}")
+                    if str(fpar.get("noise", "")) != dec_noise or Fraction(str(fpar.get("physical_p", "0"))) < fac_p:
+                        raise ValueError(f"C79-FACTORY-REGISTRY-MISMATCH: noise/p < {dec_noise}/{fac_p}")
+                    der = dict(fpay.get("result", fpay))
+                elif qscheme == "surface-ccz":
+                    fac_call: dict[str, Any] = {
                         "physical_p": f"{fac_p.numerator}/{fac_p.denominator}",
                         "noise": dec_noise,
-                        "d0": int(qf.get("d0", 3)),
-                        "d1": int(qf.get("d1", 9)),
-                        "d2": int(qf.get("d2", 15)),
+                        "d0": req_d0,
+                        "d1": req_d1,
+                        "d2": req_d2,
                         "output_kind": rkind,
-                    })
+                    }
+                    if po_fac is not None:
+                        fac_call["peierls_options"] = po_fac
+                    der = certify_surface_ccz_factory(fac_call)
                 else:
-                    der = certify_surface_rm15_factory({
+                    fac_call = {
                         "physical_p": f"{fac_p.numerator}/{fac_p.denominator}",
                         "noise": dec_noise,
-                        "d0": int(qf.get("d0", 3)),
-                        "d1": int(qf.get("d1", 9)),
-                        "d2": int(qf.get("d2", 15)),
+                        "d0": req_d0,
+                        "d1": req_d1,
+                        "d2": req_d2,
                         "stages": int(qf.get("stages", 2)),
-                    })
+                    }
+                    if po_fac is not None:
+                        fac_call["peierls_options"] = po_fac
+                    der = certify_surface_rm15_factory(fac_call)
                 m_unit = Fraction(der["output_error_exact"])
                 for fb in matching_boxes:
                     if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
@@ -304,6 +330,31 @@ def verify_concat_rs_bb_ft_bound(
         raise ValueError("TIMELIKE-TIE-UNSOUND: even time-like repetition rounds require >= ceil(r/2)")
 
     mode = str(ft_spec.get("mode", "mode_a2_bb_windows"))
+    if mode == "path1_fetch_alu":
+        from .rs_over_bb_gates import verify_path1_fetch_alu
+
+        return verify_path1_fetch_alu(
+            ft_spec,
+            p,
+            noise_model,
+            sched_info,
+            closed_box,
+            strict=strict,
+            eff_rates=eff_rates,
+            verify_magic_fn=_verify_magic_factories_for_rsbb,
+        )
+    if mode == "path2_transversal_rs":
+        from .rs_over_bb_gates import verify_path2_transversal_rs
+
+        return verify_path2_transversal_rs(
+            ft_spec,
+            p,
+            noise_model,
+            sched_info,
+            closed_box,
+            strict=strict,
+            eff_rates=eff_rates,
+        )
     if mode not in ("mode_a1_steane_ec", "mode_a2_bb_windows", "mode_b_bicycle"):
         raise ValueError(f"Unknown concat-rs-bb mode {mode!r}")
 
@@ -574,6 +625,10 @@ def verify_concat_rs_bb_ft_bound(
         "retry_exhaustion_upper": "0" if is_zero_noise else str(retry_tail),
         "effective_fault_order": eff_order,
     }
+    if strict and not isinstance(ft_spec.get("logical_gate_lowering"), dict):
+        raise ValueError(
+            "C77-UNCOSTED-OUTER-LOGICAL-GATE: legacy mode requires explicit logical_gate_lowering ('path1_fetch_alu' or 'path2_transversal_rs')"
+        )
     return total_ft, res_ft
 
 
@@ -615,11 +670,12 @@ def design_rs_over_bb_for_problem(
     detector_range: int = 2,
     cluster_w: str = "w4",
     mode: str = "mode_a2_bb_windows",
+    lowering_path: str | None = None,
     num_ec_cycles: int = 1,
     steane_reg_ids: tuple[str, str] | None = None,
     magic_scheme: str = "auto",
-    magic_distances: tuple[int, int, int] = (7, 11, 15),
-    stages: int = 2,
+    magic_distances: tuple[int, int, int] | None = None,
+    stages: int | None = None,
     d0_inblock: int = 3,
     batch_wave: int = 1,
     calls: int | None = None,
@@ -632,6 +688,35 @@ def design_rs_over_bb_for_problem(
     from .inblock_factory import certify_inblock_distillation_factory
     from .lowering_audit import extract_required_logical_counts
 
+    if lowering_path == "path1_fetch_alu":
+        from .rs_over_bb_gates import design_path1_rs_over_bb_spec
+
+        return design_path1_rs_over_bb_spec(
+            problem,
+            qasm3=qasm3,
+            cert_root=cert_root,
+            bb_code=bb_code,
+            d_outer=d_outer,
+            detector_range=detector_range,
+            cluster_w=cluster_w,
+            magic_distances=magic_distances,
+            calls=calls,
+        )
+    if lowering_path == "path2_transversal_rs":
+        from .rs_over_bb_gates import design_path2_rs_over_bb_spec
+
+        return design_path2_rs_over_bb_spec(
+            problem,
+            qasm3=qasm3,
+            cert_root=cert_root,
+            bb_code=bb_code,
+            d_outer=d_outer,
+            detector_range=detector_range,
+            cluster_w=cluster_w,
+            outer_stages=stages,
+            d0_inblock=d0_inblock,
+            calls=calls,
+        )
     p_str = str(problem["p"])
     p_val = Fraction(p_str)
     noise_model = str(problem.get("noise_model", "IID-Dep"))
@@ -682,7 +767,7 @@ def design_rs_over_bb_for_problem(
                     "physical_p": f"{max_rate.numerator}/{max_rate.denominator}",
                     "noise": "local-stochastic" if noise_model == "LS" else "depolarizing",
                     "d0": d0_inblock,
-                    "stages": stages,
+                    "stages": (2 if stages is None else stages),
                     "distillation_protocol": "ccz_batch_8t",
                     "batch_correlated": True,
                     "magic_source": "certified_distillation",
@@ -716,7 +801,7 @@ def design_rs_over_bb_for_problem(
             "distillation_protocol": "ccz_batch_8t",
             "batch_correlated": True,
             "magic_source": "certified_distillation",
-            "stages": stages,
+            "stages": (2 if stages is None else stages),
             "d0": d0_inblock,
         }
         fac_res = certify_inblock_distillation_factory(
@@ -737,7 +822,7 @@ def design_rs_over_bb_for_problem(
         res_to_magic = {rkind: 1}
         magic_weights = {"AND": 1, "CCX": 1, "CCZ": 1, "CSWAP": 1, "T": 1, "TDG": 1}
     elif use_scheme == "surface-ccz":
-        d0, d1, d2 = magic_distances
+        d0, d1, d2 = (7, 11, 15) if magic_distances is None else magic_distances
         fac_cfg = {"scheme": "surface-ccz", "d0": d0, "d1": d1, "d2": d2}
         fac_res = certify_surface_ccz_factory({
             "physical_p": f"{max_rate.numerator}/{max_rate.denominator}",
@@ -753,7 +838,7 @@ def design_rs_over_bb_for_problem(
         res_to_magic = {rkind: 1}
         magic_weights = {"AND": 1, "CCX": 1, "CCZ": 1, "CSWAP": 1, "T": 1, "TDG": 1}
     elif use_scheme == "surface-rm15":
-        d0, d1, d2 = magic_distances
+        d0, d1, d2 = (7, 11, 15) if magic_distances is None else magic_distances
         fac_cfg = {"scheme": "surface-rm15", "d0": d0, "d1": d1, "d2": d2, "stages": stages}
         fac_res = certify_surface_rm15_factory({
             "physical_p": f"{max_rate.numerator}/{max_rate.denominator}",
@@ -761,7 +846,7 @@ def design_rs_over_bb_for_problem(
             "d0": d0,
             "d1": d1,
             "d2": d2,
-            "stages": stages,
+            "stages": (2 if stages is None else stages),
         })
         rkind = "t_d2"
         out_per_batch = 1

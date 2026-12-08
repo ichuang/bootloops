@@ -2907,6 +2907,411 @@ def bb_steane_automorphism_perms(
     return perms
 
 
+def build_bb_transversal_cx_circuit(
+    code_spec: Any,
+    *,
+    rounds: int = 1,
+    basis: str = "X",
+    wrong_cx_pullback: bool = False,
+) -> Any:
+    """Build a 2-block live-data transversal CX(A[q], B[q]) BB circuit (`tcx_r1` / `tcx_r2`).
+
+    Both blocks A and B carry encoded logical qubits (preserved and measured at the end),
+    bracketed by `rounds >= 1` pre- and post-CX `bb_parallel` stabilizer extraction rounds.
+    """
+    from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
+    from ftqc_faults.audit.circuit import Circuit
+    from ftqc_faults.audit.library import with_idles
+
+    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    b = basis.upper()
+    if b not in ("X", "Z") or rounds < 1:
+        raise RefusalError("INVALID-MEMORY-SPEC", f"Expected X/Z and rounds>=1 for bb_tcx, got basis={basis!r}, rounds={rounds}")
+
+    meta = getattr(code, "meta", {}) or {}
+    if meta.get("family") != "bb":
+        raise RefusalError("INVALID-BB-CODE", f"bb_tcx schedule requires BB code, got {getattr(code, 'name', code_spec)!r}")
+
+    l = int(meta["l"])
+    m = int(meta["m"])
+    half_n = l * m
+    n = code.n
+    total_q = 4 * n
+
+    cnots_A = _bb_round_cnot_layers(code, 0, n, n + half_n)
+    cnots_B = _bb_round_cnot_layers(code, 2 * n, 3 * n, 3 * n + half_n)
+
+    ex = gf2.Echelon(code.hx)
+    ez = gf2.Echelon(code.hz)
+    raw_lx = [v for v in gf2.nullspace(code.hz, n) if ex.add(v)]
+    raw_lz = [v for v in gf2.nullspace(code.hx, n) if ez.add(v)]
+    lx, lz = fc_basis.pair_css_representatives(code, raw_lx, raw_lz)
+
+    prep_op, meas_op = ("RX", "MX") if b == "X" else ("R", "M")
+    layers: list[list[tuple[Any, ...]]] = [
+        [(prep_op, q) for q in range(n)] + [(prep_op, 2 * n + q) for q in range(n)]
+    ]
+    det_records: list[list[int]] = []
+    mc = 0
+    prev_ax = prev_az = prev_bx = prev_bz = None
+
+    def _emit_rounds(num_r: int, is_post: bool) -> None:
+        nonlocal mc, prev_ax, prev_az, prev_bx, prev_bz
+        for rnd in range(num_r):
+            layers.append(
+                [("RX", n + i) for i in range(half_n)]
+                + [("R", n + half_n + i) for i in range(half_n)]
+                + [("RX", 3 * n + i) for i in range(half_n)]
+                + [("R", 3 * n + half_n + i) for i in range(half_n)]
+            )
+            for tA, tB in zip(cnots_A, cnots_B):
+                layers.append(list(tA) + list(tB))
+            layers.append(
+                [("MX", n + i) for i in range(half_n)]
+                + [("M", n + half_n + i) for i in range(half_n)]
+                + [("MX", 3 * n + i) for i in range(half_n)]
+                + [("M", 3 * n + half_n + i) for i in range(half_n)]
+            )
+            ax = [mc + i for i in range(half_n)]
+            az = [mc + half_n + i for i in range(half_n)]
+            bx = [mc + 2 * half_n + i for i in range(half_n)]
+            bz = [mc + 3 * half_n + i for i in range(half_n)]
+            mc += 4 * half_n
+            if not is_post and rnd == 0:
+                det_records.extend([[r] for r in (ax if b == "X" else az)])
+                det_records.extend([[r] for r in (bx if b == "X" else bz)])
+            elif is_post and rnd == 0:
+                assert prev_ax is not None and prev_az is not None and prev_bx is not None and prev_bz is not None
+                for i in range(half_n):
+                    if not wrong_cx_pullback:
+                        det_records.extend([
+                            [prev_ax[i], prev_bx[i], ax[i]],
+                            [prev_bx[i], bx[i]],
+                            [prev_az[i], az[i]],
+                            [prev_az[i], prev_bz[i], bz[i]],
+                        ])
+                    else:
+                        det_records.extend([
+                            [prev_ax[i], ax[i]],
+                            [prev_ax[i], prev_bx[i], bx[i]],
+                            [prev_az[i], prev_bz[i], az[i]],
+                            [prev_bz[i], bz[i]],
+                        ])
+            else:
+                assert prev_ax is not None and prev_az is not None and prev_bx is not None and prev_bz is not None
+                for i in range(half_n):
+                    det_records.extend([
+                        [prev_ax[i], ax[i]],
+                        [prev_bx[i], bx[i]],
+                        [prev_az[i], az[i]],
+                        [prev_bz[i], bz[i]],
+                    ])
+            prev_ax, prev_az, prev_bx, prev_bz = ax, az, bx, bz
+
+    _emit_rounds(rounds, is_post=False)
+    layers.append([("CX", q, 2 * n + q) for q in range(n)])
+    _emit_rounds(rounds, is_post=True)
+
+    layers.append([(meas_op, q) for q in range(n)] + [(meas_op, 2 * n + q) for q in range(n)])
+    final_a = [mc + q for q in range(n)]
+    final_b = [mc + n + q for q in range(n)]
+    assert prev_ax is not None and prev_az is not None and prev_bx is not None and prev_bz is not None
+    if b == "X":
+        for idx, chk in enumerate(code.hx):
+            det_records.append([prev_ax[idx]] + [final_a[q] for q in gf2.supp(chk)])
+            det_records.append([prev_bx[idx]] + [final_b[q] for q in gf2.supp(chk)])
+        obs_records = (
+            [[final_a[q] for q in gf2.supp(lm)] for lm in lx]
+            + [[final_b[q] for q in gf2.supp(lm)] for lm in lx]
+        )
+    else:
+        for idx, chk in enumerate(code.hz):
+            det_records.append([prev_az[idx]] + [final_a[q] for q in gf2.supp(chk)])
+            det_records.append([prev_bz[idx]] + [final_b[q] for q in gf2.supp(chk)])
+        obs_records = (
+            [[final_a[q] for q in gf2.supp(lm)] for lm in lz]
+            + [[final_b[q] for q in gf2.supp(lm)] for lm in lz]
+        )
+    tag = f"{code.name}_r{rounds}_{b}_bb_tcx_r{rounds}"
+    return Circuit(with_idles(layers, total_q), total_q, detectors=det_records, observables=obs_records, outputs=[], name=tag)
+
+
+def bb_tcx_automorphism_perms(
+    circuit: Any,
+    problem: DecodingProblem,
+    code_spec: Any,
+    sector: str,
+) -> list[list[int]]:
+    """Diagonal translational automorphisms on 2-block live-data transversal CX circuits."""
+    return bb_steane_automorphism_perms(circuit, problem, code_spec, sector)
+
+
+def build_bb_fold_h_circuit(
+    code_spec: Any,
+    *,
+    rounds: int = 1,
+    basis: str = "Z",
+) -> Any:
+    """Build 1-tick transversal H + tau relabeling fold-H BB circuit bracketed by `rounds` bb_parallel rounds."""
+    from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
+    from ftqc_faults.audit.circuit import Circuit
+    from ftqc_faults.audit.library import with_idles
+
+    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    b = basis.upper()
+    if b not in ("X", "Z") or rounds < 1:
+        raise RefusalError("INVALID-MEMORY-SPEC", f"Expected X/Z and rounds>=1 for fold_H, got basis={basis!r}, rounds={rounds}")
+
+    meta = getattr(code, "meta", {}) or {}
+    if meta.get("family") != "bb":
+        raise RefusalError("INVALID-BB-CODE", f"bb_fold_h schedule requires BB code, got {getattr(code, 'name', code_spec)!r}")
+
+    l = int(meta["l"])
+    m = int(meta["m"])
+    half_n = l * m
+    n = code.n
+    total_q = 2 * n
+
+    def tau_q(q: int) -> int:
+        h, idx = divmod(q, half_n)
+        ix, iy = divmod(idx, m)
+        return (1 - h) * half_n + ((-ix) % l) * m + ((-iy) % m)
+
+    def sig_idx(idx: int) -> int:
+        ix, iy = divmod(idx, m)
+        return ((-ix) % l) * m + ((-iy) % m)
+
+    cnots_pre = _bb_round_cnot_layers(code, 0, n, n + half_n)
+    cnots_post = [
+        [(op, tau_q(c) if c < n else c, tau_q(t) if t < n else t) for op, c, t in lay]
+        for lay in cnots_pre
+    ]
+
+    ex, ez = gf2.Echelon(code.hx), gf2.Echelon(code.hz)
+    lx, lz = fc_basis.pair_css_representatives(
+        code,
+        [v for v in gf2.nullspace(code.hz, n) if ex.add(v)],
+        [v for v in gf2.nullspace(code.hx, n) if ez.add(v)],
+    )
+
+    prep_op = "R" if b == "Z" else "RX"
+    meas_op = "MX" if b == "Z" else "M"
+    layers: list[list[tuple[Any, ...]]] = [[(prep_op, q) for q in range(n)]]
+    det_records: list[list[int]] = []
+    mc = 0
+    px = pz = None
+
+    for rnd in range(rounds):
+        layers.append([("RX", n + i) for i in range(half_n)] + [("R", n + half_n + i) for i in range(half_n)])
+        layers.extend([list(lay) for lay in cnots_pre])
+        layers.append([("MX", n + i) for i in range(half_n)] + [("M", n + half_n + i) for i in range(half_n)])
+        ax = [mc + i for i in range(half_n)]
+        az = [mc + half_n + i for i in range(half_n)]
+        mc += 2 * half_n
+        if rnd == 0:
+            det_records.extend([[r] for r in (az if b == "Z" else ax)])
+        else:
+            assert px is not None and pz is not None
+            for i in range(half_n):
+                det_records.extend([[px[i], ax[i]], [pz[i], az[i]]])
+        px, pz = ax, az
+
+    layers.append([("H", q) for q in range(n)])
+
+    for rnd in range(rounds):
+        layers.append([("RX", n + i) for i in range(half_n)] + [("R", n + half_n + i) for i in range(half_n)])
+        layers.extend([list(lay) for lay in cnots_post])
+        layers.append([("MX", n + i) for i in range(half_n)] + [("M", n + half_n + i) for i in range(half_n)])
+        ax = [mc + i for i in range(half_n)]
+        az = [mc + half_n + i for i in range(half_n)]
+        mc += 2 * half_n
+        assert px is not None and pz is not None
+        if rnd == 0:
+            for j in range(half_n):
+                k = sig_idx(j)
+                det_records.extend([[pz[j], ax[k]], [px[j], az[k]]])
+        else:
+            for i in range(half_n):
+                det_records.extend([[px[i], ax[i]], [pz[i], az[i]]])
+        px, pz = ax, az
+
+    layers.append([(meas_op, q) for q in range(n)])
+    fd = [mc + q for q in range(n)]
+    assert px is not None and pz is not None
+    if b == "Z":
+        for k, chk in enumerate(code.hx):
+            det_records.append([px[k]] + [fd[tau_q(q)] for q in gf2.supp(chk)])
+        obs_records = [[fd[q] for q in gf2.supp(lm)] for lm in lz]
+    else:
+        for k, chk in enumerate(code.hz):
+            det_records.append([pz[k]] + [fd[tau_q(q)] for q in gf2.supp(chk)])
+        obs_records = [[fd[q] for q in gf2.supp(lm)] for lm in lx]
+
+    return Circuit(with_idles(layers, total_q), total_q, detectors=det_records, observables=obs_records, outputs=[], name=f"{code.name}_r{rounds}_{b}_fold_h")
+
+
+def bb_fold_h_sector_detectors(circuit: Any, sector: str) -> list[int]:
+    """Return sorted detector indices belonging to tracked initial basis `sector` ('X' or 'Z') across H_fold."""
+    sec = sector.upper()
+    if sec not in ("X", "Z"):
+        raise RefusalError("INVALID-SECTOR", f"sector must be X or Z, got {sector!r}")
+    h_ticks = [ti for ti, tk in enumerate(circuit.ticks) if any(op.name == "H" for op in tk)]
+    if len(h_ticks) != 1:
+        raise RefusalError("INVALID-FOLD-H-CIRCUIT", "Expected exactly 1 H tick in bb_fold_h circuit")
+    h_tick = h_ticks[0]
+    post_sec = "Z" if sec == "X" else "X"
+    return [
+        di
+        for di, det in enumerate(circuit.detectors)
+        if det and all((circuit.meas[m][3] == sec if circuit.meas[m][0] < h_tick else circuit.meas[m][3] == post_sec) for m in det)
+    ]
+
+
+def problem_from_audit_model_for_cluster(
+    circuit: Any,
+    *,
+    prior: str | int | Fraction = "1/10000",
+    name: str | None = None,
+    sector: str = "Z",
+) -> DecodingProblem:
+    """Convert an H-containing `ftqc_faults.audit.Circuit` into a `DecodingProblem` via `AuditModel`."""
+    from ftqc_faults.audit.model import Model as AuditModel
+    from .dem import transpose_bitmasks
+
+    sec = sector.upper()
+    p0 = parse_exact_probability(prior, allow_zero=False, allow_one=False, max_half=True)
+    am = AuditModel(circuit)
+    sel_dets = bb_fold_h_sector_detectors(circuit, sec)
+    sel_map = {orig: new for new, orig in enumerate(sel_dets)}
+    nd = len(sel_dets)
+    n_obs = len(circuit.observables)
+    obs_mask_all = (1 << n_obs) - 1
+
+    dep_mult: dict[tuple[int, int], Fraction] = {}
+    loc_sets: dict[tuple[int, int], set[int]] = {}
+    first_wit: dict[tuple[int, int], tuple[int, str]] = {}
+
+    for loc_idx, loc in enumerate(am.locations):
+        k_modes = len(loc.faults)
+        if k_modes == 0:
+            continue
+        loc_cnt: dict[tuple[int, int], int] = {}
+        for label in sorted(loc.faults):
+            d_raw, o_m, syn = am.signature(*loc.faults[label])
+            if syn != 0:
+                raise RefusalError("AUDIT-SYNDROME-NONZERO", f"Nonzero output syndrome at loc={loc_idx}")
+            o_m &= obs_mask_all
+            d_m = 0
+            cur = d_raw
+            while cur:
+                lsb = cur & -cur
+                mapped = sel_map.get(lsb.bit_length() - 1)
+                if mapped is not None:
+                    d_m |= 1 << mapped
+                cur ^= lsb
+            if d_m == 0 and o_m == 0:
+                continue
+            key = (d_m, o_m)
+            loc_cnt[key] = loc_cnt.get(key, 0) + 1
+            loc_sets.setdefault(key, set()).add(loc_idx)
+            if key not in first_wit:
+                first_wit[key] = (loc_idx, label)
+        for key, cnt in loc_cnt.items():
+            dep_mult[key] = dep_mult.get(key, Fraction(0, 1)) + Fraction(cnt, k_modes)
+
+    if not dep_mult:
+        raise RefusalError("TRIVIAL-AUDIT-MODEL", "AuditModel has zero nontrivial mechanisms")
+
+    ordered = sorted(dep_mult.keys())
+    num_mechs = len(ordered)
+    mech_det = tuple(k[0] for k in ordered)
+    mech_obs = tuple(k[1] for k in ordered)
+    priors_t = tuple(min(Fraction(1, 2), dep_mult[k] * p0) for k in ordered)
+    check_rows = transpose_bitmasks(mech_det, nd) if nd > 0 else ()
+    obs_rows = transpose_bitmasks(mech_obs, n_obs) if n_obs > 0 else ()
+    w_map = {j: first_wit[k] for j, k in enumerate(ordered)}
+
+    return DecodingProblem.from_matrices(
+        list(check_rows),
+        list(obs_rows),
+        num_mechs,
+        name=name or getattr(circuit, "name", "circuit"),
+        priors=list(priors_t),
+        witness_map=w_map,
+        source_meta={
+            "kind": "audit_model_cluster",
+            "sector": sec,
+            "circuit_sha256": circuit.sha256(),
+            "locations": len(am.locations),
+            "dep_multiplicities": [f"{dep_mult[k].numerator}/{dep_mult[k].denominator}" for k in ordered],
+            "location_multiplicities": [len(loc_sets[k]) for k in ordered],
+        },
+    )
+
+
+def bb_fold_h_automorphism_perms(
+    circuit: Any,
+    problem: DecodingProblem,
+    code_spec: Any,
+    sector: str,
+) -> list[list[int]]:
+    """Diagonal translational automorphisms on bb_fold_h (pre-H & final data shift +Delta, post-H ancillas -Delta)."""
+    from ftqc_codes import codes as fc_codes
+
+    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    meta = getattr(code, "meta", {}) or {}
+    if meta.get("family") != "bb":
+        raise RefusalError("INVALID-BB-CODE", f"Expected BB code, got {getattr(code, 'name', code_spec)!r}")
+    l = int(meta["l"])
+    m = int(meta["m"])
+    half_n = l * m
+    n = code.n
+    sel_dets = bb_fold_h_sector_detectors(circuit, sector)
+    h_tick = next(ti for ti, tk in enumerate(circuit.ticks) if any(op.name == "H" for op in tk))
+    meas_by_tq = {(t, q): idx for idx, (t, _op, q, _basis) in enumerate(circuit.meas)}
+
+    def shift_meas(mm: int, dx: int, dy: int) -> int:
+        t, _op, q, _b = circuit.meas[mm]
+        if q < n:
+            h, idx = divmod(q, half_n)
+            ix, iy = divmod(idx, m)
+            nq = h * half_n + ((ix + dx) % l) * m + ((iy + dy) % m)
+        else:
+            s_idx, idx = divmod(q - n, half_n)
+            ix, iy = divmod(idx, m)
+            if t < h_tick:
+                nq = n + s_idx * half_n + ((ix + dx) % l) * m + ((iy + dy) % m)
+            else:
+                nq = n + s_idx * half_n + ((ix - dx) % l) * m + ((iy - dy) % m)
+        return meas_by_tq[(t, nq)]
+
+    det_only: dict[int, list[int]] = {}
+    for u in range(problem.num_mechanisms):
+        det_only.setdefault(problem.mech_detectors[u], []).append(u)
+
+    perms: list[list[int]] = []
+    for dx, dy in ((1, 0), (0, 1)):
+        dmap = {frozenset(circuit.detectors[d]): i for i, d in enumerate(sel_dets)}
+        sp = [
+            dmap[frozenset(shift_meas(mm, dx, dy) for mm in circuit.detectors[od])]
+            for od in sel_dets
+        ]
+        perm: list[int] = []
+        for u in range(problem.num_mechanisms):
+            ndm = 0
+            cur = problem.mech_detectors[u]
+            while cur:
+                lsb = cur & -cur
+                ndm |= 1 << sp[lsb.bit_length() - 1]
+                cur ^= lsb
+            matches = det_only.get(ndm, [])
+            if len(matches) != 1:
+                raise RefusalError("AUTOMORPHISM-SYM-BROKEN", f"Non-unique shift image at dx={dx}, dy={dy}")
+            perm.append(matches[0])
+        perms.append(perm)
+    return perms
+
+
 def build_qldpc_memory_circuit(
     code_spec: str,
     *,
@@ -2920,6 +3325,11 @@ def build_qldpc_memory_circuit(
     sched = schedule.lower()
     if sched == "bb_parallel":
         return build_bb_parallel_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
+    if sched in ("bb_tcx", "bb_tcx_r1", "bb_tcx_r2"):
+        use_rounds = 1 if sched == "bb_tcx_r1" else (2 if sched == "bb_tcx_r2" else rounds)
+        return build_bb_transversal_cx_circuit(code_spec, rounds=use_rounds, basis=basis)
+    if sched == "bb_fold_h":
+        return build_bb_fold_h_circuit(code_spec, rounds=rounds, basis=basis)
     if sched in ("bb_steane_x", "bb_steane_z"):
         req_basis = "X" if sched == "bb_steane_x" else "Z"
         if basis.upper() != req_basis:
