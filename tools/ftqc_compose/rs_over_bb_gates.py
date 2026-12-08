@@ -20,14 +20,29 @@ from ftqc_codes.galois_qudits import gf2s_field
 from ftqc_codes import quantum_rs as qrs
 
 _SIG = Decimal("1." + "0" * 29 + "1")
+_SCALE30 = 10 ** 30
 _ALL_GATE_KEYS = ("CX", "CZ", "SWAP", "H", "HMR", "T", "TDG", "CCZ", "CCX", "CSWAP", "AND")
+_CANON_RS_CACHE: dict[tuple[int, int, int, str], dict[str, Any]] = {}
+
+
+def _cached_canonical_rs_code(s_data: int, n_outer: int, d_outer: int, basis_mode: str = "self_dual") -> dict[str, Any]:
+    key = (int(s_data), int(n_outer), int(d_outer), str(basis_mode))
+    hit = _CANON_RS_CACHE.get(key)
+    if hit is None:
+        hit = qrs.canonical_rs_code(key[0], key[1], key[2], basis_mode=key[3])
+        _CANON_RS_CACHE[key] = hit
+    return hit
 
 
 def _up(frac: Fraction) -> Decimal:
-    with localcontext() as ctx:
-        ctx.prec = 36
-        ctx.rounding = ROUND_CEILING
-        return (Decimal(frac.numerator) / Decimal(frac.denominator)).quantize(_SIG)
+    """Exact upward decimal ceiling at 10^-30 without O(N^2) Decimal(huge_int) division."""
+    if frac.numerator == 0:
+        return Decimal("0E-30")
+    if frac.numerator > 0:
+        q = (frac.numerator * _SCALE30 + frac.denominator - 1) // frac.denominator
+    else:
+        q = -((-frac.numerator * _SCALE30) // frac.denominator)
+    return Decimal(q).scaleb(-30)
 
 
 def _frac_str(x: Fraction) -> str:
@@ -777,7 +792,7 @@ def verify_path1_fetch_alu(
     s_data = _pos_int(outer.get("s_data", 12), "outer_code.s_data")
     n_outer = _pos_int(outer["n_outer"], "outer_code.n_outer")
     d_outer = _pos_int(outer["d_outer"], "outer_code.d_outer")
-    qrs.canonical_rs_code(s_data, n_outer, d_outer, basis_mode=str(outer.get("basis_mode", "self_dual")))
+    _cached_canonical_rs_code(s_data, n_outer, d_outer, str(outer.get("basis_mode", "self_dual")))
 
     lgl = ft_spec.get("logical_gate_lowering")
     if not isinstance(lgl, dict) or str(lgl.get("path", "")) != "path1_fetch_alu":
@@ -999,7 +1014,7 @@ def verify_path2_transversal_rs(
             raise ValueError("C80-NON-SELF-DUAL-FOLD-H: Path 2 with H gates requires logical_gate_lowering.fold_h")
         fh_res = verify_bb_fold_h_outer_code(outer, fold_h_spec, bb_code=bb_code)
     else:
-        qrs.canonical_rs_code(s_data, n_outer, d_outer, basis_mode=str(outer.get("basis_mode", "self_dual")))
+        _cached_canonical_rs_code(s_data, n_outer, d_outer, str(outer.get("basis_mode", "self_dual")))
 
     # LG-4 timing & HS-3 spectator/waiting idle verification
     t_tcx = _pos_int(lgl.get("T_tcx", 21), "logical_gate_lowering.T_tcx")
@@ -1359,6 +1374,8 @@ def design_path1_rs_over_bb_spec(
         fac_unit_q = int(fac_res["unit_qubits"])
         fac_unit_t = int(fac_res["unit_ticks"])
         p_acc_fac = Fraction(fac_res["accept_prob_lower_exact"])
+        if 0 < p_acc_fac < 1 and p_acc_fac.denominator > 1_000_000:
+            p_acc_fac = Fraction((p_acc_fac.numerator * 1_000_000) // p_acc_fac.denominator, 1_000_000)
         fac_retry_cap = 1
         if Fraction(1, 1) - p_acc_fac > 0:
             while Fraction(n_magic_needed) * ((Fraction(1, 1) - p_acc_fac) ** fac_retry_cap) >= target_eps / 16:
@@ -1564,6 +1581,19 @@ def design_path1_rs_over_bb_spec(
                         pass
                 continue
             for cur_mag in mag_cands:
+                try:
+                    _rk_pre, _fc_pre, _fr_pre, _nm_pre = _get_fac(cur_mag)
+                except ValueError:
+                    continue
+                _m_unit_pre = Fraction(0, 1) if p_val == 0 else _nonneg_rat(
+                    _fr_pre.get("output_error_exact", _fr_pre.get("output_error_upper", "0")),
+                    "fac.output_error",
+                )
+                _lb_pre = nm_err + Fraction(_nm_pre) * _m_unit_pre
+                if (best_spec is not None or (cur_do < do_cands[-1] or cur_dh < d_hot_cands[-1])) and (
+                    (_lb_pre >= target_eps) if strict_less else (_lb_pre > target_eps)
+                ):
+                    continue
                 try:
                     cand = _build_cand(cur_do, cur_dh, cur_mag)
                 except ValueError:
