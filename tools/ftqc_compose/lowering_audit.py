@@ -291,6 +291,31 @@ def audit_lowering(
 
         validate_concat_2d_grid_lowering(spec, logical_out, sched_info, ft_info, strict=strict)
 
+    if strict and ft_eng == "concat-rs-bb":
+        lp_map = lmap.get("lowering_path")
+        lgl_ft = ftb.get("logical_gate_lowering")
+        lp_ft = lgl_ft.get("path") if isinstance(lgl_ft, dict) else None
+        if lp_map not in ("path1_fetch_alu", "path2_transversal_rs") or lp_ft != lp_map:
+            raise ValueError(
+                f"C77-UNCOSTED-OUTER-LOGICAL-GATE: concat-rs-bb requires matching lowering_path & logical_gate_lowering.path in ('path1_fetch_alu', 'path2_transversal_rs'), got {lp_map!r} / {lp_ft!r}"
+            )
+        if lp_map == "path1_fetch_alu":
+            hot_alu = lgl_ft.get("hot_alu", {}) if isinstance(lgl_ft, dict) else {}
+            lg1 = lgl_ft.get("lg1_transfer", {}) if isinstance(lgl_ft, dict) else {}
+            d_outer_v = int(ftb.get("outer_code", {}).get("d_outer", 3))
+            n_outer_v = int(ftb.get("outer_code", {}).get("n_outer", 6))
+            if int(hot_alu.get("d_hot", 0)) < 5 or int(lg1.get("d_hot", 0)) < 5:
+                raise ValueError("C78-HOT-ALU-UNSHIELDED: d_hot < 5")
+            if int(lg1.get("r_maj", 0)) < d_outer_v or int(lg1.get("w_blk", 0)) < n_outer_v:
+                raise ValueError("C78-LG1-UNDERWEIGHT-SUPPORT: r_maj < d_outer or w_blk < n_outer")
+            if bool(ftb.get("direct_magic_into_multi_block_rs", False)):
+                raise ValueError("C79-DIRECT-MAGIC-INJECTION-INTO-RS: forbidden")
+        elif lp_map == "path2_transversal_rs":
+            q_facs = ftb.get("qldpc_factories", {})
+            for rk, qf in (q_facs.items() if isinstance(q_facs, dict) else ()):
+                if isinstance(qf, dict) and str(qf.get("scheme", "")) != "two-tier-rs-ccz":
+                    raise ValueError(f"C79-INVALID-PATH2-MAGIC: {rk!r} uses {qf.get('scheme')!r}")
+
     return {
         "validated": True,
         "reaction_latency_ticks": delta_lat,

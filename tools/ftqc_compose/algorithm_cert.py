@@ -48,7 +48,7 @@ ENGINE_VERSIONS = {
     "windowed-percolation-cert": "windowed-percolation-cert-1",
     "native-runway-adder": "native-runway-adder-1",
     "native-multi-call-runway-adder": "native-multi-call-runway-adder-1",
-    "concat-rs-bb": "concat-rs-bb-1",
+    "concat-rs-bb": "concat-rs-bb-2",
     "concat-2d-grid": "concat-2d-grid-1",
 }
 _RATE_KEYS = ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")

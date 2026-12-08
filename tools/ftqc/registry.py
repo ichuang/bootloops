@@ -176,10 +176,18 @@ def _cached_qldpc_problem(
     schedule: str,
     prior: str,
 ):
-    from ftqc_decoders.cluster_cert import build_qldpc_memory_circuit, problem_from_circuit_for_cluster
+    from ftqc_decoders.cluster_cert import (
+        build_bb_fold_h_circuit,
+        build_qldpc_memory_circuit,
+        problem_from_audit_model_for_cluster,
+        problem_from_circuit_for_cluster,
+    )
     from ftqc_decoders.dem import DecodingProblem
 
-    if model_scope == "circuit":
+    if model_scope in ("circuit", "tcx", "fold_h"):
+        if schedule == "bb_fold_h" or model_scope == "fold_h":
+            circ = build_bb_fold_h_circuit(code_name, basis=sector, rounds=rounds)
+            return problem_from_audit_model_for_cluster(circ, prior=prior, sector=sector)
         circ = build_qldpc_memory_circuit(code_name, basis=sector, rounds=rounds, schedule=schedule)
         return problem_from_circuit_for_cluster(circ, prior=prior, sector=sector)
     from ftqc_codes import codes as fcodes

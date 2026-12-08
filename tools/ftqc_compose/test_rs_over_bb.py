@@ -31,12 +31,16 @@ class TestRSOverBB(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.cert_root = Path(__file__).resolve().parents[3] / "FTQC_Certificates"
-        cls.manifest_path = cls.cert_root / "registry" / "registry_manifest.json"
+        work_man = Path("/t3/ike/qeccert-work/logic-gate-on-rs-over-bb/work_registry/registry_manifest.json")
+        cls.manifest_path = work_man if work_man.is_file() else (cls.cert_root / "registry" / "registry_manifest.json")
         cls.prob_a1_path = cls.cert_root / "problems_arith" / "A1_cq_add8__concat_a2a.problem.json"
         cls.prob_a1 = json.loads(cls.prob_a1_path.read_text(encoding="utf-8"))
         with registry_scope(cls.manifest_path):
             cls.base_spec = design_rs_over_bb_for_problem(
-                cls.prob_a1, bb_code="bb72", d_outer=3, detector_range=2, magic_distances=(7, 11, 15), batch_wave=4, calls=1
+                cls.prob_a1, bb_code="bb72", d_outer=3, detector_range=2, magic_distances=(7, 11, 15), lowering_path="path1_fetch_alu", calls=1
+            )
+            cls.legacy_spec = design_rs_over_bb_for_problem(
+                cls.prob_a1, bb_code="bb72", d_outer=3, detector_range=2, magic_scheme="oratomic-5block-ccz", batch_wave=4, calls=1
             )
 
     def test_p3_judge_j2_bank_starvation_vs_sufficient(self) -> None:
@@ -86,13 +90,17 @@ class TestRSOverBB(unittest.TestCase):
     def test_soundness_upgrades_and_oratomic_factory(self) -> None:
         judge = _load_judge()
         with registry_scope(self.manifest_path):
-            # (a) mode_a2_bb_windows with num_ec_cycles=2 must refuse C75
-            sp_cyc = copy.deepcopy(self.base_spec)
+            # (a) bare legacy mode_a2_bb_windows without logical_gate_lowering MUST refuse C77 under strict=True
+            with self.assertRaisesRegex(ValueError, "C77-UNCOSTED-OUTER-LOGICAL-GATE"):
+                evaluate(copy.deepcopy(self.legacy_spec))
+
+            # (b) mode_a2_bb_windows with num_ec_cycles=2 refuses C75
+            sp_cyc = copy.deepcopy(self.legacy_spec)
             sp_cyc["ft_bound"]["num_ec_cycles"] = 2
             with self.assertRaisesRegex(ValueError, "C75-UNCOSTED-TRANSVERSAL-CNOT-PROP"):
                 evaluate(sp_cyc)
 
-            # (b) insufficient cluster_win_count for D_ticks must refuse INSUFFICIENT-CLUSTER-WINDOWS
+            # (c) insufficient cluster_win_count for D_ticks refuses INSUFFICIENT-CLUSTER-WINDOWS
             sp_win = copy.deepcopy(self.base_spec)
             for t in sp_win["ft_bound"]["certified_cluster_terms"]:
                 t["count"] = 1
@@ -100,17 +108,15 @@ class TestRSOverBB(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "INSUFFICIENT-CLUSTER-WINDOWS"):
                 evaluate(sp_win)
 
-            # (c) oratomic-5block-ccz designer spec on qldpc_a2a_circ (p=1/200000) builds cleanly and passes judge
+            # (d) Path 1 designer spec on qldpc_a2a_circ (p=1/200000) builds cleanly and passes judge
             prob_q = json.loads((self.cert_root / "problems_arith" / "A1_cq_add8__qldpc_a2a_circ.problem.json").read_text(encoding="utf-8"))
             sp_or = design_rs_over_bb_for_problem(
                 prob_q,
                 bb_code="bb72",
                 d_outer=3,
                 detector_range=2,
-                magic_scheme="oratomic-5block-ccz",
-                stages=2,
-                d0_inblock=3,
-                batch_wave=1,
+                lowering_path="path1_fetch_alu",
+                magic_distances=(7, 11, 15),
                 calls=1,
             )
             ver_or = judge.judge_submission(prob_q, sp_or, strict_clean=False, registry_manifest=self.manifest_path)
@@ -140,7 +146,7 @@ class TestRSOverBB(unittest.TestCase):
 
     def test_zero_float_ast_in_compose_modules(self) -> None:
         root = Path(__file__).resolve().parent
-        for name in ("rs_over_bb.py", "rs_over_bb_bicycle.py"):
+        for name in ("rs_over_bb.py", "rs_over_bb_gates.py", "rs_over_bb_bicycle.py", "lowering_audit.py"):
             tree = ast.parse((root / name).read_text(encoding="utf-8"), filename=name)
             bad = [
                 n.lineno

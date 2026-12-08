@@ -863,6 +863,24 @@ The [native CQ-Add-8 profile](RUNWAY_ADDER.md#eight-bit-public-addition-with-an-
 
 For strict macro-box 2D schedules the grid validator covers every tick of each active or factory box with the union of the supplied tick bands. A coverage failure reports the first missing tick. Temporal coverage alone does not assign a physical implementation to an arithmetic operand. Run `python3 -m unittest ftqc_compose.test_grid_layout` with `tools` on the Python path.
 
+
+
+## Concatenated RS-over-BB Logic Gate Certification (`concat-rs-bb-2`, `LG-1` to `LG-5`)
+
+`rs_over_bb_gates.py` and `rs_over_bb.py` (`ENGINE_VERSIONS["concat-rs-bb"] = "concat-rs-bb-2"`) enforce
+costed outer logical-gate lowerings for every strict `concat-rs-bb` submission (`C77`-`C80`):
+
+- **Path 1 (`path1_fetch_alu`):** Cold RS-over-BB memory plus an `LG-1` Steane/Pauli-frame bridge transfer
+  across `w_blk = n_outer` BB blocks (`b` surface patches charging `b * eps_surf_br`, odd `r_maj >= d_outer`
+  or tie-inclusive `ceil(r_maj/2)`, fixed-deadline `RSBB-3` `bridge_bank`) into a `d_hot >= 5` rotated
+  surface-code ALU priced via `matching_peierls` (`N_xfer >= N_min_xfer`).
+- **Path 2 (`path2_transversal_rs`):** Transversal two-block `tcx` (`bb_tcx_r1` / `bb_tcx_r2`) and
+  diagonal alternating `fold_H` (`M_sigma != I_12`) with self-dual subfield `F_{2^6}` GRS (`n_outer <= 64`)
+  or CSS-verified `|Psi_CZ>` teleportation (`n_outer > 64`), two-tier `[8,1,2]_8` over `F_8[x]` RS-CCZ magic
+  distillation (`K_reg >= 12 * k_outer`, mandatory cross-factory interleaving, integer `isqrt` coherent
+  bound), full `T_tele >= 4*T_tcx + 4` latency, and `HS-3` spectator idle coverage for both Track W1
+  (`calls = 1`) and Track W2 SIMD (`calls = 12 * k_outer`).
+
 ## Historical competition schemas and the carry pilot
 
 The earlier algorithm-cert description above documents v1/v2 archive replay. `ftqc_algo_cert-3` adds exact arithmetic checks, lowering counts, declared causal timing and planar geometry. Run the old judge on its archived revision to reproduce its own verdict. A v3 resource ledger can certify a property of its program without proving the correspondence of every arithmetic operand to that program. A memory receipt needs a separate installation theorem for use at an active gate. An input-dependent phase changes the logical arithmetic channel even if every basis output is correct.
