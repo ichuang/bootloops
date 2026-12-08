@@ -50,6 +50,7 @@ python3 -m ftqc_decoders decode \
 | `sat_mwd` (Inhomogeneous Sinz-CNF + `ftqc_codes.lrat` optimality proof) | `sat_mwd.py` | [Berent et al. 2024](https://arxiv.org/abs/2303.14237) · Sinz (2005) |
 | `external:tesseract`, `pymatching`, `ldpc_*`, `chromobius` + `Sinter` | `adapters/` | [Beni et al. 2025](https://arxiv.org/abs/2503.10988) · [Higgott & Gidney 2025](https://arxiv.org/abs/2303.15933) |
 | `matching_peierls` (non-backtracking walk sum with a Collatz–Wielandt spectral tail, for graphlike circuits) | `matching_peierls.py` | [Dennis et al. 2002](https://arxiv.org/abs/quant-ph/0110143) |
+| `stitched_peierls` (`hybrid_mwpm` on $\mathcal{E}_{\le 2} + \sum q_h$ and unsplit `hypergraph_mwd` on $G_{\text{mech}}^1$; forbids edge splitting `C61`) | `stitched_peierls.py` | Shalby et al. `2610.21357` · Kovalev & Pryadko `1208.2317` |
 | `cluster_cert` (exhaustive connected-cluster enumeration under a `localized` decoder, lattice-animal tail) | `cluster_cert.py` | [Kovalev & Pryadko 2013](https://arxiv.org/abs/1208.2317) · [Gottesman 2014](https://arxiv.org/abs/1310.2984) |
 | `certify_radius`, `trapping_set`, `enclose_*`, & sibling bridges | `effective_distance.py`, `enclosures.py`, `bridges.py` | [Poulin & Chung 2008](https://arxiv.org/abs/0801.1241) · [Raveendran & Vasić 2021](https://arxiv.org/abs/2012.15297) · [Gottesman 2014](https://arxiv.org/abs/1310.2984) |
 

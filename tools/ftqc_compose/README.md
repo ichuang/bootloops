@@ -94,3 +94,7 @@ are at independent elementary fault rate 10⁻⁴ unless the page says otherwise
 
 The logical approximation budget of the Fourier adder is in
 [`../ftqc_uncompute/FOURIER_ADD.md`](../ftqc_uncompute/FOURIER_ADD.md).
+
+**Concatenated 2D-Grid Surface Storage (`concat-2d-grid-1`)**
+
+- [Stitched Surface, Surface-Hamming, and 2D-Yoked cold storage](GUIDE.md#concatenated-2d-grid-surface-codes-concat-2d-grid-1): `stitched_surface.py`, `surface_hamming.py`, `yoked_surface.py`, `concat_2d_grid.py`, and adversarial controls `C61`–`C68` (`test_concat_2d_grid_controls.py`), running in unified `6`-tick/round physical ticks (`R1` + `R2`).

@@ -177,7 +177,7 @@ def audit_lowering(
     )
 
     covered_magic_units = 0
-    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-bb"):
+    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-bb", "concat-2d-grid"):
         cons_res = ftb.get("consumed_resources", {})
         res_equiv = lmap.get("resource_to_magic_units", {})
         for rkind, rcnt in cons_res.items():
@@ -285,6 +285,11 @@ def audit_lowering(
                 raise ValueError(
                     f"SURGERY-BRIDGE-UNDERPRICED: surgery_bridge_qubits {ftb.get('surgery_bridge_qubits', 0)} < {min_bridge}"
                 )
+
+    elif ft_eng == "concat-2d-grid":
+        from .concat_2d_grid import validate_concat_2d_grid_lowering
+
+        validate_concat_2d_grid_lowering(spec, logical_out, sched_info, ft_info, strict=strict)
 
     return {
         "validated": True,

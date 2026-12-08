@@ -565,6 +565,20 @@ external decoders are called through optional adapters and are not bundled.
   [arXiv:1308.6270](https://arxiv.org/abs/1308.6270); B. M. Terhal, *Rev. Mod. Phys.*
   **87**, 307 (2015), [arXiv:1302.3428](https://arxiv.org/abs/1302.3428).
 
+
+## Stitched Surface & Hyperedge Peierls Bounds (`stitched_peierls.py`)
+
+`stitched_peierls.py` certifies exact rational upper bounds on detector error models
+with degree-$\ge 3$ hyperedges (e.g., `[[4t^2, 2, 2t]]` Stitched Surface GHZ
+corridors) while strictly forbidding naive hyperedge edge-splitting and probability
+duplication (`C61-UNSOUND-HYPEREDGE-SPLIT`):
+- `decoder="hybrid_mwpm"`: partitions $\mathcal{E} = \mathcal{E}_{\le 2} \sqcup \mathcal{E}_{>2}$,
+  bounds each logical observable via `matching_peierls.certify_matching_peierls`,
+  and adds $\sum_{h \in \mathcal{E}_{>2}} q_h$ once per block. Sound for polynomial-time MWPM.
+- `decoder="hypergraph_mwd"`: invokes `hypergraph_peierls.certify_hypergraph_mwd_peierls`
+  directly on unsplit $\mathcal{E}$ (handling 5-rate `dep_multiplicities` and integer
+  `location_multiplicities`), explicitly tagged `bound_valid_for_mwpm=False`.
+
 ## License
 
 MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
