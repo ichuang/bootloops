@@ -21,6 +21,23 @@ from ftqc_codes import quantum_rs as qrs
 
 _SIG = Decimal("1." + "0" * 29 + "1")
 _SCALE30 = 10 ** 30
+_SCALE36 = 10 ** 36
+
+
+def _ceil_frac(frac: Fraction, scale: int = _SCALE36) -> Fraction:
+    """Conservatively round non-negative Fraction upward when denominator exceeds scale."""
+    if frac.denominator <= scale or frac.numerator <= 0:
+        return frac
+    q = (frac.numerator * scale + frac.denominator - 1) // frac.denominator
+    return Fraction(q, scale)
+
+
+def _floor_frac(frac: Fraction, scale: int = 10 ** 12) -> Fraction:
+    """Conservatively round non-negative Fraction downward when denominator exceeds scale."""
+    if frac.denominator <= scale or frac.numerator <= 0:
+        return frac
+    q = (frac.numerator * scale) // frac.denominator
+    return Fraction(q, scale)
 _ALL_GATE_KEYS = ("CX", "CZ", "SWAP", "H", "HMR", "T", "TDG", "CCZ", "CCX", "CSWAP", "AND")
 _CANON_RS_CACHE: dict[tuple[int, int, int, str], dict[str, Any]] = {}
 
@@ -584,6 +601,7 @@ def certify_two_tier_rs_ccz_factory(
     p_tcx_blk: Fraction,
     *,
     outer_code: dict[str, int],
+    p_mem_blk: Fraction = Fraction(0, 1),
     strict: bool = True,
 ) -> dict[str, Any]:
     """Certify LG-3 two-tier outer [8,1,2]_8 over F_8[x] RS-CCZ distillation factory."""
@@ -606,76 +624,137 @@ def certify_two_tier_rs_ccz_factory(
         raise ValueError(f"C79-UNDERPROVISIONED-RS-CCZ: K_reg={k_reg} < 12*k_outer={req_k_reg}")
 
     l_out = _nonneg_int(factory_spec.get("outer_stages", 1), "two_tier_rs_ccz.outer_stages")
-    if l_out > 3:
-        raise ValueError(f"outer_stages={l_out} exceeds supported [0, 1, 2, 3]")
+    if l_out > 5:
+        raise ValueError(f"outer_stages={l_out} exceeds supported [0, 1, 2, 3, 4, 5]")
+
+    w_inj = _pos_int(factory_spec.get("tier1_injection_weight", d_outer), "two_tier_rs_ccz.tier1_injection_weight")
+    if strict and w_inj < d_outer:
+        raise ValueError(f"C79-UNDERCOSTED-TIER1-INJECTION: tier1_injection_weight={w_inj} < d_outer={d_outer}")
 
     p_in = min(Fraction(1, 1), max(Fraction(0, 1), p_inner_ccz))
-    is_zero = p_in == 0 and p_tcx_blk == 0
+    p_mem = max(Fraction(0, 1), p_mem_blk)
+    is_zero = p_in == 0 and p_tcx_blk == 0 and p_mem == 0
+    eps_rs_ec = Fraction(0, 1) if is_zero else qrs.rs_tier1_space_failure(n_outer, d_outer, p_tcx_blk, noise_model="LS")
     eps_cliff_unit = Fraction(0, 1) if is_zero else min(
         Fraction(1, 1),
         max(
             _nonneg_rat(factory_spec.get("outer_clifford_error_upper", "0"), "outer_clifford_error_upper"),
-            qrs.rs_tier1_space_failure(n_outer, d_outer, p_tcx_blk, noise_model="LS"),
+            eps_rs_ec,
         ),
     )
-    eps_bank_unit = Fraction(0, 1) if is_zero else _nonneg_rat(factory_spec.get("ancilla_bank_error_upper", "0"), "ancilla_bank_error_upper")
+    anc_bank_err = Fraction(0, 1) if is_zero else _nonneg_rat(factory_spec.get("ancilla_bank_error_upper", "0"), "ancilla_bank_error_upper")
     bank_retry_cap = _pos_int(factory_spec.get("bank_retry_cap", 6), "two_tier_rs_ccz.bank_retry_cap")
     bank_p_acc = _nonneg_rat(factory_spec.get("bank_accept_prob_lower", "999/1000"), "two_tier_rs_ccz.bank_accept_prob_lower")
     if bank_p_acc <= 0 or bank_p_acc > 1:
         raise ValueError("C70-UNCOSTED-CAT-RETRY: two_tier_rs_ccz bank_accept_prob_lower must be in (0, 1]")
-    bank_exhaust_unit = Fraction(0, 1) if is_zero else min(
+
+    # Per-symbol Tier-1 raw infidelity after FT outer |0> prep + w_inj tcx injections + destructive X + RS EC
+    p_raw_sym = Fraction(0, 1) if is_zero else min(
         Fraction(1, 1),
-        Fraction(k_reg) * ((Fraction(1, 1) - bank_p_acc) ** bank_retry_cap),
+        p_in + Fraction(3 * w_inj, 1) * p_tcx_blk + Fraction(3, 1) * p_mem + Fraction(3, 1) * eps_rs_ec,
     )
-    eps_bank_unit = min(Fraction(1, 1), eps_bank_unit + bank_exhaust_unit)
+    clifford_twirl = bool(factory_spec.get("clifford_twirl", True))
+    eps_cliff_stage = min(Fraction(1, 1), Fraction(7, 1) * eps_cliff_unit) if clifford_twirl else eps_cliff_unit
+
+    def _stoch_step(p_s: Fraction, cliff_stage: Fraction, k_out: int) -> tuple[Fraction, Fraction]:
+        if p_s == 0:
+            return max(Fraction(0, 1), Fraction(1, 1) - cliff_stage), cliff_stage
+        p_acc_sym_raw = (Fraction(1, 1) - p_s) ** 8
+        p_acc_joint = max(Fraction(0, 1), (p_acc_sym_raw ** k_out) - cliff_stage)
+        if p_acc_sym_raw <= 0:
+            return Fraction(0, 1), Fraction(1, 1)
+        p_fail_sym_raw = sum(
+            (Fraction(comb(8, w)) * (p_s ** w) * ((Fraction(1, 1) - p_s) ** (8 - w)) for w in range(2, 9)),
+            Fraction(0, 1),
+        )
+        next_sym_err = _ceil_frac(min(Fraction(1, 1), p_fail_sym_raw / p_acc_sym_raw + cliff_stage))
+        return p_acc_joint, next_sym_err
 
     def _coh_step(err_in: Fraction, cliff_stage: Fraction) -> tuple[Fraction, Fraction]:
         if err_in == 0:
-            return Fraction(1, 1) - cliff_stage, cliff_stage
+            return max(Fraction(0, 1), Fraction(1, 1) - cliff_stage), cliff_stage
         u_s = _ceil_sqrt_frac(err_in)
         tail = sum((Fraction(comb(8, w)) * (u_s ** w) for w in range(2, 9)), Fraction(0, 1))
-        err_coh = min(Fraction(1, 1), tail * tail)
+        err_coh = _ceil_frac(min(Fraction(1, 1), tail * tail))
         p_acc = max(Fraction(0, 1), ((Fraction(1, 1) - err_in) ** 4 - tail) ** 2 - cliff_stage)
         return p_acc, min(Fraction(1, 1), err_coh + cliff_stage)
 
     if l_out == 0:
         p_acc_final = Fraction(1, 1)
-        out_err = min(Fraction(1, 1), p_in + eps_cliff_unit)
+        n_banks = 0
+        out_err = min(Fraction(1, 1), Fraction(k_outer, 1) * p_raw_sym + eps_cliff_unit)
     else:
-        cur_err = p_in
         accs: list[Fraction] = []
-        for s_idx in range(1, l_out + 1):
-            p_acc_s, cur_err = _coh_step(cur_err, eps_cliff_unit)
-            if strict and p_acc_s <= 0:
-                raise ValueError(f"C79-RS8-PACC-ZERO: stage-{s_idx} outer [8,1,2]_8 acceptance <= 0")
-            accs.append(p_acc_s)
+        if clifford_twirl:
+            cur_sym_err = p_raw_sym
+            for s_idx in range(1, l_out + 1):
+                p_acc_s, cur_sym_err = _stoch_step(cur_sym_err, eps_cliff_stage, k_outer)
+                if strict and p_acc_s <= 0:
+                    raise ValueError(f"C79-RS8-PACC-ZERO: stage-{s_idx} outer [8,1,2]_8 acceptance <= 0")
+                accs.append(p_acc_s)
+        else:
+            cur_err = min(Fraction(1, 1), Fraction(k_outer, 1) * p_raw_sym)
+            for s_idx in range(1, l_out + 1):
+                p_acc_s, cur_err = _coh_step(cur_err, eps_cliff_stage)
+                if strict and p_acc_s <= 0:
+                    raise ValueError(f"C79-RS8-PACC-ZERO: stage-{s_idx} outer [8,1,2]_8 acceptance <= 0")
+                accs.append(p_acc_s)
         p_acc_final = min(accs)
+        if strict and (not is_zero) and bank_p_acc > p_acc_final:
+            raise ValueError(
+                f"C79-OVERSTATED-BANK-PACC: bank_accept_prob_lower={bank_p_acc} > exact p_acc_joint={p_acc_final}"
+            )
         # HS-5 8-ary tree union bound across l_out stages: (8^l_out - 1)/7 banks and one fewer lower clifford
         n_banks = (8 ** l_out - 1) // 7
         n_lower_cliffs = n_banks - 1
+        bank_exhaust_unit = Fraction(0, 1) if is_zero else min(
+            Fraction(1, 1),
+            (Fraction(1, 1) - bank_p_acc) ** bank_retry_cap,
+        )
+        eps_bank_unit = min(Fraction(1, 1), anc_bank_err + bank_exhaust_unit)
+        lead_err = min(Fraction(1, 1), Fraction(k_outer, 1) * cur_sym_err) if clifford_twirl else cur_err
         out_err = min(
             Fraction(1, 1),
-            cur_err + Fraction(n_lower_cliffs, 1) * eps_cliff_unit + Fraction(n_banks, 1) * eps_bank_unit,
+            lead_err + Fraction(n_lower_cliffs, 1) * eps_cliff_stage + Fraction(n_banks, 1) * eps_bank_unit,
         )
 
     phys_q_per_bb = _pos_int(factory_spec.get("phys_q_per_bb", 144), "phys_q_per_bb")
-    mult = 8 ** l_out
-    min_fac_q = (3 + bank_retry_cap) * n_outer * phys_q_per_bb + mult * _nonneg_int(factory_spec.get("inner_factory_unit_qubits", 0), "inner_factory_unit_qubits")
-    if l_out == 0:
-        min_fac_q = 3 * n_outer * phys_q_per_bb + _nonneg_int(factory_spec.get("inner_factory_unit_qubits", 0), "inner_factory_unit_qubits")
+    p_in_conc = _pos_int(
+        factory_spec.get("inner_parallel_factories", 1 if l_out == 0 else min(8, 8 ** l_out)),
+        "two_tier_rs_ccz.inner_parallel_factories",
+    )
+    min_outer_triples = 1 if l_out == 0 else (7 * l_out + 1) + bank_retry_cap
+    inner_unit_q = _nonneg_int(factory_spec.get("inner_factory_unit_qubits", 0), "inner_factory_unit_qubits")
+    min_fac_q = 3 * min_outer_triples * n_outer * phys_q_per_bb + p_in_conc * inner_unit_q
     decl_fac_q = _pos_int(factory_spec.get("unit_qubits", min_fac_q), "two_tier_rs_ccz.unit_qubits")
     if decl_fac_q < min_fac_q:
         raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: two_tier_rs_ccz unit_qubits={decl_fac_q} < {min_fac_q}")
+
+    inner_unit_t = _nonneg_int(factory_spec.get("inner_factory_unit_ticks", 0), "inner_factory_unit_ticks")
+    t_tcx_fac = _nonneg_int(factory_spec.get("t_tcx", 21), "two_tier_rs_ccz.t_tcx")
+    raw_triples = (8 ** l_out) * k_outer
+    raw_inner_cycles = (raw_triples + p_in_conc - 1) // p_in_conc
+    min_fac_t = max(
+        20,
+        raw_inner_cycles * inner_unit_t
+        + ((raw_triples * w_inj * t_tcx_fac + p_in_conc - 1) // p_in_conc)
+        + n_banks * 2 * t_tcx_fac,
+    )
+    decl_fac_t = _pos_int(factory_spec.get("unit_ticks", min_fac_t), "two_tier_rs_ccz.unit_ticks")
+    if decl_fac_t < min_fac_t:
+        raise ValueError(f"FACTORY-LATENCY-MISMATCH: two_tier_rs_ccz unit_ticks={decl_fac_t} < {min_fac_t}")
 
     return {
         "scheme": "two-tier-rs-ccz",
         "outer_stages": l_out,
         "K_reg": k_reg,
+        "p_raw_sym_exact": p_raw_sym,
+        "p_acc_joint_exact": p_acc_final,
         "output_error_exact": out_err,
         "output_error_upper": str(_up(out_err)),
         "accept_prob_lower_exact": p_acc_final,
         "unit_qubits": decl_fac_q,
-        "unit_ticks": _pos_int(factory_spec.get("unit_ticks", 200), "two_tier_rs_ccz.unit_ticks"),
+        "unit_ticks": decl_fac_t,
         "outputs_per_batch": 12 * k_outer,
     }
 
@@ -1055,7 +1134,9 @@ def verify_path2_transversal_rs(
         if total_cons < n_ccz_needed:
             raise ValueError(f"C76-FREE-SIMD-MAGIC-OR-LATENCY: consumed magic {total_cons} < calls*n_ccz={n_ccz_needed}")
 
-        tcx_unit_err = max((s["ler_exact"] for s in tinfo["summaries"] if s["role"] == "tcx_gate"), default=Fraction(0, 1))
+        tcx_unit_err = sum((s["ler_exact"] for s in tinfo["summaries"] if s["role"] == "tcx_gate"), Fraction(0, 1))
+        mem_unit_err = sum((s["ler_exact"] for s in tinfo["summaries"] if s["role"] == "spectator_idle"), Fraction(0, 1))
+        out_cap_w1 = calls_decl == 1 and w1_option == "2b_qalg_codewords"
         for rkind, rcnt_raw in cons_res.items():
             ncnt = _pos_int(rcnt_raw, f"consumed_resources[{rkind!r}]")
             matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
@@ -1070,9 +1151,26 @@ def verify_path2_transversal_rs(
                 p_in_ccz,
                 tcx_unit_err,
                 outer_code={"n_outer": n_outer, "d_outer": d_outer},
+                p_mem_blk=mem_unit_err,
                 strict=strict,
             )
-            magic_err = min(Fraction(1, 1), magic_err + Fraction(ncnt) * mres["output_error_exact"])
+            eff_out_cap = 1 if out_cap_w1 else int(mres["outputs_per_batch"])
+            if strict:
+                for fb in matching_boxes:
+                    if int(fb.get("outputs_per_delivery", 1)) > eff_out_cap:
+                        raise ValueError(
+                            f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} overstates outputs_per_delivery={fb.get('outputs_per_delivery')} > {eff_out_cap}"
+                        )
+                    if int(fb.get("unit_qubits", 0)) < int(mres["unit_qubits"]) or int(fb.get("unit_ticks", 0)) < int(mres["unit_ticks"]):
+                        raise ValueError(
+                            f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb.get('unit_qubits')}x{fb.get('unit_ticks')}) < ({mres['unit_qubits']}x{mres['unit_ticks']})"
+                        )
+                    if Fraction(fb.get("accept_prob_lower", "0")) > mres["accept_prob_lower_exact"]:
+                        raise ValueError(
+                            f"C79-OVERSTATED-BANK-PACC: schedule {fb['name']!r} accept_prob_lower > exact {mres['accept_prob_lower_exact']}"
+                        )
+            n_batches_used = (ncnt + eff_out_cap - 1) // eff_out_cap
+            magic_err = min(Fraction(1, 1), magic_err + Fraction(n_batches_used) * mres["output_error_exact"])
             derived_facs[rkind] = {k: v for k, v in mres.items() if not isinstance(v, Fraction)}
 
     # Outer error over all time slices (active tcx + fold_h + spectator idle windows across epochs)
@@ -1674,7 +1772,13 @@ def design_path2_rs_over_bb_spec(
     dag = analyze_circuit_gates_and_cuts(program_qasm, s_data=12)
     q_alg = dag["q_alg"]
     s_data = 12
-    k_outer = max(2, (q_alg + s_data - 1) // s_data)
+    is_w1 = calls is not None and int(calls) == 1
+    if is_w1:
+        k_outer = 1
+    elif p_val <= Fraction(1, 50000):
+        k_outer = max(2, (q_alg + s_data - 1) // s_data)
+    else:
+        k_outer = min(4, max(2, (q_alg + s_data - 1) // s_data))
     phys_q_per_bb = 144 if bb_code == "bb72" else 288
     rates = {k: Fraction(str(v)) for k, v in problem["noise_rates"].items()} if "noise_rates" in problem else None
     eff_rates_ver = rates if rates is not None else {k: p_val for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")}
@@ -1714,10 +1818,11 @@ def design_path2_rs_over_bb_spec(
     c_obj = fc_codes.load(bb_code)
     blk_k = c_obj.n - fgf2.rank(c_obj.hx) - fgf2.rank(c_obj.hz)
     inner_bler = Fraction(vx_id["ler_exact"]) + Fraction(vz_id["ler_exact"])
+    tcx_bler = Fraction(vx_tx["ler_exact"]) + Fraction(vz_tx["ler_exact"])
     inner_res_cache: dict[int, dict[str, Any]] = {}
 
     do_cands = [d_outer] if p_val == 0 else [d_outer, d_outer + 2, d_outer + 4, d_outer + 6, d_outer + 8, d_outer + 10]
-    st_cands = [outer_stages] if outer_stages is not None else ([0] if p_val == 0 else [1, 2, 3])
+    st_cands = [outer_stages] if outer_stages is not None else ([0] if p_val == 0 else [1, 2, 3, 4, 5])
     d0_cands = [d0_inblock] if p_val == 0 else [d0_inblock]
     max_simd = s_data * k_outer
     use_calls = max_simd if calls is None else int(calls)
@@ -1784,22 +1889,66 @@ def design_path2_rs_over_bb_spec(
         inner_res = inner_res_cache[cur_d0]
         inner_err_str = str(inner_res["output_error_exact"])
         inner_unit_q = int(inner_res["unit_qubits"])
+        inner_unit_t = int(inner_res["unit_ticks"])
         k_reg = 12 * k_outer
-        bank_rc = 8 if cur_st >= 1 else 1
-        mult = 8 ** cur_st
-        fac_unit_q = (3 + (bank_rc if cur_st >= 1 else 0)) * n_outer * phys_q_per_bb + mult * inner_unit_q
-        fac_unit_t = max(20, int(inner_res["unit_ticks"]) + 2 * cur_st * t_tcx)
+        p_in_conc = 1 if cur_st == 0 else min(64, 8 ** cur_st)
 
         n_ccz_total = max(1, use_calls * max(1, dag["n_ccz_total"]))
-        out_per_batch = 12 * k_outer
+        out_per_batch = 1 if use_calls == 1 else (12 * k_outer)
         n_batches = max(1, (n_ccz_total + out_per_batch - 1) // out_per_batch)
-        p_acc_p2 = Fraction(999, 1000) if p_val > 0 else Fraction(1, 1)
+        p_in_fac = Fraction(0, 1) if p_val == 0 else Fraction(inner_err_str)
+        pre_probe = certify_two_tier_rs_ccz_factory(
+            {
+                "scheme": "two-tier-rs-ccz",
+                "cross_factory_interleaved": True,
+                "K_reg": k_reg,
+                "outer_stages": cur_st,
+                "tier1_injection_weight": cur_do,
+                "clifford_twirl": True,
+                "phys_q_per_bb": phys_q_per_bb,
+                "inner_parallel_factories": p_in_conc,
+                "inner_factory_unit_qubits": inner_unit_q,
+                "inner_factory_unit_ticks": inner_unit_t,
+                "t_tcx": t_tcx,
+                "inner_ccz_error_upper": "0" if p_val == 0 else inner_err_str,
+                "ancilla_bank_error_upper": "0",
+                "bank_retry_cap": 1,
+                "bank_accept_prob_lower": "1/10000" if p_val > 0 else "1/1",
+            },
+            p_in_fac,
+            Fraction(0, 1) if p_val == 0 else tcx_bler,
+            outer_code={"n_outer": n_outer, "d_outer": cur_do},
+            p_mem_blk=Fraction(0, 1) if p_val == 0 else inner_bler,
+            strict=False,
+        )
+        p_acc_exact = pre_probe["p_acc_joint_exact"]
+        if p_acc_exact <= 0:
+            raise ValueError("C79-RS8-PACC-ZERO: p_acc_joint <= 0")
+        p_acc_p2 = Fraction(1, 1) if p_val == 0 else _floor_frac(p_acc_exact, 10000)
+        if p_acc_p2 <= 0:
+            p_acc_p2 = Fraction(int(p_acc_exact * (10 ** 8)), 10 ** 8)
+            if p_acc_p2 <= 0:
+                raise ValueError("C79-RS8-PACC-ZERO: floored bank_accept_prob_lower <= 0")
+
+        n_banks = 0 if cur_st == 0 else (8 ** cur_st - 1) // 7
         p2_retry = 1
         if Fraction(1, 1) - p_acc_p2 > 0:
-            while Fraction(n_batches) * ((Fraction(1, 1) - p_acc_p2) ** p2_retry) >= target_eps / 16:
+            retry_mult = max(1, n_batches * max(1, n_banks))
+            while Fraction(retry_mult) * ((Fraction(1, 1) - p_acc_p2) ** p2_retry) >= target_eps / 32:
                 p2_retry += 1
-                if p2_retry > 20:
+                if p2_retry > 40:
                     break
+        bank_rc = p2_retry if cur_st >= 1 else 1
+        min_outer_triples = 1 if cur_st == 0 else (7 * cur_st + 1) + bank_rc
+        fac_unit_q = 3 * min_outer_triples * n_outer * phys_q_per_bb + p_in_conc * inner_unit_q
+        raw_triples = (8 ** cur_st) * k_outer
+        raw_inner_cycles = (raw_triples + p_in_conc - 1) // p_in_conc
+        fac_unit_t = max(
+            20,
+            raw_inner_cycles * inner_unit_t
+            + ((raw_triples * cur_do * t_tcx + p_in_conc - 1) // p_in_conc)
+            + n_banks * 2 * t_tcx,
+        )
         t_fac_end = n_batches * p2_retry * fac_unit_t
         d_ticks = max(d_ticks_logic, t_fac_end + d_ccz * (t_tele + react_lat) + d_cx * t_tcx + d_h * t_fold_h)
 
@@ -1812,12 +1961,17 @@ def design_path2_rs_over_bb_spec(
             "cross_factory_interleaved": True,
             "K_reg": k_reg,
             "outer_stages": cur_st,
+            "tier1_injection_weight": cur_do,
+            "clifford_twirl": True,
             "phys_q_per_bb": phys_q_per_bb,
+            "inner_parallel_factories": p_in_conc,
             "inner_ccz_error_upper": "0" if p_val == 0 else inner_err_str,
             "inner_factory_unit_qubits": inner_unit_q,
+            "inner_factory_unit_ticks": inner_unit_t,
+            "t_tcx": t_tcx,
             "ancilla_bank_error_upper": "0",
             "bank_retry_cap": bank_rc,
-            "bank_accept_prob_lower": "999/1000" if p_val > 0 else "1/1",
+            "bank_accept_prob_lower": _frac_str(p_acc_p2),
             "unit_qubits": fac_unit_q,
             "unit_ticks": fac_unit_t,
         }
@@ -1915,7 +2069,7 @@ def design_path2_rs_over_bb_spec(
                 "block_packing": {
                     "required_logical_qubits": q_alg,
                     "k_block": s_data,
-                    "n_blocks": n_outer,
+                    "n_blocks": q_alg * n_outer if use_calls == 1 else n_outer,
                     "min_bridge_qubits": 0,
                 },
             },
@@ -1971,7 +2125,10 @@ def design_path2_rs_over_bb_spec(
     for cur_do in do_cands:
         for cur_d0 in d0_cands:
             for cur_st in st_cands:
-                cand = _build_p2(cur_do, cur_st, cur_d0)
+                try:
+                    cand = _build_p2(cur_do, cur_st, cur_d0)
+                except ValueError:
+                    continue
                 fallback_spec = cand
                 from .algorithm_cert import _validate_macro_boxes
 

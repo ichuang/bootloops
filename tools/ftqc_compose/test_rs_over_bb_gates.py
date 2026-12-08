@@ -157,8 +157,26 @@ class TestRSOverBBGates(unittest.TestCase):
         )
         self.assertEqual(ok_tp["ancilla_blocks"], 70)
 
-        # LG-3 coherent isqrt strictly dominates 112*p^2 (784*p^2 leading) + HS-5 nesting
+        # LG-3 coherent isqrt (clifford_twirl=False) dominates 784*p^2; default Clifford-twirled dominates 56*p^2 < 112*p^2
         p_in = Fraction(1, 100000)
+        fres_coh = certify_two_tier_rs_ccz_factory(
+            {
+                "scheme": "two-tier-rs-ccz",
+                "cross_factory_interleaved": True,
+                "clifford_twirl": False,
+                "K_reg": 24,
+                "outer_stages": 1,
+                "phys_q_per_bb": 144,
+                "bank_retry_cap": 6,
+                "bank_accept_prob_lower": "99/100",
+            },
+            p_in,
+            Fraction(0, 1),
+            outer_code={"n_outer": 6, "d_outer": 3},
+        )
+        self.assertGreater(fres_coh["output_error_exact"], Fraction(112, 1) * (p_in ** 2))
+        self.assertGreater(fres_coh["output_error_exact"], Fraction(784, 1) * (p_in ** 2))
+
         fres = certify_two_tier_rs_ccz_factory(
             {
                 "scheme": "two-tier-rs-ccz",
@@ -173,8 +191,8 @@ class TestRSOverBBGates(unittest.TestCase):
             Fraction(0, 1),
             outer_code={"n_outer": 6, "d_outer": 3},
         )
-        self.assertGreater(fres["output_error_exact"], Fraction(112, 1) * (p_in ** 2))
-        self.assertGreater(fres["output_error_exact"], Fraction(784, 1) * (p_in ** 2))
+        self.assertGreater(fres["output_error_exact"], Fraction(56, 1) * (p_in ** 2))
+        self.assertLess(fres["output_error_exact"], Fraction(112, 1) * (p_in ** 2))
 
         with self.assertRaisesRegex(ValueError, "C79-SAME-SHOT-CCZ-CORRELATION"):
             certify_two_tier_rs_ccz_factory(
@@ -186,6 +204,27 @@ class TestRSOverBBGates(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "C79-UNDERPROVISIONED-RS-CCZ"):
             certify_two_tier_rs_ccz_factory(
                 {"scheme": "two-tier-rs-ccz", "cross_factory_interleaved": True, "K_reg": 12, "outer_stages": 1},
+                p_in,
+                Fraction(0, 1),
+                outer_code={"n_outer": 6, "d_outer": 3},
+            )
+        with self.assertRaisesRegex(ValueError, "C79-UNDERCOSTED-TIER1-INJECTION"):
+            certify_two_tier_rs_ccz_factory(
+                {"scheme": "two-tier-rs-ccz", "cross_factory_interleaved": True, "K_reg": 24, "outer_stages": 1, "tier1_injection_weight": 1},
+                p_in,
+                Fraction(0, 1),
+                outer_code={"n_outer": 6, "d_outer": 3},
+            )
+        with self.assertRaisesRegex(ValueError, "C79-OVERSTATED-BANK-PACC"):
+            certify_two_tier_rs_ccz_factory(
+                {"scheme": "two-tier-rs-ccz", "cross_factory_interleaved": True, "K_reg": 24, "outer_stages": 1, "bank_accept_prob_lower": "9999/10000"},
+                p_in,
+                Fraction(1, 1000),
+                outer_code={"n_outer": 6, "d_outer": 3},
+            )
+        with self.assertRaisesRegex(ValueError, "FACTORY-LATENCY-MISMATCH"):
+            certify_two_tier_rs_ccz_factory(
+                {"scheme": "two-tier-rs-ccz", "cross_factory_interleaved": True, "K_reg": 24, "outer_stages": 1, "unit_ticks": 1},
                 p_in,
                 Fraction(0, 1),
                 outer_code={"n_outer": 6, "d_outer": 3},
