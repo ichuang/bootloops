@@ -1829,6 +1829,8 @@ def design_path2_rs_over_bb_spec(
 
     def _build_p2(cur_do: int, cur_st: int, cur_d0: int) -> dict[str, Any]:
         n_outer = k_outer + 2 * (cur_do - 1)
+        if p_val > 0 and qrs.rs_tier1_space_failure(n_outer, cur_do, tcx_bler, noise_model=noise_model) >= target_eps:
+            raise ValueError("outer distance too small for target_eps")
         d_ticks_logic = max(20, d_ccz * (t_tele + react_lat) + d_cx * t_tcx + d_h * t_fold_h)
         spec_blks = (
             d_ccz * (max(0, q_alg - 3) * n_outer * (t_tele + react_lat) + min(3, q_alg) * n_outer * (react_lat + t_tcx + t_meas))
@@ -1975,6 +1977,17 @@ def design_path2_rs_over_bb_spec(
             "unit_qubits": fac_unit_q,
             "unit_ticks": fac_unit_t,
         }
+        if p_val > 0:
+            pre_fac = certify_two_tier_rs_ccz_factory(
+                fac_cfg,
+                p_in_fac,
+                tcx_bler,
+                outer_code={"n_outer": n_outer, "d_outer": cur_do},
+                p_mem_blk=inner_bler,
+                strict=True,
+            )
+            if Fraction(n_batches) * pre_fac["output_error_exact"] >= target_eps:
+                raise ValueError("factory magic error >= target_eps")
         boxes = [
             {
                 "name": "two_tier_rs_ccz_fac",
@@ -2069,7 +2082,7 @@ def design_path2_rs_over_bb_spec(
                 "block_packing": {
                     "required_logical_qubits": q_alg,
                     "k_block": s_data,
-                    "n_blocks": q_alg * n_outer if use_calls == 1 else n_outer,
+                    "n_blocks": q_alg * n_outer,
                     "min_bridge_qubits": 0,
                 },
             },
