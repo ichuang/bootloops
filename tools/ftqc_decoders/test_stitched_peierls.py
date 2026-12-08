@@ -87,7 +87,7 @@ class TestStitchedPeierls(unittest.TestCase):
         tree = ast.parse(src)
         floats = [
             n for n in ast.walk(tree)
-            if isinstance(n, ast.Constant) and isinstance(n.value, float)
+            if isinstance(n, ast.Constant) and type(n.value).__name__ == "float"
         ]
         divs = [n for n in ast.walk(tree) if isinstance(n, ast.Div)]
         self.assertEqual(floats, [])
@@ -166,6 +166,19 @@ class TestStitchedPeierls(unittest.TestCase):
             )
             self.assertEqual(res["status"], "proved")
             self.assertGreater(Fraction(res["ler_hi_exact"]), Fraction(0, 1))
+
+
+    def test_total_ub_ge_one_marks_non_subthreshold(self) -> None:
+        prob = DecodingProblem.from_matrices(
+            [0b111, 0b110, 0b110],
+            [0b110],
+            3,
+            name="hyp_heavy",
+            priors=[Fraction(1, 10000), Fraction(1, 3), Fraction(1, 3)],
+        )
+        res = certify_stitched_peierls({"X": prob, "Z": prob}, None, decoder="hybrid_mwpm")
+        self.assertEqual(res["ler_hi_exact"], "1/1")
+        self.assertFalse(res["subthreshold_condition_met"])
 
 
 if __name__ == "__main__":

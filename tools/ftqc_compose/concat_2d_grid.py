@@ -60,7 +60,7 @@ def _nonneg_int(val: Any, label: str) -> int:
 
 
 def _exact_frac(val: Fraction | int | str, label: str) -> Fraction:
-    if isinstance(val, bool) or isinstance(val, float):
+    if isinstance(val, bool) or not isinstance(val, (Fraction, int, str)):
         raise ValueError(f"float/bool forbidden in concat_2d_grid ({label})")
     return Fraction(val)
 

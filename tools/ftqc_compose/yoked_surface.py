@@ -33,7 +33,7 @@ from .surface_magic_factory import (
 
 
 def _exact_frac(val: Fraction | int | str, label: str = "value") -> Fraction:
-    if isinstance(val, bool) or isinstance(val, float):
+    if isinstance(val, bool) or not isinstance(val, (Fraction, int, str)):
         raise ValueError(f"float/bool forbidden in yoked_surface ({label})")
     return Fraction(val)
 

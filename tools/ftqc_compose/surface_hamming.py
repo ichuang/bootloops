@@ -40,7 +40,7 @@ _SUPPORTED_HAMMING_R = (4, 5, 6)
 
 
 def _exact_frac(val: Fraction | int | str, label: str = "value") -> Fraction:
-    if isinstance(val, bool) or isinstance(val, float):
+    if isinstance(val, bool) or not isinstance(val, (Fraction, int, str)):
         raise ValueError(f"float/bool forbidden in surface_hamming ({label})")
     return Fraction(val)
 

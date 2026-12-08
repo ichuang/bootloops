@@ -347,7 +347,7 @@ class TestConcat2DGridControls(unittest.TestCase):
         ]
         for path in mods:
             tree = ast.parse(path.read_text(encoding="utf-8"))
-            floats = [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, float)]
+            floats = [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and type(n.value).__name__ == "float"]
             divs = [n for n in ast.walk(tree) if isinstance(n, ast.Div)]
             self.assertEqual(floats, [], f"float literal found in {path.name}")
             self.assertEqual(divs, [], f"ast.Div found in {path.name}")
@@ -650,6 +650,62 @@ class TestConcat2DGridControls(unittest.TestCase):
         res_p5 = algorithm_cert_result(_valid_v3_surface_spec())
         self.assertEqual(res_p5["status"], "certified")
         self.assertEqual(res_p5["ft_bound_summary"]["engine"], "windowed-matching-peierls")
+
+
+    def test_p9_direct_guard_coverage(self) -> None:
+        from ftqc_compose.lowering_audit import audit_lowering
+        from ftqc_compose.stitched_surface import build_stitched_surface_circuit
+        from ftqc_compose.yoked_surface import certify_yoked_2d_block
+
+        with self.assertRaises(ValueError):
+            build_stitched_surface_circuit(2, 2, basis="z", r_cycle=1)
+
+        with self.assertRaises(ValueError) as e_sh:
+            certify_surface_hamming_block({
+                "r": 4, "d_in": 5, "E_per": 1, "M_ep": 1, "r_outer_check": 10,
+                "physical_p": "1/50000", "truncate_binomial_tail": True,
+            })
+        self.assertIn("C68", str(e_sh.exception))
+
+        with self.assertRaises(ValueError) as e_yk1:
+            certify_yoked_2d_block({
+                "w": 4, "d_in": 5, "E_per": 1, "M_ep": 1, "r_outer_check": 9,
+                "physical_p": "1/50000",
+            })
+        self.assertIn("C62", str(e_yk1.exception))
+        with self.assertRaises(ValueError) as e_yk2:
+            certify_yoked_2d_block({
+                "w": 4, "d_in": 5, "E_per": 1, "M_ep": 1, "r_outer_check": 10,
+                "physical_p": "1/50000", "truncate_binomial_tail": True,
+            })
+        self.assertIn("C68", str(e_yk2.exception))
+
+        bad_clk = copy.deepcopy(_clean_surfham_spec(pooled=False, p_str="1/50000"))
+        bad_clk["ft_bound"]["clock_unit"] = "rounds"
+        s0 = {
+            "Q_peak": bad_clk["schedule"]["Q_peak"],
+            "D_ticks": bad_clk["schedule"]["D_ticks"],
+            "peak_factory_qubits": bad_clk["schedule"]["boxes"][0]["q_end"] - bad_clk["schedule"]["boxes"][0]["q_start"],
+            "factories": [{
+                "name": "fac_ccz", "resource": "ccz_d13",
+                "unit_qubits": bad_clk["schedule"]["boxes"][0]["produces"]["unit_qubits"],
+                "unit_ticks": bad_clk["schedule"]["boxes"][0]["produces"]["unit_ticks"],
+                "total_outputs": 2, "retry_exhaustion_upper": "0",
+            }],
+        }
+        with self.assertRaises(ValueError) as e_clk:
+            verify_concat_2d_grid_ft_bound(bad_clk["ft_bound"], Fraction(0, 1), "depolarizing", s0, True, strict=True)
+        self.assertIn("C65-CLOCK-UNIT-MISMATCH", str(e_clk.exception))
+
+        clean_spec = _clean_surfham_spec(pooled=False, p_str="0")
+        eps_c, ft_c = verify_concat_2d_grid_ft_bound(clean_spec["ft_bound"], Fraction(0, 1), "depolarizing", s0, True, strict=True)
+        self.assertEqual(eps_c, Fraction(0, 1))
+        bad_low = copy.deepcopy(clean_spec)
+        bad_low["lowering_map"]["min_logical_depth_ticks"] = 6
+        mock_log = [{"kind": "qasm3-arith", "op_counts": {"CCX": 2, "CX": 1}}]
+        with self.assertRaises(ValueError) as e_hook:
+            audit_lowering(bad_low, mock_log, s0, ft_c, strict=True)
+        self.assertIn("C65", str(e_hook.exception))
 
 
 if __name__ == "__main__":
