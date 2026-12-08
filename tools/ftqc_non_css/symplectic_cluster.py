@@ -429,7 +429,11 @@ def run_cpp_symplectic_cluster_shard(
             str(opath),
         ]
         subprocess.run(cmd, check=True)
-        return json.loads(opath.read_text(encoding="utf-8"))
+        res = json.loads(opath.read_text(encoding="utf-8"))
+        mc = res.get("monomial_counts_by_size", {})
+        for s_key in mc:
+            mc[s_key] = sorted(mc[s_key], key=lambda r: tuple(int(x) for x in r["key"]))
+        return res
     finally:
         for f in (mpath, opath):
             if f.exists():
@@ -536,7 +540,10 @@ def build_symplectic_cluster_receipt(
             "w_max": int(w_max),
             "physical_qubits_per_block": p_q,
             "circuit_ticks": t_c,
-            "monomial_counts_by_size": monomial_counts,
+            "monomial_counts_by_size": {
+                str(k): sorted(list(rows), key=lambda r: tuple(int(x) for x in r["key"]))
+                for k, rows in sorted(monomial_counts.items(), key=lambda kv: int(kv[0]))
+            },
         },
         "diagnostics": diag,
     }

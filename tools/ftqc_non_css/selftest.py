@@ -775,6 +775,14 @@ def check_p9_symplectic_cluster_and_two_round() -> None:
     py52_s0 = eval_symplectic_cluster_shard(m52, w_max=3, shard_idx=0, num_shards=52)
     cpp52_s0 = run_cpp_symplectic_cluster_shard(m52, w_max=3, shard_idx=0, num_shards=52, threads=4)
     assert py52_s0 == cpp52_s0
+    # Single-shard C++ receipt canonical key order -> verify_symplectic_cluster_receipt
+    c5_m = FaultBundleModel.from_symplectic_code(c5, prior_p=Fraction(1, 10000))
+    cpp5_single = run_cpp_symplectic_cluster_shard(c5_m, w_max=2, shard_idx=0, num_shards=1, threads=2)
+    rec5_single = build_symplectic_cluster_receipt(
+        c5, c5_m, cpp5_single["monomial_counts_by_size"], model_scope="static", w_max=2, d_lb_input=3,
+    )
+    v5_single = verify_symplectic_cluster_receipt(c5_m, rec5_single, replay_full=True)
+    assert v5_single["verified"] is True
 
     # Two-round flagged SyncCircuit + noisy boundary hook audit
     sc5 = build_two_round_symplectic_circuit(c5, noise_rates="1/200000")
