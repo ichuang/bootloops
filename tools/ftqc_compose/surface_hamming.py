@@ -252,24 +252,26 @@ def evaluate_periodic_outer_epoch_bound(
                 st1_ub = one
             else:
                 st1_ub = min(one, p_s_nz * _inv_frac(denom_st))
-            eps_ep = min(one, p_ge_next + p1 * p_s_nz + st1_ub * (p1 + p_ge_next + p_s_nz))
+            eps_ep = min(one, up(p_ge_next + p1 * p_s_nz + st1_ub * (p1 + p_ge_next + p_s_nz), SIG))
 
-        # Exact multi-epoch accumulation: 1 - (1 - eps_ep)**M_ep
-        eps_sec = one - ((one - eps_ep) ** M_ep)
-        block_err += eps_sec
+        # Exact multi-epoch accumulation on outward-rounded eps_ep: 1 - (1 - eps_ep)**M_ep
+        eps_ep = min(one, up(eps_ep, SIG))
+        eps_sec = min(one, up(one - ((one - eps_ep) ** M_ep), SIG))
+        block_err += up(eps_sec, SIG)
         sec_out[sec_lbl] = {
-            "eps_chk_eff": eps_chk_eff,
-            "p_s_nz": p_s_nz,
-            "st1_ub": st1_ub,
-            "eps_ep": eps_ep,
-            "eps_sec": eps_sec,
+            "eps_chk_eff": up(eps_chk_eff, SIG),
+            "p_s_nz": up(p_s_nz, SIG),
+            "st1_ub": up(st1_ub, SIG),
+            "eps_ep": up(eps_ep, SIG),
+            "eps_sec": up(eps_sec, SIG),
         }
 
-    block_err = min(one, block_err)
+    block_err = min(one, up(block_err, SIG))
+    p_ge_next_up = up(p_ge_next, SIG)
     return {
         "outer_ec_mode": outer_ec_mode,
         "r_out": r_out,
-        "p_ge_next": f"{p_ge_next.numerator}/{p_ge_next.denominator}",
+        "p_ge_next": f"{p_ge_next_up.numerator}/{p_ge_next_up.denominator}",
         "eps_epoch_x": f"{sec_out['X']['eps_ep'].numerator}/{sec_out['X']['eps_ep'].denominator}",
         "eps_epoch_z": f"{sec_out['Z']['eps_ep'].numerator}/{sec_out['Z']['eps_ep'].denominator}",
         "st1_ub_x": f"{sec_out['X']['st1_ub'].numerator}/{sec_out['X']['st1_ub'].denominator}",
@@ -298,14 +300,14 @@ def resolve_inner_patch_and_check_ler(
     p_str = f"{p_phys.numerator}/{p_phys.denominator}"
     if window_mode == "tiled_2d":
         n_win = (inner_epoch_rounds + d_in - 1) // d_in
-        eps_win = _cached_surface_memory_ler(d_in, 2 * d_in, p_str, noise, nr_key, po_key)
+        eps_win = up(_cached_surface_memory_ler(d_in, 2 * d_in, p_str, noise, nr_key, po_key), SIG)
         eps_patch = min(Fraction(1, 1), Fraction(n_win, 1) * eps_win)
     else:
-        eps_patch = _cached_surface_memory_ler(d_in, inner_epoch_rounds, p_str, noise, nr_key, po_key)
-    eps_seg = _cached_surface_surgery_ler(d_in, r_outer_check, p_str, noise, nr_key, po_key)
+        eps_patch = min(Fraction(1, 1), up(_cached_surface_memory_ler(d_in, inner_epoch_rounds, p_str, noise, nr_key, po_key), SIG))
+    eps_seg = up(_cached_surface_surgery_ler(d_in, r_outer_check, p_str, noise, nr_key, po_key), SIG)
     seg_mult = max(1, check_weight - 1)
     eps_chk = min(Fraction(1, 1), Fraction(seg_mult, 1) * eps_seg)
-    return eps_patch, eps_chk
+    return up(eps_patch, SIG), up(eps_chk, SIG)
 
 
 def certify_surface_hamming_block(

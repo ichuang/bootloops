@@ -342,8 +342,8 @@ def _check_unpack_conflicts_and_price(
         if is_zero:
             ev_err = Fraction(0, 1)
         else:
-            ev_err = _cached_surface_surgery_ler(req_d_min, rounds_u, p_str, dec_noise, nr_key, po_key)
-        total_unpack_err += ev_err
+            ev_err = up(_cached_surface_surgery_ler(req_d_min, rounds_u, p_str, dec_noise, nr_key, po_key), SIG)
+        total_unpack_err = up(total_unpack_err + ev_err, SIG)
         summaries.append({
             "block_id": blk_id,
             "logical_qubit_idx": lq_idx,
@@ -523,13 +523,18 @@ def verify_concat_2d_grid_ft_bound(
             if produced < need_cnt:
                 raise ValueError(f"C67-SUPPLY-DEFICIT: {rkind!r} consumes {need_cnt} > produces {produced}")
         if not is_zero:
-            distill_err += need_cnt * Fraction(der["output_error_exact"])
+            out_err_up = up(Fraction(der["output_error_exact"]), SIG)
+            distill_err = up(distill_err + need_cnt * out_err_up, SIG)
+        else:
+            out_err_up = Fraction(0, 1)
+        acc_raw = Fraction(der["accept_prob_lower_exact"])
+        acc_low_cmp = Fraction(1, 1) - up(Fraction(1, 1) - acc_raw, SIG)
         derived_facs[rkind] = {
             "unit_qubits": req_unit_q,
             "unit_rounds": int(der["unit_ticks"]),
             "unit_physical_ticks": req_unit_ticks,
-            "output_error_exact": der["output_error_exact"],
-            "accept_prob_lower_exact": der["accept_prob_lower_exact"],
+            "output_error_exact": f"{out_err_up.numerator}/{out_err_up.denominator}",
+            "accept_prob_lower_exact": f"{acc_low_cmp.numerator}/{acc_low_cmp.denominator}",
         }
 
     if closed_box:
@@ -578,8 +583,8 @@ def verify_concat_2d_grid_ft_bound(
     for fb in sched_info.get("factories", []):
         retry_tail += Fraction(fb.get("retry_exhaustion_upper", "0"))
 
-    magic_err = min(Fraction(1, 1), distill_err)
-    total_ft = Fraction(0, 1) if is_zero else min(Fraction(1, 1), cold_err + unpack_err + alu_err + magic_err + retry_tail)
+    magic_err = min(Fraction(1, 1), up(distill_err, SIG))
+    total_ft = Fraction(0, 1) if is_zero else min(Fraction(1, 1), up(cold_err + unpack_err + alu_err + magic_err + retry_tail, SIG))
 
     eff_order = max(2, min(d_alu, min_cold_order or 2))
     fac_share = Fraction(fac_q, max(1, q_peak))
