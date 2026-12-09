@@ -10,7 +10,6 @@ Zero IEEE-754 floats; integer (`int`) and `Fraction` arithmetic only.
 
 from __future__ import annotations
 
-from decimal import Decimal, ROUND_CEILING, localcontext
 from fractions import Fraction
 from math import comb, isqrt
 from typing import Any
@@ -19,8 +18,8 @@ from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2 as fgf2
 from ftqc_codes.galois_qudits import gf2s_field
 from ftqc_codes import quantum_rs as qrs
 
-_SIG = Decimal("1." + "0" * 29 + "1")
-_SCALE30 = 10 ** 30
+from .tails import SIG, down, up
+
 _SCALE36 = 10 ** 36
 
 
@@ -51,15 +50,20 @@ def _cached_canonical_rs_code(s_data: int, n_outer: int, d_outer: int, basis_mod
     return hit
 
 
-def _up(frac: Fraction) -> Decimal:
-    """Exact upward decimal ceiling at 10^-30 without O(N^2) Decimal(huge_int) division."""
-    if frac.numerator == 0:
-        return Decimal("0E-30")
-    if frac.numerator > 0:
-        q = (frac.numerator * _SCALE30 + frac.denominator - 1) // frac.denominator
-    else:
-        q = -((-frac.numerator * _SCALE30) // frac.denominator)
-    return Decimal(q).scaleb(-30)
+def _rat_up(frac: Fraction) -> str:
+    """Exact reduced rational ceiling >= frac with SIG significant digits."""
+    f = Fraction(frac)
+    return "0" if f == 0 else str(up(f, SIG))
+
+
+def _rat_down(frac: Fraction) -> str:
+    """Exact reduced rational floor <= frac with SIG significant digits."""
+    f = Fraction(frac)
+    if f <= 0:
+        return "0"
+    if f == 1:
+        return "1"
+    return str(down(f, SIG))
 
 
 def _frac_str(x: Fraction) -> str:
@@ -466,7 +470,7 @@ def verify_lg1_transfer(
         "bank_exhaust_exact": bank_exhaust,
         "maj_err_exact": maj_err,
         "transfer_error_exact": transfer_err,
-        "transfer_error_upper": str(_up(transfer_err)),
+        "transfer_error_upper": _rat_up(transfer_err),
         "unit_ticks": unit_ticks,
         "bridge_qubits": decl_bridge_q,
         "provenance": prov_surf,
@@ -751,7 +755,8 @@ def certify_two_tier_rs_ccz_factory(
         "p_raw_sym_exact": p_raw_sym,
         "p_acc_joint_exact": p_acc_final,
         "output_error_exact": out_err,
-        "output_error_upper": str(_up(out_err)),
+        "output_error_upper": _rat_up(out_err),
+        "accept_prob_lower": _rat_down(p_acc_final),
         "accept_prob_lower_exact": p_acc_final,
         "unit_qubits": decl_fac_q,
         "unit_ticks": decl_fac_t,
@@ -825,7 +830,7 @@ def _verify_path1_or_path2_terms(
             "count": cnt,
             "r_cert": r_cert,
             "ler_exact": ler_t,
-            "ler_upper": "0" if is_zero else str(_up(ler_t)),
+            "ler_upper": "0" if is_zero else str(ler_t),
             "asymptotic_subthreshold": subthresh,
         })
 
@@ -1002,6 +1007,7 @@ def verify_path1_fetch_alu(
     total_ft = min(Fraction(1, 1), outer_cold_err + xfer_err_total + hot_alu_err + magic_err + retry_tail)
 
     res_ft = {
+        "engine": "concat-rs-bb",
         "mode": "path1_fetch_alu",
         "path": "path1_fetch_alu",
         "noise_model": noise_model,
@@ -1009,18 +1015,18 @@ def verify_path1_fetch_alu(
         "outer_code": {"s_data": s_data, "n_outer": n_outer, "k_outer": n_outer - 2 * (d_outer - 1), "d_outer": d_outer},
         "certified_cluster_terms": [{k: v for k, v in s.items() if k != "ler_exact"} for s in tinfo["summaries"]],
         "lg1_transfer": {k: v for k, v in lg1_res.items() if not isinstance(v, Fraction)},
-        "hot_alu": {"d_hot": d_hot, "q_hot": q_hot, "hot_alu_qubits": q_hot_phys, "hot_alu_error_upper": str(_up(hot_alu_err))},
+        "hot_alu": {"d_hot": d_hot, "q_hot": q_hot, "hot_alu_qubits": q_hot_phys, "hot_alu_error_upper": _rat_up(hot_alu_err)},
         "qldpc_factories": derived_facs,
         "data_qubits": q_cold + q_hot_phys,
         "surgery_bridge_qubits": q_bridge,
         "factory_qubits": q_fac,
-        "cluster_error_upper": "0" if is_zero else str(_up(outer_cold_err)),
-        "outer_error_upper": "0" if is_zero else str(_up(outer_cold_err)),
-        "transfer_error_upper": "0" if is_zero else str(_up(xfer_err_total)),
-        "hot_alu_error_upper": "0" if is_zero else str(_up(hot_alu_err)),
-        "magic_error_upper": "0" if is_zero else str(_up(magic_err)),
+        "cluster_error_upper": "0" if is_zero else _rat_up(outer_cold_err),
+        "outer_error_upper": "0" if is_zero else _rat_up(outer_cold_err),
+        "transfer_error_upper": "0" if is_zero else _rat_up(xfer_err_total),
+        "hot_alu_error_upper": "0" if is_zero else _rat_up(hot_alu_err),
+        "magic_error_upper": "0" if is_zero else _rat_up(magic_err),
         "ancilla_error_upper": "0",
-        "retry_exhaustion_upper": "0" if is_zero else str(_up(retry_tail)),
+        "retry_exhaustion_upper": "0" if is_zero else _rat_up(retry_tail),
         "effective_fault_order": min(d_outer * (tinfo["min_r_cert"] + 1), (d_hot + 1) // 2),
     }
     return total_ft, res_ft
@@ -1205,6 +1211,7 @@ def verify_path2_transversal_rs(
     total_ft = min(Fraction(1, 1), outer_err + magic_err + fold_anc_err + retry_tail)
 
     res_ft = {
+        "engine": "concat-rs-bb",
         "mode": "path2_transversal_rs",
         "path": "path2_transversal_rs",
         "calls": calls_decl,
@@ -1212,17 +1219,17 @@ def verify_path2_transversal_rs(
         "physical_p": str(p),
         "outer_code": {"s_data": s_data, "n_outer": n_outer, "k_outer": k_outer, "d_outer": d_outer},
         "certified_cluster_terms": [{k: v for k, v in s.items() if k != "ler_exact"} for s in tinfo["summaries"]],
-        "fold_h": {k: (str(_up(v)) if isinstance(v, Fraction) else v) for k, v in fh_res.items()} if fh_res else None,
+        "fold_h": {k: (str(v) if isinstance(v, Fraction) else v) for k, v in fh_res.items()} if fh_res else None,
         "qldpc_factories": derived_facs,
         "data_qubits": q_data,
         "surgery_bridge_qubits": 0,
         "factory_qubits": q_fac,
         "spectator_idle_block_ticks": req_idle_blks,
-        "cluster_error_upper": "0" if is_zero else str(_up(outer_err)),
-        "outer_error_upper": "0" if is_zero else str(_up(outer_err)),
-        "magic_error_upper": "0" if is_zero else str(_up(magic_err)),
-        "ancilla_error_upper": "0" if is_zero else str(_up(fold_anc_err)),
-        "retry_exhaustion_upper": "0" if is_zero else str(_up(retry_tail)),
+        "cluster_error_upper": "0" if is_zero else _rat_up(outer_err),
+        "outer_error_upper": "0" if is_zero else _rat_up(outer_err),
+        "magic_error_upper": "0" if is_zero else _rat_up(magic_err),
+        "ancilla_error_upper": "0" if is_zero else _rat_up(fold_anc_err),
+        "retry_exhaustion_upper": "0" if is_zero else _rat_up(retry_tail),
         "effective_fault_order": d_outer * (tinfo["min_r_cert"] + 1),
     }
     return total_ft, res_ft

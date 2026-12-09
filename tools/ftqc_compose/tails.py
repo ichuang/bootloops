@@ -61,6 +61,22 @@ def up(x, sig=SIG):
     return Fraction(n) / (Fraction(10) ** scale)
 
 
+def down(x, sig=SIG):
+    """Largest decimal with `sig` significant digits that is at most x (x >= 0)."""
+    x = Fraction(x)
+    if x <= 0:
+        return Fraction(0)
+    e = ((x.numerator.bit_length() - x.denominator.bit_length()) * 30103) // 100000
+    scale = sig + 1 - e
+    if scale <= 0:
+        step = Fraction(10) ** (-scale)
+        q = x / step
+        return Fraction(q.numerator // q.denominator) * step
+    num = x * (Fraction(10) ** scale)
+    n = num.numerator // num.denominator                       # floor
+    return Fraction(n) / (Fraction(10) ** scale)
+
+
 def binomial_tail(n, t, q):
     """P[Bin(n, q) > t], exactly."""
     q = Fraction(q)

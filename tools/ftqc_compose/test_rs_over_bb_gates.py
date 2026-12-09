@@ -8,11 +8,16 @@ from __future__ import annotations
 import ast
 import copy
 from fractions import Fraction
+import importlib.util
 import json
 from pathlib import Path
+import re
 import unittest
 
 from ftqc.registry import registry_scope
+from ftqc_compose.__main__ import receipt as compose_receipt
+from ftqc_compose.algorithm_cert import NOISE_RATE_KEYS, pinned_noise_rates_scope
+from ftqc_compose.tails import SIG, down, up
 from ftqc_codes import codes as fcodes, gf2 as fgf2
 from ftqc_decoders import cluster_cert as cc
 from ftqc_compose.algorithm_cert import ENGINE_VERSIONS, algorithm_cert_result
@@ -292,6 +297,121 @@ class TestRSOverBBGates(unittest.TestCase):
                 self.assertEqual(r2_w1["status"], "certified")
                 self.assertTrue(r2_w1["competition_eligible"])
                 self.assertEqual(s2_w1["calls"], 1)
+
+
+    def test_p8_rational_receipts_and_judge_enforcement(self) -> None:
+        # 1. Soundness of down() <= x <= up() across scales
+        for x in (
+            Fraction(0, 1),
+            Fraction(1, 1),
+            Fraction(1, 3),
+            Fraction(1, 10**40),
+            Fraction(999999999999, 10**12),
+            Fraction(10**45, 7),
+        ):
+            self.assertLessEqual(down(x, SIG), x)
+            self.assertGreaterEqual(up(x, SIG), x)
+        self.assertEqual(down(Fraction(0, 1), SIG), Fraction(0, 1))
+        self.assertEqual(up(Fraction(0, 1), SIG), Fraction(0, 1))
+
+        # 2. Positive Path 1 & Path 2 receipts satisfy R1-R3 and pass strict ftqc_judge
+        judge_path = self.cert_root / "judge" / "ftqc_judge.py"
+        if not judge_path.is_file():
+            self.skipTest("FTQC_Certificates judge not available")
+        jspec = importlib.util.spec_from_file_location("ftqc_judge_r1_r3", judge_path)
+        jmod = importlib.util.module_from_spec(jspec)
+        assert jspec is not None and jspec.loader is not None
+        jspec.loader.exec_module(jmod)
+
+        cert_reg = self.cert_root / "registry" / "registry_manifest.json"
+        prob_q = json.loads((self.cert_root / "problems_arith" / "A1_cq_add8__qldpc_a2a_circ.problem.json").read_text(encoding="utf-8"))
+        dec_re = re.compile(r"^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$|^[+-]?\d+[eE][+-]?\d+$")
+        allowed_dec = {
+            "result.eps_alg_sci",
+            "result.eps_ft_sci",
+            "result.eps_total_sci",
+            "result.eps_total_decimal",
+        }
+
+        def _assert_all_rational(obj, path=""):
+            if isinstance(obj, float):
+                self.fail(f"Unexpected float at {path}: {obj!r}")
+            elif isinstance(obj, str):
+                if dec_re.match(obj) and path not in allowed_dec:
+                    self.fail(f"Unexpected non-rational string at {path}: {obj!r}")
+            elif isinstance(obj, dict):
+                for k, v in obj.items():
+                    _assert_all_rational(v, f"{path}.{k}" if path else str(k))
+            elif isinstance(obj, list):
+                for v in obj:
+                    _assert_all_rational(v, f"{path}[]")
+
+        with registry_scope(cert_reg):
+            s1 = design_rs_over_bb_for_problem(
+                self.prob_a1, qasm3=self.qasm_a1, lowering_path="path1_fetch_alu", bb_code="bb72", d_outer=3
+            )
+            s2 = design_rs_over_bb_for_problem(
+                prob_q, qasm3=self.qasm_a1, lowering_path="path2_transversal_rs", bb_code="bb72", d_outer=3, calls=1
+            )
+
+        p1_pin = Fraction(str(self.prob_a1["p"]))
+        with registry_scope(cert_reg):
+            with pinned_noise_rates_scope({rk: p1_pin for rk in NOISE_RATE_KEYS}):
+                rec1 = compose_receipt(s1)
+
+        p2_pin = Fraction(str(prob_q["p"]))
+        with registry_scope(cert_reg):
+            with pinned_noise_rates_scope({rk: p2_pin for rk in NOISE_RATE_KEYS}):
+                rec2 = compose_receipt(s2)
+
+        for rec in (rec1, rec2):
+            _assert_all_rational(rec)
+            fbs = rec["result"]["ft_bound_summary"]
+            self.assertEqual(fbs["engine"], "concat-rs-bb")
+            self.assertEqual(fbs["ft_engine_version"], "concat-rs-bb-2")
+            self.assertEqual(rec["claim"]["ft_engine"], "concat-rs-bb")
+
+        self.assertEqual(rec2["result"]["ft_bound_summary"]["ancilla_error_upper"], "0")
+        self.assertEqual(rec2["result"]["ft_bound_summary"]["fold_h"]["unit_error_exact"], "0")
+
+        v1 = jmod.judge_submission(self.prob_a1, s1, rec1, registry_manifest=cert_reg)
+        v2 = jmod.judge_submission(prob_q, s2, rec2, registry_manifest=cert_reg)
+        self.assertEqual((v1["verdict"], v1["replay_verdict"]), ("VALID", "EXACT"))
+        self.assertEqual((v2["verdict"], v2["replay_verdict"]), ("VALID", "EXACT"))
+
+        # 3. Negative judge tests: decimal strings, "0E-30", factory decimals, missing engine, float
+        bad_dec = copy.deepcopy(rec1)
+        bad_dec["result"]["ft_bound_summary"]["cluster_error_upper"] = "3.29e-8"
+        with self.assertRaisesRegex(ValueError, "NON-RATIONAL-RECEIPT-NUMBER"):
+            jmod.judge_submission(self.prob_a1, s1, bad_dec, registry_manifest=cert_reg)
+
+        bad_zero = copy.deepcopy(rec2)
+        bad_zero["result"]["ft_bound_summary"]["fold_h"]["unit_error_exact"] = "0E-30"
+        with self.assertRaisesRegex(ValueError, "NON-RATIONAL-RECEIPT-NUMBER"):
+            jmod.judge_submission(prob_q, s2, bad_zero, registry_manifest=cert_reg)
+
+        bad_fac = copy.deepcopy(rec1)
+        fk = next(iter(bad_fac["result"]["ft_bound_summary"]["qldpc_factories"]))
+        bad_fac["result"]["ft_bound_summary"]["qldpc_factories"][fk]["output_error_upper"] = "0.0001"
+        with self.assertRaisesRegex(ValueError, "NON-RATIONAL-RECEIPT-NUMBER"):
+            jmod.judge_submission(self.prob_a1, s1, bad_fac, registry_manifest=cert_reg)
+
+        bad_eng = copy.deepcopy(rec1)
+        del bad_eng["result"]["ft_bound_summary"]["engine"]
+        with self.assertRaisesRegex(ValueError, "MISSING-ENGINE-METADATA"):
+            jmod.judge_submission(self.prob_a1, s1, bad_eng, registry_manifest=cert_reg)
+
+        bad_ver = copy.deepcopy(rec1)
+        bad_ver["result"]["ft_bound_summary"]["ft_engine_version"] = "-1"
+        with self.assertRaisesRegex(ValueError, "MISSING-ENGINE-METADATA"):
+            jmod.judge_submission(self.prob_a1, s1, bad_ver, registry_manifest=cert_reg)
+
+        bad_flt = copy.deepcopy(rec1)
+        bad_flt["result"]["ft_bound_summary"]["magic_error_upper"] = json.loads("0.0001")
+        with self.assertRaisesRegex(ValueError, "(?:NON-RATIONAL-RECEIPT-NUMBER|IEEE-754 float)"):
+            jmod.judge_submission(self.prob_a1, s1, bad_flt, registry_manifest=cert_reg)
+        with self.assertRaisesRegex(ValueError, "NON-RATIONAL-RECEIPT-NUMBER"):
+            jmod._validate_receipt_rationals_and_engine(bad_flt, "stored_receipt")
 
 
 if __name__ == "__main__":
