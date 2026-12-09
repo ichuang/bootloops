@@ -13,10 +13,10 @@ from typing import Any
 
 Z_READ_OPS = frozenset({"z", "s", "sdg", "t", "tdg", "p", "cz", "ccz"})
 X_WRITE_OPS = frozenset({"x"})
-NON_CLIFFORD_KINDS = frozenset({"ccx", "ccz", "cswap", "t", "tdg"})
+NON_CLIFFORD_KINDS = frozenset({"ccx", "ccz", "cswap", "and", "t", "tdg"})
 SUPPORTED_SIMPLE_GATES = frozenset({
     "x", "z", "h", "s", "sdg", "t", "tdg",
-    "cx", "cz", "swap", "ccx", "ccz", "cswap", "reset",
+    "cx", "cz", "swap", "ccx", "ccz", "cswap", "and", "reset",
 })
 
 
@@ -101,7 +101,7 @@ def parse_qasm3_dag_ops(qasm_text: str) -> dict[str, Any]:
 
     q_decl = re.compile(r"^(?:qubit\[(\d+)\]\s+([A-Za-z_]\w*)|qreg\s+([A-Za-z_]\w*)\[(\d+)\])\s*;$")
     b_decl = re.compile(r"^(?:bit\[(\d+)\]\s+([A-Za-z_]\w*)|creg\s+([A-Za-z_]\w*)\[(\d+)\])\s*;$")
-    if_hdr = re.compile(r"^if\s*\(\s*([A-Za-z_]\w*)\[(\d+)\]\s*\)\s*(?:\{|(.+;))$")
+    if_hdr = re.compile(r"^if\s*\(\s*!?\s*([A-Za-z_]\w*)\[(\d+)\](?:\s*==\s*[01])?\s*\)\s*(?:\{|(.+;))$")
     h_re = re.compile(r"^h\s+([A-Za-z_]\w*)\[(\d+)\]\s*;$")
     meas_re = re.compile(r"^(?:([A-Za-z_]\w*)\[(\d+)\]\s*=\s*)?measure\s+([A-Za-z_]\w*)\[(\d+)\]\s*;$")
     p_re = re.compile(r"^p\(([^)]+)\)\s+([A-Za-z_]\w*)\[(\d+)\]\s*;$")
@@ -124,7 +124,7 @@ def parse_qasm3_dag_ops(qasm_text: str) -> dict[str, Any]:
     # Pre-expand single-line `if (b[k]) stmt;` into `{ stmt; }`
     expanded: list[str] = []
     for st in stmts:
-        mif_inline = re.match(r"^(if\s*\(\s*[A-Za-z_]\w*\[\d+\]\s*\))\s+([^{].+;)$", st)
+        mif_inline = re.match(r"^(if\s*\(\s*!?\s*[A-Za-z_]\w*\[\d+\](?:\s*==\s*[01])?\s*\))\s+([^{].+;)$", st)
         if mif_inline:
             expanded.append(mif_inline.group(1) + " {")
             expanded.append(mif_inline.group(2))
@@ -162,7 +162,7 @@ def parse_qasm3_dag_ops(qasm_text: str) -> dict[str, Any]:
                 nb += size
             i += 1
             continue
-        mif = re.match(r"^if\s*\(\s*([A-Za-z_]\w*)\[(\d+)\]\s*\)\s*\{$", st)
+        mif = re.match(r"^if\s*\(\s*!?\s*([A-Za-z_]\w*)\[(\d+)\](?:\s*==\s*[01])?\s*\)\s*\{$", st)
         if mif:
             cond_stack.append(_bidx(mif.group(1), int(mif.group(2))))
             i += 1
@@ -301,7 +301,7 @@ def compute_min_active_depth_from_pairs(
     for pair in pareto_pairs:
         n_nc = int(pair[0])
         m_cond = int(pair[1])
-        nc_ticks = (tau_op * n_nc + k_pipe - 1) // k_pipe
+        nc_ticks = max(tau_op, (tau_op * n_nc + k_pipe - 1) // k_pipe) if n_nc > 0 else 0
         val = nc_ticks + cond_lat * m_cond
         if val > best:
             best = val
@@ -406,7 +406,7 @@ def analyze_qasm3_dag(qasm_text: str, *, swap_relabel: bool = True) -> dict[str,
             return [(q, "X_WRITE") for q in qs]
         if kind == "cx":
             return [(qs[0], "Z_READ"), (qs[1], "X_WRITE")]
-        if kind == "ccx":
+        if kind in ("ccx", "and"):
             return [(qs[0], "Z_READ"), (qs[1], "Z_READ"), (qs[2], "X_WRITE")]
         if kind == "cswap":
             return [(qs[0], "Z_READ"), (qs[1], "GENERAL"), (qs[2], "GENERAL")]

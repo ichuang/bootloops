@@ -76,6 +76,9 @@ SCHEMA_REGISTRY: dict[str, dict[str, Any]] = {
     "ftqc_non_css-percolation-1": {"tool": "ftqc_non_css", "version": 1, "superseded_by": "ftqc_non_css-percolation-2"},
     "ftqc_non_css-percolation-2": {"tool": "ftqc_non_css", "version": 2, "superseded_by": None},
     "ftqc_non_css-ancilla-factory-1": {"tool": "ftqc_non_css", "version": 1, "superseded_by": None},
+    "ftqc_aft-circuit-1": {"tool": "ftqc_aft", "version": 1, "superseded_by": None},
+    "ftqc_aft-factory-1": {"tool": "ftqc_aft", "version": 1, "superseded_by": None},
+    "ftqc_aft-compose-1": {"tool": "ftqc_aft", "version": 1, "superseded_by": None},
 }
 
 DECISIVE_ALGO_FIELDS = (

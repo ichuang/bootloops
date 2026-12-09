@@ -67,6 +67,26 @@ SECURITY_REFUSAL_CODES = (
     "LRAT-DIGEST-MISMATCH",
     "DISTANCE-UNVERIFIED",
     "INVALID-CSS-AUTOMORPHISM",
+    "NON-GRAPHLIKE-MECHANISM",
+    "AFT-UNSOUND-HYPEREDGE-SPLIT",
+    "AFT-LOP-WEIGHT-UNDERCOUNT",
+    "AFT-CONNECTIVITY-VIOLATION",
+    "AFT-DISTANCE-COLLAPSE",
+    "AFT-UNPAID-WINDOW-CUT",
+    "AFT-MWD-CEILING-FORBIDDEN",
+    "AFT-NON-CSS-PULLBACK",
+    "AFT-SPECTATOR-IDLE-MISSING",
+    "AFT-CYCLE-HOLONOMY-VIOLATION",
+    "AFT-PLAQUETTE-MISALIGNMENT",
+    "AFT-RESOLVENT-UNVERIFIED",
+    "CLOCK-UNIT-MISSING",
+    "MIXED-CLOCK-FACTORY-UNIT",
+    "FACTORY-BATCH-CORRELATION-MISMATCH",
+    "DEPTH-BELOW-LOGICAL-DAG",
+    "REACTION-LATENCY-VIOLATION",
+    "UNANCHORED-CONDITIONAL-DEP",
+    "WINDOW-WALL-UNDERCOUNT",
+    "BERNOULLI-LS-FORBIDDEN",
 )
 
 
@@ -217,7 +237,7 @@ def verify_receipt(
             )
 
     # --- 1. ftqc_compose receipts (v1 and v2) & algorithm-cert payloads (v1..v3) ---
-    if schema in ("ftqc_compose-1", "ftqc_compose-2", "ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3"):
+    if schema in ("ftqc_compose-1", "ftqc_compose-2", "ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3", "ftqc_algo_cert-4"):
         if spec is None:
             return _refusal_report(
                 schema=schema,
@@ -241,7 +261,7 @@ def verify_receipt(
 
         try:
             with dependency_dir_scope(str(dep_dir) if dep_dir else None):
-                if schema in ("ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3"):
+                if schema in ("ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3", "ftqc_algo_cert-4"):
                     recomp = algorithm_cert_result(spec)
                 else:
                     recomp = compose_receipt(spec)
@@ -787,6 +807,79 @@ def verify_receipt(
             }
         except (ValueError, KeyError) as exc:
             return _refusal_report(schema=schema, reason=str(exc), category=_classify_refusal(exc), provenance_cmp=prov_cmp)
+
+    # --- 10. ftqc_aft ---
+    if schema in ("ftqc_aft-circuit-1", "ftqc_aft-factory-1", "ftqc_aft-compose-1"):
+        if spec is None:
+            return _refusal_report(
+                schema=schema,
+                reason=f"SPEC-REQUIRED: {schema} verification requires --spec <spec.json>",
+                category="SPEC-REQUIRED",
+                provenance_cmp=prov_cmp,
+            )
+        want_sha = digest(spec)
+        if stored.get("input_sha256") != want_sha:
+            return _refusal_report(
+                schema=schema,
+                reason=f"INPUT-DIGEST-MISMATCH: receipt input_sha256 {stored.get('input_sha256')} != {want_sha}",
+                category="INPUT-DIGEST-MISMATCH",
+                provenance_cmp=prov_cmp,
+            )
+        from ftqc_aft.aft_compose import certify_aft_compose
+        from ftqc_aft.aft_factories import certify_aft_factory
+        from ftqc_aft.lop_projector import certify_lop_circuit
+        from ftqc_compose.surface_magic_factory import dependency_dir_scope
+        try:
+            with dependency_dir_scope(str(dep_dir) if dep_dir else None):
+                if schema == "ftqc_aft-circuit-1":
+                    recomp = certify_lop_circuit(spec)
+                elif schema == "ftqc_aft-factory-1":
+                    recomp = certify_aft_factory(spec)
+                else:
+                    recomp = certify_aft_compose(spec)
+        except Exception as exc:
+            return _refusal_report(
+                schema=schema,
+                reason=str(exc),
+                category=_classify_refusal(exc),
+                provenance_cmp=prov_cmp,
+            )
+        if canonical(recomp) == canonical(stored):
+            return {
+                "verified": True,
+                "verdict": "EXACT",
+                "schema": schema,
+                "recomputed_schema": recomp.get("schema"),
+                "claim_diffs": [],
+                "diagnostics_diffs": [],
+                "provenance_comparison": prov_cmp,
+            }
+        if mode == "exact":
+            return _refusal_report(
+                schema=schema,
+                reason="EXACT-MISMATCH: recomputed ftqc_aft receipt differs under --mode exact",
+                category="EXACT-MISMATCH",
+                provenance_cmp=prov_cmp,
+                diagnostics_diffs=diff_dicts(recomp, stored),
+            )
+        tier, c_diffs = compare_claims(extract_claim(stored), extract_claim(recomp))
+        if tier in ("CLAIM-EQUIVALENT", "SOUND-STRONGER") and (tier == "CLAIM-EQUIVALENT" or mode == "sound"):
+            return {
+                "verified": True,
+                "verdict": tier,
+                "schema": schema,
+                "recomputed_schema": recomp.get("schema"),
+                "claim_diffs": c_diffs,
+                "diagnostics_diffs": diff_dicts(recomp.get("result", {}), stored.get("result", {}), "result"),
+                "provenance_comparison": prov_cmp,
+            }
+        return _refusal_report(
+            schema=schema,
+            reason="CLAIM-MISMATCH: ftqc_aft receipt differs from recomputed evidence",
+            category="CLAIM-MISMATCH",
+            provenance_cmp=prov_cmp,
+            claim_diffs=c_diffs,
+        )
 
     return _refusal_report(
         schema=schema,

@@ -131,7 +131,7 @@ def _classify_entry_provenance(payload: dict[str, Any], kind: str) -> dict[str, 
         else:
             status = "missing_commit"
         return {"status": status, "git_commit": gc, "git_dirty": gd, "version": ver}
-    status = "missing_commit" if kind == "percolation_cert" else "legacy_unprovenanced"
+    status = "missing_commit" if kind in ("percolation_cert", "aft_lop_cert", "aft_factory_cert") else "legacy_unprovenanced"
     return {"status": status, "git_commit": None, "git_dirty": None, "version": None}
 
 
@@ -1100,4 +1100,46 @@ def verify_registry_symplectic_cluster_term(
         "distance_sha256s": verified_dist_shas,
         "noise_rates": sched_meta["noise_rates"],
         "asymptotic_subthreshold": bool(eval_row["asymptotic_subthreshold_at_p"]),
+    }
+
+
+def verify_registry_aft_lop_term(
+    term: dict[str, Any],
+    *,
+    physical_p: Fraction,
+    noise_model: str,
+    pinned_noise_rates: dict[str, Fraction] | None = None,
+) -> dict[str, Any]:
+    """Verify a registered `ftqc_aft-circuit-1` term by digest and algebraic witness replay."""
+    from ftqc_aft.correlated_cert import check_forbidden_mwd_ceiling, verify_stored_aft_witness
+
+    check_forbidden_mwd_ceiling(term, "aft_lop_term")
+    if _has_forbidden_registry_key(term, ("paper_claims", "verified_component_radius")):
+        raise ValueError("UNVERIFIED-RADIUS-FORBIDDEN: invalid key in aft_lop_cert term")
+    reg_id = term.get("registry_id")
+    if not isinstance(reg_id, str) or not reg_id:
+        raise ValueError("CLUSTER-UNVERIFIED: aft_lop term requires registered 'registry_id'")
+    entry, payload, sha = _verify_entry_digest(reg_id, term.get("registry_sha256"))
+    if entry.get("kind") != "aft_lop_cert":
+        raise ValueError(f"REGISTRY-PARAM-MISMATCH: {reg_id!r} kind {entry.get('kind')!r} != 'aft_lop_cert'")
+    if pinned_noise_rates is not None:
+        for rk, pv in pinned_noise_rates.items():
+            if physical_p < pv:
+                raise ValueError(f"NOISE-RATE-MISMATCH: aft_lop {reg_id!r} uniform p={physical_p} < {rk}={pv}")
+    ver = verify_stored_aft_witness(payload, physical_p=physical_p, noise_model=noise_model)
+    claimed_d = term.get("distance")
+    if claimed_d is not None and int(claimed_d) > ver["d_circ"]:
+        raise ValueError(f"AFT-DISTANCE-COLLAPSE: claimed distance={claimed_d} > verified {ver['d_circ']}")
+    _record_hit({
+        "registry_id": reg_id,
+        "kind": "aft_lop_cert",
+        "sha256": sha,
+        "d_circ": ver["d_circ"],
+        "ler_hi_exact": f"{ver['ler_exact'].numerator}/{ver['ler_exact'].denominator}",
+    })
+    return {
+        "registry_id": reg_id,
+        "sha256": sha,
+        "sector": str(term.get("sector", entry.get("sector", "XZ"))).upper(),
+        **ver,
     }
