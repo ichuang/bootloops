@@ -721,6 +721,7 @@ def build_group_lp_memory_circuit(
     bad_hook: bool = False,
     term_order: tuple[Sequence[int], Sequence[int]] | None = None,
     schedule_variant: str | None = None,
+    custom_round_layers: Sequence[Sequence[tuple[str, int, int]]] | None = None,
 ) -> Any:
     """Build a group-algebraic syndrome-extraction memory circuit for BB/GB/2BGA/LP/Mitten codes."""
     from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
@@ -733,7 +734,7 @@ def build_group_lp_memory_circuit(
         raise RefusalError("INVALID-MEMORY-SPEC", f"Expected X/Z and rounds>=1, got basis={basis!r}, rounds={rounds}")
 
     meta = getattr(code, "meta", {}) or {}
-    if meta.get("family") == "bb" and "two_block_ga" not in meta:
+    if meta.get("family") == "bb" and "two_block_ga" not in meta and custom_round_layers is None:
         from .cluster_cert import build_bb_parallel_memory_circuit
         return build_bb_parallel_memory_circuit(code, rounds=rounds, basis=b, bad_hook=bad_hook)
 
@@ -744,7 +745,10 @@ def build_group_lp_memory_circuit(
     z_anc0 = n + nx
     total_q = n + nx + nz
 
-    if "two_block_ga" in meta:
+    if custom_round_layers is not None:
+        round_layers = [list(tick) for tick in custom_round_layers]
+        sched_tag = schedule_variant or f"custom_{len(round_layers)}tick"
+    elif "two_block_ga" in meta:
         round_layers = _round_layers_2bga(code, x_anc0, z_anc0, bad_hook=bad_hook, term_order=term_order)
         sched_tag = "2bga_7tick"
     elif (meta.get("construction") or {}).get("kind") == "lifted_product":

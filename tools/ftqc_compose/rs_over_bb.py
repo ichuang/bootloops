@@ -582,8 +582,8 @@ def verify_concat_rs_bb_ft_bound(
         fac_q = sum(int(fb.get("q_span", 0)) for fb in sched_info.get("factories", []))
     bridge_q = int(ft_spec.get("surgery_bridge_qubits", 0))
     data_q = max(0, q_peak - fac_q - bridge_q)
-    # Non-factory qubits must cover ALL physical qubits of the n_outer BB blocks (including pre-prep/syndrome qubits)
-    min_phys_per_bb = 144 if max_phys_per_block >= 144 else (72 if max_phys_per_block >= 72 else max_phys_per_block)
+    # Non-factory qubits must cover ALL physical qubits of the n_outer blocks (including pre-prep/syndrome qubits)
+    min_phys_per_bb = max(144, max_phys_per_block) if max_phys_per_block >= 144 else (72 if max_phys_per_block >= 72 else max_phys_per_block)
     if strict and min_phys_per_bb > 0 and (q_peak - fac_q) < n_outer * min_phys_per_bb:
         raise ValueError(
             f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {q_peak - fac_q} < n_outer({n_outer}) * {min_phys_per_bb}"
@@ -595,7 +595,7 @@ def verify_concat_rs_bb_ft_bound(
 
     fac_share = Fraction(fac_q, max(1, q_peak))
     res_ft = {
-        "engine": "concat-rs-bb",
+        "engine": str(ft_spec.get("engine", "concat-rs-bb")),
         "mode": mode,
         "noise": dec_noise,
         "outer_code": {
