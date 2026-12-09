@@ -509,7 +509,7 @@ def certify_uhr_native_ccz_factory(
       - Uncosted `output_error` or spatial/temporal underprovisioning.
     """
     from ftqc_codes import gf2 as fc_gf2
-    from ftqc_compose.tails import SIG, sci, up
+    from ftqc_compose.tails import SIG, up
     from ftqc_compose.transversal_ccz_verify import _canonical_logical_pairs, verify_css_transversal_ccz
     from ftqc_decoders.decimal_bounds import parse_exact_probability
 
@@ -604,8 +604,6 @@ def certify_uhr_native_ccz_factory(
             f"FACTORY-FOOTPRINT-MISMATCH: physical_qubits_per_block={decl_phys_per_block} < {min_phys_per_block}"
         )
 
-    n_win_x = _pos_int(spec.get("n_windows_x", 3), "n_windows_x")
-    n_win_z = _pos_int(spec.get("n_windows_z", 3), "n_windows_z")
     unit_qubits = n_blocks * decl_phys_per_block + bq
     t_batch = max(1, max(wt_x, wt_z) + 2 + bt)
 
@@ -616,6 +614,16 @@ def certify_uhr_native_ccz_factory(
     if decl_t < t_batch:
         raise ValueError(f"FACTORY-LATENCY-MISMATCH: unit_ticks={decl_t} < {t_batch}")
 
+    min_win_x = n_blocks * ((decl_t + wt_x - 1) // wt_x)
+    min_win_z = n_blocks * ((decl_t + wt_z - 1) // wt_z)
+    n_win_x = _pos_int(spec.get("n_windows_x", min_win_x), "n_windows_x")
+    n_win_z = _pos_int(spec.get("n_windows_z", min_win_z), "n_windows_z")
+    if strict and (n_win_x < min_win_x or n_win_z < min_win_z):
+        raise ValueError(
+            f"WINDOW-WALL-UNDERCOUNT: n_windows=({n_win_x}, {n_win_z}) < required ({min_win_x}, {min_win_z}) "
+            f"for blocks={n_blocks}, unit_ticks={decl_t}, window_ticks=({wt_x}, {wt_z})"
+        )
+
     eps_batch = Fraction(0, 1) if p == 0 else min(
         Fraction(1, 1),
         n_win_x * w_x + n_win_z * w_z + outputs_per_batch * b_ler,
@@ -625,15 +633,19 @@ def certify_uhr_native_ccz_factory(
         "schema": "ftqc_uhr_native_ccz_factory-1",
         "scheme": "uhr-native-ccz",
         "factory_kind": kind,
+        "code": "GPRW_64_6_4_2CCZ" if kind == "gprw_64_6_4_css" else str(spec.get("code", kind)),
         "target_kind": "ccz",
         "n": n_q,
         "k": k_q,
+        "physical_qubits_per_block": decl_phys_per_block,
         "blocks_used": n_blocks,
         "outputs_per_batch": outputs_per_batch,
         "correlation_mode": "BATCH_CORRELATED",
         "batch_correlated": True,
         "t_cl_x": int(t_cl_x),
         "t_cl_z": int(t_cl_z),
+        "n_windows_x": n_win_x,
+        "n_windows_z": n_win_z,
         "witness_sha256": wit["witness_sha256"],
         "max_deg": int(wit["max_deg"]),
         "unit_qubits": decl_q,
@@ -642,5 +654,40 @@ def certify_uhr_native_ccz_factory(
         "accept_prob_lower": "1",
         "output_error_exact": f"{eps_batch.numerator}/{eps_batch.denominator}",
         "output_error_upper": "0" if eps_batch == 0 else str(up(eps_batch, SIG)),
-        "output_error_sci": "0" if eps_batch == 0 else sci(eps_batch, 6),
     }
+def load_uhr_css_code(code_spec: Any):
+    """Load a standard `ftqc_codes` CSSCode or UHR-specific code (`GPRW_64_6_4_2CCZ`, Klein-4 descriptor)."""
+    from ftqc_codes import codes as fc_codes, families_highrate as fh
+
+    if not isinstance(code_spec, str):
+        return code_spec
+    key = code_spec.strip().lower()
+    if key in ("gprw_64_6_4_css", "gprw_64_6_4_2ccz"):
+        return load_gprw_64_6_4_css()["css_code"]
+    if key.startswith("k4_p"):
+        # Canonical format: k4_p{P}_c{c}_d{d}_u{u1}_{u2}
+        parts = key.split("_")
+        if len(parts) == 6 and parts[1].startswith("p") and parts[2].startswith("c") and parts[3].startswith("d") and parts[4].startswith("u"):
+            lift_p = int(parts[1][1:])
+            c_val = int(parts[2][1:])
+            d_val = int(parts[3][1:])
+            u1 = int(parts[4][1:])
+            u2 = int(parts[5])
+            a = (u1 + d_val) % lift_p
+            e = (u2 - c_val - d_val) % lift_p
+            f = (c_val + e - u1) % lift_p
+            v1 = (e + f + d_val) % lift_p
+            b = (v1 - c_val) % lift_p
+            v2 = (f - c_val + d_val) % lift_p
+            ez = [
+                [0, a, b, (a + b) % lift_p, b, 0, (a + b) % lift_p, a],
+                [0, c_val, d_val, (c_val + d_val) % lift_p, 0, c_val, d_val, (c_val + d_val) % lift_p],
+                [0, e, f, (e + f) % lift_p, (e + f) % lift_p, f, e, 0],
+            ]
+            ex = [
+                [0] * 8,
+                [0, u1, v1, (u1 + v1) % lift_p, (v1 - d_val) % lift_p, c_val, (u1 + v1 - c_val) % lift_p, (u1 + d_val) % lift_p],
+                [0, u2, v2, (u2 + v2) % lift_p, (u2 + v2 - c_val - d_val) % lift_p, (c_val + v2 - d_val) % lift_p, (d_val + u2 - c_val) % lift_p, (c_val + d_val) % lift_p],
+            ]
+            return fh.cpm_pair_partition(lift_p, ex, ez, verify_pair_partition=True, name=code_spec.strip())
+    return fc_codes.load(code_spec)

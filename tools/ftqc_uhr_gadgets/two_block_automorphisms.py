@@ -113,7 +113,9 @@ def two_block_automorphism_perms(
     from ftqc_decoders.cluster_cert import RefusalError
     from ftqc_decoders.local_cluster_decoders import generate_check_automorphism_group
 
-    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
+    code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     meta = getattr(code, "meta", {}) or {}
 
     if meta.get("family") == "bb" and code_generators is None:
@@ -192,8 +194,8 @@ def two_block_automorphism_perms(
     lx_base, lz_base = fc_basis.pair_css_representatives(code, raw_lx, raw_lz)
     k_code = len(lx_base)
     can_map_obs = k_code > 0 and problem.num_observables in (k_code, 2 * k_code)
-    obs_prim = lz_base if sec == "Z" else lx_base
-    obs_dual = lx_base if sec == "Z" else lz_base
+    obs_prim = lx_base if sec == "Z" else lz_base
+    obs_dual = lz_base if sec == "Z" else lx_base
 
     hx_buckets: dict[int, list[int]] = {}
     for i, row in enumerate(code.hx):
@@ -309,7 +311,10 @@ def two_block_automorphism_perms(
                     (c for c in cands if c not in used_targets and int(problem.mech_observables[c]) == expected_obs),
                     None,
                 )
-            if tgt_u is None:
+                if tgt_u is None:
+                    valid_mech = False
+                    break
+            else:
                 tgt_u = next((c for c in cands if c not in used_targets), None)
             if tgt_u is None:
                 valid_mech = False

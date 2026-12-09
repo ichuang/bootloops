@@ -22,7 +22,7 @@ from .surface_magic_factory import (
     _reject_floats,
     certify_surface_t_injection,
 )
-from .tails import SIG, sci, up
+from .tails import SIG, up
 from .transversal_ccz_verify import (
     audit_code_transversal_ccz,
     load_swapped_tricycle_css,
@@ -528,7 +528,6 @@ def _certify_single_stage_binary(
         "accept_prob_lower": str(up(p_acc_b, SIG)),
         "output_error_exact": f"{eps_batch.numerator}/{eps_batch.denominator}",
         "output_error_upper": str(up(eps_batch, SIG)),
-        "output_error_sci": sci(eps_batch, 6),
         "p_acc_dist_single": f"{p_acc1.numerator}/{p_acc1.denominator}",
         "eps_dist_single": f"{eps1.numerator}/{eps1.denominator}",
         "eps_cliff_exact": f"{eps_cliff.numerator}/{eps_cliff.denominator}",
@@ -659,7 +658,6 @@ def certify_qldpc_transversal_cnot_distill(
             "accept_prob_lower": str(up(p_acc_final, SIG)),
             "output_error_exact": f"{eps_s2.numerator}/{eps_s2.denominator}",
             "output_error_upper": str(up(eps_s2, SIG)),
-            "output_error_sci": sci(eps_s2, 6),
         }
 
     if cat not in _CATALOG_TARGET_INFO:
@@ -785,5 +783,4 @@ def certify_qldpc_3d_tricycle_factory(
         "accept_prob_lower": "1",
         "output_error_exact": f"{eps_batch.numerator}/{eps_batch.denominator}",
         "output_error_upper": str(up(eps_batch, SIG)),
-        "output_error_sci": sci(eps_batch, 6),
     }

@@ -1292,6 +1292,21 @@ def _certify_surface_in_qldpc_slot(
     return ncnt * m_unit, info
 
 
+def _sanitize_factory_receipt_dict(obj: Any) -> Any:
+    """Convert Fractions recursively to 'p/q' strings and strip display *_sci keys for judge compatibility."""
+    if isinstance(obj, Fraction):
+        return f"{obj.numerator}/{obj.denominator}"
+    if isinstance(obj, dict):
+        return {
+            str(k): _sanitize_factory_receipt_dict(v)
+            for k, v in obj.items()
+            if not str(k).endswith("_sci")
+        }
+    if isinstance(obj, list):
+        return [_sanitize_factory_receipt_dict(v) for v in obj]
+    return obj
+
+
 def _verify_cnot2_and_mem_uhr_registries(
     qscheme: str,
     qf: dict,
@@ -1335,12 +1350,21 @@ def _verify_cnot2_and_mem_uhr_registries(
             decoder_cfg=dec_cfg,
             pinned_noise_rates=pinned_noise_rates,
         )
-        if vcr.get("code") and vcr["code"] != bcode:
-            raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode!r} != {vcr['code']!r}")
+        v_code = str(vcr.get("code") or "")
+        if require_both_sectors and not v_code:
+            raise ValueError(f"REGISTRY-PARAM-MISMATCH: {rid!r} missing code metadata for {bcode!r}")
+        if v_code and v_code.lower() != bcode.lower():
+            raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode!r} != {v_code!r}")
+        if require_both_sectors and str(vcr.get("circuit_kind", "")) == "memory":
+            raise ValueError(f"REGISTRY-PARAM-MISMATCH: cnot2 slot {rid!r} points to circuit_kind='memory'")
         if int(vcr["r_cert"]) < 1:
             raise ValueError(f"INSUFFICIENT-CIRCUIT-TCL: 2-block CNOT {rid!r} has t_cl={vcr['r_cert']} < 1")
-        sec = str(vcr.get("sector") or sec_hint or "Z").upper()
-        if sec in ("XZ", "ALL"):
+        sec = str(vcr.get("sector") or "").upper() if require_both_sectors else str(vcr.get("sector") or sec_hint or "Z").upper()
+        if require_both_sectors:
+            if sec not in ("X", "Z"):
+                raise ValueError(f"MISSING-SECTOR-REGISTRY: {rkind} ({qscheme}) cnot2 {rid!r} requires explicit X/Z sector, got {sec!r}")
+            seen_cnot2_secs.add(sec)
+        elif sec in ("XZ", "ALL"):
             seen_cnot2_secs.update(("X", "Z"))
         else:
             seen_cnot2_secs.add(sec)
@@ -1374,12 +1398,19 @@ def _verify_cnot2_and_mem_uhr_registries(
             decoder_cfg=dec_cfg,
             pinned_noise_rates=pinned_noise_rates,
         )
-        if vm.get("code") and vm["code"] != bcode:
-            raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode!r} != {vm['code']!r}")
+        v_mcode = str(vm.get("code") or "")
+        if require_both_sectors and not v_mcode:
+            raise ValueError(f"REGISTRY-PARAM-MISMATCH: mem slot {rid!r} missing code metadata for {bcode!r}")
+        if v_mcode and v_mcode.lower() != bcode.lower():
+            raise ValueError(f"REGISTRY-PARAM-MISMATCH: factory code {bcode!r} != {v_mcode!r}")
         if int(vm["r_cert"]) < 1:
             raise ValueError(f"INSUFFICIENT-CIRCUIT-TCL: memory term {rid!r} has t_cl={vm['r_cert']} < 1")
-        sec = str(vm.get("sector") or sec_hint or "Z").upper()
-        if sec in ("XZ", "ALL"):
+        sec = str(vm.get("sector") or "").upper() if require_both_sectors else str(vm.get("sector") or sec_hint or "Z").upper()
+        if require_both_sectors:
+            if sec not in ("X", "Z"):
+                raise ValueError(f"MISSING-SECTOR-REGISTRY: {rkind} ({qscheme}) mem {rid!r} requires explicit X/Z sector, got {sec!r}")
+            seen_mem_secs.add(sec)
+        elif sec in ("XZ", "ALL"):
             seen_mem_secs.update(("X", "Z"))
         else:
             seen_mem_secs.add(sec)
@@ -1421,8 +1452,15 @@ def _certify_v4_qldpc_factory_slot(
         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
 
     if qscheme in ("qldpc-transversal-cnot-distill", "qldpc-triorth-ag-ccz", "uhr-transversal-cnot-distill"):
+        from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
         bcode = str(qf["code"])
-        c_obj = fcodes.load(bcode)
+        c_obj = load_uhr_css_code(bcode)
+        s0_spec = qf.get("stage0_seed")
+        if qscheme == "uhr-transversal-cnot-distill" and isinstance(s0_spec, dict) and s0_spec.get("mode") == "uhr_convolved_injection":
+            s0_code = str(s0_spec.get("code", ""))
+            if not s0_code or s0_code.lower() != bcode.lower():
+                raise ValueError(f"STAGE0-CODE-MISMATCH: factory code {bcode!r} != stage0_seed.code {s0_code!r}")
         blk_k = c_obj.n - fgf2.rank(c_obj.hx) - fgf2.rank(c_obj.hz)
         blk_n = _pos_int(qf.get("physical_qubits_per_block", c_obj.n + len(c_obj.hx) + len(c_obj.hz)), f"{rkind}.physical_qubits_per_block")
         sched_name = str(qf.get("schedule", "group_lp"))
@@ -1459,8 +1497,10 @@ def _certify_v4_qldpc_factory_slot(
     elif qscheme == "uhr-two-tier-rs-ccz":
         from ftqc_uhr_gadgets.two_tier_uhr_factory import certify_uhr_two_tier_rs_ccz_factory
 
+        from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
         bcode = str(qf["code"])
-        c_obj = fcodes.load(bcode)
+        c_obj = load_uhr_css_code(bcode)
         blk_k = c_obj.n - fgf2.rank(c_obj.hx) - fgf2.rank(c_obj.hz)
         blk_n = _pos_int(qf.get("physical_qubits_per_block", c_obj.n + len(c_obj.hx) + len(c_obj.hz)), f"{rkind}.physical_qubits_per_block")
         outer_code = qf.get("outer_code")
@@ -1484,6 +1524,10 @@ def _certify_v4_qldpc_factory_slot(
         )
         blk_n = max(blk_n, blk_n_reg)
         spec_in = dict(qf)
+        if str(spec_in.get("delivery_mode", "")) != "unpack_to_inner_uhr":
+            raise ValueError(
+                "INVALID-UHR-DELIVERY-MODE: windowed-cluster-cert requires delivery_mode='unpack_to_inner_uhr' (unconcatenated consumer block)"
+            )
         in_out_per_batch = None
         if p == 0:
             p_in_ccz = Fraction(0, 1)
@@ -1573,10 +1617,26 @@ def _certify_v4_qldpc_factory_slot(
                 decoder_cfg=dec_cfg,
                 pinned_noise_rates=pinned_noise_rates,
             )
-            sx = str(vx.get("sector") or qf.get("sector_x") or "X").upper()
-            sz = str(vz.get("sector") or qf.get("sector_z") or "Z").upper()
-            if sx not in ("X", "XZ") or sz not in ("Z", "XZ"):
-                raise ValueError(f"MISSING-SECTOR-REGISTRY: {rkind} ({qscheme}) requires X and Z sectors, got ({sx!r}, {sz!r})")
+            fkind_g3 = str(qf.get("factory_kind", "gprw_64_6_4_css"))
+            exp_codes_g3 = (
+                {"gprw_64_6_4_css", "gprw_64_6_4_2ccz"}
+                if fkind_g3 == "gprw_64_6_4_css" and not qf.get("code")
+                else {str(qf.get("code", "")).lower()}
+            )
+            vx_code = str(vx.get("code") or "").lower()
+            vz_code = str(vz.get("code") or "").lower()
+            if not vx_code or not vz_code or (exp_codes_g3 != {""} and (vx_code not in exp_codes_g3 or vz_code not in exp_codes_g3)):
+                raise ValueError(
+                    f"REGISTRY-PARAM-MISMATCH: uhr-native-ccz expected code in {sorted(exp_codes_g3)}, got ({vx.get('code')!r}, {vz.get('code')!r})"
+                )
+            if vx_code != vz_code:
+                raise ValueError(
+                    f"REGISTRY-PARAM-MISMATCH: uhr-native-ccz X/Z codes differ ({vx.get('code')!r} vs {vz.get('code')!r})"
+                )
+            sx = str(vx.get("sector") or "").upper()
+            sz = str(vz.get("sector") or "").upper()
+            if sx != "X" or sz != "Z":
+                raise ValueError(f"MISSING-SECTOR-REGISTRY: {rkind} ({qscheme}) requires explicit X and Z sectors, got ({sx!r}, {sz!r})")
             wx, wz = vx["ler_exact"], vz["ler_exact"]
             tcl_x, tcl_z = int(vx["r_cert"]), int(vz["r_cert"])
             wt_x = int(vx.get("window_ticks", qf.get("window_ticks_x", 20)))
@@ -1597,6 +1657,10 @@ def _certify_v4_qldpc_factory_slot(
         spec_in = dict(qf)
         spec_in["physical_p"] = f"{p.numerator}/{p.denominator}"
         spec_in["noise"] = dec_noise
+        if p > 0:
+            reg_pb = max(int(vx.get("physical_qubits_per_block", 0)), int(vz.get("physical_qubits_per_block", 0)))
+            if reg_pb > 0:
+                spec_in["physical_qubits_per_block"] = max(int(qf.get("physical_qubits_per_block", 0)), reg_pb)
         der = certify_uhr_native_ccz_factory(
             spec_in,
             window_ler_x=wx,
@@ -1686,10 +1750,7 @@ def _certify_v4_qldpc_factory_slot(
             raise ValueError(f"FACTORY-BATCH-CORRELATION-MISMATCH: factory {fb['name']!r} must set batch_correlated=True")
 
     n_batches = sum(int(fb["deliveries"]) for fb in matching_boxes) if matching_boxes else ((ncnt + out_per - 1) // out_per)
-    der_out = {
-        k: (f"{v.numerator}/{v.denominator}" if isinstance(v, Fraction) else v)
-        for k, v in der.items()
-    }
+    der_out = _sanitize_factory_receipt_dict(der)
     if "output_error_exact" in der_out or "output_error_upper" in der_out:
         der_out["output_error_upper"] = _rat_up_str(der_out.get("output_error_exact", der_out["output_error_upper"]))
     if "accept_prob_lower_exact" in der_out or "accept_prob_lower" in der_out:
@@ -2483,9 +2544,17 @@ def _eval_ft_bound(
                 }
                 if strict_v4:
                     v_sec = vcr.get("sector")
-                    if cr.get("sector") and v_sec and str(cr["sector"]).upper() != str(v_sec).upper() and str(v_sec).upper() != "XZ":
+                    v_code_chk = str(vcr.get("code") or "")
+                    if not v_code_chk or not v_sec:
+                        raise ValueError(f"CLUSTER-UNVERIFIED: v4 cluster term {cr.get('registry_id')!r} missing code or sector metadata")
+                    if cr.get("sector") and str(cr["sector"]).upper() != str(v_sec).upper() and str(v_sec).upper() != "XZ":
                         raise ValueError(f"SECTOR-MISMATCH: term {cr.get('registry_id')!r} sector={cr['sector']!r} != {v_sec!r}")
-                    bs_entry["sector"] = str(v_sec or cr.get("sector", "XZ")).upper()
+                    bs_entry["sector"] = str(v_sec).upper()
+                    bs_entry["code"] = v_code_chk
+                    if cr.get("role"):
+                        bs_entry["role"] = str(cr["role"])
+                    if vcr.get("circuit_kind"):
+                        bs_entry["circuit_kind"] = str(vcr["circuit_kind"])
                     v_wt = vcr.get("window_ticks")
                     if str(vcr.get("model_scope", "")) == "circuit" and v_wt is not None and int(v_wt) >= 2:
                         if cr.get("window_ticks") is not None and int(cr["window_ticks"]) > int(v_wt):
@@ -3675,6 +3744,7 @@ def _eval_ft_bound(
             strict=strict,
             noise_rates=eff_rates,
             raw_schedule=raw_schedule,
+            strict_v4=strict_v4,
         )
 
     if eng == "concat-2d-grid":

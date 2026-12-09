@@ -168,7 +168,9 @@ def build_interleaved_pp_round_layers(
     from ftqc_codes import codes as fc_codes
     from ftqc_decoders import lp_schedules
 
-    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
+    code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     lift_p, num_l, ex, ez, jx, jz = _extract_cpm_meta(code)
 
     n = int(code.n)
@@ -181,7 +183,7 @@ def build_interleaved_pp_round_layers(
         clean_plan = _canonicalize_tick_plan(tick_plan, jx, jz, num_l)
     else:
         cname_u = str(getattr(code, "name", "")).upper()
-        if cname_u in INTERLEAVED_PP_SCHEDULES:
+        if not bad_hook and cname_u in INTERLEAVED_PP_SCHEDULES:
             clean_plan = _canonicalize_tick_plan(INTERLEAVED_PP_SCHEDULES[cname_u], jx, jz, num_l)
             used_source = f"registry:{cname_u}"
         elif not bad_hook:

@@ -12,6 +12,7 @@ from fractions import Fraction
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import resource
 import subprocess
@@ -55,10 +56,40 @@ def _canon_json_bytes(obj: object) -> bytes:
     return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
 
 
+_JUDGE_NON_RAT_RE = re.compile(
+    r"^[+-]?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?$|^[+-]?\d+[eE][+-]?\d+$"
+)
+_JUDGE_ALLOWED_DEC = frozenset({
+    "result.eps_alg_sci",
+    "result.eps_ft_sci",
+    "result.eps_total_sci",
+    "result.eps_total_decimal",
+})
+
+
+def _assert_receipt_judge_clean(rec: dict, label: str) -> None:
+    def _walk(obj: object, path: str) -> None:
+        if isinstance(obj, float):
+            raise AssertionError(f"{label}.{path}: float forbidden ({obj!r})")
+        if isinstance(obj, str):
+            if _JUDGE_NON_RAT_RE.match(obj) and path not in _JUDGE_ALLOWED_DEC:
+                raise AssertionError(f"{label}.{path}={obj!r} violates judge rational rule")
+            return
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                _walk(v, f"{path}.{k}" if path else str(k))
+        elif isinstance(obj, list):
+            for v in obj:
+                _walk(v, f"{path}[]")
+
+    _walk(rec, "")
+
+
 def _build_temp_uhr_registry(root: Path, *, p_str: str = "1/100000") -> tuple[Path, dict[str, dict[str, str]]]:
     """Create fast deterministic `r_cert=1, detector_range=1` registry fixtures for v4 end-to-end tests."""
     (root.joinpath("entries")).mkdir(parents=True, exist_ok=True)
     dec_cg = {"algorithm": "cluster_grow", "detector_range": 1}
+    dec_cg_osd = {"algorithm": "cluster_grow", "detector_range": 1, "osd_search_depth": 180}
     dec_eq = {"algorithm": "equivariant_localized", "base": dec_cg, "detector_range": 1}
     manifest_entries: dict[str, dict] = {}
     info: dict[str, dict[str, str]] = {}
@@ -70,6 +101,8 @@ def _build_temp_uhr_registry(root: Path, *, p_str: str = "1/100000") -> tuple[Pa
         ("bb18_cnot2_z", "bb18", "Z", "circuit", "two_block_cnot", 21, 1),
         ("bb18_mem_x", "bb18", "X", "static", "memory", 20, 2),
         ("bb18_mem_z", "bb18", "Z", "static", "memory", 20, 2),
+        ("gprw64_mem_x", "GPRW_64_6_4_2CCZ", "X", "static", "memory", 20, 1),
+        ("gprw64_mem_z", "GPRW_64_6_4_2CCZ", "Z", "static", "memory", 20, 1),
     ]
     for eid, cname, sec, scope, kind, wticks, max_w in specs:
         if kind == "two_block_cnot":
@@ -88,12 +121,15 @@ def _build_temp_uhr_registry(root: Path, *, p_str: str = "1/100000") -> tuple[Pa
             )
             wticks = nticks
         else:
-            cobj = fc_codes.load(cname)
+            cobj = uhr.load_uhr_css_code(cname)
             prob = DecodingProblem.from_css_code(cobj, sector=sec, prior=p_str)
-            cert = certify_cluster_peierls(prob, dec_cg, p_str, max_cluster_size=max_w, noise="depolarizing")
+            d_use = dec_cg_osd if "GPRW" in cname.upper() else dec_cg
+            cert = certify_cluster_peierls(prob, d_use, p_str, max_cluster_size=max_w, noise="depolarizing")
             sched_use = "static"
         cert["window_ticks"] = wticks
         cert["sector"] = sec
+        cert["code"] = cname
+        cert["circuit_kind"] = kind
         fname = f"entries/{eid}.json"
         payload = {"noise": "depolarizing", "result": cert}
         raw = json.dumps(payload, sort_keys=True, indent=2).encode("utf-8")
@@ -105,6 +141,9 @@ def _build_temp_uhr_registry(root: Path, *, p_str: str = "1/100000") -> tuple[Pa
             "path": fname,
             "sha256": sha,
             "noise": "depolarizing",
+            "code": cname,
+            "sector": sec,
+            "circuit_kind": kind,
             "model_scope": scope,
             "window_ticks": wticks,
             "qldpc_study": {
@@ -477,6 +516,57 @@ class UhrGadgetsTests(unittest.TestCase):
             verify_bb_fold_h_outer_code({"s_data": 30, "n_outer": 5, "d_outer": 3}, {"mode": "self_dual_f64"}, bb_code="pp104")
         self.assertIn("C80-NON-SELF-DUAL-FOLD-H", str(ctx_fh.exception))
 
+        # 10. M1: bad_hook=True with tick_plan=None on registered PP104 must NOT return clean registry schedule
+        bh_res = uhr.build_interleaved_pp_round_layers("pp104", tick_plan=None, bad_hook=True, verify=False)
+        self.assertEqual(bh_res["schedule_source"], "bad_hook_sequential")
+
+        # 11. M2: convolved seed refuses uncosted 0/1 handoff_error_exact at p > 0 and supports sector='X'
+        with self.assertRaises(ValueError) as ctx_h0:
+            uhr.verify_uhr_convolved_injection(
+                "pp104",
+                {"f_exps_list": [[0, 1]], "g_exps_list": [[0]]},
+                single_program=(0,),
+                physical_p="1/1000",
+                stage0_spec={"mode": "d0_injection", "d0": 3, "handoff_error_exact": "0/1"},
+            )
+        self.assertIn("STAGE0-HANDOFF-UNCOSTED", str(ctx_h0.exception))
+        conv_x = uhr.verify_uhr_convolved_injection(
+            "pp104",
+            {"f_exps_list": [[0, 1]], "g_exps_list": [[0]]},
+            single_program=(0,),
+            sector="X",
+            physical_p="1/1000",
+        )
+        self.assertEqual(conv_x["sector"], "X")
+
+        # 12. C5.5: uhr-native-ccz refuses n_windows below 3*ceil(unit_ticks / wt)
+        with self.assertRaises(ValueError) as ctx_ww3:
+            uhr.certify_uhr_native_ccz_factory(
+                {"scheme": "uhr-native-ccz", "factory_kind": "gprw_64_6_4_css", "physical_p": "1/1000", "unit_ticks": 100, "n_windows_x": 3},
+                window_ler_x="1/100000",
+                window_ler_z="1/100000",
+                t_cl_x=1,
+                t_cl_z=1,
+                window_ticks_x=20,
+                window_ticks_z=20,
+            )
+        self.assertIn("WINDOW-WALL-UNDERCOUNT", str(ctx_ww3.exception))
+
+        # 13. C3: non-abelian 2BGA NA2BGA_60 X & Z pullback verified + forged observable permutation refused fail-closed
+        c_na_z, _ = build_two_block_transversal_cnot_circuit("na2bga_60", rounds=1, basis="Z", schedule="group_lp")
+        p_na_z = problem_from_circuit_for_cluster(c_na_z, prior="1/1000", sector="Z")
+        perms_na_z = uhr.two_block_automorphism_perms(c_na_z, p_na_z, "na2bga_60", "Z")
+        self.assertEqual(len(perms_na_z), 2)
+        from dataclasses import replace
+
+        obs_bad = list(p_na_z.observable_rows)
+        obs_bad[0] = obs_bad[0] ^ 1
+        mech_bad = list(p_na_z.mech_observables)
+        mech_bad[0] = mech_bad[0] ^ 1
+        bad_prob = replace(p_na_z, observable_rows=tuple(obs_bad), mech_observables=tuple(mech_bad))
+        with self.assertRaises(RefusalError):
+            uhr.two_block_automorphism_perms(c_na_z, bad_prob, "na2bga_60", "Z")
+
     def test_p5_determinism_and_digest(self) -> None:
         from ftqc_uhr_gadgets.__main__ import run_check
 
@@ -486,18 +576,56 @@ class UhrGadgetsTests(unittest.TestCase):
         self.assertEqual(r1, r2)
 
     def test_p6_exact_bayes_conservativeness(self) -> None:
-        # Check Theorem T2 Bayes upper bound dominates worst-case adversarial channel error mixing
+        # Check exact SPEC.md Rev 2 T2 recursion on (p_s=1/10, eta=0, k=2) and (p_s=1/50, eta=1/10, k=4)
+        pa_1, pe_1 = uhr.uhr_rs_stoch_step_exact(Fraction(1, 10), Fraction(0, 1), 2)
+        self.assertEqual(pa_1, Fraction(8, 10) ** 8)
+        self.assertEqual(pe_1, Fraction(1, 1))
+
         p_s = Fraction(1, 50)
         eta = Fraction(1, 10)
         k_out = 4
         p_acc, next_err = uhr.uhr_rs_stoch_step_exact(p_s, eta, k_out)
-        # Adversarial channel mixes an error event of weight eta ONLY onto accepted runs:
-        # true P(bad_j & accept) <= p_fail_sym_raw * (1 - p_s)^{8*(k_out-1)} + eta, P(accept) >= p_acc
-        p_sym_ideal = (Fraction(1, 1) - p_s) ** 8
-        self.assertEqual(p_acc, (p_sym_ideal ** k_out) - eta)
-        # Crucially, eta contributes >= eta / p_acc > eta (which legacy un-divided + cliff_stage missed!)
+        q_acc_all = (Fraction(1, 1) - min(Fraction(1, 1), Fraction(k_out, 1) * p_s)) ** 8
+        self.assertEqual(p_acc, q_acc_all - eta)
         self.assertGreater(next_err, eta)
         self.assertGreater(next_err, Fraction(eta.numerator * p_acc.denominator, eta.denominator * p_acc.numerator))
+
+        # Check batches_per_sym scales min_fac_t in certify_uhr_two_tier_rs_ccz_factory
+        f_fast = uhr.certify_uhr_two_tier_rs_ccz_factory(
+            {
+                "scheme": "uhr-two-tier-rs-ccz",
+                "K_reg": 30,
+                "outer_stages": 1,
+                "delivery_mode": "direct_outer_rs",
+                "bank_accept_prob_lower": "9/10",
+                "inner_factory_unit_qubits": 1000,
+                "inner_factory_unit_ticks": 100,
+            },
+            Fraction(1, 10000),
+            Fraction(1, 100000),
+            outer_code={"n_outer": 5, "d_outer": 3},
+            k_in=30,
+            inner_outputs_per_batch=30,
+        )
+        f_split = uhr.certify_uhr_two_tier_rs_ccz_factory(
+            {
+                "scheme": "uhr-two-tier-rs-ccz",
+                "K_reg": 30,
+                "outer_stages": 1,
+                "delivery_mode": "direct_outer_rs",
+                "bank_accept_prob_lower": "9/10",
+                "inner_factory_unit_qubits": 1000,
+                "inner_factory_unit_ticks": 100,
+            },
+            Fraction(1, 10000),
+            Fraction(1, 100000),
+            outer_code={"n_outer": 5, "d_outer": 3},
+            k_in=30,
+            inner_outputs_per_batch=2,
+        )
+        self.assertEqual(f_fast["batches_per_sym"], 1)
+        self.assertEqual(f_split["batches_per_sym"], 15)
+        self.assertGreater(f_split["unit_ticks"], 10 * f_fast["unit_ticks"])
 
     def test_p7_end_to_end_v4_algorithm_cert(self) -> None:
         from ftqc_compose.test_depth_and_factory_controls import _A1_PROBLEM_SPEC, _QASM_A1_CQ_ADD8
@@ -526,12 +654,11 @@ class UhrGadgetsTests(unittest.TestCase):
                     deps.append({"t_meas": cur_m, "t_fix": t_f})
                     cur_m = t_f
 
+                # Case A: windowed-cluster-cert + uhr-transversal-cnot-distill (matched bb18 + stage2_staged_prep)
                 q_non_fac_g1 = 2000
                 q_fac_g1 = 250000
                 q_peak_g1 = q_non_fac_g1 + q_fac_g1
-                n_w_g1 = 2 * ((d_tot + 17) // 18)
-
-                # Case A: windowed-cluster-cert + uhr-transversal-cnot-distill (with uhr_convolved_injection & stage2_staged_prep)
+                n_w_g1 = 5 * ((d_tot + 19) // 20)
                 spec_g1 = {
                     "kind": "algorithm-cert",
                     "schema_version": 4,
@@ -606,18 +733,20 @@ class UhrGadgetsTests(unittest.TestCase):
                         "contended_buffer_qubits_per_stage": 1,
                         "min_logical_depth_ticks": d_tot,
                         "live_duration_ticks": d_tot,
+                        "window_ticks": 20,
+                        "window_ticks_certified": True,
                         "conditional_dependencies": deps,
                         "magic_resource_weights": {"AND": 1, "CCX": 1, "CCZ": 1, "CSWAP": 1, "T": 1, "TDG": 1},
                         "resource_to_magic_units": {"ccz": 1},
                         "min_cluster_windows": 2 * n_w_g1,
-                        "block_packing": {"required_logical_qubits": 17, "k_block": 30, "n_blocks": 2, "min_bridge_qubits": 0},
+                        "block_packing": {"required_logical_qubits": 17, "k_block": 4, "n_blocks": 5, "min_bridge_qubits": 0},
                     },
                     "ft_bound": {
                         "engine": "windowed-cluster-cert",
                         "decoder": {"algorithm": "equivariant_localized", "base": {"algorithm": "cluster_grow", "detector_range": 1}, "detector_range": 1},
                         "certified_cluster_terms": [
-                            {"registry_id": reg_info["pp104_mem_x"]["id"], "registry_sha256": reg_info["pp104_mem_x"]["sha256"], "count": n_w_g1, "sector": "X", "window_ticks": 18},
-                            {"registry_id": reg_info["pp104_mem_z"]["id"], "registry_sha256": reg_info["pp104_mem_z"]["sha256"], "count": n_w_g1, "sector": "Z", "window_ticks": 18},
+                            {"registry_id": reg_info["bb18_mem_x"]["id"], "registry_sha256": reg_info["bb18_mem_x"]["sha256"], "count": n_w_g1, "sector": "X", "window_ticks": 20},
+                            {"registry_id": reg_info["bb18_mem_z"]["id"], "registry_sha256": reg_info["bb18_mem_z"]["sha256"], "count": n_w_g1, "sector": "Z", "window_ticks": 20},
                         ],
                         "consumed_resources": {"ccz": 7},
                         "qldpc_factories": {
@@ -628,13 +757,14 @@ class UhrGadgetsTests(unittest.TestCase):
                                 "schedule": "group_lp",
                                 "stage2_staged_prep": True,
                                 "stage0_seed": {
-                                    "mode": "uhr_convolved_injection",
-                                    "code": "pp104",
-                                    "coupling_polys": {"f_exps_list": [[0, 1]], "g_exps_list": [[0]]},
-                                    "single_program": [0],
+                                    "mode": "d0_injection",
+                                    "d0": 3,
+                                    "handoff_qubits": 16,
+                                    "handoff_ticks": 8,
+                                    "handoff_error_exact": "1/10000",
                                 },
-                                "cnot2_registry_id": reg_info["bb18_cnot2_z"]["id"],
-                                "cnot2_registry_sha256": reg_info["bb18_cnot2_z"]["sha256"],
+                                "cnot2_registry_id_z": reg_info["bb18_cnot2_z"]["id"],
+                                "cnot2_registry_sha256_z": reg_info["bb18_cnot2_z"]["sha256"],
                                 "cnot2_registry_id_x": reg_info["bb18_cnot2_x"]["id"],
                                 "cnot2_registry_sha256_x": reg_info["bb18_cnot2_x"]["sha256"],
                                 "mem_registry_id_z": reg_info["bb18_mem_z"]["id"],
@@ -645,8 +775,43 @@ class UhrGadgetsTests(unittest.TestCase):
                         },
                     },
                 }
-                cert_g1 = algorithm_cert_result(spec_g1)
-                self.assertEqual(cert_g1["cert_schema"], "ftqc_algo_cert-4")
+                rec_g1 = compose_receipt(spec_g1)
+                self.assertEqual(rec_g1["result"]["cert_schema"], "ftqc_algo_cert-4")
+                _assert_receipt_judge_clean(rec_g1, "rec_g1")
+
+                # Separately test uhr_convolved_injection direct PP104 certification + negative code mismatch
+                c_conv_g1 = certify_qldpc_transversal_cnot_distill(
+                    {
+                        "scheme": "uhr-transversal-cnot-distill",
+                        "preset": "bh_14_to_cube_8",
+                        "physical_p": "1/1000000",
+                        "stage2_staged_prep": True,
+                        "stage0_seed": {
+                            "mode": "uhr_convolved_injection",
+                            "code": "pp104",
+                            "coupling_polys": {"f_exps_list": [[0, 1]], "g_exps_list": [[0]]},
+                            "single_program": [0],
+                        },
+                    },
+                    cnot2_ler_exact="1/100000000",
+                    mem_ler_exact="1/100000000",
+                    block_n=182,
+                    block_k=4,
+                    cnot2_ticks=25,
+                    mem_ticks=24,
+                )
+                self.assertNotIn("output_error_sci", c_conv_g1)
+
+                spec_g1_bad_s0 = json.loads(json.dumps(spec_g1))
+                spec_g1_bad_s0["ft_bound"]["qldpc_factories"]["ccz"]["stage0_seed"] = {
+                    "mode": "uhr_convolved_injection",
+                    "code": "pp104",
+                    "coupling_polys": {"f_exps_list": [[0, 1]], "g_exps_list": [[0]]},
+                    "single_program": [0],
+                }
+                with self.assertRaises(ValueError) as ctx_s0:
+                    algorithm_cert_result(spec_g1_bad_s0)
+                self.assertIn("STAGE0-CODE-MISMATCH", str(ctx_s0.exception))
 
                 # Negative A1: missing X-sector cnot2 refused
                 spec_missing_x = json.loads(json.dumps(spec_g1))
@@ -665,7 +830,36 @@ class UhrGadgetsTests(unittest.TestCase):
                     algorithm_cert_result(spec_inf_wt)
                 self.assertIn("WINDOW-TICKS-INFLATED", str(ctx_wt.exception))
 
-                # Case B: windowed-cluster-cert + uhr-native-ccz (GPRW [[64,6,(16,4)]])
+                # Negative C5.1: uhr-two-tier-rs-ccz inside windowed-cluster-cert requires delivery_mode='unpack_to_inner_uhr'
+                spec_g1_bad_dm = json.loads(json.dumps(spec_g1))
+                spec_g1_bad_dm["schedule"]["boxes"][1]["produces"]["outputs_per_delivery"] = 4
+                spec_g1_bad_dm["ft_bound"]["qldpc_factories"] = {
+                    "ccz": {
+                        "scheme": "uhr-two-tier-rs-ccz",
+                        "code": "bb18",
+                        "outer_code": {"n_outer": 5, "d_outer": 3},
+                        "K_reg": 4,
+                        "outer_stages": 1,
+                        "delivery_mode": "direct_outer_rs",
+                        "bank_accept_prob_lower": "9/10",
+                        "inner_ccz_registry_id": reg_info["gprw64_fac"]["id"],
+                        "inner_ccz_registry_sha256": reg_info["gprw64_fac"]["sha256"],
+                        "cnot2_registry_id_z": reg_info["bb18_cnot2_z"]["id"],
+                        "cnot2_registry_sha256_z": reg_info["bb18_cnot2_z"]["sha256"],
+                        "cnot2_registry_id_x": reg_info["bb18_cnot2_x"]["id"],
+                        "cnot2_registry_sha256_x": reg_info["bb18_cnot2_x"]["sha256"],
+                        "mem_registry_id_z": reg_info["bb18_mem_z"]["id"],
+                        "mem_registry_sha256_z": reg_info["bb18_mem_z"]["sha256"],
+                        "mem_registry_id_x": reg_info["bb18_mem_x"]["id"],
+                        "mem_registry_sha256_x": reg_info["bb18_mem_x"]["sha256"],
+                    }
+                }
+                with self.assertRaises(ValueError) as ctx_dm:
+                    algorithm_cert_result(spec_g1_bad_dm)
+                self.assertIn("INVALID-UHR-DELIVERY-MODE", str(ctx_dm.exception))
+
+                # Case B: windowed-cluster-cert + uhr-native-ccz (matched GPRW_64_6_4_2CCZ static r=1)
+                n_w_g3 = 3 * ((d_tot + 19) // 20)
                 spec_g3 = json.loads(json.dumps(spec_g1))
                 spec_g3["schedule"]["boxes"][1]["produces"] = {
                     "kind": "ccz",
@@ -674,30 +868,54 @@ class UhrGadgetsTests(unittest.TestCase):
                     "accept_prob_lower": "1",
                     "retry_cap": 1,
                     "retry_mode": "parallel",
-                    "unit_qubits": 500,
+                    "unit_qubits": 366,
                     "unit_ticks": 100,
                     "batch_correlated": True,
                     "account_rejection": True,
                 }
+                spec_g3["lowering_map"]["min_cluster_windows"] = 2 * n_w_g3
+                spec_g3["lowering_map"]["block_packing"] = {
+                    "required_logical_qubits": 17,
+                    "k_block": 6,
+                    "n_blocks": 3,
+                    "min_bridge_qubits": 0,
+                }
+                spec_g3["ft_bound"]["certified_cluster_terms"] = [
+                    {"registry_id": reg_info["gprw64_mem_x"]["id"], "registry_sha256": reg_info["gprw64_mem_x"]["sha256"], "count": n_w_g3, "sector": "X", "window_ticks": 20},
+                    {"registry_id": reg_info["gprw64_mem_z"]["id"], "registry_sha256": reg_info["gprw64_mem_z"]["sha256"], "count": n_w_g3, "sector": "Z", "window_ticks": 20},
+                ]
                 spec_g3["ft_bound"]["qldpc_factories"] = {
                     "ccz": {
                         "scheme": "uhr-native-ccz",
                         "factory_kind": "gprw_64_6_4_css",
-                        "window_registry_id_x": reg_info["bb18_mem_x"]["id"],
-                        "window_registry_sha256_x": reg_info["bb18_mem_x"]["sha256"],
-                        "window_registry_id_z": reg_info["bb18_mem_z"]["id"],
-                        "window_registry_sha256_z": reg_info["bb18_mem_z"]["sha256"],
+                        "unit_qubits": 366,
+                        "unit_ticks": 100,
+                        "n_windows_x": 300,
+                        "n_windows_z": 300,
+                        "window_registry_id_x": reg_info["gprw64_mem_x"]["id"],
+                        "window_registry_sha256_x": reg_info["gprw64_mem_x"]["sha256"],
+                        "window_registry_id_z": reg_info["gprw64_mem_z"]["id"],
+                        "window_registry_sha256_z": reg_info["gprw64_mem_z"]["sha256"],
                     }
                 }
-                cert_g3 = algorithm_cert_result(spec_g3)
-                self.assertEqual(cert_g3["cert_schema"], "ftqc_algo_cert-4")
-                self.assertEqual(cert_g3["ft_bound_summary"]["qldpc_factories"]["ccz"]["outputs_per_batch"], 2)
+                rec_g3 = compose_receipt(spec_g3)
+                self.assertEqual(rec_g3["result"]["cert_schema"], "ftqc_algo_cert-4")
+                self.assertEqual(rec_g3["result"]["ft_bound_summary"]["qldpc_factories"]["ccz"]["outputs_per_batch"], 2)
+                _assert_receipt_judge_clean(rec_g3, "rec_g3")
 
-                # Case C: concat-rs-uhr + path2_transversal_rs + uhr-two-tier-rs-ccz (with live inner_ccz_registry_id!)
+                # Negative C5.3: uhr-native-ccz with mismatched bb18 code refused
+                spec_g3_bad_code = json.loads(json.dumps(spec_g3))
+                spec_g3_bad_code["ft_bound"]["qldpc_factories"]["ccz"]["window_registry_id_x"] = reg_info["bb18_mem_x"]["id"]
+                spec_g3_bad_code["ft_bound"]["qldpc_factories"]["ccz"]["window_registry_sha256_x"] = reg_info["bb18_mem_x"]["sha256"]
+                with self.assertRaises(ValueError) as ctx_g3c:
+                    algorithm_cert_result(spec_g3_bad_code)
+                self.assertIn("REGISTRY-PARAM-MISMATCH", str(ctx_g3c.exception))
+
+                # Case C: concat-rs-uhr + path2_transversal_rs + uhr-two-tier-rs-ccz (matched bb18 s_data=4, batches_per_sym=2)
                 q_non_fac_g2 = 10000
                 q_fac_g2 = 400000
                 q_peak_g2 = q_non_fac_g2 + q_fac_g2
-                n_w_g2 = 5 * ((d_tot + 18 - 1) // 18)
+                n_w_g2 = 5 * ((d_tot + 19) // 20)
                 spec_g2 = {
                     "kind": "algorithm-cert",
                     "schema_version": 4,
@@ -772,22 +990,24 @@ class UhrGadgetsTests(unittest.TestCase):
                         "contended_buffer_qubits_per_stage": 1,
                         "min_logical_depth_ticks": d_tot,
                         "live_duration_ticks": d_tot,
+                        "window_ticks": 20,
+                        "window_ticks_certified": True,
                         "conditional_dependencies": deps,
                         "magic_resource_weights": {"AND": 1, "CCX": 1, "CCZ": 1, "CSWAP": 1, "T": 1, "TDG": 1},
                         "lowering_path": "path2_transversal_rs",
                         "min_cluster_windows": 2 * n_w_g2,
                         "resource_to_magic_units": {"ccz": 1},
-                        "block_packing": {"required_logical_qubits": 17, "k_block": 30, "n_blocks": 5},
+                        "block_packing": {"required_logical_qubits": 17, "k_block": 4, "n_blocks": 5},
                     },
                     "ft_bound": {
                         "engine": "concat-rs-uhr",
                         "mode": "path2_transversal_rs",
                         "calls": 1,
-                        "outer_code": {"s_data": 30, "n_outer": 5, "d_outer": 3},
+                        "outer_code": {"s_data": 4, "n_outer": 5, "d_outer": 3},
                         "decoder": {"algorithm": "equivariant_localized", "base": {"algorithm": "cluster_grow", "detector_range": 1}, "detector_range": 1},
                         "logical_gate_lowering": {
                             "path": "path2_transversal_rs",
-                            "bb_code": "pp104",
+                            "bb_code": "bb18",
                             "w1_option": "2b_qalg_codewords",
                             "q_alg": 1,
                             "n_ccz_per_call": 7,
@@ -805,14 +1025,15 @@ class UhrGadgetsTests(unittest.TestCase):
                         "certified_cluster_terms": [
                             {"registry_id": reg_info["bb18_cnot2_x"]["id"], "registry_sha256": reg_info["bb18_cnot2_x"]["sha256"], "role": "tcx_gate", "count": 10, "sector": "X"},
                             {"registry_id": reg_info["bb18_cnot2_z"]["id"], "registry_sha256": reg_info["bb18_cnot2_z"]["sha256"], "role": "tcx_gate", "count": 10, "sector": "Z"},
-                            {"registry_id": reg_info["pp104_mem_x"]["id"], "registry_sha256": reg_info["pp104_mem_x"]["sha256"], "role": "spectator_idle", "count": n_w_g2, "sector": "X", "window_ticks": 18},
-                            {"registry_id": reg_info["pp104_mem_z"]["id"], "registry_sha256": reg_info["pp104_mem_z"]["sha256"], "role": "spectator_idle", "count": n_w_g2, "sector": "Z", "window_ticks": 18},
+                            {"registry_id": reg_info["bb18_mem_x"]["id"], "registry_sha256": reg_info["bb18_mem_x"]["sha256"], "role": "spectator_idle", "count": n_w_g2, "sector": "X", "window_ticks": 20},
+                            {"registry_id": reg_info["bb18_mem_z"]["id"], "registry_sha256": reg_info["bb18_mem_z"]["sha256"], "role": "spectator_idle", "count": n_w_g2, "sector": "Z", "window_ticks": 20},
                         ],
                         "consumed_resources": {"ccz": 7},
                         "qldpc_factories": {
                             "ccz": {
                                 "scheme": "uhr-two-tier-rs-ccz",
-                                "K_reg": 30,
+                                "s_data": 4,
+                                "K_reg": 4,
                                 "outer_stages": 1,
                                 "delivery_mode": "direct_outer_rs",
                                 "bank_accept_prob_lower": "9/10",
@@ -825,6 +1046,8 @@ class UhrGadgetsTests(unittest.TestCase):
                 rec_g2 = compose_receipt(spec_g2)
                 self.assertEqual(rec_g2["claim"]["ft_engine"], "concat-rs-uhr")
                 self.assertEqual(rec_g2["result"]["ft_bound_summary"]["ft_engine_version"], "concat-rs-uhr-1")
+                self.assertEqual(rec_g2["result"]["ft_bound_summary"]["qldpc_factories"]["ccz"]["batches_per_sym"], 2)
+                _assert_receipt_judge_clean(rec_g2, "rec_g2")
 
                 # Negative C1: unverified inner_ccz_error_upper without registry/inner_factory refused
                 spec_g2_bad = json.loads(json.dumps(spec_g2))
@@ -834,6 +1057,46 @@ class UhrGadgetsTests(unittest.TestCase):
                 with self.assertRaises(ValueError) as ctx_seed:
                     algorithm_cert_result(spec_g2_bad)
                 self.assertIn("UNVERIFIED-TIER1-SEED", str(ctx_seed.exception))
+
+                # Negative C5.3 (Path 2): mismatched bb18 tcx_gate against bb_code=pp104 refused
+                spec_g2_bad_code = json.loads(json.dumps(spec_g2))
+                spec_g2_bad_code["ft_bound"]["logical_gate_lowering"]["bb_code"] = "pp104"
+                with self.assertRaises(ValueError) as ctx_p2c:
+                    algorithm_cert_result(spec_g2_bad_code)
+                self.assertIn("REGISTRY-PARAM-MISMATCH", str(ctx_p2c.exception))
+
+                # Zero-noise PP104 s_data=30 + psi_cz_teleport Path 2 check
+                n_w_p0 = 5 * ((d_tot + 17) // 18)
+                spec_g2_p0 = json.loads(json.dumps(spec_g2))
+                spec_g2_p0["p"] = "0"
+                spec_g2_p0["lowering_map"]["window_ticks"] = 18
+                spec_g2_p0["lowering_map"]["min_cluster_windows"] = 2 * n_w_p0
+                spec_g2_p0["lowering_map"]["block_packing"] = {"required_logical_qubits": 17, "k_block": 30, "n_blocks": 5}
+                spec_g2_p0["ft_bound"]["outer_code"] = {"s_data": 30, "n_outer": 5, "d_outer": 3}
+                spec_g2_p0["ft_bound"]["logical_gate_lowering"].update({
+                    "bb_code": "pp104",
+                    "n_h_per_call": 1,
+                    "D_H": 1,
+                    "T_tcx": 25,
+                    "T_tele": 104,
+                    "T_fold_h": 127,
+                    "fold_h": {"mode": "psi_cz_teleport", "ancilla_blocks": 5, "cat_verify_rounds": 3, "psi_cz_error_upper": "0"},
+                })
+                spec_g2_p0["ft_bound"]["certified_cluster_terms"] = [
+                    {"registry_id": reg_info["pp104_mem_x"]["id"], "registry_sha256": reg_info["pp104_mem_x"]["sha256"], "role": "tcx_gate", "count": 10, "sector": "X", "code": "pp104", "window_ticks": 18},
+                    {"registry_id": reg_info["pp104_mem_z"]["id"], "registry_sha256": reg_info["pp104_mem_z"]["sha256"], "role": "tcx_gate", "count": 10, "sector": "Z", "code": "pp104", "window_ticks": 18},
+                    {"registry_id": reg_info["pp104_mem_x"]["id"], "registry_sha256": reg_info["pp104_mem_x"]["sha256"], "role": "spectator_idle", "count": n_w_p0, "sector": "X", "window_ticks": 18},
+                    {"registry_id": reg_info["pp104_mem_z"]["id"], "registry_sha256": reg_info["pp104_mem_z"]["sha256"], "role": "spectator_idle", "count": n_w_p0, "sector": "Z", "window_ticks": 18},
+                ]
+                spec_g2_p0["ft_bound"]["qldpc_factories"]["ccz"].update({
+                    "s_data": 30,
+                    "K_reg": 30,
+                    "phys_q_per_blk": 182,
+                    "t_tcx": 25,
+                    "t_mem": 18,
+                })
+                rec_g2_p0 = compose_receipt(spec_g2_p0)
+                _assert_receipt_judge_clean(rec_g2_p0, "rec_g2_p0")
 
     def test_p8_cli_and_cluster_oracle_smoke(self) -> None:
         env = dict(os.environ)

@@ -308,6 +308,7 @@ def verify_concat_rs_bb_ft_bound(
     strict: bool = False,
     noise_rates: dict[str, Fraction] | None = None,
     raw_schedule: dict[str, Any] | None = None,
+    strict_v4: bool = False,
 ) -> tuple[Fraction, dict[str, Any]]:
     """Verify `"concat-rs-bb"` concatenated algebraic RS-over-BB fault-tolerance bound."""
     from ftqc.registry import verify_registry_bound, verify_registry_cluster_term
@@ -342,6 +343,7 @@ def verify_concat_rs_bb_ft_bound(
             strict=strict,
             eff_rates=eff_rates,
             verify_magic_fn=_verify_magic_factories_for_rsbb,
+            strict_v4=strict_v4,
         )
     if mode == "path2_transversal_rs":
         from .rs_over_bb_gates import verify_path2_transversal_rs
@@ -354,6 +356,7 @@ def verify_concat_rs_bb_ft_bound(
             closed_box,
             strict=strict,
             eff_rates=eff_rates,
+            strict_v4=strict_v4,
         )
     if mode not in ("mode_a1_steane_ec", "mode_a2_bb_windows", "mode_b_bicycle"):
         raise ValueError(f"Unknown concat-rs-bb mode {mode!r}")
@@ -417,6 +420,7 @@ def verify_concat_rs_bb_ft_bound(
     steane_terms_cnt = 0
     total_data_wins = 0
     total_steane_wins = 0
+    data_win_wts: list[int] = []
     min_inner_order: int | None = None
     max_phys_per_block = 0
     term_summaries: list[dict[str, Any]] = []
@@ -439,6 +443,9 @@ def verify_concat_rs_bb_ft_bound(
             code_name = str(payload.get("code", ""))
             scope = str(payload.get("model_scope", "circuit_memory"))
             n_phys_blk = int(payload.get("physical_qubits_per_block", 0))
+            win_ticks_t = int(ct.get("window_ticks", payload.get("window_ticks", 20)))
+            if scope != "circuit":
+                win_ticks_t = min(20, win_ticks_t)
             subthresh = True
         else:
             vcr = verify_registry_cluster_term(
@@ -454,6 +461,8 @@ def verify_concat_rs_bb_ft_bound(
             code_name = str(vcr["code"])
             scope = str(vcr["model_scope"])
             n_phys_blk = int(vcr.get("physical_qubits_per_block", 0))
+            w_reg = int(vcr.get("window_ticks", 20))
+            win_ticks_t = w_reg if scope == "circuit" else min(20, int(ct.get("window_ticks", min(20, w_reg))))
             subthresh = bool(vcr["asymptotic_subthreshold"])
             if strict and not subthresh:
                 raise ValueError(
@@ -474,6 +483,7 @@ def verify_concat_rs_bb_ft_bound(
         else:
             total_data_wins += cnt
             data_win_err_total += cnt * ler_t
+            data_win_wts.append(win_ticks_t)
 
         term_summaries.append({
             "registry_id": reg_id,
@@ -502,10 +512,11 @@ def verify_concat_rs_bb_ft_bound(
 
     d_ticks = int(sched_info.get("D_ticks", 0))
     if strict and d_ticks > 0:
-        req_data_wins = 2 * n_outer * ((d_ticks + 19) // 20)
+        t_data_win = max(data_win_wts, default=20)
+        req_data_wins = 2 * n_outer * ((d_ticks + t_data_win - 1) // t_data_win)
         if total_data_wins < req_data_wins:
             raise ValueError(
-                f"INSUFFICIENT-CLUSTER-WINDOWS: total_data_wins {total_data_wins} < 2 * n_outer * ceil(D_ticks/20) ({req_data_wins})"
+                f"INSUFFICIENT-CLUSTER-WINDOWS: total_data_wins {total_data_wins} < 2 * n_outer * ceil(D_ticks/{t_data_win}) ({req_data_wins})"
             )
 
     ancilla_err = Fraction(0, 1)

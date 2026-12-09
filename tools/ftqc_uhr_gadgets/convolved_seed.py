@@ -32,6 +32,22 @@ def _nonneg_int(val: Any, where: str) -> int:
     return val
 
 
+def _nonneg_rat(val: Any, where: str) -> Fraction:
+    if type(val).__name__ in ("float", "complex") or type(val) is bool:
+        raise ValueError(f"{where}: expected int or exact rational string, got {val!r}")
+    if isinstance(val, int):
+        r = Fraction(val, 1)
+    elif isinstance(val, Fraction):
+        r = val
+    elif isinstance(val, str):
+        r = Fraction(val.strip())
+    else:
+        raise ValueError(f"{where}: expected int or exact rational string, got {val!r}")
+    if r < 0:
+        raise ValueError(f"{where}: expected >= 0, got {r}")
+    return r
+
+
 def _reject_floats(obj: Any, where: str) -> None:
     if type(obj).__name__ in ("float", "complex"):
         raise ValueError(f"{where}: IEEE-754 float {obj!r} forbidden in zero-float certifier")
@@ -107,11 +123,26 @@ def verify_uhr_convolved_injection(
     if sec not in ("X", "Z"):
         raise ValueError(f"sector must be 'X' or 'Z', got {sector!r}")
 
-    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
+    code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     cpm_meta = (getattr(code, "meta", {}) or {}).get("cpm_pp")
     if not isinstance(cpm_meta, dict):
         raise fc_certify.Refusal(f"CONVOLVED-SEED-UNSUPPORTED: code {code.name!r} lacks cpm_pp metadata")
     lift_p = _pos_int(int(cpm_meta["lift"]), "cpm_pp.lift")
+
+    if sec == "Z":
+        code_use = code
+    else:
+        dual_cpm = dict(cpm_meta)
+        dual_cpm["ex_shifts"] = cpm_meta["ez_shifts"]
+        dual_cpm["ez_shifts"] = cpm_meta["ex_shifts"]
+        if "J_x" in cpm_meta and "J_z" in cpm_meta:
+            dual_cpm["J_x"] = cpm_meta["J_z"]
+            dual_cpm["J_z"] = cpm_meta["J_x"]
+        dual_meta = dict(getattr(code, "meta", {}) or {})
+        dual_meta["cpm_pp"] = dual_cpm
+        code_use = fc_codes.CSSCode(n=int(code.n), hx=code.hz, hz=code.hx, name=f"{code.name}_dualX", meta=dual_meta)
 
     m_layers, f_list, g_list = _parse_coupling_polys(coupling_polys, lift_p)
 
@@ -127,7 +158,7 @@ def verify_uhr_convolved_injection(
             )
 
     starter = conv_surgery.build_direct_starter(
-        code,
+        code_use,
         pair_program=tuple(pair_program),
         single_program=tuple(single_program),
         drop_sz_blocks=tuple(drop_sz_blocks),
@@ -151,7 +182,7 @@ def verify_uhr_convolved_injection(
             rounds=m_layers,
             f_time_exps=f_list[0],
             measured_x_basis=conv["measured_x_basis"],
-            base_code_n=int(code.n),
+            base_code_n=int(code_use.n),
         )
         pdist = conv_surgery.certify_process_distances(tcomp, max_nodes=250_000)
         temp_summary = {
@@ -161,9 +192,18 @@ def verify_uhr_convolved_injection(
         }
 
     p = parse_exact_probability(physical_p, allow_zero=True, allow_one=False, max_half=True)
-    port_overhead_q = int(conv["merged_code"].n) - int(code.n)
+    port_overhead_q = int(conv["merged_code"].n) - int(code_use.n)
     if port_overhead_q < 1:
         raise fc_certify.Refusal("INVALID-CONVOLVED-PORT: expected positive merged ancilla overhead")
+
+    n_ports_use = max(1, len(pair_program) + len(single_program))
+    extra_edges = (
+        max(0, sum(int(r).bit_count() for r in conv["merged_code"].hx) - sum(int(r).bit_count() for r in code_use.hx))
+        + max(0, sum(int(r).bit_count() for r in conv["merged_code"].hz) - sum(int(r).bit_count() for r in code_use.hz))
+    )
+    port_locs_total = m_layers * (port_overhead_q + extra_edges)
+    port_locs_per_seed = max(port_overhead_q, (port_locs_total + n_ports_use - 1) // n_ports_use)
+    min_port_err = Fraction(0, 1) if p == 0 else min(Fraction(1, 1), Fraction(port_locs_per_seed, 1) * p)
 
     base_seed_spec = dict(
         stage0_spec
@@ -173,7 +213,7 @@ def verify_uhr_convolved_injection(
             "d0": 3,
             "handoff_qubits": 0 if p == 0 else port_overhead_q,
             "handoff_ticks": 0 if p == 0 else m_layers,
-            "handoff_error_exact": "0/1",
+            "handoff_error_exact": f"{min_port_err.numerator}/{min_port_err.denominator}",
         }
     )
     if base_seed_spec.get("mode") == "uhr_convolved_injection":
@@ -187,6 +227,31 @@ def verify_uhr_convolved_injection(
         _nonneg_int(base_seed_spec.get("handoff_ticks", 0), "stage0.handoff_ticks"),
         0 if p == 0 else m_layers,
     )
+    if p > 0:
+        if isinstance(base_seed_spec.get("handoff_registry_id"), str) and base_seed_spec["handoff_registry_id"]:
+            from ftqc.registry import verify_registry_cluster_term
+
+            vh = verify_registry_cluster_term(
+                {
+                    "registry_id": str(base_seed_spec["handoff_registry_id"]),
+                    "registry_sha256": base_seed_spec.get("handoff_registry_sha256"),
+                },
+                physical_p=p,
+                noise_model="LS" if noise == "local-stochastic" else "depolarizing",
+                decoder_cfg={"algorithm": "cluster_grow", "detector_range": 1},
+            )
+            if int(vh["r_cert"]) < 1:
+                raise ValueError(f"STAGE0-HANDOFF-UNCOSTED: handoff_registry r_cert={vh['r_cert']} < 1")
+            h_frac = Fraction(vh["ler_exact"])
+            base_seed_spec["handoff_error_exact"] = f"{h_frac.numerator}/{h_frac.denominator}"
+        elif "handoff_error_exact" not in base_seed_spec:
+            base_seed_spec["handoff_error_exact"] = f"{min_port_err.numerator}/{min_port_err.denominator}"
+        else:
+            decl_herr = _nonneg_rat(base_seed_spec["handoff_error_exact"], "stage0.handoff_error_exact")
+            if decl_herr < min_port_err:
+                raise ValueError(
+                    f"STAGE0-HANDOFF-UNCOSTED: convolved Stage-0 handoff_error_exact={decl_herr} < port fault union floor {min_port_err}"
+                )
     seed_info = stage0_seed_contract(base_seed_spec, p, noise=noise)
 
     r_in = Fraction(str(seed_info["r_in_exact"]))
@@ -205,7 +270,7 @@ def verify_uhr_convolved_injection(
         "faithful": True,
         "units_verified": True,
         "num_measured_ports": n_ports,
-        "base_n": int(code.n),
+        "base_n": int(code_use.n),
         "merged_n": int(conv["merged_code"].n),
         "k_surviving": int(conv["k_surviving"]),
         "port_overhead_qubits": port_overhead_q,

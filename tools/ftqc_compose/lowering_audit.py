@@ -264,7 +264,16 @@ def _audit_lowering_v4(
         bridge_q = int(ftb.get("knill_ancilla_qubits", ftb.get("surgery_bridge_qubits", rb.get("knill_ancilla_qubits", rb.get("surgery_bridge_qubits", ft_info.get("surgery_bridge_qubits", 0))))))
         non_fac_q = q_peak - fac_q
         blocks = ft_info.get("blocks") or ft_info.get("certified_cluster_terms", [])
-        req_phys_blk = max((int(blk.get("physical_qubits_per_block", 0)) for blk in blocks), default=0)
+        mem_blocks = [
+            blk
+            for blk in blocks
+            if blk.get("source") == "live_windowed_qldpc_cluster"
+            or (
+                str(blk.get("role", "")) in ("", "spectator_idle", "data_window", "memory", "idle")
+                and str(blk.get("circuit_kind", "")) not in ("two_block_cnot", "transversal_cnot")
+            )
+        ]
+        req_phys_blk = max((int(blk.get("physical_qubits_per_block", 0)) for blk in mem_blocks), default=0)
 
         if k_pipe >= 2:
             logical_capacity_ok = (n_blk * k_blk >= max(req_k, dag_w) + b_pipe)
@@ -289,7 +298,7 @@ def _audit_lowering_v4(
         z_wins = 0
         win_ticks_x = 0
         win_ticks_z = 0
-        for blk in blocks:
+        for blk in mem_blocks:
             cnt = int(blk.get("count", 1))
             sec = str(blk.get("sector", "XZ")).upper()
             wt = int(blk.get("window_ticks", lmap.get("window_ticks", 20)))
@@ -310,6 +319,16 @@ def _audit_lowering_v4(
             raise ValueError(
                 f"WINDOW-WALL-UNDERCOUNT: missing certified memory windows in X ({x_wins}) or Z ({z_wins}) sector"
             )
+        if bool(lmap.get("window_ticks_certified", False)):
+            if any(
+                str(blk.get("model_scope", "")) == "static" and int(blk.get("window_ticks", 0)) > 20
+                for blk in mem_blocks
+            ):
+                raise ValueError("WINDOW-TICKS-INFLATED: static memory cluster term cannot certify window_ticks > 20")
+            if "window_ticks" in lmap and int(lmap["window_ticks"]) > min(win_ticks_x, win_ticks_z):
+                raise ValueError(
+                    f"WINDOW-TICKS-INFLATED: lowering_map.window_ticks={lmap['window_ticks']} > certified min=({win_ticks_x}, {win_ticks_z})"
+                )
         min_nw_x = n_blk * ((d_live + win_ticks_x - 1) // win_ticks_x)
         min_nw_z = n_blk * ((d_live + win_ticks_z - 1) // win_ticks_z)
         if bool(lmap.get("omit_spectator_idles", False)):

@@ -184,26 +184,27 @@ def uhr_rs_stoch_step_exact(
 ) -> tuple[Fraction, Fraction]:
     """Sound Theorem T2 Bayes step for parallel [8, 1, 2]_8 distillation over `k_out` symbols.
 
-    Computes exact rational lower bound `p_acc_joint >= (1 - p_s)^(8 * k_out) - cliff_stage`
-    and conditional per-symbol failure upper bound:
-        next_sym_err <= (p_fail_sym_raw * (1 - p_s)^(8*(k_out - 1)) + cliff_stage) / p_acc_joint
-    always dividing BOTH numerator error channels (including Clifford channel error `cliff_stage`)
-    by `p_acc_joint` so Bayes conditioning under multi-symbol acceptance is unconditionally sound.
+    Follows SPEC.md Rev 2 T2:
+        q_acc_all   := (1 - min(1, k_out * p_s))^8
+        p_acc_joint := max(0, q_acc_all - cliff_stage)
+        q_fail      := sum_{w=2}^8 C(8, w) * p_s^w * (1 - p_s)^{8 - w}
+        next_sym_err <= (q_fail + cliff_stage) / p_acc_joint
+    dividing BOTH error channels by joint acceptance `p_acc_joint`.
     """
     _pos_int(k_out, "k_out")
-    ps = Fraction(p_s)
-    eta = Fraction(cliff_stage)
-    p_acc_sym_raw = (Fraction(1, 1) - ps) ** 8
-    p_acc_ideal = p_acc_sym_raw ** k_out
-    p_acc_joint = max(Fraction(0, 1), p_acc_ideal - eta)
-    if p_acc_joint <= 0 or p_acc_sym_raw <= 0:
+    ps = min(Fraction(1, 1), max(Fraction(0, 1), Fraction(p_s)))
+    eta = min(Fraction(1, 1), max(Fraction(0, 1), Fraction(cliff_stage)))
+    ps_union = min(Fraction(1, 1), Fraction(k_out, 1) * ps)
+    q_acc_all = (Fraction(1, 1) - ps_union) ** 8
+    p_acc_joint = max(Fraction(0, 1), q_acc_all - eta)
+    if p_acc_joint <= 0 or q_acc_all <= 0:
         return Fraction(0, 1), Fraction(1, 1)
 
-    p_fail_sym_raw = sum(
+    q_fail = sum(
         (Fraction(comb(8, w)) * (ps ** w) * ((Fraction(1, 1) - ps) ** (8 - w)) for w in range(2, 9)),
         Fraction(0, 1),
     )
-    num = p_fail_sym_raw * (p_acc_sym_raw ** (k_out - 1)) + eta
+    num = q_fail + eta
     next_sym_err = _ceil_frac(min(Fraction(1, 1), _frac_div(num, p_acc_joint)))
     return p_acc_joint, next_sym_err
 
@@ -256,7 +257,7 @@ def certify_uhr_two_tier_rs_ccz_factory(
         unpack/injection cost to transfer outer RS magic into unconcatenated inner UHR blocks.
     """
     from ftqc_codes import quantum_rs as qrs
-    from ftqc_compose.tails import SIG, down, sci, up
+    from ftqc_compose.tails import SIG, down, up
 
     _reject_floats(factory_spec, "factory_spec")
     _reject_floats(outer_code, "outer_code")
@@ -422,11 +423,12 @@ def certify_uhr_two_tier_rs_ccz_factory(
         "t_mem",
     )
     raw_triples = (8 ** l_out) * k_outer
-    raw_inner_cycles = (raw_triples + p_in_conc - 1) // p_in_conc
+    raw_inner_batches = raw_triples * batches_per_sym
+    raw_inner_cycles = (raw_inner_batches + p_in_conc - 1) // p_in_conc
     min_fac_t = max(
         t_mem_use,
         raw_inner_cycles * inner_unit_t
-        + ((raw_triples * w_inj * t_tcx_use + p_in_conc - 1) // p_in_conc)
+        + ((raw_inner_batches * w_inj * t_tcx_use + p_in_conc - 1) // p_in_conc)
         + n_banks * 2 * t_tcx_use,
     )
     decl_fac_t = _pos_int(factory_spec.get("unit_ticks", min_fac_t), "uhr_two_tier_rs_ccz.unit_ticks")
@@ -451,7 +453,6 @@ def certify_uhr_two_tier_rs_ccz_factory(
         "unpack_error_exact": unpack_err,
         "output_error_exact": out_err,
         "output_error_upper": "0" if out_err == 0 else str(up(out_err, SIG)),
-        "output_error_sci": "0" if out_err == 0 else sci(out_err, 6),
         "accept_prob_lower": "0" if p_acc_final <= 0 else ("1" if p_acc_final == 1 else str(down(p_acc_final, SIG))),
         "accept_prob_lower_exact": p_acc_final,
         "unit_qubits": decl_fac_q,
