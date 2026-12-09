@@ -33,7 +33,21 @@ from pathlib import Path
 
 from .filters import decimal
 from .stochastic import probability
-from .tails import SIG, binomial_tail, cone_bound_result, local_stochastic_tail, sci, up
+from .tails import SIG, binomial_tail, cone_bound_result, down, local_stochastic_tail, sci, up
+
+
+def _rat_up_str(val) -> str:
+    f = Fraction(str(val))
+    return "0" if f == 0 else str(up(f, SIG))
+
+
+def _rat_down_str(val) -> str:
+    f = Fraction(str(val))
+    if f <= 0:
+        return "0"
+    if f == 1:
+        return "1"
+    return str(down(f, SIG))
 
 CERT_SCHEMA = "ftqc_algo_cert-2"
 CERT_SCHEMA_V3 = "ftqc_algo_cert-3"
@@ -1257,8 +1271,8 @@ def _certify_surface_in_qldpc_slot(
 
     info = {
         "scheme": qscheme,
-        "output_error_upper": der["output_error_upper"],
-        "accept_prob_lower": der["accept_prob_lower"],
+        "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
+        "accept_prob_lower": _rat_down_str(der.get("accept_prob_lower_exact", der["accept_prob_lower"])),
         "unit_qubits": der["unit_qubits"],
         "unit_ticks": req_phys_ticks,
         "unit_rounds": der_rounds,
@@ -1442,7 +1456,12 @@ def _certify_v4_qldpc_factory_slot(
             raise ValueError(f"FACTORY-BATCH-CORRELATION-MISMATCH: factory {fb['name']!r} must set batch_correlated=True")
 
     n_batches = sum(int(fb["deliveries"]) for fb in matching_boxes) if matching_boxes else ((ncnt + out_per - 1) // out_per)
-    return n_batches * m_unit, der
+    der_out = dict(der)
+    if "output_error_exact" in der_out or "output_error_upper" in der_out:
+        der_out["output_error_upper"] = _rat_up_str(der_out.get("output_error_exact", der_out["output_error_upper"]))
+    if "accept_prob_lower_exact" in der_out or "accept_prob_lower" in der_out:
+        der_out["accept_prob_lower"] = _rat_down_str(der_out.get("accept_prob_lower_exact", der_out["accept_prob_lower"]))
+    return n_batches * m_unit, der_out
 
 
 def _eval_ft_bound(
@@ -1991,8 +2010,8 @@ def _eval_ft_bound(
                 raise ValueError(f"unknown surface_factories scheme {scheme!r} for {rkind!r}")
             derived_factories[rkind] = {
                 "scheme": scheme,
-                "output_error_upper": der["output_error_upper"],
-                "accept_prob_lower": der["accept_prob_lower"],
+                "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
+                "accept_prob_lower": _rat_down_str(der.get("accept_prob_lower_exact", der["accept_prob_lower"])),
                 "unit_qubits": der["unit_qubits"],
                 "unit_ticks": der["unit_ticks"],
             }
@@ -2376,8 +2395,8 @@ def _eval_ft_bound(
                         "scheme": qscheme,
                         "code": bcode_req,
                         "evidence_kind": der["evidence_kind"],
-                        "output_error_upper": der["output_error_upper"],
-                        "accept_prob_lower": der["accept_prob_lower"],
+                        "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
+                        "accept_prob_lower": _rat_down_str(der.get("accept_prob_lower_exact", der["accept_prob_lower"])),
                         "unit_qubits": der["unit_qubits"],
                         "unit_ticks": der["unit_ticks"],
                         "outputs_per_batch": der["outputs_per_batch"],
@@ -2866,8 +2885,8 @@ def _eval_ft_bound(
                         "scheme": qscheme,
                         "code": bcode_req,
                         "evidence_kind": der["evidence_kind"],
-                        "output_error_upper": der["output_error_upper"],
-                        "accept_prob_lower": der["accept_prob_lower"],
+                        "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
+                        "accept_prob_lower": _rat_down_str(der.get("accept_prob_lower_exact", der["accept_prob_lower"])),
                         "unit_qubits": der["unit_qubits"],
                         "unit_ticks": der["unit_ticks"],
                         "outputs_per_batch": der["outputs_per_batch"],
@@ -3190,8 +3209,8 @@ def _eval_ft_bound(
                             raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} < derived")
                     derived_qldpc_facs[rkind] = {
                         "scheme": qscheme,
-                        "output_error_upper": der["output_error_upper"],
-                        "accept_prob_lower": der["accept_prob_lower"],
+                        "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
+                        "accept_prob_lower": _rat_down_str(der.get("accept_prob_lower_exact", der["accept_prob_lower"])),
                         "unit_qubits": der["unit_qubits"],
                         "unit_ticks": der["unit_ticks"],
                     }
@@ -3276,8 +3295,8 @@ def _eval_ft_bound(
                         "scheme": qscheme,
                         "code": bcode_req,
                         "evidence_kind": der["evidence_kind"],
-                        "output_error_upper": der["output_error_upper"],
-                        "accept_prob_lower": der["accept_prob_lower"],
+                        "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
+                        "accept_prob_lower": _rat_down_str(der.get("accept_prob_lower_exact", der["accept_prob_lower"])),
                         "unit_qubits": der["unit_qubits"],
                         "unit_ticks": der["unit_ticks"],
                         "outputs_per_batch": der["outputs_per_batch"],

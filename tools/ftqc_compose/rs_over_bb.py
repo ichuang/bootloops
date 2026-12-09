@@ -19,7 +19,7 @@ from .surface_magic_factory import (
     certify_surface_ccz_factory,
     certify_surface_rm15_factory,
 )
-from .tails import SIG, up
+from .tails import SIG, down, up
 
 
 def _pos_int(val: Any, name: str) -> int:
@@ -137,8 +137,8 @@ def _verify_magic_factories_for_rsbb(
                         raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} < derived")
                 derived_facs[rkind] = {
                     "scheme": qscheme,
-                    "output_error_upper": der["output_error_upper"],
-                    "accept_prob_lower": der["accept_prob_lower"],
+                    "output_error_upper": str(up(Fraction(str(der.get("output_error_exact", der["output_error_upper"]))), SIG)),
+                    "accept_prob_lower": str(down(Fraction(str(der.get("accept_prob_lower_exact", der["accept_prob_lower"]))), SIG)),
                     "unit_qubits": der["unit_qubits"],
                     "unit_ticks": der["unit_ticks"],
                 }
@@ -205,8 +205,8 @@ def _verify_magic_factories_for_rsbb(
                     derived_facs[rkind] = {
                         "scheme": qscheme,
                         "code": bcode_req,
-                        "output_error_upper": der["output_error_upper"],
-                        "accept_prob_lower": der["accept_prob_lower"],
+                        "output_error_upper": str(up(Fraction(str(der.get("output_error_exact", der["output_error_upper"]))), SIG)),
+                        "accept_prob_lower": str(down(Fraction(str(der.get("accept_prob_lower_exact", der["accept_prob_lower"]))), SIG)),
                         "unit_qubits": der["unit_qubits"],
                         "unit_ticks": der["unit_ticks"],
                         "outputs_per_batch": der["outputs_per_batch"],
@@ -264,8 +264,8 @@ def _verify_magic_factories_for_rsbb(
                     derived_facs[rkind] = {
                         "scheme": qscheme,
                         "code": bcode_req,
-                        "output_error_upper": der["output_error_upper"],
-                        "accept_prob_lower": der["accept_prob_lower"],
+                        "output_error_upper": str(up(Fraction(str(der.get("output_error_exact", der["output_error_upper"]))), SIG)),
+                        "accept_prob_lower": str(down(Fraction(str(der.get("accept_prob_lower_exact", der["accept_prob_lower"]))), SIG)),
                         "unit_qubits": der["unit_qubits"],
                         "unit_ticks": der["unit_ticks"],
                         "outputs_per_batch": der["outputs_per_batch"],
