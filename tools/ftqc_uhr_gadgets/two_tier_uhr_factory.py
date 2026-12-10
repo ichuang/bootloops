@@ -32,6 +32,15 @@ def _ceil_frac(x: Fraction, max_den_bits: int = 256) -> Fraction:
     return Fraction(num, scale)
 
 
+def _floor_frac(x: Fraction, max_den_bits: int = 256) -> Fraction:
+    f = Fraction(x)
+    if f.denominator.bit_length() <= max_den_bits:
+        return f
+    scale = 1 << max_den_bits
+    num = (f.numerator * scale) // f.denominator
+    return Fraction(num, scale)
+
+
 def _ceil_sqrt_frac(x: Fraction, scale_bits: int = 80) -> Fraction:
     f = Fraction(x)
     if f <= 0:
@@ -192,11 +201,11 @@ def uhr_rs_stoch_step_exact(
     dividing BOTH error channels by joint acceptance `p_acc_joint`.
     """
     _pos_int(k_out, "k_out")
-    ps = min(Fraction(1, 1), max(Fraction(0, 1), Fraction(p_s)))
-    eta = min(Fraction(1, 1), max(Fraction(0, 1), Fraction(cliff_stage)))
+    ps = _ceil_frac(min(Fraction(1, 1), max(Fraction(0, 1), Fraction(p_s))))
+    eta = _ceil_frac(min(Fraction(1, 1), max(Fraction(0, 1), Fraction(cliff_stage))))
     ps_union = min(Fraction(1, 1), Fraction(k_out, 1) * ps)
     q_acc_all = (Fraction(1, 1) - ps_union) ** 8
-    p_acc_joint = max(Fraction(0, 1), q_acc_all - eta)
+    p_acc_joint = _floor_frac(max(Fraction(0, 1), q_acc_all - eta))
     if p_acc_joint <= 0 or q_acc_all <= 0:
         return Fraction(0, 1), Fraction(1, 1)
 
@@ -214,10 +223,10 @@ def _uhr_rs_coh_step_exact(
     cliff_stage: Fraction,
 ) -> tuple[Fraction, Fraction]:
     """Sound coherent step using exact integer `isqrt` bound and Bayes denominator division."""
-    ei = Fraction(err_in)
-    eta = Fraction(cliff_stage)
+    ei = _ceil_frac(Fraction(err_in))
+    eta = _ceil_frac(Fraction(cliff_stage))
     if ei == 0:
-        p_acc = max(Fraction(0, 1), Fraction(1, 1) - eta)
+        p_acc = _floor_frac(max(Fraction(0, 1), Fraction(1, 1) - eta))
         if p_acc <= 0:
             return Fraction(0, 1), Fraction(1, 1)
         return p_acc, _ceil_frac(min(Fraction(1, 1), _frac_div(eta, p_acc)))
@@ -226,7 +235,7 @@ def _uhr_rs_coh_step_exact(
     tail = sum((Fraction(comb(8, w)) * (u_s ** w) for w in range(2, 9)), Fraction(0, 1))
     amp_ok = (Fraction(1, 1) - ei) ** 4 - tail
     p_acc_ideal = Fraction(0, 1) if amp_ok <= 0 else (amp_ok * amp_ok)
-    p_acc_joint = max(Fraction(0, 1), p_acc_ideal - eta)
+    p_acc_joint = _floor_frac(max(Fraction(0, 1), p_acc_ideal - eta))
     if p_acc_joint <= 0 or p_acc_ideal <= 0:
         return Fraction(0, 1), Fraction(1, 1)
 
@@ -294,9 +303,9 @@ def certify_uhr_two_tier_rs_ccz_factory(
     if strict and w_inj < d_outer:
         raise ValueError(f"C79-UNDERCOSTED-TIER1-INJECTION: tier1_injection_weight={w_inj} < d_outer={d_outer}")
 
-    p_in = min(Fraction(1, 1), _nonneg_rat(p_inner_ccz, "p_inner_ccz"))
-    p_tcx = _nonneg_rat(p_tcx_blk, "p_tcx_blk")
-    p_mem = _nonneg_rat(p_mem_blk, "p_mem_blk")
+    p_in = _ceil_frac(min(Fraction(1, 1), _nonneg_rat(p_inner_ccz, "p_inner_ccz")))
+    p_tcx = _ceil_frac(_nonneg_rat(p_tcx_blk, "p_tcx_blk"))
+    p_mem = _ceil_frac(_nonneg_rat(p_mem_blk, "p_mem_blk"))
     is_zero = p_in == 0 and p_tcx == 0 and p_mem == 0
 
     in_out_batch = _pos_int(
