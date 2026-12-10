@@ -8,6 +8,7 @@ Zero IEEE-754 floats, zero float(), zero ast.Div (`/`).
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 import re
 import sys
 from typing import Any
@@ -434,18 +435,41 @@ def verify_placed_netlist(
             op_to_window[oid] = w
         ops_per_window[wid] = len(covered_here)
 
-    # Active windows cannot overlap placed barriers on shared blocks
+    # Active windows cannot overlap placed barriers on shared blocks (O(W log K))
+    sorted_barriers_by_wire: dict[int, list[tuple[int, int, str]]] = {}
+    bar_starts_by_wire: dict[int, list[int]] = {}
+    bar_prefix_max_end: dict[int, list[int]] = {}
+    for b_wire, blist in placed_barriers_by_wire.items():
+        s_list = sorted(blist, key=lambda x: (x[0], x[1]))
+        sorted_barriers_by_wire[b_wire] = s_list
+        bar_starts_by_wire[b_wire] = [x[0] for x in s_list]
+        pmax: list[int] = []
+        mx = -1
+        for _bts, bte, _bid in s_list:
+            if bte > mx:
+                mx = bte
+            pmax.append(mx)
+        bar_prefix_max_end[b_wire] = pmax
+
     for w_idx, w in enumerate(placed_windows):
         if bool(w.get("is_barrier", False)) or bool(w.get("is_idle", False)):
             continue
         wid = str(w.get("id", f"w_{w_idx}"))
         ts, te = int(w["t_start"]), int(w["t_end"])
         for b in w.get("blocks", []):
-            for b_ts, b_te, bid in placed_barriers_by_wire.get(int(b), []):
-                if not (te <= b_ts or b_te <= ts):
+            bi = int(b)
+            s_list = sorted_barriers_by_wire.get(bi)
+            if not s_list:
+                continue
+            pmax = bar_prefix_max_end[bi]
+            pos = bisect_left(bar_starts_by_wire[bi], te) - 1
+            while pos >= 0 and pmax[pos] > ts:
+                b_ts, b_te, bid = s_list[pos]
+                if b_te > ts:
                     raise ValueError(
                         f"WINDOW-COVERAGE-OVERLAP: active window {wid!r} [{ts},{te}) overlaps placed barrier {bid!r} [{b_ts},{b_te}) on block {b}"
                     )
+                pos -= 1
 
     missing_ops = sorted(op_ids_required - set(op_to_window.keys()))
     if missing_ops:
@@ -481,7 +505,6 @@ def verify_placed_netlist(
         )
 
     # R3 Placed-window 3-bucket commuting DAG critical path + causal placement + barrier duration billing
-    perm = list(range(total_wires))
     ws: list[tuple[str | None, list[int], list[int]]] = [(None, [], []) for _ in range(total_wires)]
     bit_meas_node: dict[int, int] = {}
     fin_ticks: list[int] = []
@@ -501,9 +524,16 @@ def verify_placed_netlist(
                 )
             base = max(fin_ticks[pnode], win_fin_ticks.get(prev_wid, fin_ticks[pnode])) + extra_lat
             if wire is not None:
-                for b_ts, b_te, _bid in placed_barriers_by_wire.get(wire, []):
-                    if p_end <= b_ts and b_te <= c_start:
-                        base += (b_te - b_ts)
+                s_list = sorted_barriers_by_wire.get(wire)
+                if s_list:
+                    bstarts = bar_starts_by_wire[wire]
+                    idx_b = bisect_left(bstarts, p_end)
+                    n_b = len(s_list)
+                    while idx_b < n_b and bstarts[idx_b] < c_start:
+                        b_ts, b_te, _bid = s_list[idx_b]
+                        if b_te <= c_start:
+                            base += (b_te - b_ts)
+                        idx_b += 1
             return base
         return fin_ticks[pnode] + extra_lat
 
@@ -512,10 +542,6 @@ def verify_placed_netlist(
         wid = str(w.get("id", ""))
         kind = op["kind"]
         qs = op["qubits"]
-        if kind == "swap" and not op["conds"] and len(qs) == 2:
-            a, b = qs
-            perm[a], perm[b] = perm[b], perm[a]
-        pq = tuple(perm[q] for q in qs) if kind != "swap" else qs
         start_t = 0
         cross_start_t = 0
         for bk in op["conds"]:
@@ -525,7 +551,7 @@ def verify_placed_netlist(
                 start_t = max(start_t, val_t)
                 if op_to_window[expanded_ops[prev_idx]["op_id"]] is not w:
                     cross_start_t = max(cross_start_t, val_t)
-        for wire, role in _op_roles(kind, pq):
+        for wire, role in _op_roles(kind, qs):
             cur_role, cur_nodes, prev_nodes = ws[wire]
             if role in ("Z_READ", "X_WRITE") and cur_role == role:
                 for pnode in prev_nodes:
@@ -579,26 +605,60 @@ def verify_placed_netlist(
             f"DEPTH-BELOW-WINDOW-PATH: active_span={active_span_ticks} < placed-window span={placed_span}"
         )
 
-    # R2 Full Clifford Heisenberg pullback |S| with per-wire timestamp tracking
+    # R2 Full Clifford Heisenberg pullback |S| with per-wire timestamp tracking (O(log N) wire jumps)
     def _has_placed_barrier_between(wire: int, t_lo: int, t_hi: int) -> bool:
         if t_lo >= t_hi:
             return False
-        for b_ts, b_te, _bid in placed_barriers_by_wire.get(wire, []):
-            if t_lo <= b_ts and b_te <= t_hi:
+        s_list = sorted_barriers_by_wire.get(wire)
+        if not s_list:
+            return False
+        bstarts = bar_starts_by_wire[wire]
+        idx_b = bisect_left(bstarts, t_lo)
+        n_b = len(s_list)
+        while idx_b < n_b and bstarts[idx_b] < t_hi:
+            if s_list[idx_b][1] <= t_hi:
                 return True
+            idx_b += 1
         return False
+
+    win_by_id = {str(w.get("id", f"w_{wi}")): w for wi, w in enumerate(placed_windows)}
+    ops_on_wire: list[list[int]] = [[] for _ in range(total_wires)]
+    op_windows: list[dict[str, Any]] = []
+    op_ends: list[int] = []
+    op_starts: list[int] = []
+    for j, op in enumerate(expanded_ops):
+        w_j = op_to_window[op["op_id"]]
+        op_windows.append(w_j)
+        op_ends.append(int(w_j["t_end"]))
+        op_starts.append(int(w_j["t_start"]))
+        for q in op["qubits"]:
+            if 0 <= q < total_wires:
+                ops_on_wire[q].append(j)
+
+    wire_suffix_min_end: list[list[int]] = [[] for _ in range(total_wires)]
+    for q in range(total_wires):
+        lst = ops_on_wire[q]
+        if lst:
+            smin = [0] * len(lst)
+            cur_min = op_ends[lst[-1]]
+            for p_i in range(len(lst) - 1, -1, -1):
+                ve = op_ends[lst[p_i]]
+                if ve < cur_min:
+                    cur_min = ve
+                smin[p_i] = cur_min
+            wire_suffix_min_end[q] = smin
 
     seeds: list[tuple[int, int, dict[int, str]]] = []
     for idx, op in enumerate(expanded_ops):
         if op["kind"] == "measure":
-            t_op = int(op_to_window[op["op_id"]]["t_start"])
+            t_op = op_starts[idx]
             seeds.append((idx, t_op, {op["qubits"][0]: "Z"}))
     t_end_max = max((int(w["t_end"]) for w in placed_windows if type(w.get("t_end")) is int), default=0) + 1
     for qwire in range(total_wires):
         seeds.append((len(expanded_ops), t_end_max, {qwire: "Z"}))
         seeds.append((len(expanded_ops), t_end_max, {qwire: "X"}))
     for b_ts, _b_te, _anc_q, wid_b in barrier_intervals:
-        b_blocks = next((list(w.get("blocks", [])) for w in placed_windows if str(w.get("id", "")) == wid_b), [])
+        b_blocks = list(win_by_id.get(wid_b, {}).get("blocks", []))
         for bq in b_blocks:
             seeds.append((len(expanded_ops), int(b_ts), {int(bq): "Z"}))
             seeds.append((len(expanded_ops), int(b_ts), {int(bq): "X"}))
@@ -611,17 +671,33 @@ def verify_placed_netlist(
         obs = dict(obs_init)
         wire_last_t: dict[int, int] = {q: t_last_obs for q in obs}
         t_seed_cap = t_last_obs
-        for j in range(start_idx - 1, -1, -1):
+        cur_j = start_idx
+        while obs and cur_j > 0:
+            next_j = -1
+            for q in obs:
+                lst = ops_on_wire[q]
+                if not lst:
+                    continue
+                pos = bisect_left(lst, cur_j)
+                cap_pos = bisect_right(wire_suffix_min_end[q], t_seed_cap)
+                if cap_pos < pos:
+                    pos = cap_pos
+                if pos > 0:
+                    cand = lst[pos - 1]
+                    if cand > next_j:
+                        next_j = cand
+            if next_j < 0:
+                break
+            j = next_j
+            cur_j = j
+            if op_ends[j] > t_seed_cap:
+                continue
             op = expanded_ops[j]
-            w = op_to_window[op["op_id"]]
-            if int(w["t_end"]) > t_seed_cap:
-                continue
             qs = op["qubits"]
-            if not any(q in obs for q in qs):
-                continue
+            w = op_windows[j]
             wid = str(w.get("id", ""))
-            t_cur_end = int(w["t_end"])
-            t_cur_start = int(w["t_start"])
+            t_cur_end = op_ends[j]
+            t_cur_start = op_starts[j]
 
             for active_q in list(obs.keys()):
                 if active_q in qs and _has_placed_barrier_between(active_q, t_cur_end, wire_last_t.get(active_q, t_end_max)):

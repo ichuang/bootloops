@@ -192,7 +192,7 @@ def lift_spec_to_ftq(
         skw = [
             f'    Q_peak=qubits({int(sched["Q_peak"])})',
             f'    D_ticks=ticks({int(sched["D_ticks"])})',
-            f'    clock_unit={json.dumps(sched.get("clock_unit"))}',
+            f'    clock_unit={repr(sched.get("clock_unit"))}',
             f'    require_zero_wait={bool(spec.get("require_zero_wait", False))!r}',
             f'    boxes={_format_ftq_value(sched["boxes"], 4)}',
             f'    live_intervals={_format_ftq_value(sched["live_intervals"], 4)}',
@@ -324,6 +324,9 @@ def lift_spec_to_ftq(
         ent_kw.append(f'    premises={_format_ftq_value(spec["premises"], 4)}')
     if spec.get("strict_netlist") is not None:
         ent_kw.append(f'    strict_netlist={bool(spec["strict_netlist"])!r}')
+    if spec.get("uncosted") == [] and spec.get("assumed_contracts") == []:
+        ent_kw.append("    uncosted=[]")
+        ent_kw.append("    assumed_contracts=[]")
 
     lines.append("ENTRY = entry(")
     lines.append(",\n".join(ent_kw) + ",")

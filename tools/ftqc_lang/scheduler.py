@@ -504,7 +504,7 @@ def compile_and_verify_schedule_and_lowering(
     dag = analyze_qasm3_dag(qasm_text) if qasm_text else None
     if strict_v4 and dag is not None:
         tau_op = exact_pos_int(lmap.get("nonclifford_op_ticks") or 1, "lowering_map.nonclifford_op_ticks")
-        k_pipe = exact_pos_int(lmap.get("pipeline_depth", 1), "lowering_map.pipeline_depth")
+        k_pipe = exact_pos_int(lmap.get("pipeline_depth") or 1, "lowering_map.pipeline_depth")
         min_d_v2 = compute_min_active_depth(dag, tau_op, dlat, k_pipe)
         if d_ticks < min_d_v2 or active_span < min_d_v2:
             raise ValueError(

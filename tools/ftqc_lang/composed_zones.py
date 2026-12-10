@@ -10,6 +10,7 @@ Zero IEEE-754 floats, zero float(), zero ast.Div (`/`).
 from __future__ import annotations
 
 from fractions import Fraction
+from functools import lru_cache
 import sys
 from typing import Any
 
@@ -651,6 +652,34 @@ def _eval_zone(
     return z_err, n_blocks * phys_per_blk, (min_order or 2), win_summaries, zone_summary
 
 
+@lru_cache(maxsize=64)
+def _cached_placement_b_knill_ler(
+    d: int,
+    b_r: int,
+    sec_mode: str,
+    p_str: str,
+    dec_noise: str,
+    rates_items: tuple[tuple[str, str], ...],
+) -> tuple[Fraction, int]:
+    from ftqc_aft.circuits import build_placement_b_knill_circuit
+    from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_circuit
+
+    b_rates_str = dict(rates_items)
+    mgf = "bernoulli" if dec_noise == "depolarizing" else "legacy"
+    secs = ("Z", "X") if sec_mode == "XZ" else (sec_mode,)
+    unit_ler = Fraction(0, 1)
+    min_req_q = 0
+    for sk in secs:
+        kcirc, kmeta = build_placement_b_knill_circuit(d, sector=sk, b_rounds=b_r, split_detectors=True, with_spectator_idles=True)
+        min_req_q = max(min_req_q, int(kmeta["physical_qubits_per_block"]))
+        mg = extract_matching_graph_from_circuit(kcirc, p_str, sector=sk, noise=dec_noise, noise_rates=b_rates_str)
+        mp = certify_matching_peierls(mg, mgf_mode=mgf)
+        if int(mp["d_circ"] or 0) < d:
+            raise ValueError(f"AFT-DISTANCE-COLLAPSE: placement_b_knill {sk} d_circ={mp['d_circ']} < {d}")
+        unit_ler += Fraction(mp["ler_hi_exact"])
+    return unit_ler, min_req_q
+
+
 def _eval_bridge(
     br: dict[str, Any],
     *,
@@ -688,19 +717,15 @@ def _eval_bridge(
         b_r = exact_nonneg_int(br.get("b_rounds", d), f"bridge({bid}).b_rounds")
         if b_r < d:
             raise ValueError(f"AFT-UNPAID-WINDOW-CUT: bridge {bid!r} b_rounds={b_r} < distance={d}")
-        mgf = "bernoulli" if noise_model == "IID-Dep" else "legacy"
         sec_mode = str(br.get("sector", "XZ")).upper()
-        secs = ("Z", "X") if sec_mode == "XZ" else (sec_mode,)
-        unit_ler = Fraction(0, 1)
-        min_req_q = 0
-        for sk in secs:
-            kcirc, kmeta = build_placement_b_knill_circuit(d, sector=sk, b_rounds=b_r, split_detectors=True, with_spectator_idles=True)
-            min_req_q = max(min_req_q, int(kmeta["physical_qubits_per_block"]))
-            mg = extract_matching_graph_from_circuit(kcirc, p_str, sector=sk, noise=dec_noise, noise_rates=b_rates_str)
-            mp = certify_matching_peierls(mg, mgf_mode=mgf)
-            if int(mp["d_circ"] or 0) < d:
-                raise ValueError(f"AFT-DISTANCE-COLLAPSE: bridge {bid!r} {sk} d_circ={mp['d_circ']} < {d}")
-            unit_ler += Fraction(mp["ler_hi_exact"])
+        unit_ler, min_req_q = _cached_placement_b_knill_ler(
+            d,
+            b_r,
+            sec_mode,
+            p_str,
+            dec_noise,
+            tuple(sorted(b_rates_str.items())),
+        )
         if bq < min_req_q:
             raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: bridge {bid!r} bridge_qubits={bq} < required {min_req_q}")
         b_err = cnt * unit_ler

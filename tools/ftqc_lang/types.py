@@ -368,9 +368,9 @@ def lowering_spec(
     *,
     reaction_latency: Any = None,
     nonclifford_op_ticks: Any = None,
-    pipeline_depth: int = 1,
-    pipeline_buffer_qubits: Any = 0,
-    contended_buffer_qubits_per_stage: int = 1,
+    pipeline_depth: int | None = None,
+    pipeline_buffer_qubits: Any = None,
+    contended_buffer_qubits_per_stage: int | None = None,
     conditional_dependencies: list[dict[str, Any]] | None = None,
     block_packing: dict[str, Any] | None = None,
     magic_resource_weights: dict[str, int] | None = None,
@@ -390,9 +390,9 @@ def lowering_spec(
         raise ValueError("AFT-SPECTATOR-IDLE-MISSING: lowering_spec forbids omit_spectator_idles=True")
     dlat = _require_ticks_int(reaction_latency, "lowering_spec.reaction_latency") if reaction_latency is not None else 0
     tau = _require_ticks_int(nonclifford_op_ticks, "lowering_spec.nonclifford_op_ticks") if nonclifford_op_ticks is not None else None
-    k_pipe = exact_pos_int(pipeline_depth, "lowering_spec.pipeline_depth")
-    b_pipe = qubits_to_int(pipeline_buffer_qubits)
-    a_cont = exact_pos_int(contended_buffer_qubits_per_stage, "lowering_spec.contended_buffer_qubits_per_stage")
+    k_pipe = exact_pos_int(pipeline_depth, "lowering_spec.pipeline_depth") if pipeline_depth is not None else 1
+    b_pipe = qubits_to_int(pipeline_buffer_qubits) if pipeline_buffer_qubits is not None else 0
+    a_cont = exact_pos_int(contended_buffer_qubits_per_stage, "lowering_spec.contended_buffer_qubits_per_stage") if contended_buffer_qubits_per_stage is not None else 1
     if tau is not None and k_pipe > tau:
         raise ValueError(f"UNPAID-PIPELINING-BUFFER: pipeline_depth k_pipe={k_pipe} > nonclifford_op_ticks={tau}")
     if k_pipe >= 2 and b_pipe < a_cont * (k_pipe - 1):
@@ -416,9 +416,9 @@ def lowering_spec(
         "_ftql_kind": "lowering_spec",
         "reaction_latency_ticks": dlat,
         "nonclifford_op_ticks": tau,
-        "pipeline_depth": k_pipe,
-        "pipeline_buffer_qubits": b_pipe,
-        "contended_buffer_qubits_per_stage": a_cont,
+        "pipeline_depth": k_pipe if pipeline_depth is not None else None,
+        "pipeline_buffer_qubits": b_pipe if pipeline_buffer_qubits is not None else None,
+        "contended_buffer_qubits_per_stage": a_cont if contended_buffer_qubits_per_stage is not None else None,
         "conditional_dependencies": deps_norm,
         "block_packing": normalize_exact(block_packing, "block_packing") if block_packing is not None else None,
         "magic_resource_weights": normalize_exact(
@@ -652,6 +652,7 @@ def entry(
         "strict_competition": strict_competition,
         "strict_netlist": strict_netlist,
         "cert_schema": cert_schema,
+        "emit_empty_contracts": (uncosted == [] and assumed_contracts == []),
         "provenance": normalize_exact(provenance, "provenance") if provenance is not None else None,
         "premises": normalize_exact(premises, "premises") if premises is not None else None,
     }

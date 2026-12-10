@@ -72,10 +72,14 @@ def lower_ir_to_spec(
         spec["provenance"] = meta["provenance"]
     if meta.get("premises") is not None:
         spec["premises"] = meta["premises"]
-    if meta.get("division_name") is not None:
-        spec["division_name"] = meta["division_name"]
-    if meta.get("division_id") is not None:
-        spec["division_id"] = meta["division_id"]
+    if meta.get("emit_division_in_spec"):
+        if meta.get("division_name") is not None:
+            spec["division_name"] = meta["division_name"]
+        if meta.get("division_id") is not None:
+            spec["division_id"] = meta["division_id"]
+    if meta.get("emit_empty_contracts"):
+        spec["uncosted"] = []
+        spec["assumed_contracts"] = []
     if meta.get("window_binding") is not None:
         spec["window_binding"] = meta["window_binding"]
     if meta.get("strict_netlist") is not None:
@@ -161,6 +165,9 @@ def _strip_ir_lowering(lmap: dict[str, Any]) -> dict[str, Any]:
         out.pop("window_ticks", None)
     if not out.get("window_ticks_certified"):
         out.pop("window_ticks_certified", None)
+    for opt_k in ("pipeline_depth", "pipeline_buffer_qubits", "contended_buffer_qubits_per_stage"):
+        if out.get(opt_k) is None:
+            out.pop(opt_k, None)
     if out.get("magic_templates") is None:
         out.pop("magic_templates", None)
     if out.get("placed_windows") is None:

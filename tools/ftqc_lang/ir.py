@@ -163,6 +163,8 @@ def eval_ftq_to_ir(
         "entry": entry,
     }
     raw_entry = eval_ftq_source(source_text, extra_api=api)
+    # Track whether division label came from .ftq itself vs inherited sibling problem.json
+    prob_explicit_div = raw_entry["problem"].get("division_name") is not None or raw_entry["problem"].get("division_id") is not None
     prob, qasm_text = _resolve_problem_and_qasm(
         raw_entry,
         entry_dir=entry_dir,
@@ -303,6 +305,8 @@ def eval_ftq_to_ir(
             "legacy_audit_flags": legacy_flags,
             "division_name": prob.get("division_name"),
             "division_id": prob.get("division_id"),
+            "emit_division_in_spec": bool(prob_explicit_div or window_binding == "strict-placed"),
+            "emit_empty_contracts": bool(raw_entry.get("emit_empty_contracts", False)),
             "closed_box": raw_entry.get("closed_box", True),
             "provenance": raw_entry.get("provenance"),
             "premises": raw_entry.get("premises"),
