@@ -17,6 +17,7 @@ from ftqc_magic.catalog import CATALOG_NAMES, get_catalog_factory
 
 from .surface_magic_factory import (
     _PPR_CATALOG_SCHEMES,
+    _SGJ_SCHEMES,
     _TWO_STAGE_SCHEMES,
     _frac_div,
     _reject_floats,
@@ -34,6 +35,7 @@ SURFACE_ROUND_FACTORY_SCHEMES = frozenset(
     {"surface-ccz", "surface-rm15"}
     | set(_PPR_CATALOG_SCHEMES.keys())
     | set(_TWO_STAGE_SCHEMES.keys())
+    | set(_SGJ_SCHEMES)
 )
 
 # Exact rational metadata for supported BinaryFactory catalog entries (target_kind, outputs_per_instance)

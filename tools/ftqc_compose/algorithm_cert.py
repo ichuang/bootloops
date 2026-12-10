@@ -1203,10 +1203,12 @@ def _certify_surface_in_qldpc_slot(
     from ftqc.registry import verify_registry_bound
     from .surface_magic_factory import (
         _PPR_CATALOG_SCHEMES,
+        _SGJ_SCHEMES,
         _TWO_STAGE_SCHEMES,
         certify_surface_ccz_factory,
         certify_surface_ppr_factory,
         certify_surface_rm15_factory,
+        certify_surface_sgj_factory,
         certify_surface_two_stage_ccz_factory,
         load_bound_cache_receipts,
         verify_and_price_pooled_surface_boxes,
@@ -1284,6 +1286,23 @@ def _certify_surface_in_qldpc_slot(
             "d1": _pos_int(qf.get("d1", 9), f"{rkind}.d1"),
             "d2": _pos_int(qf.get("d2", 15), f"{rkind}.d2"),
         })
+    elif qscheme in _SGJ_SCHEMES:
+        d2_v = _pos_int(qf.get("d2", qf.get("d_fac", 15)), f"{rkind}.d2")
+        sgj_spec = {
+            **base_spec,
+            "scheme": qscheme,
+            "d0": _pos_int(qf.get("d0", 3), f"{rkind}.d0"),
+            "d_fac": _pos_int(qf.get("d_fac", qf.get("d2", qf.get("d1", 15))), f"{rkind}.d_fac"),
+            "d1": _pos_int(qf.get("d1", min(9, d2_v)), f"{rkind}.d1"),
+            "d2": d2_v,
+            "r_inj": _pos_int(qf.get("r_inj", 6), f"{rkind}.r_inj"),
+            "output_kind": rkind,
+        }
+        if qf.get("noise_rates") is not None:
+            sgj_spec["noise_rates"] = qf["noise_rates"]
+        if qf.get("peierls_options") is not None:
+            sgj_spec["peierls_options"] = qf["peierls_options"]
+        der = certify_surface_sgj_factory(sgj_spec)
     else:
         raise ValueError(f"Unknown surface scheme {qscheme!r}")
 
@@ -2215,6 +2234,7 @@ def _eval_ft_bound(
     if eng == "windowed-matching-peierls":
         from .surface_magic_factory import (
             _PPR_CATALOG_SCHEMES,
+            _SGJ_SCHEMES,
             _TWO_STAGE_SCHEMES,
             _cached_surface_memory_ler,
             _cached_surface_surgery_ler,
@@ -2224,6 +2244,7 @@ def _eval_ft_bound(
             certify_surface_ccz_factory,
             certify_surface_ppr_factory,
             certify_surface_rm15_factory,
+            certify_surface_sgj_factory,
             certify_surface_two_stage_ccz_factory,
             get_cached_window_ler,
             load_bound_cache_receipts,
@@ -2359,6 +2380,24 @@ def _eval_ft_bound(
                 if fac_po is not None:
                     ts_spec["peierls_options"] = fac_po
                 der = certify_surface_two_stage_ccz_factory(ts_spec)
+            elif scheme in _SGJ_SCHEMES:
+                d2_v = _pos_int(fspec.get("d2", d), f"{rkind}.d2")
+                sgj_spec = {
+                    "scheme": scheme,
+                    "physical_p": str(p),
+                    "noise": dec_noise,
+                    "d0": _pos_int(fspec.get("d0", 7), f"{rkind}.d0"),
+                    "d_fac": _pos_int(fspec.get("d_fac", fspec.get("d2", fspec.get("d1", d))), f"{rkind}.d_fac"),
+                    "d1": _pos_int(fspec.get("d1", min(11, d2_v)), f"{rkind}.d1"),
+                    "d2": d2_v,
+                    "r_inj": _pos_int(fspec.get("r_inj", 6), f"{rkind}.r_inj"),
+                    "output_kind": rkind,
+                }
+                if fac_rates_str is not None:
+                    sgj_spec["noise_rates"] = fac_rates_str
+                if fac_po is not None:
+                    sgj_spec["peierls_options"] = fac_po
+                der = certify_surface_sgj_factory(sgj_spec)
             else:
                 raise ValueError(f"unknown surface_factories scheme {scheme!r} for {rkind!r}")
             derived_factories[rkind] = {
@@ -3567,7 +3606,40 @@ def _eval_ft_bound(
                 if qscheme == "msc3_z_flagged":
                     msc = audit_msc3_cultivation_gap()
                     raise ValueError(f"{msc['refusal_code']}: {msc['gap_reason']}")
-                if qscheme in ("surface-ccz", "surface-rm15"):
+                from .surface_magic_factory import _SGJ_SCHEMES as _EXH_SGJ_SCHEMES, certify_surface_sgj_factory as _exh_cert_sgj
+                if qscheme in _EXH_SGJ_SCHEMES:
+                    if qf.get("receipt_cache_paths") is not None:
+                        _CACHE_RECORDS.extend(load_bound_cache_receipts(qf["receipt_cache_paths"]))
+                    d2_v = _pos_int(qf.get("d2", qf.get("d_fac", 15)), f"{rkind}.d2")
+                    der = _exh_cert_sgj({
+                        "scheme": qscheme,
+                        "physical_p": str(p),
+                        "noise": dec_noise,
+                        "d0": _pos_int(qf.get("d0", 3), f"{rkind}.d0"),
+                        "d_fac": _pos_int(qf.get("d_fac", d2_v), f"{rkind}.d_fac"),
+                        "d1": _pos_int(qf.get("d1", min(9, d2_v)), f"{rkind}.d1"),
+                        "d2": d2_v,
+                        "r_inj": _pos_int(qf.get("r_inj", 6), f"{rkind}.r_inj"),
+                        "output_kind": rkind,
+                    })
+                    m_unit = Fraction(der["output_error_exact"])
+                    matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+                    if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+                        raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    for fb in matching_boxes:
+                        if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
+                            raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
+                        if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
+                            raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} < derived")
+                    derived_qldpc_facs[rkind] = {
+                        "scheme": qscheme,
+                        "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
+                        "accept_prob_lower": _rat_down_str(der.get("accept_prob_lower_exact", der["accept_prob_lower"])),
+                        "unit_qubits": der["unit_qubits"],
+                        "unit_ticks": der["unit_ticks"],
+                    }
+                    magic_err += ncnt * m_unit
+                elif qscheme in ("surface-ccz", "surface-rm15"):
                     if qf.get("receipt_cache_paths") is not None:
                         _CACHE_RECORDS.extend(load_bound_cache_receipts(qf["receipt_cache_paths"]))
                     if qscheme == "surface-rm15":

@@ -34,6 +34,8 @@ from ftqc_decoders.matching_peierls import _RATE_KEYS
 from .stitched_surface import certify_stitched_surface_block
 from .surface_hamming import certify_surface_hamming_block
 from .surface_magic_factory import (
+    _PPR_CATALOG_SCHEMES,
+    _SGJ_SCHEMES,
     _cached_surface_memory_ler,
     _cached_surface_surgery_ler,
     _canonical_peierls_tuple,
@@ -41,6 +43,7 @@ from .surface_magic_factory import (
     certify_surface_ccz_factory,
     certify_surface_ppr_factory,
     certify_surface_rm15_factory,
+    certify_surface_sgj_factory,
     certify_surface_two_stage_ccz_factory,
 )
 from .tails import SIG, up
@@ -240,9 +243,11 @@ def _certify_surface_factory(rkind: str, fspec: Mapping[str, Any], p_str: str, n
         spec["noise_rates"] = {k: f"{v.numerator}/{v.denominator}" for k, v in rates.items()}
     scheme = str(spec.get("scheme", "")).lower()
     ftype = str(spec.get("factory_type", "ccz")).lower()
+    if scheme in _SGJ_SCHEMES:
+        return certify_surface_sgj_factory(spec)
     if ftype == "rm15" or "rm15" in rkind.lower():
         return certify_surface_rm15_factory(spec)
-    if ftype == "ppr" or scheme.startswith("ppr"):
+    if ftype == "ppr" or scheme.startswith("ppr") or scheme in _PPR_CATALOG_SCHEMES:
         return certify_surface_ppr_factory(spec)
     if ftype == "two_stage_ccz" or "two_stage" in rkind.lower():
         return certify_surface_two_stage_ccz_factory(spec)

@@ -1410,6 +1410,15 @@ _TWO_STAGE_SCHEMES: dict[str, tuple[str, str, int]] = {
     "surface-bh14-ccz": ("bh_14_2_2_t", "cube_8_3_2_ccz", 2),
 }
 
+from ftqc_borrowed_id.surface_compile import SGJ_ALL_SURFACE_SCHEMES as _SGJ_SCHEMES
+
+
+def certify_surface_sgj_factory(spec: dict[str, Any]) -> dict[str, Any]:
+    """Dispatch SGJ single-stage or two-stage borrowed-identity surface factory certification."""
+    from ftqc_borrowed_id.surface_compile import certify_surface_sgj_factory as _impl
+
+    return _impl(spec)
+
 
 def _eval_factory_contract(
     fac: Any, r_in: Fraction, *, distance_cert: Any = None

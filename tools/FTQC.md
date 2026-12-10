@@ -234,6 +234,7 @@ questions for codes the eight do not handle:
 
 | Companion | The question it answers | What it returns |
 |---|---|---|
+| [`ftqc_borrowed_id`](ftqc_borrowed_id/GUIDE.md) | Does an arbitrary-level borrowed-identity, catalytic, compressed, or malleable parent factory satisfy exact ANF decoupling, and what closed-box 2D surface cost does it achieve? | exact level-`l` ANF check & statevector verification, catalytic/malleable bounds, check-symmetry-broken `d >= 3` SAT+LRAT, and 19 `matching_peierls` surface schemes (`ftqc_borrowed_id-receipt-1`) |
 | [`ftqc_non_css`](ftqc_non_css/GUIDE.md) | For a non-CSS code, or a rate-one-half code with n ≥ 1000, what distance is proved and what logical failure bound holds to all orders? | Pauli distance proofs (LRAT, symmetry-sharded `SBNB1`); Knill, Steane and flagged extraction circuits with priced non-CSS preparation; two-stage percolation bounds whose threshold does not depend on n ([section 10](#10-non-css-and-rate-one-half-codes-ftqc_non_css)) |
 
 ### How the receipts connect
@@ -1421,7 +1422,7 @@ earlier entries still lose eight benchmarks, by 1.33–2.15×, and win the
 
 ```sh
 export PYTHONPATH="$PWD/tools"
-python3 run_selftests.py ftqc ftqc_aft ftqc_codes ftqc_faults ftqc_extractors ftqc_decoders ftqc_gadgets ftqc_compose ftqc_uncompute ftqc_magic ftqc_non_css ftqc_uhr_gadgets ftqc_lang
+python3 run_selftests.py ftqc ftqc_aft ftqc_codes ftqc_faults ftqc_extractors ftqc_decoders ftqc_gadgets ftqc_compose ftqc_uncompute ftqc_magic ftqc_non_css ftqc_uhr_gadgets ftqc_lang ftqc_borrowed_id
 ```
 
 There is one battery per tool; the `ftqc_faults` entry runs both engines and
@@ -1441,6 +1442,7 @@ Measured on an Apple M2 with Python 3.15, without CaDiCaL or Stim, on
 | `ftqc_compose` | pass | 83 s |
 | `ftqc_uncompute` | pass | 4 s |
 | `ftqc_magic` | pass | 5 s |
+| `ftqc_borrowed_id` | pass (CaDiCaL leg skipped when absent) | 8 s |
 | `ftqc_non_css` | pass (CaDiCaL and C++ legs skipped) | 1 s |
 
 Three batteries exceed the toolkit's 20 s standard.

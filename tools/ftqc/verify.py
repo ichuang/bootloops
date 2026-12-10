@@ -491,6 +491,32 @@ def verify_receipt(
         except (MagicRefusalError, ValueError, KeyError) as exc:
             return _refusal_report(schema=schema, reason=str(exc), category="MAGIC-REFUSED", provenance_cmp=prov_cmp)
 
+    # --- 7b. ftqc_borrowed_id ---
+    if schema == "ftqc_borrowed_id-receipt-1":
+        if spec is None:
+            return _refusal_report(
+                schema=schema,
+                reason="SPEC-REQUIRED: ftqc_borrowed_id verification requires --spec",
+                category="SPEC-REQUIRED",
+                provenance_cmp=prov_cmp,
+            )
+        from ftqc_borrowed_id.borrowed_id import BorrowedIdRefusalError
+        from ftqc_borrowed_id.certify import verify_receipt as borrowed_id_verify
+
+        try:
+            res = borrowed_id_verify(spec, stored, strict_source_sha=(mode == "exact"))
+            return {
+                "verified": True,
+                "verdict": "EXACT" if mode == "exact" else "CLAIM-EQUIVALENT",
+                "schema": schema,
+                "details": res,
+                "claim_diffs": [],
+                "diagnostics_diffs": [],
+                "provenance_comparison": prov_cmp,
+            }
+        except (BorrowedIdRefusalError, ValueError, KeyError) as exc:
+            return _refusal_report(schema=schema, reason=str(exc), category="BORROWED-ID-REFUSED", provenance_cmp=prov_cmp)
+
     # --- 8. ftqc_uncompute ---
     if schema == "ftqc_uncompute-receipt-1":
         if receipt_path is None:

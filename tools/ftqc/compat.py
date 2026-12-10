@@ -79,6 +79,7 @@ SCHEMA_REGISTRY: dict[str, dict[str, Any]] = {
     "ftqc_aft-circuit-1": {"tool": "ftqc_aft", "version": 1, "superseded_by": None},
     "ftqc_aft-factory-1": {"tool": "ftqc_aft", "version": 1, "superseded_by": None},
     "ftqc_aft-compose-1": {"tool": "ftqc_aft", "version": 1, "superseded_by": None},
+    "ftqc_borrowed_id-receipt-1": {"tool": "ftqc_borrowed_id", "version": 1, "superseded_by": None},
 }
 
 DECISIVE_ALGO_FIELDS = (

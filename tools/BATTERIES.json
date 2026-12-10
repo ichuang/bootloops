@@ -92,6 +92,10 @@
     "cmd": "python3 tools/ftqc_aft/selftest.py && python3 -m unittest ftqc_compose.test_aft_controls",
     "cwd": "root"
   },
+  "ftqc_borrowed_id": {
+    "cmd": "python3 tools/ftqc_borrowed_id/selftest.py",
+    "cwd": "root"
+  },
   "ftqc_codes": {
     "cmd": "python3 tools/ftqc_codes/selftest.py && python3 -m unittest ftqc_codes.test_discovered_actions ftqc_codes.test_carry_rm ftqc_codes.test_packed_idle ftqc_codes.test_concatenated_idle ftqc_codes.test_bch_address ftqc_codes.test_polynomial_digit ftqc_codes.test_lp_mitten ftqc_codes.test_galois_qudits ftqc_codes.test_quantum_rs",
     "cwd": "root"
