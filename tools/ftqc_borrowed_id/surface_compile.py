@@ -392,6 +392,38 @@ def certify_surface_sgj_factory(spec: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+@lru_cache(maxsize=256)
+def _cached_patch_expansion_ler(
+    d_small: int,
+    d_large: int,
+    p_str: str,
+    noise: str,
+    nr_key: Any,
+    po_key: Any,
+) -> Fraction:
+    """Cache exact matching_peierls (X+Z) failure upper bound for patch expansion d_small -> d_large."""
+    if d_small >= d_large:
+        return Fraction(0, 1)
+    from ftqc_compose.surface_magic_factory import (
+        _build_patch_expansion_circuit,
+        _peierls_tuple_to_kwargs,
+        _rates_tuple_to_dict,
+    )
+    from ftqc_decoders.dem import parse_exact_probability
+    from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_circuit
+
+    p = parse_exact_probability(p_str, allow_zero=True, allow_one=False, max_half=True)
+    rates_dict = _rates_tuple_to_dict(nr_key)
+    peierls_kw = _peierls_tuple_to_kwargs(po_key)
+    eps = Fraction(0, 1)
+    for sec in ("X", "Z"):
+        c_exp = _build_patch_expansion_circuit(d_small, d_large, sec, d_small)
+        mg_exp = extract_matching_graph_from_circuit(c_exp, p, sector=sec, noise=noise, noise_rates=rates_dict)
+        res_exp = certify_matching_peierls(mg_exp, **peierls_kw)
+        eps += Fraction(res_exp["ler_hi_exact"])
+    return min(Fraction(1, 1), eps)
+
+
 def certify_surface_sgj_two_stage_factory(spec: dict[str, Any]) -> dict[str, Any]:
     """Certify Theorem BI-4 two-stage interleaved pipelines with SGJ Stage-1 or Stage-2."""
     from ftqc_compose.surface_magic_factory import (
@@ -461,14 +493,7 @@ def certify_surface_sgj_two_stage_factory(spec: dict[str, Any]) -> dict[str, Any
     r1 = Fraction(s1["output_error_exact"])
     p_acc1 = Fraction(s1["accept_prob_lower_exact"])
 
-    eps_grow_12 = Fraction(0, 1)
-    if d1 < d2:
-        for sec in ("X", "Z"):
-            c_exp = _build_patch_expansion_circuit(d1, d2, sec, d1)
-            mg_exp = extract_matching_graph_from_circuit(c_exp, p, sector=sec, noise=noise, noise_rates=rates_dict)
-            res_exp = certify_matching_peierls(mg_exp, **peierls_kw)
-            eps_grow_12 += Fraction(res_exp["ler_hi_exact"])
-        eps_grow_12 = min(Fraction(1, 1), eps_grow_12)
+    eps_grow_12 = _cached_patch_expansion_ler(d1, d2, str(p), noise, nr_key, po_key)
     r2_in = min(Fraction(1, 1), r1 + eps_grow_12)
 
     if s2_cat.startswith("sgj_"):
@@ -562,6 +587,7 @@ def certify_surface_sgj_two_stage_factory(spec: dict[str, Any]) -> dict[str, Any
     }
 
 
+@lru_cache(maxsize=64)
 def _audit_fixed_grid_cut(fac: BorrowedIdentityFactory, a_cnt: int, c_tiles: int) -> dict[str, Any]:
     """Audit a fixed unrecycled 3 x c_tiles layout for a malleable parent cut `fac`."""
     alg = fac.verify_algebraic_structure()

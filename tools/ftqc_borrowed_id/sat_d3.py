@@ -11,6 +11,7 @@ Uses Theorem BI-5:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from itertools import combinations
 from pathlib import Path
 import os
@@ -94,17 +95,49 @@ def encode_multi_output_d3_cnf(
         nvars += 1
         return nvars
 
-    def add_xor_eq(var_list: Sequence[int], rhs: int) -> None:
+    def add_xor_tree(var_list: Sequence[int], rhs: int) -> None:
         if not var_list:
             if rhs & 1:
                 clauses.append(())
             return
-        acc = var_list[0]
-        for v in var_list[1:]:
-            t = new_var()
-            clauses.extend([(-t, acc, v), (-t, -acc, -v), (t, -acc, v), (t, acc, -v)])
-            acc = t
-        clauses.append((acc,) if (rhs & 1) else (-acc,))
+        cur = list(var_list)
+        # Balanced 3-XOR tree reduction (shallow O(log_3 L) propagation depth)
+        while len(cur) > 3:
+            nxt: list[int] = []
+            i = 0
+            while i + 2 < len(cur):
+                a, b, c = cur[i], cur[i + 1], cur[i + 2]
+                t = new_var()
+                clauses.extend([
+                    (-t, a, b, c), (-t, a, -b, -c), (-t, -a, b, -c), (-t, -a, -b, c),
+                    (t, -a, -b, -c), (t, -a, b, c), (t, a, -b, c), (t, a, b, -c),
+                ])
+                nxt.append(t)
+                i += 3
+            if i + 1 < len(cur):
+                a, b = cur[i], cur[i + 1]
+                t = new_var()
+                clauses.extend([(-t, a, b), (-t, -a, -b), (t, -a, b), (t, a, -b)])
+                nxt.append(t)
+                i += 2
+            while i < len(cur):
+                nxt.append(cur[i])
+                i += 1
+            cur = nxt
+        if len(cur) == 1:
+            clauses.append((cur[0],) if (rhs & 1) else (-cur[0],))
+        elif len(cur) == 2:
+            a, b = cur
+            if rhs & 1:
+                clauses.extend([(a, b), (-a, -b)])
+            else:
+                clauses.extend([(-a, b), (a, -b)])
+        else:
+            a, b, c = cur
+            if rhs & 1:
+                clauses.extend([(a, b, c), (a, -b, -c), (-a, b, -c), (-a, -b, c)])
+            else:
+                clauses.extend([(-a, -b, -c), (-a, b, c), (a, -b, c), (a, b, -c)])
 
     def add_sequential_at_most(var_list: Sequence[int], bound: int) -> None:
         n_v = len(var_list)
@@ -127,28 +160,6 @@ def encode_multi_output_d3_cnf(
             clauses.append((-var_list[i], -s[i - 1][bound - 1]))
         clauses.append((-var_list[-1], -s[n_v - 2][bound - 1]))
 
-    # 1. Exact l=3 moment parity equations:
-    # For each subset T of size 1..3 across N = k + r wires:
-    # sum_{m : T <= S_m} 1 == target_anf_bit(T) (mod 2) for T <= O, 0 for T touching S.
-    tgt_anf = target.anf()
-    n_wires = k + r
-    for deg in (1, 2, 3):
-        div = 1 << (deg - 1)
-        for tup in combinations(range(n_wires), deg):
-            t_mask = sum(1 << w for w in tup)
-            o_mask = t_mask & ((1 << k) - 1)
-            s_mask = t_mask >> k
-            hitting = [
-                idx + 1
-                for idx, (pm, sm) in enumerate(candidates)
-                if (pm & o_mask) == o_mask and (sm & s_mask) == s_mask
-            ]
-            if s_mask == 0:
-                rhs = (tgt_anf[o_mask] // div) & 1
-            else:
-                rhs = 0
-            add_xor_eq(hitting, rhs)
-
     # 2. Distance >= d_min constraints (sm != 0 already rules out w=1):
     # w = 2: forbid two distinct pm on the SAME sm!
     if d_min >= 3:
@@ -157,6 +168,86 @@ def encode_multi_output_d3_cnf(
                 v1 = cand_to_var[(p1, sm)]
                 v2 = cand_to_var[(p2, sm)]
                 clauses.append((-v1, -v2))
+
+    # 1. Exact l=3 moment parity equations with AMO-collapsed z_{sm, o_mask} + GF(2) RREF:
+    tgt_anf = target.anf()
+    n_wires = k + r
+    full_o_mask = (1 << k) - 1
+
+    if d_min >= 3:
+        # At d_min >= 3, at most 1 pm is active per sm, so z_{sm, o_mask} <-> OR_{pm >= o_mask} x_{pm, sm}
+        # equals XOR_{pm >= o_mask} x_{pm, sm}, collapsing linear equation widths by 2^(k - |o_mask|).
+        z_vars: dict[tuple[int, int], int] = {}
+        for sm in range(1, 1 << r):
+            for o_mask in range(1 << k):
+                if o_mask == full_o_mask:
+                    z_vars[(sm, o_mask)] = cand_to_var[(full_o_mask, sm)]
+                else:
+                    zv = new_var()
+                    z_vars[(sm, o_mask)] = zv
+                    support = [cand_to_var[(pm, sm)] for pm in range(1 << k) if (pm & o_mask) == o_mask]
+                    clauses.append((-zv, *support))
+                    for xv in support:
+                        clauses.append((zv, -xv))
+
+        lin_eqs: list[tuple[int, int]] = []
+        idx_map: dict[tuple[int, int], int] = {key: i for i, key in enumerate(z_vars)}
+        inv_idx_map: list[tuple[int, int]] = list(z_vars.keys())
+        for deg in (1, 2, 3):
+            div = 1 << (deg - 1)
+            for tup in combinations(range(n_wires), deg):
+                t_mask = sum(1 << w for w in tup)
+                o_mask = t_mask & full_o_mask
+                s_mask = t_mask >> k
+                row_mask = 0
+                for sm in range(1, 1 << r):
+                    if (sm & s_mask) == s_mask:
+                        row_mask |= 1 << idx_map[(sm, o_mask)]
+                rhs = ((tgt_anf[o_mask] // div) & 1) if s_mask == 0 else 0
+                lin_eqs.append((row_mask, rhs))
+
+        # Exact GF(2) RREF on (row_mask, rhs) preserving solution set identically
+        pivots: list[tuple[int, int]] = []
+        piv_cols: list[int] = []
+        for rm, rh in lin_eqs:
+            for p_col, (p_rm, p_rh) in zip(piv_cols, pivots):
+                if (rm >> p_col) & 1:
+                    rm ^= p_rm
+                    rh ^= p_rh
+            if rm == 0:
+                if rh & 1:
+                    clauses.append(())
+                continue
+            lsb = (rm & -rm).bit_length() - 1
+            for j in range(len(pivots)):
+                p_rm, p_rh = pivots[j]
+                if (p_rm >> lsb) & 1:
+                    pivots[j] = (p_rm ^ rm, p_rh ^ rh)
+            piv_cols.append(lsb)
+            pivots.append((rm, rh))
+        for rm, rh in pivots:
+            vlist = []
+            m = rm
+            while m:
+                b = m & -m
+                bi = b.bit_length() - 1
+                vlist.append(z_vars[inv_idx_map[bi]])
+                m ^= b
+            add_xor_tree(vlist, rh)
+    else:
+        for deg in (1, 2, 3):
+            div = 1 << (deg - 1)
+            for tup in combinations(range(n_wires), deg):
+                t_mask = sum(1 << w for w in tup)
+                o_mask = t_mask & full_o_mask
+                s_mask = t_mask >> k
+                hitting = [
+                    idx + 1
+                    for idx, (pm, sm) in enumerate(candidates)
+                    if (pm & o_mask) == o_mask and (sm & s_mask) == s_mask
+                ]
+                rhs = ((tgt_anf[o_mask] // div) & 1) if s_mask == 0 else 0
+                add_xor_tree(hitting, rhs)
 
     # 3. Optional check-row lexicographic symmetry breaking (sound by BI-5!):
     if symmetry_break_checks and r >= 2:
@@ -297,7 +388,9 @@ def solve_multi_output_d3_with_lrat(
                 "n_max": inst.n_max,
                 "nvars": inst.nvars,
                 "nclauses": len(inst.clauses),
+                "cnf_sha256": hashlib.sha256(cnf_text.encode("utf-8")).hexdigest(),
                 "lrat_verified": True,
+                "lrat_proof_sha256": hashlib.sha256(proof_bytes).hexdigest(),
                 "lrat_info": lrat_res,
                 "lrat_bytes": len(proof_bytes),
             }
