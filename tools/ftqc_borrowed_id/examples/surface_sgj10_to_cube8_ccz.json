@@ -1,0 +1,11 @@
+{
+  "kind": "surface_sgj",
+  "scheme": "surface-sgj10-to-cube8-ccz",
+  "physical_p": "1/10000",
+  "noise": "depolarizing",
+  "d0": 5,
+  "d1": 9,
+  "d2": 15,
+  "r_inj": 6,
+  "output_kind": "ccz_d15"
+}

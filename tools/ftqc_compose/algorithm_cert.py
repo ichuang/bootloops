@@ -1188,10 +1188,12 @@ def _certify_surface_in_qldpc_slot(
     """Certify any SURFACE_ROUND_FACTORY_SCHEMES entry cleanly inside qLDPC engines (enforcing 6x clock in v4)."""
     from .surface_magic_factory import (
         _PPR_CATALOG_SCHEMES,
+        _SGJ_SCHEMES,
         _TWO_STAGE_SCHEMES,
         certify_surface_ccz_factory,
         certify_surface_ppr_factory,
         certify_surface_rm15_factory,
+        certify_surface_sgj_factory,
         certify_surface_two_stage_ccz_factory,
         load_bound_cache_receipts,
     )
@@ -1231,6 +1233,23 @@ def _certify_surface_in_qldpc_slot(
             "d1": _pos_int(qf.get("d1", 9), f"{rkind}.d1"),
             "d2": _pos_int(qf.get("d2", 15), f"{rkind}.d2"),
         })
+    elif qscheme in _SGJ_SCHEMES:
+        d2_v = _pos_int(qf.get("d2", qf.get("d_fac", 15)), f"{rkind}.d2")
+        sgj_spec = {
+            **base_spec,
+            "scheme": qscheme,
+            "d0": _pos_int(qf.get("d0", 3), f"{rkind}.d0"),
+            "d_fac": _pos_int(qf.get("d_fac", qf.get("d2", qf.get("d1", 15))), f"{rkind}.d_fac"),
+            "d1": _pos_int(qf.get("d1", min(9, d2_v)), f"{rkind}.d1"),
+            "d2": d2_v,
+            "r_inj": _pos_int(qf.get("r_inj", 6), f"{rkind}.r_inj"),
+            "output_kind": rkind,
+        }
+        if qf.get("noise_rates") is not None:
+            sgj_spec["noise_rates"] = qf["noise_rates"]
+        if qf.get("peierls_options") is not None:
+            sgj_spec["peierls_options"] = qf["peierls_options"]
+        der = certify_surface_sgj_factory(sgj_spec)
     else:
         raise ValueError(f"Unknown surface scheme {qscheme!r}")
 
@@ -1862,6 +1881,7 @@ def _eval_ft_bound(
     if eng == "windowed-matching-peierls":
         from .surface_magic_factory import (
             _PPR_CATALOG_SCHEMES,
+            _SGJ_SCHEMES,
             _TWO_STAGE_SCHEMES,
             _cached_surface_memory_ler,
             _cached_surface_surgery_ler,
@@ -1871,6 +1891,7 @@ def _eval_ft_bound(
             certify_surface_ccz_factory,
             certify_surface_ppr_factory,
             certify_surface_rm15_factory,
+            certify_surface_sgj_factory,
             certify_surface_two_stage_ccz_factory,
             get_cached_window_ler,
             load_bound_cache_receipts,
@@ -2006,6 +2027,24 @@ def _eval_ft_bound(
                 if fac_po is not None:
                     ts_spec["peierls_options"] = fac_po
                 der = certify_surface_two_stage_ccz_factory(ts_spec)
+            elif scheme in _SGJ_SCHEMES:
+                d2_v = _pos_int(fspec.get("d2", d), f"{rkind}.d2")
+                sgj_spec = {
+                    "scheme": scheme,
+                    "physical_p": str(p),
+                    "noise": dec_noise,
+                    "d0": _pos_int(fspec.get("d0", 7), f"{rkind}.d0"),
+                    "d_fac": _pos_int(fspec.get("d_fac", fspec.get("d2", fspec.get("d1", d))), f"{rkind}.d_fac"),
+                    "d1": _pos_int(fspec.get("d1", min(11, d2_v)), f"{rkind}.d1"),
+                    "d2": d2_v,
+                    "r_inj": _pos_int(fspec.get("r_inj", 6), f"{rkind}.r_inj"),
+                    "output_kind": rkind,
+                }
+                if fac_rates_str is not None:
+                    sgj_spec["noise_rates"] = fac_rates_str
+                if fac_po is not None:
+                    sgj_spec["peierls_options"] = fac_po
+                der = certify_surface_sgj_factory(sgj_spec)
             else:
                 raise ValueError(f"unknown surface_factories scheme {scheme!r} for {rkind!r}")
             derived_factories[rkind] = {
