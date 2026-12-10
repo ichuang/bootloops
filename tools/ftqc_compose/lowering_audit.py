@@ -138,12 +138,12 @@ def _audit_lowering_v4(
             raise ValueError(
                 f"CLOCK-UNIT-MISSING: engine {ft_eng!r} requires clock_unit='physical_ticks', got {clock_unit!r}"
             )
-        if ft_eng == "aft-correlated-cert" and spec.get("connectivity") != "All-to-All":
+        if ft_eng in ("aft-correlated-cert", "aft-correlated-cert-2") and spec.get("connectivity") != "All-to-All":
             raise ValueError(
                 f"AFT-CONNECTIVITY-VIOLATION: aft-correlated-cert requires All-to-All, got {spec.get('connectivity')!r}"
             )
-        qldpc_facs = ftb.get("surface_factories", {}) if ft_eng == "aft-correlated-cert" else ftb.get("qldpc_factories", {})
-        der_facs = ft_info.get("aft_factories", {}) if ft_eng == "aft-correlated-cert" else ft_info.get("qldpc_factories", {})
+        qldpc_facs = ftb.get("surface_factories", {}) if ft_eng in ("aft-correlated-cert", "aft-correlated-cert-2") else ftb.get("qldpc_factories", {})
+        der_facs = ft_info.get("aft_factories", {}) if ft_eng in ("aft-correlated-cert", "aft-correlated-cert-2") else ft_info.get("qldpc_factories", {})
         for rkind, qf in qldpc_facs.items():
             qscheme = str(qf.get("scheme", ""))
             if qscheme in SURFACE_ROUND_FACTORY_SCHEMES:
@@ -419,7 +419,7 @@ def audit_lowering(
     )
 
     covered_magic_units = 0
-    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "windowed-symplectic-cluster-cert", "concat-rs-bb", "concat-rs-uhr", "concat-2d-grid", "aft-correlated-cert"):
+    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "windowed-symplectic-cluster-cert", "concat-rs-bb", "concat-rs-uhr", "concat-2d-grid", "aft-correlated-cert", "aft-correlated-cert-2"):
         cons_res = ftb.get("consumed_resources", {})
         res_equiv = lmap.get("resource_to_magic_units", {})
         for rkind, rcnt in cons_res.items():
@@ -569,6 +569,10 @@ def audit_lowering(
             raise ValueError(
                 f"LOWERING-MISSING: aft_windows total count {total_aft_wins} < lowered requirement {min_aft}"
             )
+    elif strict and ft_eng == "aft-correlated-cert-2":
+        from ftqc_aft.placed_verify import verify_placed_spec
+
+        verify_placed_spec(spec, strict=True)
     elif ft_eng == "concat-2d-grid":
         from .concat_2d_grid import validate_concat_2d_grid_lowering
 

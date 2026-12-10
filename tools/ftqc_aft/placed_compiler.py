@@ -1,0 +1,894 @@
+"""5-stage placed-window AFT compiler (`aft-correlated-cert-2`).
+
+Implements Audit Fig. 5.1:
+  1. Lower: expand non-Clifford ops via declared templates (`ccz_teleport`, `jones_4t`, ...).
+  2. Pull back: per-observable X/Z/Y Heisenberg pullback across lowered ops (`k_cond <= 4`).
+  3. Cut: insert placed Placement-B Knill barriers (`b_rounds >= d`) whenever support > `S_max`,
+     sector mixing (`Y` / mixed-sector CX) would occur, or `k_cond > 4`.
+  4. Bind: partition 100% of lowered ops + placed barriers into barrier-closed / CW-seamed
+     placed windows and dual-sector `surface_cw_partition` idle epochs.
+  5. Schedule: list-schedule placed windows respecting wire/commutation DAG precedences,
+     `1 + Delta_lat` feed-forward edges, barrier ancilla concurrency, and magic buffers.
+
+Zero IEEE-754 floats and zero ast.Div operators.
+"""
+
+from __future__ import annotations
+
+import bisect
+from fractions import Fraction
+import hashlib
+from typing import Any
+
+from ftqc_compose.qasm_dag import analyze_qasm3_dag, parse_qasm3_dag_ops
+
+from .aft_factories import certify_aft_factory
+from .circuits import build_aft_surface_circuit, build_placement_b_knill_circuit
+from .correlated_cert import certify_rule_pb_cluster, certify_surface_cw_periodic_bound
+from .lop_projector import extract_lop_matching_graph
+from .placed_schema import (
+    ENGINE_PLACED,
+    LOWERING_TEMPLATES,
+    MAX_COND_BITS_PER_WINDOW,
+    NON_CLIFFORD_KINDS,
+    expand_lowering_template,
+)
+
+
+def _ceil_div(num: int, den: int) -> int:
+    return (num + den - 1) // den
+
+
+def _rat_str(val: Fraction) -> str:
+    return f"{val.numerator}/{val.denominator}"
+
+
+def _lower_qasm3(
+    qasm3: str,
+    template_name: str,
+) -> tuple[int, int, list[dict[str, Any]], dict[int, list[int]], int]:
+    """Lower QASM3 ops into explicit Clifford + measurement + conditional fix-up sequence."""
+    parsed = parse_qasm3_dag_ops(qasm3)
+    width = int(parsed["width"])
+    qops = parsed["ops"]
+    lowered: list[dict[str, Any]] = []
+    parent_to_lowered: dict[int, list[int]] = {}
+    next_patch = width
+    nc_count = 0
+
+    for qidx, qop in enumerate(qops):
+        kind = str(qop["kind"])
+        qs = tuple(int(x) for x in qop["qubits"])
+        if kind in NON_CLIFFORD_KINDS:
+            nc_count += 1
+            eff_tmpl = template_name
+            if kind in ("t", "tdg") and template_name in ("ccz_teleport", "jones_4t"):
+                eff_tmpl = "t_teleport"
+            elif kind == "cswap" and template_name in ("ccz_teleport", "jones_4t"):
+                eff_tmpl = "cswap_gadget"
+            sub_ops, n_p = expand_lowering_template(qidx, kind, qs, eff_tmpl, next_patch)
+            next_patch += n_p
+            idxs: list[int] = []
+            for sop in sub_ops:
+                g_idx = len(lowered)
+                sop["idx"] = g_idx
+                lowered.append(sop)
+                idxs.append(g_idx)
+            parent_to_lowered[qidx] = idxs
+        else:
+            conds = list(qop.get("conds", []))
+            cond_bit = conds[0] if conds else None
+            cond_neg = bool(qop.get("cond_neg", False))
+            bits = list(qop.get("bits", []))
+            meas_bit = bits[0] if bits else None
+            g_idx = len(lowered)
+            parent_to_lowered[qidx] = [g_idx]
+            lowered.append({
+                "idx": g_idx,
+                "lowered_id": f"q_{qidx}",
+                "parent_qasm_idx": qidx,
+                "parent_nc_kind": None,
+                "kind": kind,
+                "qubits": qs,
+                "cond_bit": cond_bit,
+                "cond_neg": cond_neg,
+                "meas_bit": meas_bit,
+                "is_nc_part": False,
+                "is_magic_state_wire": tuple(False for _ in qs),
+            })
+
+    return width, next_patch, lowered, parent_to_lowered, nc_count
+
+
+def _conj_back(state: dict[int, str], kind: str, qs: tuple[int, ...]) -> tuple[dict[int, str], bool, bool]:
+    st = dict(state)
+    if not any(q in st for q in qs):
+        return st, False, False
+
+    def _xor(w: int, ax: str) -> None:
+        cur = st.get(w)
+        if cur is None:
+            st[w] = ax
+        elif cur == ax:
+            del st[w]
+        elif cur == "Y":
+            st[w] = "Z" if ax == "X" else "X"
+        else:
+            st[w] = "Y"
+
+    non_css = any(v == "Y" for v in st.values())
+    mixed_cx = False
+    if kind in ("x", "z", "y", "id"):
+        return st, non_css, False
+    if kind == "h":
+        q = qs[0]
+        if st.get(q) == "X":
+            st[q] = "Z"
+        elif st.get(q) == "Z":
+            st[q] = "X"
+        return st, non_css, False
+    if kind in ("s", "sdg"):
+        q = qs[0]
+        if st.get(q) in ("X", "Y"):
+            st[q] = "Y" if st[q] == "X" else "X"
+            non_css = True
+        return st, non_css, False
+    if kind == "swap":
+        a, b = qs
+        pa, pb = st.pop(a, None), st.pop(b, None)
+        if pa is not None:
+            st[b] = pa
+        if pb is not None:
+            st[a] = pb
+        return st, non_css, False
+    if kind == "cx":
+        c, t = qs
+        pc, pt = st.get(c), st.get(t)
+        ap = {v for v in (pc, pt) if v is not None}
+        if len(ap) > 1 or "Y" in ap:
+            mixed_cx = True
+        if pc in ("X", "Y"):
+            _xor(t, "X")
+        if pt in ("Z", "Y"):
+            _xor(c, "Z")
+        non_css = non_css or any(v == "Y" for v in st.values())
+        return st, non_css, mixed_cx
+    if kind == "cz":
+        a, b = qs
+        pa, pb = st.get(a), st.get(b)
+        if pa in ("X", "Y"):
+            _xor(b, "Z")
+        if pb in ("X", "Y"):
+            _xor(a, "Z")
+        non_css = non_css or any(v == "Y" for v in st.values())
+        return st, non_css, False
+    raise ValueError(f"Unsupported op {kind!r} in pullback")
+
+
+def _find_barrier_cuts(
+    width: int,
+    lowered: list[dict[str, Any]],
+    s_max: int,
+    *,
+    per_gate_barriers: bool = False,
+) -> tuple[dict[int, set[int]], set[int]]:
+    """Insert Knill barrier cuts after lowered ops so every segment has |S| <= s_max, pure CSS, and k_cond <= 4.
+
+    Returns `(barriers_after_op: {op_idx: set(wires)}, rule_pb_ops: set(op_idx))`.
+    """
+    n_low = len(lowered)
+    barriers_after: dict[int, set[int]] = {}
+    rule_pb_ops: set[int] = set()
+
+    if per_gate_barriers:
+        # Baseline mode: place barriers after every 2q Clifford or H/S/CZ gate on its data wires (|S| <= 2)
+        for i, lop in enumerate(lowered):
+            k = lop["kind"]
+            if k in ("cx", "cz", "h", "s", "sdg"):
+                data_ws = {q for q, ism in zip(lop["qubits"], lop["is_magic_state_wire"]) if not ism and q < width}
+                if data_ws:
+                    barriers_after.setdefault(i, set()).update(data_ws)
+                if k in ("s", "sdg"):
+                    rule_pb_ops.add(i)
+        return barriers_after, rule_pb_ops
+
+    wire_ops: dict[int, list[int]] = {}
+    for i, lop in enumerate(lowered):
+        for q in lop["qubits"]:
+            wire_ops.setdefault(int(q), []).append(i)
+
+    # Iteratively trace observables backward and place cuts greedily until zero violations remain
+    starts: list[tuple[int, int, str]] = [(n_low, q, "Z") for q in range(width)]
+    for i, lop in enumerate(lowered):
+        if lop["kind"] == "measure":
+            starts.append((i, int(lop["qubits"][0]), "Z"))
+
+    for _pass in range(12):
+        changed = False
+        # Precompute last barrier op index on each wire <= idx
+        # Map wire -> sorted list of barrier_after_op indices
+        bar_list: dict[int, list[int]] = {}
+        for b_op, ws in barriers_after.items():
+            for w in ws:
+                bar_list.setdefault(w, []).append(b_op)
+        for w in bar_list:
+            bar_list[w].sort()
+
+        for st_idx, st_w, st_ax in starts:
+            # Each frontier state: (cur_idx, state_dict, last_touched_idx_per_wire, cond_map)
+            stack: list[tuple[int, dict[int, str], dict[int, int], dict[str, int]]] = [
+                (st_idx, {st_w: st_ax}, {st_w: st_idx}, {})
+            ]
+            while stack:
+                cur_idx, st, ltouch, cmap = stack.pop()
+                if not st:
+                    continue
+                nxt_idx = -1
+                for qw in st:
+                    lst = wire_ops.get(qw)
+                    if not lst:
+                        continue
+                    pos = bisect.bisect_left(lst, cur_idx) - 1
+                    if pos >= 0 and lst[pos] > nxt_idx:
+                        nxt_idx = lst[pos]
+                if nxt_idx < 0:
+                    continue
+
+                # Cut any wire in `st` that has a barrier strictly in [nxt_idx, ltouch[qw])
+                new_st: dict[int, str] = {}
+                new_lt: dict[int, int] = {}
+                for qw, axw in st.items():
+                    bl = bar_list.get(qw)
+                    if bl:
+                        pos_b = bisect.bisect_left(bl, nxt_idx)
+                        if pos_b < len(bl) and bl[pos_b] < ltouch[qw]:
+                            continue
+                    new_st[qw] = axw
+                    new_lt[qw] = ltouch[qw]
+                if not new_st:
+                    continue
+
+                lop = lowered[nxt_idx]
+                qs = lop["qubits"]
+                if not any(q in new_st for q in qs):
+                    stack.append((nxt_idx, new_st, new_lt, cmap))
+                    continue
+
+                k = lop["kind"]
+                if k in ("measure", "reset"):
+                    q0 = int(qs[0])
+                    new_st.pop(q0, None)
+                    new_lt.pop(q0, None)
+                    if new_st:
+                        stack.append((nxt_idx, new_st, new_lt, cmap))
+                    continue
+
+                if k in ("s", "sdg"):
+                    # S/SDG cannot be pure CSS on X; wrap in Rule P-B and barrier before/after
+                    rule_pb_ops.add(nxt_idx)
+                    q0 = int(qs[0])
+                    if q0 < width:
+                        barriers_after.setdefault(nxt_idx, set()).add(q0)
+                        changed = True
+                    continue
+
+                cb = lop["cond_bit"]
+                if cb is not None and cb not in cmap and len(cmap) >= MAX_COND_BITS_PER_WINDOW:
+                    cut_ws = {q for q in qs if q < width}
+                    if not cut_ws:
+                        cut_ws = {q for q in new_st if q < width}
+                    if cut_ws:
+                        barriers_after.setdefault(nxt_idx, set()).update(cut_ws)
+                        bar_list_upd = True
+                        changed = True
+                        for cw in cut_ws:
+                            bar_list.setdefault(cw, [])
+                            bisect.insort(bar_list[cw], nxt_idx)
+                        continue
+
+                # Evaluate pullback across op nxt_idx
+                branches = [False, True] if (cb is not None and cb not in cmap) else (
+                    [(cmap[cb] == 0) if lop["cond_neg"] else (cmap[cb] == 1)] if cb is not None else [True]
+                )
+                need_cut = False
+                for bval in branches:
+                    ncmap = dict(cmap)
+                    if cb is not None and cb not in ncmap:
+                        ncmap[cb] = (0 if bval else 1) if lop["cond_neg"] else (1 if bval else 0)
+                    if not bval:
+                        stack.append((nxt_idx, dict(new_st), dict(new_lt), ncmap))
+                        continue
+                    aft_st, non_css_y, mixed_cx = _conj_back(new_st, k, qs)
+                    if non_css_y or mixed_cx or len(aft_st) > s_max or len(new_st) > s_max:
+                        need_cut = True
+                        break
+                    nlt = dict(new_lt)
+                    for qw in aft_st:
+                        if qw not in nlt or qw in qs:
+                            nlt[qw] = nxt_idx
+                    stack.append((nxt_idx, aft_st, nlt, ncmap))
+
+                if need_cut:
+                    # Cut the incoming wire(s) on op `nxt_idx` so support drops or sector conflict breaks
+                    cut_ws = {q for q in qs if q in new_st and q < width}
+                    if not cut_ws:
+                        cut_ws = {q for q in qs if q < width}
+                    if not cut_ws:
+                        cut_ws = {q for q in new_st if q < width}
+                    if cut_ws:
+                        # Prefer cutting just after `nxt_idx` if `new_st` itself was okay, else cut after the later op on one wire
+                        barriers_after.setdefault(nxt_idx, set()).update(cut_ws)
+                        for cw in cut_ws:
+                            bar_list.setdefault(cw, [])
+                            bisect.insort(bar_list[cw], nxt_idx)
+                        changed = True
+        if not changed:
+            break
+
+    return barriers_after, rule_pb_ops
+
+
+def _certify_lop_window_cached(
+    cache: dict[tuple[Any, ...], dict[str, Any]],
+    *,
+    d: int,
+    support: int,
+    r_se: int,
+    p_str: str,
+    noise_model: str,
+    sector: str,
+    has_h: bool = False,
+) -> dict[str, Any]:
+    """Certify a canonical `support`-block LOP window (`1` or `2` blocks -> `cx2`/`h_cx2`/`mem1`; `>2` -> balanced tree)."""
+    sup = max(1, support)
+    ck = (d, sup, r_se, p_str, noise_model, sector, has_h)
+    if ck in cache:
+        return cache[ck]
+
+    p_frac = Fraction(p_str)
+    ax = "X" if sector == "X" else "Z"
+    if sup == 1:
+        ops: list[tuple[Any, ...]] = [("H", 0), ("SE", r_se)] if has_h else [("SE", r_se)]
+        preps = ["Z" if (has_h and ax == "X") else ("X" if has_h else ax)]
+        sp = build_aft_surface_circuit(d, 1, preps, ops, [ax], [(0, ax)], name=f"placed_s1_d{d}_r{r_se}_{ax.lower()}")
+    elif sup == 2:
+        ops = [("SE", r_se), ("H", 0), ("SE", r_se), ("CX", 0, 1), ("SE", r_se)] if has_h else [("SE", r_se), ("CX", 0, 1), ("SE", r_se)]
+        preps = ["X" if (has_h and ax == "Z") else ("Z" if has_h else ax), ax]
+        sp = build_aft_surface_circuit(d, 2, preps, ops, [ax, ax], [(1, ax)], name=f"placed_s2_d{d}_r{r_se}_{ax.lower()}")
+    else:
+        ops = [("SE", r_se)]
+        if has_h:
+            ops.extend([("H", 0), ("SE", r_se)])
+        active = list(range(sup))
+        while len(active) > 1:
+            nxt = []
+            for i in range(0, len(active) - 1, 2):
+                ops.append(("CX", active[i], active[i + 1]))
+                nxt.append(active[i + 1])
+            if len(active) % 2 == 1:
+                nxt.append(active[-1])
+            ops.append(("SE", r_se))
+            active = nxt
+        preps = [ax] * sup
+        if has_h:
+            preps[0] = "X" if ax == "Z" else "Z"
+        sp = build_aft_surface_circuit(d, sup, preps, ops, [ax] * sup, [(sup - 1, ax)], name=f"placed_s{sup}_d{d}_r{r_se}_{ax.lower()}")
+
+    res = extract_lop_matching_graph(sp, p_frac, noise_model=noise_model)
+    out = {
+        "d_circ": int(res["d_circ"]),
+        "ler_exact": Fraction(res["ler_hi"]),
+        "window_ticks": int(res["ticks"]),
+        "physical_qubits_per_block": int(sp["stride"]),
+        "max_active_support": int(res["max_active_support"]),
+    }
+    cache[ck] = out
+    return out
+
+
+def compile_placed_aft_spec(
+    bench_data: dict[str, Any],
+    *,
+    track: str = "aft_placed_direct_ccz",
+    d: int = 7,
+    r_se: int = 1,
+    s_max: int = 4,
+    p_str: str = "1/10000",
+    noise_model: str = "IID-Dep",
+    delta_lat: int = 0,
+    tau_op: int = 7,
+    target_eps: str = "1/1000000",
+    b_rounds: int | None = None,
+    factory_cfg: dict[str, Any] | None = None,
+    knill_conc_cap: int = 4,
+    per_gate_barriers: bool = False,
+    cert_cache: dict[tuple[Any, ...], dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Compile and list-schedule a QASM3 benchmark into a strictly verified `aft-correlated-cert-2` spec."""
+    qasm3 = str(bench_data["qasm3"])
+    bid = str(bench_data.get("benchmark_id", bench_data.get("name", "bench")))
+    p_frac = Fraction(p_str)
+    br = d if b_rounds is None else int(b_rounds)
+    if br < d:
+        raise ValueError(f"AFT-UNPAID-WINDOW-CUT: b_rounds={br} < d={d}")
+
+    if track in ("aft_placed_direct_ccz", "all2all_dround_ccz"):
+        tmpl_name = "ccz_teleport"
+        fac_default = {"scheme": "aft-8-to-ccz", "d_fac": max(5, d), "r_se": 1, "placed_internal_support": True, "factory_barrier_s_max": 4}
+        res_kind = "ccz"
+        magic_mult = 1
+        ws_blocks = 0
+    elif track in ("aft_placed_jones_4t", "all2all_dround_jones_4t"):
+        tmpl_name = "jones_4t"
+        fac_default = {"scheme": "aft-15-to-1", "d_fac": max(5, d), "r_se": 1, "placed_internal_support": True, "factory_barrier_s_max": 4}
+        res_kind = "t"
+        magic_mult = 4
+        ws_blocks = 4
+    elif track == "aft_placed_surface_ccz":
+        tmpl_name = "ccz_teleport"
+        fac_default = {"scheme": "surface-ccz", "d0": 3, "d1": max(5, d), "d2": max(5, d)}
+        res_kind = "ccz"
+        magic_mult = 1
+        ws_blocks = 0
+    else:
+        raise ValueError(f"Unknown placed track {track!r}")
+
+    width, total_wires, lowered, parent_to_lowered, nc_count = _lower_qasm3(qasm3, tmpl_name)
+    barriers_after, rule_pb_ops = _find_barrier_cuts(width, lowered, s_max, per_gate_barriers=per_gate_barriers)
+
+    cache = {} if cert_cache is None else cert_cache
+    blk_phys = 2 * d * d - 1
+
+    # Certify Knill barrier unit (Z + X)
+    from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_circuit
+
+    knill_err = Fraction(0, 1)
+    knill_ticks = 0
+    dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
+    mgf = "bernoulli" if noise_model == "IID-Dep" else "legacy"
+    for sk in ("Z", "X"):
+        kc, km = build_placement_b_knill_circuit(d, sector=sk, b_rounds=br, split_detectors=True, with_spectator_idles=True)
+        knill_ticks = max(knill_ticks, int(km["ticks"]))
+        if p_frac > 0:
+            mgk = extract_matching_graph_from_circuit(kc, p_str, sector=sk, noise=dec_noise)
+            mpk = certify_matching_peierls(mgk, mgf_mode=mgf)
+            knill_err += Fraction(mpk["ler_hi_exact"])
+
+    # Factory certification
+    fcfg = dict(fac_default if factory_cfg is None else factory_cfg)
+    fcfg["physical_p"] = p_str
+    fcfg["noise_model"] = noise_model
+    is_surf_fac = str(fcfg.get("scheme", "")).startswith("surface")
+    if is_surf_fac:
+        from ftqc_compose.surface_magic_factory import certify_surface_ccz_factory
+
+        sres = certify_surface_ccz_factory({**fcfg, "physical_p": p_str, "noise": dec_noise})
+        u_q = int(sres["unit_qubits"])
+        u_rounds = int(sres["unit_ticks"])
+        u_t = 6 * u_rounds
+        out_per = int(sres.get("outputs_per_batch", 1))
+        p_acc_fac = Fraction(str(sres["accept_prob_lower_exact"]))
+        batch_corr = False
+    else:
+        fcfg["placed_internal_support"] = True
+        frec = certify_aft_factory(fcfg)["result"]
+        u_q = int(frec["unit_qubits"])
+        u_t = int(frec["unit_ticks"])
+        out_per = int(frec["outputs_per_batch"])
+        p_acc_fac = Fraction(frec["accept_prob_lower_exact"])
+        batch_corr = True
+
+    magic_need = max(1, magic_mult * nc_count)
+    n_batches = _ceil_div(magic_need, out_per)
+    retry_cap = 4
+    # Keep <= 16 sequential waves of parallel factory banks so each wave satisfies q_span >= d_w * retry_cap * u_q
+    n_fac_banks = max(1, min(n_batches, max(4, _ceil_div(n_batches, 16))))
+    n_waves = _ceil_div(n_batches, n_fac_banks)
+    fac_q = n_fac_banks * retry_cap * u_q
+    t_warmup = n_waves * u_t
+
+    # List-schedule every lowered op + placed barrier starting at t_warmup
+    # Track wire availability time, measurement completion times, and barrier concurrency slots
+    wire_avail: dict[int, int] = {w: t_warmup for w in range(total_wires)}
+    meas_done_t: dict[str, int] = {}
+    placed_windows: list[dict[str, Any]] = []
+    barrier_slots: list[tuple[int, int]] = []  # (t_start, t_end) of placed barriers
+    knill_anc_res = max(1, knill_conc_cap) * 2 * blk_phys
+
+    def _schedule_barrier(wire: int, earliest_t: int, b_id: str) -> int:
+        # Respect barrier concurrency cap `knill_conc_cap`
+        t_cand = max(earliest_t, wire_avail.get(wire, t_warmup))
+        while True:
+            conc = sum(1 for ts, te in barrier_slots if ts < t_cand + knill_ticks and t_cand < te)
+            if conc < knill_conc_cap:
+                break
+            # Advance to earliest ending barrier overlapping t_cand
+            ends = sorted(te for ts, te in barrier_slots if ts < t_cand + knill_ticks and t_cand < te)
+            t_cand = ends[0]
+        t_end = t_cand + knill_ticks
+        barrier_slots.append((t_cand, t_end))
+        wire_avail[wire] = t_end
+        placed_windows.append({
+            "id": b_id,
+            "kind": "surface_knill_barrier",
+            "is_barrier": True,
+            "blocks": [wire],
+            "t_start": t_cand,
+            "t_end": t_end,
+            "window_ticks": knill_ticks,
+            "b_rounds": br,
+            "distance": d,
+            "ancilla_qubits": 2 * blk_phys,
+            "unit_upper": _rat_str(knill_err),
+        })
+        return t_end
+
+    # Track active op windows (1 window per lowered op or small NC gadget group) and compute true local support
+    # Note: to bind each op cleanly and avoid overlapping windows on shared blocks, schedule op-by-op on the DAG,
+    # assigning `window_ticks` = 6*r_se + 1 (Clifford SE step, >= 7 ticks, or 15 if r_se=1 standalone; 1 for meas;
+    # 0-tick Pauli/reset promoted to 1 tick if standalone; and Rule P-B for S/SDG).
+    # Furthermore, group consecutive sub-ops of an NC gadget or assign individual gate windows whose durations respect
+    # `tau_op` floor across the NC gadget!
+    nc_first_t: dict[int, int] = {}
+    nc_last_t: dict[int, int] = {}
+    cond_deps: list[dict[str, int]] = []
+    magic_buffers: list[dict[str, Any]] = []
+    # Magic patches delivered at `t_warmup` (if magic_need > 0); buffer interval = [t_warmup, t_use)
+    patch_first_use: dict[int, int] = {}
+
+    step_cliff_ticks = 6 * r_se + 1
+    win_seq = 0
+    bar_seq = 0
+
+    for i, lop in enumerate(lowered):
+        k = lop["kind"]
+        qs = [int(q) for q in lop["qubits"]]
+        t0 = max((wire_avail.get(q, t_warmup) for q in qs), default=t_warmup)
+        cb = lop["cond_bit"]
+        if cb is not None and str(cb) in meas_done_t:
+            tm = meas_done_t[str(cb)]
+            tf_min = tm + 1 + delta_lat
+            if tf_min > t0:
+                t0 = tf_min
+            if not lop["is_nc_part"]:
+                cond_deps.append({"t_meas": tm, "t_fix": max(t0, tf_min)})
+
+        if k in ("x", "y", "z", "id", "reset"):
+            wtk = 1
+            wkind = "surface_lop"
+            has_h = False
+        elif k == "measure":
+            wtk = 1
+            wkind = "surface_lop"
+            has_h = False
+        elif k in ("s", "sdg"):
+            wtk = 6 * r_se + 1
+            wkind = "qldpc_cluster"
+            has_h = False
+        elif k == "h":
+            wtk = step_cliff_ticks
+            wkind = "surface_lop"
+            has_h = True
+        else:
+            wtk = step_cliff_ticks
+            wkind = "surface_lop"
+            has_h = False
+
+        # Ensure NC gadget spans at least tau_op across its lowered ops
+        if lop["is_nc_part"]:
+            pq = int(lop["parent_qasm_idx"])
+            if pq not in nc_first_t:
+                nc_first_t[pq] = t0
+            # On last sub-op of NC gadget, enforce span >= tau_op
+            if i == parent_to_lowered[pq][-1]:
+                min_end = nc_first_t[pq] + tau_op
+                if t0 + wtk < min_end:
+                    wtk = min_end - t0
+
+        t1 = t0 + wtk
+        for q in qs:
+            wire_avail[q] = t1
+            if q >= width and q not in patch_first_use:
+                patch_first_use[q] = t0
+        if k == "measure" and lop["meas_bit"] is not None:
+            meas_done_t[str(lop["meas_bit"])] = t1
+        if lop["is_nc_part"]:
+            pq = int(lop["parent_qasm_idx"])
+            nc_last_t[pq] = t1
+
+        placed_windows.append({
+            "id": f"w_{win_seq}",
+            "kind": wkind,
+            "is_barrier": False,
+            "op_indices": [i],
+            "blocks": qs,
+            "t_start": t0,
+            "t_end": t1,
+            "window_ticks": wtk,
+            "distance": d,
+            "r_se": r_se,
+            "has_h": has_h,
+            "max_support_certified": 1,  # filled cleanly after exact pullback below
+            "sector": "ALL" if wkind == "qldpc_cluster" else "XZ",
+        })
+        win_seq += 1
+
+        if i in barriers_after:
+            for bw in sorted(barriers_after[i]):
+                _schedule_barrier(bw, t1, f"b_{bar_seq}")
+                bar_seq += 1
+
+    # Compute exact pullback support per window via independent trace (or direct segment evaluation)
+    # Wait: assign each active window's `max_support_certified` to the exact required support + certify it!
+    from . import placed_verify as _pv_ref  # only for exact per-window support assignment helper? NO! Keep compiler self-contained!
+
+    # Self-contained exact pullback to determine required `max_support_certified` per window
+    wire_ops_c: dict[int, list[int]] = {}
+    for i, lop in enumerate(lowered):
+        for q in lop["qubits"]:
+            wire_ops_c.setdefault(int(q), []).append(i)
+    op_win_c = [None] * len(lowered)
+    bars_on_w: dict[int, list[tuple[int, int]]] = {}
+    for w in placed_windows:
+        if w.get("is_barrier"):
+            for bw in w["blocks"]:
+                bars_on_w.setdefault(int(bw), []).append((int(w["t_start"]), int(w["t_end"])))
+        else:
+            for oi in w["op_indices"]:
+                op_win_c[oi] = w
+    for bw in bars_on_w:
+        bars_on_w[bw].sort()
+
+    def _ep_start(wire: int, t_late: int) -> int:
+        res = 0
+        for _bts, bte in bars_on_w.get(wire, ()):
+            if bte <= t_late and bte > res:
+                res = bte
+        return res
+
+    act_end_init = max((int(w["t_end"]) for w in placed_windows), default=t_warmup)
+    starts_c: list[tuple[int, int, str, int]] = [(len(lowered), q, "Z", act_end_init + 1) for q in range(width)]
+    for i, lop in enumerate(lowered):
+        if lop["kind"] == "measure":
+            starts_c.append((i, int(lop["qubits"][0]), "Z", int(op_win_c[i]["t_start"])))
+
+    req_sup_by_id: dict[str, int] = {str(w["id"]): 1 for w in placed_windows if not w.get("is_barrier")}
+    for st_idx, st_w, st_ax, st_t in starts_c:
+        stack_c: list[tuple[int, dict[int, str], dict[int, int], dict[str, int]]] = [
+            (st_idx, {st_w: st_ax}, {st_w: st_t}, {})
+        ]
+        while stack_c:
+            cur_idx, st, wt, cmap = stack_c.pop()
+            if not st:
+                continue
+            nxt_idx = -1
+            for qw in st:
+                lst = wire_ops_c.get(qw)
+                if not lst:
+                    continue
+                pos = bisect.bisect_left(lst, cur_idx) - 1
+                if pos >= 0 and lst[pos] > nxt_idx:
+                    nxt_idx = lst[pos]
+            if nxt_idx < 0:
+                continue
+            w_nxt = op_win_c[nxt_idx]
+            wid = str(w_nxt["id"])
+            w_ts, w_te = int(w_nxt["t_start"]), int(w_nxt["t_end"])
+            new_st = {qw: axw for qw, axw in st.items() if w_te > _ep_start(qw, wt[qw])}
+            new_wt = {qw: wt[qw] for qw in new_st}
+            if not new_st:
+                continue
+            lop = lowered[nxt_idx]
+            qs = lop["qubits"]
+            if not any(q in new_st for q in qs):
+                stack_c.append((nxt_idx, new_st, new_wt, cmap))
+                continue
+            req_sup_by_id[wid] = max(req_sup_by_id[wid], len(new_st))
+            k = lop["kind"]
+            if k in ("measure", "reset"):
+                q0 = int(qs[0])
+                new_st.pop(q0, None)
+                new_lt_w = {qw: new_wt[qw] for qw in new_st}
+                if new_st:
+                    stack_c.append((nxt_idx, new_st, new_lt_w, cmap))
+                continue
+            cb = lop["cond_bit"]
+            branches = [False, True] if (cb is not None and cb not in cmap) else (
+                [(cmap[cb] == 0) if lop["cond_neg"] else (cmap[cb] == 1)] if cb is not None else [True]
+            )
+            for bval in branches:
+                ncmap = dict(cmap)
+                if cb is not None and cb not in ncmap:
+                    ncmap[cb] = (0 if bval else 1) if lop["cond_neg"] else (1 if bval else 0)
+                if not bval:
+                    stack_c.append((nxt_idx, dict(new_st), dict(new_wt), ncmap))
+                    continue
+                aft_st, _ny, _mcx = _conj_back(new_st, k, qs)
+                nwt = dict(new_wt)
+                for qw in aft_st:
+                    if qw not in nwt or qw in qs:
+                        nwt[qw] = w_ts
+                req_sup_by_id[wid] = max(req_sup_by_id[wid], len(aft_st))
+                stack_c.append((nxt_idx, aft_st, nwt, ncmap))
+
+    # Certify each active window at its exact computed support (Z + X)
+    for w in placed_windows:
+        if w.get("is_barrier"):
+            continue
+        wid = str(w["id"])
+        rsup = req_sup_by_id[wid]
+        w["max_support_certified"] = rsup
+        if w["kind"] == "qldpc_cluster":
+            pb_res = certify_rule_pb_cluster(
+                {"gadget": "surface_cz_mix", "distance": d, "r_se": r_se, "max_cluster_size": 2},
+                physical_p=p_str,
+                noise_model=noise_model,
+                decoder_cfg={"algorithm": "cluster_grow", "detector_range": max(1, (d - 1) // 2)},
+            )
+            w["unit_upper"] = pb_res["ler_hi_exact"]
+        else:
+            cz = _certify_lop_window_cached(cache, d=d, support=rsup, r_se=r_se, p_str=p_str, noise_model=noise_model, sector="Z", has_h=bool(w.get("has_h", False)))
+            cx = _certify_lop_window_cached(cache, d=d, support=rsup, r_se=r_se, p_str=p_str, noise_model=noise_model, sector="X", has_h=bool(w.get("has_h", False)))
+            w["unit_upper"] = _rat_str(cz["ler_exact"] + cx["ler_exact"])
+
+    # Dual-sector CW idle memory window covering data blocks over total duration
+    t_end_all = max((int(w["t_end"]) for w in placed_windows), default=t_warmup + 1)
+    d_act = max(1, t_end_all - t_warmup)
+    total_rounds = max(2, _ceil_div(t_end_all, 6))
+    cw_idle = certify_surface_cw_periodic_bound(
+        d=d,
+        total_rounds=total_rounds,
+        p=p_str,
+        noise_model=noise_model,
+        sector="XZ",
+    )
+    cw_bound_per_blk = Fraction(cw_idle["bound"])
+    for b_idx in range(width):
+        placed_windows.append({
+            "id": f"idle_cw_{b_idx}",
+            "kind": "surface_cw_partition",
+            "is_idle": True,
+            "blocks": [b_idx],
+            "t_start": 0,
+            "t_end": t_end_all,
+            "window_ticks": t_end_all,
+            "sector": "XZ",
+            "distance": d,
+            "unit_upper": _rat_str(cw_bound_per_blk),
+        })
+
+    # Magic buffer accounting over [t_warmup, t_use) for patches delivered at t_warmup
+    peak_buf_q = 0
+    buf_events: list[tuple[int, int]] = []
+    for pw in sorted(patch_first_use):
+        tu = patch_first_use[pw]
+        if tu > t_warmup:
+            magic_buffers.append({"wire": pw, "t_start": t_warmup, "t_end": tu, "qubits": blk_phys})
+            buf_events.append((t_warmup, blk_phys))
+            buf_events.append((tu, -blk_phys))
+    buf_events.sort(key=lambda x: (x[0], x[1]))
+    cur_b = 0
+    for _t, dv in buf_events:
+        cur_b += dv
+        if cur_b > peak_buf_q:
+            peak_buf_q = cur_b
+
+    # Also compute active magic patch concurrency [t_use, t_meas) + buffer + barrier ancillas + factory
+    # Simply sweep over all extras across [0, t_end_all)
+    n_data_blocks = width + ws_blocks
+    data_q = n_data_blocks * blk_phys
+    # Factor out `q_non_fac` cleanly: data + reserved knill ancillas + peak magic buffers
+    q_non_fac = data_q + knill_anc_res + peak_buf_q
+    q_peak = q_non_fac + fac_q
+
+    qasm_sha = hashlib.sha256(qasm3.encode("utf-8")).hexdigest()
+    dag = analyze_qasm3_dag(qasm3)
+    div_name = f"Algorithmic FTQC (All-to-All, {track}, p={p_str}, Delta_lat={delta_lat}, tau_op={tau_op})"
+
+    return {
+        "kind": "algorithm-cert",
+        "schema_version": 4,
+        "strict_competition": True,
+        "algorithm": bid,
+        "division_name": div_name,
+        "division_id": track,
+        "interface": "Track-II-S",
+        "calls": 1,
+        "closed_box": True,
+        "noise_model": noise_model,
+        "p": p_str,
+        "hardware": "Clifford+T",
+        "connectivity": "All-to-All",
+        "target_eps": target_eps,
+        "strict_less": True,
+        "intrinsic": {"mode": "exact-zero"},
+        "logical_checks": [
+            {
+                "kind": "qasm3-arith",
+                "name": bid,
+                "qasm3": qasm3,
+                "problem_spec": dict(bench_data.get("problem_spec", {})),
+            }
+        ],
+        "lowering_map": {
+            "nonclifford_op_ticks": tau_op,
+            "reaction_latency_ticks": delta_lat,
+            "pipeline_depth": 1,
+            "pipeline_buffer_qubits": 0,
+            "contended_buffer_qubits_per_stage": 1,
+            "min_logical_depth_ticks": t_end_all,
+            "live_duration_ticks": t_end_all,
+            "conditional_dependencies": cond_deps,
+            "magic_resource_weights": {"AND": magic_mult, "CCX": magic_mult, "CCZ": magic_mult, "CSWAP": magic_mult, "T": 1, "TDG": 1},
+            "resource_to_magic_units": {res_kind: 1},
+            "block_packing": {
+                "required_logical_qubits": width,
+                "k_block": 1,
+                "n_blocks": n_data_blocks,
+            },
+        },
+        "schedule": {
+            "mode": "macro-boxes",
+            "clock_unit": "physical_ticks",
+            "Q_peak": q_peak,
+            "D_ticks": t_end_all,
+            "live_intervals": [[0, q_non_fac, 0, t_end_all, "data"]],
+            "boxes": [
+                {
+                    "name": "data_warmup",
+                    "kind": "idle",
+                    "q_start": 0,
+                    "q_end": q_non_fac,
+                    "t_start": 0,
+                    "t_end": t_warmup,
+                    "locations": q_non_fac * t_warmup,
+                },
+                *[
+                    {
+                        "name": f"aft_magic_fac_w{wv}",
+                        "kind": "factory",
+                        "q_start": q_non_fac,
+                        "q_end": q_peak,
+                        "t_start": wv * u_t,
+                        "t_end": (wv + 1) * u_t,
+                        "locations": fac_q * u_t,
+                        "produces": {
+                            "kind": res_kind,
+                            "deliveries": min(n_fac_banks, n_batches - wv * n_fac_banks),
+                            "outputs_per_delivery": out_per,
+                            "accept_prob_lower": _rat_str(p_acc_fac),
+                            "retry_cap": retry_cap,
+                            "retry_mode": "parallel",
+                            "unit_qubits": u_q,
+                            "unit_ticks": u_t,
+                            "batch_correlated": batch_corr,
+                            "account_rejection": True,
+                        },
+                    }
+                    for wv in range(n_waves)
+                ],
+                {
+                    "name": "active_compute",
+                    "kind": "active",
+                    "q_start": 0,
+                    "q_end": q_non_fac,
+                    "t_start": t_warmup,
+                    "t_end": t_end_all,
+                    "locations": q_non_fac * d_act,
+                    "consumes": [{"kind": res_kind, "count": magic_need, "batch_mode": "batch" if batch_corr else "single"}],
+                },
+            ],
+        },
+        "ft_bound": {
+            "engine": ENGINE_PLACED,
+            "qasm_sha256": qasm_sha,
+            "default_lowering_template": tmpl_name,
+            "physical_qubits_per_block": blk_phys,
+            "knill_ancilla_qubits": knill_anc_res,
+            "pipeline_buffer_qubits": 0,
+            "placed_windows": placed_windows,
+            "magic_buffers": magic_buffers,
+            "consumed_resources": {res_kind: magic_need},
+            **({"surface_factories": {res_kind: fcfg}} if is_surf_fac else {"aft_factories": {res_kind: fcfg}}),
+        },
+    }

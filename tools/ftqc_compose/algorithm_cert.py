@@ -68,6 +68,7 @@ ENGINE_VERSIONS = {
     "concat-rs-uhr": "concat-rs-uhr-1",
     "concat-2d-grid": "concat-2d-grid-1",
     "aft-correlated-cert": "aft-correlated-cert-1",
+    "aft-correlated-cert-2": "aft-correlated-cert-2",
 }
 _V4_QLDPC_SCHEMES = frozenset(
     {
@@ -1827,6 +1828,7 @@ def _eval_ft_bound(
     noise_rates: dict[str, Fraction] | None = None,
     raw_schedule: dict | None = None,
     connectivity: str | None = None,
+    raw_spec: dict | None = None,
 ) -> tuple[Fraction, dict]:
     if not isinstance(ft_spec, dict) or "engine" not in ft_spec:
         raise ValueError("ft_bound must be a dict with an engine")
@@ -3870,6 +3872,24 @@ def _eval_ft_bound(
             connectivity=connectivity,
         )
 
+    if eng == "aft-correlated-cert-2":
+        from ftqc_aft.aft_compose import eval_aft_placed_ft_bound
+
+        eff_rates = noise_rates if noise_rates is not None else {k: p for k in NOISE_RATE_KEYS}
+        return eval_aft_placed_ft_bound(
+            ft_spec,
+            p,
+            noise_model,
+            sched_info,
+            closed_box,
+            strict=strict,
+            strict_v4=strict_v4,
+            noise_rates=eff_rates,
+            raw_schedule=raw_schedule,
+            connectivity=connectivity,
+            raw_spec=raw_spec,
+        )
+
     raise ValueError(f"unknown ft_bound engine {eng!r}")
 
 
@@ -4075,7 +4095,7 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
         if smode == "explicit-ticks":
             sched_info = _validate_explicit_ticks(sched, interface, hardware, connectivity)
         elif smode == "macro-boxes":
-            if isinstance(spec.get("ft_bound"), dict) and spec["ft_bound"].get("engine") == "aft-correlated-cert" and connectivity != "All-to-All":
+            if isinstance(spec.get("ft_bound"), dict) and spec["ft_bound"].get("engine") in ("aft-correlated-cert", "aft-correlated-cert-2") and connectivity != "All-to-All":
                 raise ValueError(f"AFT-CONNECTIVITY-VIOLATION: aft-correlated-cert requires All-to-All, got {connectivity!r}")
             sched_info = _validate_macro_boxes(sched, interface, hardware, connectivity, closed_box, strict=strict)
             if strict and connectivity == "2D-Grid":
@@ -4096,6 +4116,7 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
             noise_rates=eff_noise_rates,
             raw_schedule=sched,
             connectivity=connectivity,
+            raw_spec=spec,
         )
         from .lowering_audit import audit_lowering
 

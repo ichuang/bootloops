@@ -101,7 +101,9 @@ def certify_windowed_global_cw(
     owned_union: set[tuple[int, int, int]] = set()
     for ws in window_specs:
         if "buffer_rounds" in ws and "distance" in ws:
-            if int(ws["buffer_rounds"]) < int(ws["distance"]) and ws.get("has_open_seam", False):
+            if int(ws["buffer_rounds"]) < int(ws["distance"]) and (
+                bool(ws.get("has_open_seam", False)) or bool(ws.get("leaf_nodes"))
+            ):
                 raise ValueError(
                     f"AFT-UNPAID-WINDOW-CUT: window {ws.get('name', '')!r} buffer_rounds="
                     f"{ws['buffer_rounds']} < distance={ws['distance']}"
@@ -381,20 +383,21 @@ def verify_resolvent_witness(
     return rho_glob
 
 
-def certify_surface_cw_partition(
+def _certify_surface_cw_single_sector(
     *,
+    sector_axis: str,
     d: int,
     num_rounds: int,
     commit_ends: list[int],
     buffer_rounds: int,
-    p: str | int | Fraction = "1/10000",
-    noise_model: str = "IID-Dep",
-    mgf_mode: str | None = None,
-    s: Fraction | None = None,
-    l_cap: int | None = None,
-    seam_pinned: bool = False,
+    p: str | int | Fraction,
+    noise_model: str,
+    mgf_mode: str | None,
+    s: Fraction | None,
+    l_cap: int | None,
+    seam_pinned: bool,
 ) -> dict[str, Any]:
-    """Build and CW-certify a multi-window Z-memory partition using AFT-3-v6."""
+    """Build and CW-certify a multi-window single-sector (Z or X) memory partition using AFT-3-v6."""
     if buffer_rounds < d:
         raise ValueError(f"AFT-UNPAID-WINDOW-CUT: buffer_rounds={buffer_rounds} < d={d}")
     if noise_model not in ("IID-Dep", "LS"):
@@ -403,39 +406,42 @@ def certify_surface_cw_partition(
     if eff_mgf == "bernoulli" and noise_model != "IID-Dep":
         raise ValueError("BERNOULLI-LS-FORBIDDEN: Bernoulli requires IID-Dep")
 
+    ax_s = sector_axis.upper()
+    if ax_s not in ("Z", "X"):
+        raise ValueError(f"CW sector_axis must be 'Z' or 'X', got {sector_axis!r}")
     p_frac = parse_exact_probability(p, allow_zero=True, allow_one=False, max_half=True)
     sp = build_aft_surface_circuit(
         d,
         1,
-        ["Z"],
+        [ax_s],
         [("SE", num_rounds)],
-        ["Z"],
-        [(0, "Z")],
+        [ax_s],
+        [(0, ax_s)],
         with_spectator_idles=True,
-        name=f"cw_mem{num_rounds}_d{d}",
+        name=f"cw_mem{num_rounds}_d{d}_{ax_s.lower()}",
     )
     from ftqc_faults.audit.record_model import RecordModel
 
     sls = sorted({rec[6] for rec in sp["recs"] if rec[0] == "SE"})
-    z_se: dict[int, dict[int, int]] = {}
-    zf: dict[int, int] = {}
+    sec_se: dict[int, dict[int, int]] = {}
+    sec_f: dict[int, int] = {}
     for ri, rec in enumerate(sp["recs"]):
-        if rec[0] == "SE" and rec[5] == "Z":
-            z_se.setdefault(sls.index(rec[6]), {})[rec[4]] = ri
-        elif rec[0] == "FINAL" and rec[5] == "Z":
-            zf[rec[4]] = ri
-    zp = [(i, cells) for i, (ax, _, cells) in enumerate(sp["plaqs"]) if ax == "Z"]
+        if rec[0] == "SE" and rec[5] == ax_s:
+            sec_se.setdefault(sls.index(rec[6]), {})[rec[4]] = ri
+        elif rec[0] == "FINAL" and rec[5] == ax_s:
+            sec_f[rec[4]] = ri
+    sp_plaqs = [(i, cells) for i, (ax, _, cells) in enumerate(sp["plaqs"]) if ax == ax_s]
     dets: list[list[int]] = []
     d_rnd: list[int] = []
-    for i, _ in zp:
-        dets.append([z_se[0][i]])
+    for i, _ in sp_plaqs:
+        dets.append([sec_se[0][i]])
         d_rnd.append(0)
     for ri in range(1, num_rounds):
-        for i, _ in zp:
-            dets.append([z_se[ri - 1][i], z_se[ri][i]])
+        for i, _ in sp_plaqs:
+            dets.append([sec_se[ri - 1][i], sec_se[ri][i]])
             d_rnd.append(ri)
-    for i, cells in zp:
-        dets.append([z_se[num_rounds - 1][i]] + [zf[q] for q in cells.values()])
+    for i, cells in sp_plaqs:
+        dets.append([sec_se[num_rounds - 1][i]] + [sec_f[q] for q in cells.values()])
         d_rnd.append(num_rounds)
     circ = Circuit(sp["layers"], detectors=dets, observables=[list(sp["obs_recs"])], outputs=[], name=sp["name"])
     rm = RecordModel(circ)
@@ -478,7 +484,7 @@ def certify_surface_cw_partition(
         [],
         len(rm.locations),
         dec_noise,
-        "Z",
+        ax_s,
         0,
         circuit_sha256=circ.sha256(),
     )
@@ -532,7 +538,7 @@ def certify_surface_cw_partition(
             [],
             1,
             dec_noise,
-            "Z",
+            ax_s,
             0,
         )
         wspecs.append({
@@ -572,7 +578,82 @@ def certify_surface_cw_partition(
     )
     cw_res["window_ticks"] = len(circ.ticks)
     cw_res["physical_qubits_per_block"] = int(sp["stride"])
+    cw_res["sector"] = ax_s
     return cw_res
+
+
+def certify_surface_cw_partition(
+    *,
+    d: int,
+    num_rounds: int,
+    commit_ends: list[int],
+    buffer_rounds: int,
+    p: str | int | Fraction = "1/10000",
+    noise_model: str = "IID-Dep",
+    mgf_mode: str | None = None,
+    s: Fraction | None = None,
+    l_cap: int | None = None,
+    seam_pinned: bool = False,
+    sector: str = "XZ",
+) -> dict[str, Any]:
+    """Build and CW-certify a multi-window memory partition (`Z`, `X`, or dual `XZ`) using AFT-3-v6."""
+    sec_u = str(sector).upper()
+    if sec_u in ("Z", "X"):
+        return _certify_surface_cw_single_sector(
+            sector_axis=sec_u,
+            d=d,
+            num_rounds=num_rounds,
+            commit_ends=commit_ends,
+            buffer_rounds=buffer_rounds,
+            p=p,
+            noise_model=noise_model,
+            mgf_mode=mgf_mode,
+            s=s,
+            l_cap=l_cap,
+            seam_pinned=seam_pinned,
+        )
+    if sec_u != "XZ":
+        raise ValueError(f"CW sector must be 'Z', 'X', or 'XZ', got {sector!r}")
+    rz = _certify_surface_cw_single_sector(
+        sector_axis="Z",
+        d=d,
+        num_rounds=num_rounds,
+        commit_ends=commit_ends,
+        buffer_rounds=buffer_rounds,
+        p=p,
+        noise_model=noise_model,
+        mgf_mode=mgf_mode,
+        s=s,
+        l_cap=l_cap,
+        seam_pinned=seam_pinned,
+    )
+    rx = _certify_surface_cw_single_sector(
+        sector_axis="X",
+        d=d,
+        num_rounds=num_rounds,
+        commit_ends=commit_ends,
+        buffer_rounds=buffer_rounds,
+        p=p,
+        noise_model=noise_model,
+        mgf_mode=mgf_mode,
+        s=s,
+        l_cap=l_cap,
+        seam_pinned=seam_pinned,
+    )
+    return {
+        "certified": bool(rz["certified"] and rx["certified"]),
+        "d_circ": min(int(rz.get("d_circ", d)), int(rx.get("d_circ", d))),
+        "rho_glob": max(Fraction(rz["rho_glob"]), Fraction(rx["rho_glob"])),
+        "eps_local_sum": Fraction(rz["eps_local_sum"]) + Fraction(rx["eps_local_sum"]),
+        "eps_escape_sum": Fraction(rz["eps_escape_sum"]) + Fraction(rx["eps_escape_sum"]),
+        "bound": min(Fraction(1, 1), Fraction(rz["bound"]) + Fraction(rx["bound"])),
+        "bound_z": Fraction(rz["bound"]),
+        "bound_x": Fraction(rx["bound"]),
+        "sector": "XZ",
+        "window_ticks": max(int(rz["window_ticks"]), int(rx["window_ticks"])),
+        "physical_qubits_per_block": max(int(rz["physical_qubits_per_block"]), int(rx["physical_qubits_per_block"])),
+        "windows": list(rz.get("windows", [])) + list(rx.get("windows", [])),
+    }
 
 
 def verify_stored_aft_witness(
@@ -639,6 +720,87 @@ def verify_stored_aft_witness(
     raise ValueError(f"AFT-RESOLVENT-UNVERIFIED: unsupported witness kind {wkind!r}")
 
 
+
+
+_CW_PERIODIC_CACHE: dict[tuple[int, str, str, str], dict[str, Any]] = {}
+
+
+def certify_surface_cw_periodic_bound(
+    *,
+    d: int,
+    total_rounds: int,
+    p: str | int | Fraction = "1/10000",
+    noise_model: str = "IID-Dep",
+    sector: str = "XZ",
+) -> dict[str, Any]:
+    """O(1)-in-time dual-sector CW bound via canonical 3*d seam-pinned slab (AFT-3-v6)."""
+    if total_rounds < 1:
+        raise ValueError(f"total_rounds must be >= 1, got {total_rounds}")
+    p_frac = parse_exact_probability(p, allow_zero=True, allow_one=False, max_half=True)
+    p_str = f"{p_frac.numerator}/{p_frac.denominator}"
+    sec_u = str(sector).upper()
+    if total_rounds <= 3 * d:
+        num_r = max(2, total_rounds)
+        return certify_surface_cw_partition(
+            d=d,
+            num_rounds=num_r,
+            commit_ends=[num_r],
+            buffer_rounds=d,
+            p=p_str,
+            noise_model=noise_model,
+            seam_pinned=True,
+            sector=sec_u,
+        )
+
+    ck = (d, p_str, noise_model, sec_u)
+    if ck not in _CW_PERIODIC_CACHE:
+        axes = ("Z", "X") if sec_u == "XZ" else (sec_u,)
+        per_d_sum = Fraction(0, 1)
+        d_circ_min = d
+        blk_q = 2 * d * d - 1
+        rho_max = Fraction(0, 1)
+        for ax in axes:
+            slab = certify_surface_cw_partition(
+                d=d,
+                num_rounds=3 * d,
+                commit_ends=[d, 2 * d, 3 * d],
+                buffer_rounds=d,
+                p=p_str,
+                noise_model=noise_model,
+                seam_pinned=True,
+                sector=ax,
+            )
+            if not slab["certified"]:
+                _CW_PERIODIC_CACHE[ck] = {"certified": False, "bound": Fraction(1, 1), "d_circ": 0, "physical_qubits_per_block": int(slab["physical_qubits_per_block"]), "rho_glob": Fraction(1, 1)}
+                break
+            per_d = max(Fraction(w["eps_local"]) + Fraction(w["eps_escape_tail"]) for w in slab["windows"])
+            per_d_sum += per_d
+            d_circ_min = min(d_circ_min, int(slab.get("d_circ", d)))
+            blk_q = max(blk_q, int(slab["physical_qubits_per_block"]))
+            rho_max = max(rho_max, Fraction(slab["rho_glob"]))
+        else:
+            _CW_PERIODIC_CACHE[ck] = {
+                "certified": True,
+                "per_d_slab": per_d_sum,
+                "d_circ": d_circ_min,
+                "physical_qubits_per_block": blk_q,
+                "rho_glob": rho_max,
+                "sector": sec_u,
+            }
+    cached = _CW_PERIODIC_CACHE[ck]
+    if not cached["certified"]:
+        return {"certified": False, "bound": Fraction(1, 1), "d_circ": 0, "physical_qubits_per_block": cached["physical_qubits_per_block"], "rho_glob": Fraction(1, 1)}
+    n_slabs = (total_rounds + d - 1) // d
+    return {
+        "certified": True,
+        "bound": min(Fraction(1, 1), n_slabs * cached["per_d_slab"]),
+        "d_circ": cached["d_circ"],
+        "physical_qubits_per_block": cached["physical_qubits_per_block"],
+        "rho_glob": cached["rho_glob"],
+        "sector": sec_u,
+    }
+
+
 def certify_rule_pb_cluster(
     spec: dict[str, Any],
     *,
@@ -650,6 +812,8 @@ def certify_rule_pb_cluster(
     """Certify a `Rule P-B` unsplit hypergraph or qLDPC gadget solely via `cluster_cert`."""
     check_forbidden_mwd_ceiling(spec, "rule_pb")
     check_forbidden_mwd_ceiling(decoder_cfg, "rule_pb.decoder")
+    if bool(spec.get("has_open_seam", False)):
+        raise ValueError("AFT-UNPAID-WINDOW-CUT: Rule P-B cluster_cert windows must be barrier-closed (no open CW seams)")
     try:
         require_local_decoder(decoder_cfg)
     except ClusterRefusal as exc:
@@ -701,6 +865,12 @@ def certify_rule_pb_cluster(
                         dets.append([prev_r, cur_r])
                         prev_r = cur_r
                     dets.append([prev_r] + [fin_map[(b, q)] for q in cells.values()])
+                else:
+                    prev_x = se_map[(sls[0], b, p_idx, "X")]
+                    for li in sls[1:]:
+                        cur_x = se_map[(li, b, p_idx, "X")]
+                        dets.append([prev_x, cur_x])
+                        prev_x = cur_x
         circ = Circuit(cspec["layers"], detectors=dets, observables=[list(cspec["obs_recs"])], outputs=[], name=cspec["name"])
         nticks = len(circ.ticks)
         phys_per_blk = int(cspec["stride"])

@@ -26,6 +26,7 @@ from .circuits import build_aft_surface_circuit, build_placement_b_knill_circuit
 from .correlated_cert import (
     certify_rule_pb_cluster,
     certify_surface_cw_partition,
+    certify_surface_cw_periodic_bound,
     check_forbidden_mwd_ceiling,
 )
 from .lop_projector import _parse_rates_map, extract_lop_matching_graph
@@ -499,6 +500,7 @@ def eval_aft_ft_bound(
     return total_ft, {
         "engine": "aft-correlated-cert",
         "ft_engine_version": "aft-correlated-cert-1",
+        "window_binding": "unbound-legacy",
         "blocks": win_summaries,
         "aft_factories": derived_factories,
         "resource_breakdown": {
@@ -527,4 +529,258 @@ def certify_aft_compose(spec: dict[str, Any]) -> dict[str, Any]:
         "input_sha256": digest(spec),
         "bootloops": bootloops_provenance("ftqc_aft", dependencies=("ftqc_codes", "ftqc_decoders", "ftqc_compose", "ftqc_uncompute")),
         "result": res,
+    }
+
+
+def eval_aft_placed_ft_bound(
+    ft_spec: dict[str, Any],
+    p: Fraction,
+    noise_model: str,
+    sched_info: dict[str, Any],
+    closed_box: bool,
+    *,
+    strict: bool = True,
+    strict_v4: bool = True,
+    noise_rates: dict[str, Fraction] | None = None,
+    raw_schedule: dict[str, Any] | None = None,
+    connectivity: str | None = None,
+    raw_spec: dict[str, Any] | None = None,
+) -> tuple[Fraction, dict[str, Any]]:
+    """Evaluate strictly placed-window engine `aft-correlated-cert-2`."""
+    from .placed_verify import verify_placed_spec
+
+    check_forbidden_mwd_ceiling(ft_spec, "ft_bound")
+    if connectivity is not None and connectivity != "All-to-All":
+        raise ValueError(
+            f"AFT-CONNECTIVITY-VIOLATION: aft-correlated-cert-2 requires connectivity='All-to-All', got {connectivity!r}"
+        )
+    if isinstance(raw_schedule, dict) and strict_v4:
+        if raw_schedule.get("clock_unit") != "physical_ticks":
+            raise ValueError(
+                f"CLOCK-UNIT-MISSING: aft-correlated-cert-2 requires physical_ticks, got {raw_schedule.get('clock_unit')!r}"
+            )
+    if raw_spec is None:
+        raise ValueError("WINDOW-COVERAGE-GAP: aft-correlated-cert-2 requires raw_spec for independent netlist verification")
+
+    # 1. Run independent pure-stdlib structural/pullback/concurrency/critical-path verifier
+    pv_res = verify_placed_spec(raw_spec, strict=strict)
+
+    dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
+    retry_tail = Fraction(sched_info.get("retry_exhaustion_upper", 0))
+    eff_rates = _validate_pinned_rates(p, noise_rates, ft_spec.get("noise_rates"), "ft_bound")
+    rate_str_map = (
+        None
+        if (eff_rates is None or all(v == p for v in eff_rates.values()))
+        else {k: f"{v.numerator}/{v.denominator}" for k, v in eff_rates.items()}
+    )
+    p_str = f"{p.numerator}/{p.denominator}"
+
+    # 2. Re-verify EVERY placed window's error certificate from registry or live Peierls/CW/Knill/Rule P-B
+    placed = ft_spec.get("placed_windows", [])
+    cliff_err = Fraction(0, 1)
+    min_order: int | None = None
+    win_summaries: list[dict[str, Any]] = []
+    live_cache: dict[tuple[Any, ...], tuple[Fraction, int, int]] = {}
+    blk_phys_ref = int(ft_spec.get("physical_qubits_per_block", 0))
+
+    from .placed_compiler import _certify_lop_window_cached
+    lop_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+    for idx, w in enumerate(placed):
+        wkind = str(w["kind"])
+        wid = str(w["id"])
+        d = _pos_int(w["distance"], f"placed_windows[{idx}].distance")
+        if wkind == "surface_lop":
+            req_sup = int(pv_res["win_required_support"].get(wid, w.get("max_support_certified", 1)))
+            if "registry_id" in w:
+                vreg = verify_registry_aft_lop_term(
+                    {**w, "required_support": req_sup, "required_r_se": int(w.get("r_se", 1))},
+                    physical_p=p,
+                    noise_model=noise_model,
+                    pinned_noise_rates=eff_rates,
+                )
+                unit_ler = vreg["ler_exact"]
+                d_circ = int(vreg["d_circ"])
+                blk_p = int(vreg["physical_qubits_per_block"])
+            else:
+                r_se = int(w.get("r_se", 1))
+                has_h = bool(w.get("has_h", False))
+                ck = ("lop", d, req_sup, r_se, has_h)
+                if ck not in live_cache:
+                    cz = _certify_lop_window_cached(lop_cache, d=d, support=req_sup, r_se=r_se, p_str=p_str, noise_model=noise_model, sector="Z", has_h=has_h)
+                    cx = _certify_lop_window_cached(lop_cache, d=d, support=req_sup, r_se=r_se, p_str=p_str, noise_model=noise_model, sector="X", has_h=has_h)
+                    live_cache[ck] = (cz["ler_exact"] + cx["ler_exact"], min(cz["d_circ"], cx["d_circ"]), cz["physical_qubits_per_block"])
+                unit_ler, d_circ, blk_p = live_cache[ck]
+            if d_circ < d:
+                raise ValueError(f"AFT-DISTANCE-COLLAPSE: {wid!r} d_circ={d_circ} < d={d}")
+            ord_here = (d_circ + 1) // 2
+            min_order = ord_here if min_order is None else min(min_order, ord_here)
+            cliff_err += unit_ler
+            blk_phys_ref = max(blk_phys_ref, blk_p)
+            win_summaries.append({
+                "id": wid,
+                "kind": wkind,
+                "d_circ": d_circ,
+                "max_support_certified": int(w.get("max_support_certified", req_sup)),
+                "physical_qubits_per_block": blk_p,
+                "unit_upper": _rat_up_str(unit_ler),
+            })
+        elif wkind == "surface_knill_barrier":
+            b_rounds = _nonneg_int(w.get("b_rounds", d), f"placed_windows[{idx}].b_rounds")
+            if b_rounds < d:
+                raise ValueError(f"AFT-UNPAID-WINDOW-CUT: {wid!r} b_rounds={b_rounds} < d={d}")
+            ck = ("knill", d, b_rounds)
+            if ck not in live_cache:
+                from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_circuit
+                k_ler = Fraction(0, 1)
+                k_d = d
+                k_p = blk_phys_ref
+                for sk in ("Z", "X"):
+                    kc, km = build_placement_b_knill_circuit(d, sector=sk, b_rounds=b_rounds, split_detectors=True, with_spectator_idles=True)
+                    k_p = max(k_p, int(km["physical_qubits_per_block"]))
+                    mg_k = extract_matching_graph_from_circuit(kc, p_str, sector=sk, noise=dec_noise, noise_rates=rate_str_map)
+                    mp_k = certify_matching_peierls(mg_k, mgf_mode="bernoulli" if noise_model == "IID-Dep" else "legacy")
+                    k_d = min(k_d, int(mp_k["d_circ"] or 0))
+                    k_ler += Fraction(mp_k["ler_hi_exact"])
+                live_cache[ck] = (k_ler, k_d, k_p)
+            unit_ler, d_circ, blk_p = live_cache[ck]
+            if d_circ < d:
+                raise ValueError(f"AFT-DISTANCE-COLLAPSE: Knill {wid!r} d_circ={d_circ} < d={d}")
+            ord_here = (d_circ + 1) // 2
+            min_order = ord_here if min_order is None else min(min_order, ord_here)
+            cliff_err += unit_ler
+            blk_phys_ref = max(blk_phys_ref, blk_p)
+        elif wkind == "surface_cw_partition":
+            t_span = int(w["t_end"]) - int(w["t_start"])
+            num_r = max(2, (t_span + 5) // 6)
+            sec_w = str(w.get("sector", "XZ")).upper()
+            ck = ("cw", d, num_r, sec_w)
+            if ck not in live_cache:
+                cw_res = certify_surface_cw_periodic_bound(
+                    d=d,
+                    total_rounds=num_r,
+                    p=p_str,
+                    noise_model=noise_model,
+                    sector=sec_w,
+                )
+                if not cw_res["certified"]:
+                    raise ValueError(f"AFT-RESOLVENT-UNVERIFIED: CW {wid!r} failed certification")
+                live_cache[ck] = (Fraction(cw_res["bound"]), int(cw_res.get("d_circ", d)), int(cw_res["physical_qubits_per_block"]))
+            unit_ler, d_circ, blk_p = live_cache[ck]
+            ord_here = (d_circ + 1) // 2
+            min_order = ord_here if min_order is None else min(min_order, ord_here)
+            cliff_err += unit_ler
+            blk_phys_ref = max(blk_phys_ref, blk_p)
+        elif wkind == "qldpc_cluster":
+            r_se_pb = int(w.get("r_se", 1))
+            ck = ("pb", d, r_se_pb)
+            if ck not in live_cache:
+                pb_res = certify_rule_pb_cluster(
+                    {"gadget": "surface_cz_mix", "distance": d, "r_se": r_se_pb, "max_cluster_size": 2},
+                    physical_p=p_str,
+                    noise_model=noise_model,
+                    decoder_cfg={"algorithm": "cluster_grow", "detector_range": max(1, (d - 1) // 2)},
+                )
+                live_cache[ck] = (Fraction(pb_res["ler_hi_exact"]), d, int(pb_res["physical_qubits_per_block"]))
+            unit_ler, d_circ, blk_p = live_cache[ck]
+            min_order = 2 if min_order is None else min(min_order, 2)
+            cliff_err += unit_ler
+        else:
+            raise ValueError(f"Unknown placed window kind {wkind!r}")
+
+    # 3. Magic factories: strictly enforce placed_internal_support=True on aft_factories
+    consumed_res = ft_spec.get("consumed_resources", {})
+    aft_facs = ft_spec.get("aft_factories", {})
+    surf_facs = ft_spec.get("surface_factories", {})
+    derived_factories: dict[str, Any] = {}
+    magic_err = Fraction(0, 1)
+
+    for rkind, need_raw in consumed_res.items():
+        ncnt = _nonneg_int(need_raw, f"consumed_resources.{rkind}")
+        if ncnt == 0:
+            continue
+        matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
+        if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
+            raise ValueError(f"closed-box violation: {rkind!r} needs {ncnt}, schedule provides fewer")
+        if rkind in aft_facs:
+            fspec = dict(aft_facs[rkind])
+            if fspec.get("placed_internal_support") is False:
+                raise ValueError("AFT-LOP-WEIGHT-UNDERCOUNT: aft-correlated-cert-2 requires placed_internal_support=True")
+            fspec["placed_internal_support"] = True
+            fspec["physical_p"] = p_str
+            fspec["noise_model"] = noise_model
+            fac_rec = certify_aft_factory(fspec)
+            der = fac_rec["result"]
+            out_per = int(der["outputs_per_batch"])
+            m_unit = Fraction(der["output_error_exact"])
+            req_ticks = int(der["unit_ticks"])
+            req_qubits = int(der["unit_qubits"])
+            p_acc_min = Fraction(der["accept_prob_lower_exact"])
+            n_batches = 0
+            for fb in matching_boxes:
+                if Fraction(fb["accept_prob_lower"]) > p_acc_min:
+                    raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {p_acc_min}")
+                if int(fb["unit_qubits"]) < req_qubits or int(fb["unit_ticks"]) < req_ticks:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} < derived")
+                if int(fb.get("outputs_per_delivery", 1)) != out_per:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: outputs_per_delivery != {out_per}")
+                n_batches += int(fb["deliveries"])
+            if n_batches == 0:
+                n_batches = (ncnt + out_per - 1) // out_per
+            magic_err += n_batches * m_unit
+            derived_factories[rkind] = {
+                "scheme": der.get("scheme", fspec.get("scheme")),
+                "unit_qubits": req_qubits,
+                "unit_ticks": req_ticks,
+                "outputs_per_batch": out_per,
+                "output_error_upper": _rat_up_str(m_unit),
+                "accept_prob_lower_exact": der["accept_prob_lower_exact"],
+            }
+        elif rkind in surf_facs:
+            from ftqc_compose.algorithm_cert import _certify_surface_in_qldpc_slot
+
+            fspec = dict(surf_facs[rkind])
+            qscheme = str(fspec["scheme"])
+            _add_e, _sinfo = _certify_surface_in_qldpc_slot(
+                qscheme, fspec, rkind, p, dec_noise, sched_info, ncnt, closed_box, strict_v4=True
+            )
+            magic_err += _add_e
+            derived_factories[rkind] = {
+                "scheme": _sinfo["scheme"],
+                "unit_qubits": _sinfo["unit_qubits"],
+                "unit_ticks": _sinfo["unit_ticks"],
+                "unit_rounds": _sinfo["unit_rounds"],
+                "output_error_upper": _rat_up_str(Fraction(str(_sinfo["output_error_upper"]))),
+                "accept_prob_lower_exact": str(_sinfo["accept_prob_lower"]),
+            }
+        else:
+            raise ValueError(f"closed-box violation: consumed resource {rkind!r} lacks factory entry")
+
+    q_peak = int(sched_info.get("Q_peak", 0))
+    fac_q = int(sched_info.get("peak_factory_qubits", 0))
+    knill_q = _nonneg_int(ft_spec.get("knill_ancilla_qubits", 0), "ft_bound.knill_ancilla_qubits")
+    pipe_buf_q = _nonneg_int(ft_spec.get("pipeline_buffer_qubits", 0), "ft_bound.pipeline_buffer_qubits")
+    data_q = max(0, q_peak - fac_q - knill_q - pipe_buf_q)
+    fac_share = Fraction(fac_q, max(1, q_peak))
+    total_ft = min(Fraction(1, 1), cliff_err + magic_err + retry_tail)
+
+    return total_ft, {
+        "engine": "aft-correlated-cert-2",
+        "ft_engine_version": "aft-correlated-cert-2",
+        "window_binding": "placed-netlist",
+        "placed_verification": pv_res,
+        "blocks": win_summaries[:64],
+        "aft_factories": derived_factories,
+        "resource_breakdown": {
+            "Q_peak": q_peak,
+            "data_qubits": data_q,
+            "knill_ancilla_qubits": knill_q,
+            "pipeline_buffer_qubits": pipe_buf_q,
+            "factory_qubits": fac_q,
+            "factory_share_exact": f"{fac_share.numerator}/{fac_share.denominator}",
+        },
+        "clifford_error_upper": _rat_up_str(cliff_err),
+        "magic_error_upper": _rat_up_str(magic_err),
+        "retry_exhaustion_upper": _rat_up_str(retry_tail),
+        "effective_fault_order": min_order if min_order is not None else 2,
     }

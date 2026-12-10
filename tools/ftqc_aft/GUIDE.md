@@ -18,3 +18,10 @@ Zero-float, exact-rational (`fractions.Fraction`) certification suite for Algori
   - `PYTHONPATH=tools python3 -m ftqc_aft circuit spec.json -o receipt.json`
   - `PYTHONPATH=tools python3 -m ftqc_aft factory spec.json -o receipt.json`
   - `PYTHONPATH=tools python3 -m ftqc_aft compose spec.json --registry manifest.json -o receipt.json`
+
+## Placed-Window Certification (`aft-correlated-cert-2`, `ftqc_aft-placed-2`)
+
+- `placed_schema.py`: Explicit lowering templates (`ccz_teleport`, `jones_4t`, `t_teleport`, `cswap_gadget`) and `DIVISION-LABEL-MISMATCH` (`C130`).
+- `placed_compiler.py`: 5-stage compiler (`Lower -> Pullback -> Barrier Cut -> Window Bind -> List Schedule`) + O(1) periodic dual-sector CW idle (`certify_surface_cw_periodic_bound`).
+- `placed_verify.py`: Pure-stdlib independent verifier (`C123`–`C130`, zero imports from `placed_compiler` or `lowering_audit`).
+- `baseline_all2all.py`: Same-hardware All-to-All `r_se = d` per-gate decoding baseline.

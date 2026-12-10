@@ -131,6 +131,89 @@ def bayes_batch_contract(
     return p_acc, eps_batch
 
 
+def _exact_serialized_cnot_schedule(fac: Any, *, dedicated_outputs: bool) -> tuple[int, list[tuple[str, int, int, int]], int]:
+    """Build conflict-free serialized CNOT layers for check_rows and output_rows."""
+    # Blocks: 0..n-1 = raw data, n..n+r-1 = checks, and (if dedicated_outputs) n+r..n+r+k-1 = outputs
+    edges: list[tuple[str, int, int, int]] = []  # (kind, row_id, raw_q, acc_blk)
+    n_raw = int(fac.n)
+    r_chk = int(fac.r)
+    k_out = int(fac.k)
+    if not dedicated_outputs and n_raw < k_out:
+        raise ValueError(f"FACTORY-LAYOUT-INVALID: n={n_raw} < k={k_out} for in-place outputs")
+    for j, row in enumerate(tuple(fac.check_rows)):
+        acc = n_raw + j
+        for q in range(n_raw):
+            if (int(row) >> q) & 1:
+                edges.append(("chk", j, q, acc))
+    for i, row in enumerate(tuple(fac.output_rows)):
+        acc = (n_raw + r_chk + i) if dedicated_outputs else i
+        for q in range(n_raw):
+            if (int(row) >> q) & 1:
+                if not dedicated_outputs and q == acc:
+                    continue
+                edges.append(("out", i, q, acc))
+    # Greedy bipartite tick-packing: no block participates in >1 CNOT per tick
+    layers: list[list[tuple[str, int, int, int]]] = []
+    for edge in edges:
+        _, _, q, acc = edge
+        placed = False
+        for layer in layers:
+            used = {x for _, _, rq, ab in layer for x in (rq, ab)}
+            if q not in used and acc not in used:
+                layer.append(edge)
+                placed = True
+                break
+        if not placed:
+            layers.append([edge])
+    n_blocks = n_raw + r_chk + (k_out if dedicated_outputs else 0)
+    return n_blocks, edges, max(1, len(layers))
+
+
+def _unbarriered_factory_pullback_support(n_blocks: int, edges: list[tuple[str, int, int, int]]) -> int:
+    """Exact backward Z/X pullback across all serialized factory CNOTs without internal barriers."""
+    # Check rows are measured in Z (or X), output rows leave on acc blocks; evaluate worst-case of both Z and X pulls
+    best = 1
+    acc_blocks = sorted({acc for _, _, _, acc in edges})
+    # Pull back each accumulator Z and X through reversed CNOT sequence
+    for obs_blk in acc_blocks:
+        for ax in ("Z", "X"):
+            state = {obs_blk: ax}
+            best = max(best, len(state))
+            for _, _, ctrl_cand, targ_cand in reversed(edges):
+                # Under CSS distillation, check CNOTs target check blocks (Z-check: ctrl=raw, targ=acc; X-check: ctrl=acc, targ=raw)
+                # Test both orientations conservatively to get true multi-block coupling support
+                for c_b, t_b in ((ctrl_cand, targ_cand), (targ_cand, ctrl_cand)):
+                    sc = state.get(c_b, "I")
+                    st = state.get(t_b, "I")
+                    if sc == "X" and st != "X":
+                        state[t_b] = "X" if st == "I" else st
+                    if st == "Z" and sc != "Z":
+                        state[c_b] = "Z" if sc == "I" else sc
+                    best = max(best, len(state))
+    return min(n_blocks, best)
+
+
+def _balanced_tree_ops(n_blk: int, r_se: int) -> list[tuple[Any, ...]]:
+    """Build a balanced fan-in CNOT tree over n_blk blocks onto block n_blk-1."""
+    if n_blk <= 1:
+        return [("SE", r_se)]
+    ops: list[tuple[Any, ...]] = [("SE", r_se)]
+    active = list(range(n_blk))
+    while len(active) > 1:
+        nxt: list[int] = []
+        paired = False
+        for i in range(0, len(active) - 1, 2):
+            ops.append(("CX", active[i], active[i + 1]))
+            nxt.append(active[i + 1])
+            paired = True
+        if len(active) % 2 == 1:
+            nxt.append(active[-1])
+        if paired:
+            ops.append(("SE", r_se))
+        active = nxt
+    return ops
+
+
 def _certify_surface_lop_single_stage(
     *,
     fac_name: str,
@@ -141,62 +224,195 @@ def _certify_surface_lop_single_stage(
     noise_model: str,
     noise_rates: dict[str, Any] | None,
     seed_info: dict[str, Any],
+    placed_internal_support: bool = False,
+    factory_barrier_s_max: int | None = None,
+    dedicated_outputs: bool = True,
 ) -> dict[str, Any]:
     """Certify single-stage surface-LOP transversal distillation using real AFT-1-v7 LOP circuits."""
     fac = get_catalog_factory(fac_name)
     target_kind, outputs_per_batch, _label = _CATALOG_TARGET_INFO[fac_name]
     p_acc1, eps1 = _eval_binary_factory_upper(fac, r_in)
 
-    n_blocks = fac.n + fac.r
-    n_cnot2_wins = max(fac.n, sum(int(row).bit_count() for row in tuple(fac.output_rows) + tuple(fac.check_rows)))
-    cnot_depth = max(1, max(int(row).bit_count() for row in tuple(fac.output_rows) + tuple(fac.check_rows)))
+    if not placed_internal_support:
+        n_blocks = fac.n + fac.r
+        n_cnot2_wins = max(fac.n, sum(int(row).bit_count() for row in tuple(fac.output_rows) + tuple(fac.check_rows)))
+        cnot_depth = max(1, max(int(row).bit_count() for row in tuple(fac.output_rows) + tuple(fac.check_rows)))
 
-    # Price 2-block transversal CNOT + r_se LOP rounds in BOTH Z and X sectors
-    cnot2_z = build_aft_surface_circuit(
-        d_fac, 2, ["Z", "Z"], [("SE", r_se), ("CX", 0, 1), ("SE", r_se)], ["Z", "Z"], [(1, "Z")], name=f"aft_fac_cx_z_d{d_fac}"
-    )
-    cnot2_x = build_aft_surface_circuit(
-        d_fac, 2, ["X", "X"], [("SE", r_se), ("CX", 0, 1), ("SE", r_se)], ["X", "X"], [(0, "X")], name=f"aft_fac_cx_x_d{d_fac}"
-    )
-    res_cx_z = extract_lop_matching_graph(cnot2_z, p_frac, noise_model=noise_model, noise_rates=noise_rates)
-    res_cx_x = extract_lop_matching_graph(cnot2_x, p_frac, noise_model=noise_model, noise_rates=noise_rates)
-    cnot2_ler = res_cx_z["ler_hi"] + res_cx_x["ler_hi"]
+        cnot2_z = build_aft_surface_circuit(
+            d_fac, 2, ["Z", "Z"], [("SE", r_se), ("CX", 0, 1), ("SE", r_se)], ["Z", "Z"], [(1, "Z")], name=f"aft_fac_cx_z_d{d_fac}"
+        )
+        cnot2_x = build_aft_surface_circuit(
+            d_fac, 2, ["X", "X"], [("SE", r_se), ("CX", 0, 1), ("SE", r_se)], ["X", "X"], [(0, "X")], name=f"aft_fac_cx_x_d{d_fac}"
+        )
+        res_cx_z = extract_lop_matching_graph(cnot2_z, p_frac, noise_model=noise_model, noise_rates=noise_rates)
+        res_cx_x = extract_lop_matching_graph(cnot2_x, p_frac, noise_model=noise_model, noise_rates=noise_rates)
+        cnot2_ler = res_cx_z["ler_hi"] + res_cx_x["ler_hi"]
 
-    # Price 1-block memory window of length r_se rounds in Z & X
-    mem_z = build_aft_surface_circuit(d_fac, 1, ["Z"], [("SE", r_se)], ["Z"], [(0, "Z")], name=f"aft_fac_mem_z_d{d_fac}")
-    mem_x = build_aft_surface_circuit(d_fac, 1, ["X"], [("SE", r_se)], ["X"], [(0, "X")], name=f"aft_fac_mem_x_d{d_fac}")
-    res_mem_z = extract_lop_matching_graph(mem_z, p_frac, noise_model=noise_model, noise_rates=noise_rates)
-    res_mem_x = extract_lop_matching_graph(mem_x, p_frac, noise_model=noise_model, noise_rates=noise_rates)
-    mem_ler = res_mem_z["ler_hi"] + res_mem_x["ler_hi"]
-    mem_ticks = 6 * r_se
-    step_ticks = 6 * r_se + 1
+        mem_z = build_aft_surface_circuit(d_fac, 1, ["Z"], [("SE", r_se)], ["Z"], [(0, "Z")], name=f"aft_fac_mem_z_d{d_fac}")
+        mem_x = build_aft_surface_circuit(d_fac, 1, ["X"], [("SE", r_se)], ["X"], [(0, "X")], name=f"aft_fac_mem_x_d{d_fac}")
+        res_mem_z = extract_lop_matching_graph(mem_z, p_frac, noise_model=noise_model, noise_rates=noise_rates)
+        res_mem_x = extract_lop_matching_graph(mem_x, p_frac, noise_model=noise_model, noise_rates=noise_rates)
+        mem_ler = res_mem_z["ler_hi"] + res_mem_x["ler_hi"]
+        mem_ticks = 6 * r_se
+        step_ticks = 6 * r_se + 1
 
-    t_seed = int(seed_info["attempt_ticks"]) + int(seed_info["handoff_ticks"])
-    t_batch_phys = max(1, t_seed + cnot_depth * step_ticks)
-    n_mem_wins = n_blocks * _ceil_div(t_batch_phys, mem_ticks)
+        t_seed = int(seed_info["attempt_ticks"]) + int(seed_info["handoff_ticks"])
+        t_batch_phys = max(1, t_seed + cnot_depth * step_ticks)
+        n_mem_wins = n_blocks * _ceil_div(t_batch_phys, mem_ticks)
+        block_phys_q = int(cnot2_z["stride"])
+        k_s0 = int(seed_info.get("retry_cap_stage0", 1))
+        s0_ports = max(1, k_s0 * fac.n)
+        unit_qubits = n_blocks * block_phys_q + s0_ports * int(seed_info["stage0_qubits_per_seed"])
+        internal_support_certified = 2
+        n_internal_barriers = 0
+        fac_barrier_ticks = 0
+    else:
+        from .circuits import build_placement_b_knill_circuit
+        from .correlated_cert import certify_surface_cw_periodic_bound
+        from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_circuit
+
+        n_blocks, fac_edges, cnot_depth = _exact_serialized_cnot_schedule(fac, dedicated_outputs=dedicated_outputs)
+        all_rows = [("chk", j, row) for j, row in enumerate(tuple(fac.check_rows))] + [
+            ("out", i, row) for i, row in enumerate(tuple(fac.output_rows))
+        ]
+        step_ticks = 6 * r_se + 1
+        t_seed = int(seed_info["attempt_ticks"]) + int(seed_info["handoff_ticks"])
+        dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
+        mgf = "bernoulli" if noise_model == "IID-Dep" else "legacy"
+        p_str_f = _rat_str(p_frac)
+
+        # Dual-sector CW idle memory per block
+        cw_rounds = max(2, cnot_depth * r_se)
+        cw_res = certify_surface_cw_periodic_bound(
+            d=d_fac,
+            total_rounds=cw_rounds,
+            p=p_frac,
+            noise_model=noise_model,
+            sector="XZ",
+        )
+        mem_per_blk_round = Fraction(cw_res["bound"])
+        block_phys_q = int(cw_res["physical_qubits_per_block"])
+
+        if factory_barrier_s_max is None:
+            # Route 1: Unbarriered single-window full-factory LOP support
+            s_fac = _unbarriered_factory_pullback_support(n_blocks, fac_edges)
+            ops_tree = _balanced_tree_ops(s_fac, r_se)
+            tree_z = build_aft_surface_circuit(
+                d_fac, s_fac, ["Z"] * s_fac, ops_tree, ["Z"] * s_fac, [(s_fac - 1, "Z")], name=f"aft_fac_unb_z_s{s_fac}_d{d_fac}"
+            )
+            tree_x = build_aft_surface_circuit(
+                d_fac, s_fac, ["X"] * s_fac, ops_tree, ["X"] * s_fac, [(0, "X")], name=f"aft_fac_unb_x_s{s_fac}_d{d_fac}"
+            )
+            rz = extract_lop_matching_graph(tree_z, p_frac, noise_model=noise_model, noise_rates=noise_rates)
+            rx = extract_lop_matching_graph(tree_x, p_frac, noise_model=noise_model, noise_rates=noise_rates)
+            cliff_core = (fac.r + fac.k) * (rz["ler_hi"] + rx["ler_hi"])
+            internal_support_certified = s_fac
+            n_internal_barriers = 0
+            fac_barrier_ticks = 0
+            n_cnot2_wins = len(fac_edges)
+            t_batch_phys = max(1, t_seed + cnot_depth * step_ticks)
+            n_mem_wins = n_blocks
+            mem_err_tot = n_blocks * mem_per_blk_round
+            k_s0 = int(seed_info.get("retry_cap_stage0", 1))
+            s0_ports = max(1, k_s0 * fac.n)
+            unit_qubits = n_blocks * block_phys_q + s0_ports * int(seed_info["stage0_qubits_per_seed"])
+        else:
+            # Route 2: Internal Placement-B Knill barriers cutting fan-in chunks AND shared raw blocks between rows
+            s_cap = _pos_int(factory_barrier_s_max, "factory_barrier_s_max")
+            if s_cap < 2:
+                raise ValueError("AFT-LOP-WEIGHT-UNDERCOUNT: factory_barrier_s_max must be >= 2")
+            chunk_max = s_cap - 1
+            seg_counts: dict[int, int] = {}
+            barriers_seq = 0
+            barrier_layers = 0
+            for idx_row, (_rk, _ri, row) in enumerate(all_rows):
+                wt = int(row).bit_count()
+                if not dedicated_outputs and _rk == "out" and ((int(row) >> _ri) & 1):
+                    wt = max(1, wt - 1)
+                n_chunks = _ceil_div(wt, chunk_max)
+                rem = wt
+                for _c in range(n_chunks):
+                    take = min(chunk_max, rem)
+                    seg_sz = take + 1
+                    seg_counts[seg_sz] = seg_counts.get(seg_sz, 0) + 1
+                    rem -= take
+                if n_chunks > 1:
+                    barriers_seq += n_chunks - 1
+                    barrier_layers += n_chunks - 1
+                # Barrier shared raw blocks between consecutive cross-talking rows (Skeptic Defect #2)
+                if idx_row + 1 < len(all_rows):
+                    next_row = all_rows[idx_row + 1][2]
+                    shared_raw = (int(row) & int(next_row)).bit_count()
+                    if shared_raw > 0:
+                        barriers_seq += shared_raw
+                        barrier_layers += 1
+
+            # Certify Knill barrier (b_rounds = d_fac) in Z + X
+            knill_unit_err = Fraction(0, 1)
+            knill_ticks = 0
+            for sk in ("Z", "X"):
+                kcirc, kmeta = build_placement_b_knill_circuit(
+                    d_fac, sector=sk, b_rounds=d_fac, split_detectors=True, with_spectator_idles=True
+                )
+                knill_ticks = max(knill_ticks, int(kmeta["ticks"]))
+                mg_k = extract_matching_graph_from_circuit(kcirc, p_str_f, sector=sk, noise=dec_noise)
+                mp_k = certify_matching_peierls(mg_k, mgf_mode=mgf)
+                knill_unit_err += Fraction(mp_k["ler_hi_exact"])
+
+            cliff_core = Fraction(0, 1)
+            for seg_sz, cnt in sorted(seg_counts.items()):
+                ops_seg = _balanced_tree_ops(seg_sz, r_se)
+                sz_c = build_aft_surface_circuit(
+                    d_fac, seg_sz, ["Z"] * seg_sz, ops_seg, ["Z"] * seg_sz, [(seg_sz - 1, "Z")], name=f"aft_fac_seg_z_s{seg_sz}_d{d_fac}"
+                )
+                sx_c = build_aft_surface_circuit(
+                    d_fac, seg_sz, ["X"] * seg_sz, ops_seg, ["X"] * seg_sz, [(0, "X")], name=f"aft_fac_seg_x_s{seg_sz}_d{d_fac}"
+                )
+                rz = extract_lop_matching_graph(sz_c, p_frac, noise_model=noise_model, noise_rates=noise_rates)
+                rx = extract_lop_matching_graph(sx_c, p_frac, noise_model=noise_model, noise_rates=noise_rates)
+                cliff_core += cnt * (rz["ler_hi"] + rx["ler_hi"])
+            cliff_core += barriers_seq * knill_unit_err
+            internal_support_certified = min(s_cap, max(seg_counts.keys(), default=2))
+            n_internal_barriers = barriers_seq
+            fac_barrier_ticks = barrier_layers * knill_ticks
+            n_cnot2_wins = sum(seg_counts.values())
+            t_batch_phys = max(1, t_seed + cnot_depth * step_ticks + fac_barrier_ticks)
+            n_mem_wins = n_blocks
+            mem_err_tot = n_blocks * mem_per_blk_round
+            k_s0 = int(seed_info.get("retry_cap_stage0", 1))
+            s0_ports = max(1, k_s0 * fac.n)
+            # Peak concurrent Knill barrier ancillas: up to fac.n raw blocks in parallel across a layer
+            peak_conc_barriers = max(1, fac.n if n_internal_barriers > 0 else 0)
+            unit_qubits = (
+                n_blocks * block_phys_q
+                + peak_conc_barriers * 2 * block_phys_q
+                + s0_ports * int(seed_info["stage0_qubits_per_seed"])
+            )
 
     handoff_err = _nonneg_rat(seed_info["handoff_error_exact"], "seed.handoff_error_exact")
     exh_s0 = _nonneg_rat(seed_info["retry_exhaustion_per_seed"], "seed.retry_exhaustion_per_seed")
-    eps_cliff = (
-        Fraction(0, 1)
-        if p_frac == 0
-        else (
-            n_cnot2_wins * cnot2_ler
-            + n_mem_wins * mem_ler
-            + fac.n * (handoff_err + exh_s0)
+    if not placed_internal_support:
+        eps_cliff = (
+            Fraction(0, 1)
+            if p_frac == 0
+            else (
+                n_cnot2_wins * cnot2_ler
+                + n_mem_wins * mem_ler
+                + fac.n * (handoff_err + exh_s0)
+            )
         )
-    )
+    else:
+        eps_cliff = (
+            Fraction(0, 1)
+            if p_frac == 0
+            else (cliff_core + mem_err_tot + fac.n * (handoff_err + exh_s0))
+        )
     p_acc_b, eps_batch = bayes_batch_contract(
         p_acc_dist_1=p_acc1,
         eps_dist_1=eps1,
         eps_cliff=eps_cliff,
         k_blk=1,
     )
-
-    k_s0 = int(seed_info.get("retry_cap_stage0", 1))
-    s0_ports = max(1, k_s0 * fac.n)
-    block_phys_q = int(cnot2_z["stride"])
-    unit_qubits = n_blocks * block_phys_q + s0_ports * int(seed_info["stage0_qubits_per_seed"])
 
     return {
         "catalog_name": fac_name,
@@ -208,6 +424,10 @@ def _certify_surface_lop_single_stage(
         "block_phys_qubits": block_phys_q,
         "outputs_per_batch": outputs_per_batch,
         "batch_correlated": True,
+        "placed_internal_support": bool(placed_internal_support),
+        "internal_support_certified": internal_support_certified,
+        "n_internal_barriers": n_internal_barriers,
+        "fac_barrier_ticks": fac_barrier_ticks,
         "n_cnot2_windows": n_cnot2_wins,
         "cnot_depth": cnot_depth,
         "n_mem_windows": n_mem_wins,
@@ -234,6 +454,11 @@ def certify_aft_factory(spec: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("HEURISTIC-FORMULA-FORBIDDEN: unverified factory heuristic formula prohibited")
     if not bool(spec.get("batch_correlated", True)):
         raise ValueError("FACTORY-BATCH-CORRELATION-MISMATCH: AFT batch factory requires batch_correlated=True")
+    if bool(spec.get("force_s2_override", False)) or bool(spec.get("internal_s2_override", False)):
+        raise ValueError("AFT-LOP-WEIGHT-UNDERCOUNT: overriding factory internal multi-block support to |S|=2 is forbidden")
+    placed_internal = bool(spec.get("placed_internal_support", False))
+    fac_b_smax = spec.get("factory_barrier_s_max")
+    ded_out = bool(spec.get("dedicated_outputs", True))
 
     p_frac = parse_exact_probability(spec.get("physical_p", "1/10000"), allow_zero=True, allow_one=False, max_half=True)
     noise_model = str(spec.get("noise_model", "IID-Dep"))
@@ -342,6 +567,9 @@ def certify_aft_factory(spec: dict[str, Any]) -> dict[str, Any]:
             noise_model=noise_model,
             noise_rates=noise_rates,
             seed_info=seed_info,
+            placed_internal_support=placed_internal,
+            factory_barrier_s_max=fac_b_smax,
+            dedicated_outputs=ded_out,
         )
         r_s1 = Fraction(s1["output_error_exact"])
         if r_s1 >= Fraction(1, 2):
@@ -365,6 +593,9 @@ def certify_aft_factory(spec: dict[str, Any]) -> dict[str, Any]:
             noise_model=noise_model,
             noise_rates=noise_rates,
             seed_info=s2_seed,
+            placed_internal_support=placed_internal,
+            factory_barrier_s_max=fac_b_smax,
+            dedicated_outputs=ded_out,
         )
         p1_acc = Fraction(s1["accept_prob_lower_exact"])
         k_s1_retry = _pos_int(spec.get("stage1_retry_cap", 4), "stage1_retry_cap")
@@ -421,6 +652,9 @@ def certify_aft_factory(spec: dict[str, Any]) -> dict[str, Any]:
             noise_model=noise_model,
             noise_rates=noise_rates,
             seed_info=seed_info,
+            placed_internal_support=placed_internal,
+            factory_barrier_s_max=fac_b_smax,
+            dedicated_outputs=ded_out,
         )
         s1_clean = {k: v for k, v in s1.items() if not k.startswith("_raw_")}
         res_out = {
