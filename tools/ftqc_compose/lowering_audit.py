@@ -133,7 +133,7 @@ def _audit_lowering_v4(
             "CLOCK-UNIT-MISSING: ftqc_algo_cert-4 requires schedule.clock_unit in ('surface_rounds', 'physical_ticks')"
         )
     clock_kappa = 6 if clock_unit == "surface_rounds" else 1
-    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-bb", "concat-rs-uhr", "aft-correlated-cert"):
+    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-bb", "concat-rs-uhr", "aft-correlated-cert", "composed-zones"):
         if clock_unit != "physical_ticks":
             raise ValueError(
                 f"CLOCK-UNIT-MISSING: engine {ft_eng!r} requires clock_unit='physical_ticks', got {clock_unit!r}"
@@ -142,8 +142,16 @@ def _audit_lowering_v4(
             raise ValueError(
                 f"AFT-CONNECTIVITY-VIOLATION: aft-correlated-cert requires All-to-All, got {spec.get('connectivity')!r}"
             )
-        qldpc_facs = ftb.get("surface_factories", {}) if ft_eng == "aft-correlated-cert" else ftb.get("qldpc_factories", {})
-        der_facs = ft_info.get("aft_factories", {}) if ft_eng == "aft-correlated-cert" else ft_info.get("qldpc_factories", {})
+        if ft_eng == "composed-zones":
+            qldpc_facs = {
+                str(f["resource"]): f
+                for f in ftb.get("factories", [])
+                if isinstance(f, dict) and f.get("kind") == "surface_factory"
+            }
+            der_facs = ft_info.get("factories", {})
+        else:
+            qldpc_facs = ftb.get("surface_factories", {}) if ft_eng == "aft-correlated-cert" else ftb.get("qldpc_factories", {})
+            der_facs = ft_info.get("aft_factories", {}) if ft_eng == "aft-correlated-cert" else ft_info.get("qldpc_factories", {})
         for rkind, qf in qldpc_facs.items():
             qscheme = str(qf.get("scheme", ""))
             if qscheme in SURFACE_ROUND_FACTORY_SCHEMES:
@@ -245,7 +253,7 @@ def _audit_lowering_v4(
                             )
 
     # 4. Per-sector Window Wall & pipeline qubit reservation on qLDPC & AFT windowed engines
-    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-uhr", "aft-correlated-cert") or (
+    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-uhr", "aft-correlated-cert", "composed-zones") or (
         ft_eng == "concat-rs-bb" and isinstance(lmap.get("block_packing"), dict)
     ):
         bp = lmap.get("block_packing")
@@ -283,7 +291,25 @@ def _audit_lowering_v4(
                     f"UNPAID-PIPELINING-BUFFER: pipeline_buffer_qubits={b_pipe} not covered by logical capacity "
                     f"({n_blk * k_blk} vs {max(req_k, dag_w) + b_pipe}) or non-factory physical budget"
                 )
-        if req_phys_blk > 0 and non_fac_q < n_blk * req_phys_blk + bridge_q:
+        if ft_eng == "composed-zones" and isinstance(ft_info.get("zones"), list) and ft_info["zones"]:
+            sum_zone_phys = sum(int(z.get("total_physical_qubits", 0)) for z in ft_info["zones"])
+            knill_br_q = sum(
+                int(br.get("bridge_qubits", 0))
+                for br in ft_info.get("bridges", [])
+                if br.get("kind") == "placement_b_knill"
+            )
+            non_knill_br_q = sum(
+                int(br.get("bridge_qubits", 0))
+                for br in ft_info.get("bridges", [])
+                if br.get("kind") != "placement_b_knill"
+            )
+            res_bar_ftb = int(ftb.get("reserved_barrier_qubits", 0))
+            req_aux_la = non_knill_br_q + max(knill_br_q, res_bar_ftb)
+            if non_fac_q < sum_zone_phys + req_aux_la:
+                raise ValueError(
+                    f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < zones({sum_zone_phys}) + aux({req_aux_la})"
+                )
+        elif req_phys_blk > 0 and non_fac_q < n_blk * req_phys_blk + bridge_q:
             raise ValueError(
                 f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < n_blocks({n_blk}) * {req_phys_blk} + bridge({bridge_q})"
             )
@@ -419,7 +445,7 @@ def audit_lowering(
     )
 
     covered_magic_units = 0
-    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "windowed-symplectic-cluster-cert", "concat-rs-bb", "concat-rs-uhr", "concat-2d-grid", "aft-correlated-cert"):
+    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "windowed-symplectic-cluster-cert", "concat-rs-bb", "concat-rs-uhr", "concat-2d-grid", "aft-correlated-cert", "composed-zones"):
         cons_res = ftb.get("consumed_resources", {})
         res_equiv = lmap.get("resource_to_magic_units", {})
         for rkind, rcnt in cons_res.items():
@@ -569,10 +595,72 @@ def audit_lowering(
             raise ValueError(
                 f"LOWERING-MISSING: aft_windows total count {total_aft_wins} < lowered requirement {min_aft}"
             )
+    elif strict and ft_eng == "composed-zones":
+        if not ft_info.get("zones"):
+            raise ValueError("COMPOSED-ZONES-MISSING: ft_info.zones cannot be empty")
+        if not ft_info.get("blocks"):
+            raise ValueError("LOWERING-MISSING: composed-zones requires non-empty certified blocks")
     elif ft_eng == "concat-2d-grid":
         from .concat_2d_grid import validate_concat_2d_grid_lowering
 
         validate_concat_2d_grid_lowering(spec, logical_out, sched_info, ft_info, strict=strict)
+
+    pw_lmap = lmap.get("placed_windows") if isinstance(lmap, dict) else None
+    need_nl_check = pw_lmap is not None or bool(spec.get("strict_netlist", False)) or (strict and ft_eng == "composed-zones")
+    div_lbl = str(spec.get("division_name") or spec.get("division_id") or ftb.get("division_name") or ftb.get("division_id") or "")
+    if need_nl_check and div_lbl:
+        low_div = div_lbl.lower()
+        if spec.get("connectivity") == "All-to-All" and ("2d-grid" in low_div or "2d_grid" in low_div or "grid surface" in low_div):
+            raise ValueError(f"DIVISION-LABEL-MISMATCH: All-to-All incompatible with division {div_lbl!r}")
+        if spec.get("connectivity") == "2D-Grid" and "all-to-all" in low_div:
+            raise ValueError(f"DIVISION-LABEL-MISMATCH: 2D-Grid incompatible with division {div_lbl!r}")
+    q_chk_nl = next((c for c in spec.get("logical_checks", []) if isinstance(c, dict) and isinstance(c.get("qasm3"), str)), None)
+    if need_nl_check and q_chk_nl is not None:
+        from ftqc_lang.composed_zones import validate_netlist_against_composed_zones
+        from ftqc_lang.netlist_checker import verify_placed_netlist
+
+        if strict and ft_eng == "composed-zones" and (not isinstance(pw_lmap, list) or not pw_lmap):
+            raise ValueError(
+                "LOWERING-MISSING: strict composed-zones requires non-empty lowering_map.placed_windows when QASM3 is present"
+            )
+        act_boxes_nl = [b for b in spec.get("schedule", {}).get("boxes", []) if b.get("kind") == "active"]
+        act_span_nl = (
+            max(int(b["t_end"]) for b in act_boxes_nl) - min(int(b["t_start"]) for b in act_boxes_nl)
+            if act_boxes_nl
+            else int(spec.get("schedule", {}).get("D_ticks", 0))
+        )
+        bridges_nl = ftb.get("bridges", [])
+        res_bar_nl = lmap.get("reserved_barrier_qubits") if isinstance(lmap, dict) else None
+        if res_bar_nl is None:
+            res_bar_nl = ftb.get("reserved_barrier_qubits")
+        if res_bar_nl is None:
+            res_bar_nl = sum(
+                int(br.get("bridge_qubits", 0))
+                for br in bridges_nl
+                if br.get("kind") == "placement_b_knill"
+            )
+        res_br_nl = None
+        if ft_eng == "composed-zones":
+            fac_q_nl = int(sched_info.get("peak_factory_qubits", 0)) or sum(
+                int(fb.get("q_span", 0)) for fb in sched_info.get("factories", [])
+            )
+            zone_q_nl = sum(int(z.get("total_physical_qubits", 0)) for z in ft_info.get("zones", []))
+            res_br_nl = max(0, int(sched_info.get("Q_peak", 0)) - fac_q_nl - zone_q_nl - int(res_bar_nl or 0))
+        nl_audit = verify_placed_netlist(
+            qasm_text=q_chk_nl["qasm3"],
+            placed_windows=pw_lmap if isinstance(pw_lmap, list) else [],
+            magic_templates=lmap.get("magic_templates") if isinstance(lmap, dict) else None,
+            reaction_latency_ticks=int(lmap.get("reaction_latency_ticks", 0)) if isinstance(lmap, dict) else 0,
+            active_span_ticks=act_span_nl,
+            reserved_barrier_qubits=int(res_bar_nl or 0),
+            bridges=bridges_nl,
+            min_aft_windows_declared=lmap.get("min_aft_windows") if isinstance(lmap, dict) else None,
+            connectivity=spec.get("connectivity"),
+            division_name=div_lbl or None,
+            reserved_bridge_qubits=res_br_nl,
+        )
+        if strict and ft_eng == "composed-zones":
+            validate_netlist_against_composed_zones(nl_audit, ftb, ft_info, sched_info)
 
     if strict and ft_eng in ("concat-rs-bb", "concat-rs-uhr"):
         lp_map = lmap.get("lowering_path")
