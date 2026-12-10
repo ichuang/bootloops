@@ -149,6 +149,25 @@ def leg_p6_refusals_and_ftqc_verify() -> str:
     except BorrowedIdRefusalError as exc:
         assert exc.code == "NON-CLIFFORD-CHECK-LEAK"
 
+    # 1b. l=4 third-level target (gen_deg==0, nc_deg>0) allowed; l=4 Clifford (nc_deg==0) refused
+    good_l4_3rd = BorrowedIdentityFactory(
+        k=3,
+        r=1,
+        l=4,
+        columns=(0b1000, 0b1001, 0b1010, 0b1011, 0b1100, 0b1101, 0b1110, 0b1111),
+        coeffs=(2, 2, 2, 2, 2, 2, 2, 2),
+        name="l4_3rd_level_ccz",
+    )
+    alg_l4 = good_l4_3rd.verify_algebraic_structure()
+    assert alg_l4["third_level_target_in_higher_l"] is True and alg_l4["dominant_non_clifford_degree"] == 3
+
+    bad_l4_cliff = BorrowedIdentityFactory(k=1, r=1, l=4, columns=(0b10, 0b11), coeffs=(4, 4), name="bad_l4_cliff")
+    try:
+        bad_l4_cliff.verify_algebraic_structure()
+        raise AssertionError("Expected TRIVIAL-STABILIZER-OUTPUT on l=4 Clifford")
+    except BorrowedIdRefusalError as exc:
+        assert exc.code == "TRIVIAL-STABILIZER-OUTPUT"
+
     # 2. Check deg-1 leak refusal
     bad_chk = BorrowedIdentityFactory(k=1, r=1, l=3, columns=(0b10,), coeffs=(1,), name="bad_chk")
     try:

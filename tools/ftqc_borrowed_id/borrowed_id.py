@@ -256,10 +256,10 @@ class BorrowedIdentityFactory:
         target = LevelLPhasePoly.from_terms(self.k, self.l, out_anf_terms, label=self.name)
         gen_deg = target.dominant_level_l_degree()
         nc_deg = target.dominant_non_clifford_degree() if self.l >= 3 else gen_deg
-        if require_non_clifford and gen_deg == 0:
+        if require_non_clifford and nc_deg == 0:
             raise BorrowedIdRefusalError(
                 "TRIVIAL-STABILIZER-OUTPUT",
-                f"Factory {self.name!r} deposits a trivial lower-level state at level l={self.l}",
+                f"Factory {self.name!r} deposits a trivial Clifford/stabilizer state at level l={self.l}",
                 {"l": self.l, "k": self.k},
             )
 
@@ -269,6 +269,7 @@ class BorrowedIdentityFactory:
             "clean_target": clean_target,
             "dominant_level_l_degree": gen_deg,
             "dominant_non_clifford_degree": nc_deg,
+            "third_level_target_in_higher_l": bool(self.l >= 4 and gen_deg == 0 and nc_deg > 0),
             "check_s_corrections": check_s_pow,
             "check_cz_corrections": sorted(check_cz),
             "output_check_cz_corrections": sorted(out_chk_cz),
