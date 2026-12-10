@@ -116,6 +116,10 @@
     "cmd": "python3 tools/ftqc_gadgets/selftest.py && python3 -m unittest ftqc_gadgets.test_carry_tape ftqc_gadgets.test_carry_rails ftqc_gadgets.test_graded_teleport ftqc_gadgets.test_rail_shift_tape ftqc_gadgets.test_folded_rail_shift ftqc_gadgets.test_bch_fetch_tape ftqc_gadgets.test_bch_writeback ftqc_gadgets.test_crt_rotation ftqc_gadgets.test_crt_audit ftqc_gadgets.test_bch_fused ftqc_gadgets.test_packed_fourth ftqc_gadgets.test_cyclic_mesh ftqc_gadgets.test_polynomial_route_audit ftqc_gadgets.test_packed_four_window ftqc_gadgets.test_lifted_surgery",
     "cwd": "root"
   },
+  "ftqc_lang": {
+    "cmd": "python3 tools/ftqc_lang/selftest.py",
+    "cwd": "root"
+  },
   "ftqc_magic": {
     "cmd": "python3 tools/ftqc_magic/selftest.py && python3 -m unittest ftqc_magic.test_action_program ftqc_magic.test_soft_reference ftqc_magic.test_soft_factory",
     "cwd": "root"

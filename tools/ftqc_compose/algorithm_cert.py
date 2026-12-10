@@ -68,6 +68,7 @@ ENGINE_VERSIONS = {
     "concat-rs-uhr": "concat-rs-uhr-1",
     "concat-2d-grid": "concat-2d-grid-1",
     "aft-correlated-cert": "aft-correlated-cert-1",
+    "composed-zones": "composed-zones-1",
 }
 _V4_QLDPC_SCHEMES = frozenset(
     {
@@ -3858,6 +3859,23 @@ def _eval_ft_bound(
 
         eff_rates = noise_rates if noise_rates is not None else {k: p for k in NOISE_RATE_KEYS}
         return eval_aft_ft_bound(
+            ft_spec,
+            p,
+            noise_model,
+            sched_info,
+            closed_box,
+            strict=strict,
+            strict_v4=strict_v4,
+            noise_rates=eff_rates,
+            raw_schedule=raw_schedule,
+            connectivity=connectivity,
+        )
+
+    if eng == "composed-zones":
+        from ftqc_lang.composed_zones import eval_composed_zones_ft_bound
+
+        eff_rates = noise_rates if noise_rates is not None else {k: p for k in NOISE_RATE_KEYS}
+        return eval_composed_zones_ft_bound(
             ft_spec,
             p,
             noise_model,
