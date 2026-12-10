@@ -133,7 +133,7 @@ def _audit_lowering_v4(
             "CLOCK-UNIT-MISSING: ftqc_algo_cert-4 requires schedule.clock_unit in ('surface_rounds', 'physical_ticks')"
         )
     clock_kappa = 6 if clock_unit == "surface_rounds" else 1
-    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-bb", "aft-correlated-cert"):
+    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-bb", "concat-rs-uhr", "aft-correlated-cert"):
         if clock_unit != "physical_ticks":
             raise ValueError(
                 f"CLOCK-UNIT-MISSING: engine {ft_eng!r} requires clock_unit='physical_ticks', got {clock_unit!r}"
@@ -245,7 +245,9 @@ def _audit_lowering_v4(
                             )
 
     # 4. Per-sector Window Wall & pipeline qubit reservation on qLDPC & AFT windowed engines
-    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "aft-correlated-cert"):
+    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-uhr", "aft-correlated-cert") or (
+        ft_eng == "concat-rs-bb" and isinstance(lmap.get("block_packing"), dict)
+    ):
         bp = lmap.get("block_packing")
         if not isinstance(bp, dict):
             raise ValueError("LOWERING-MISSING: ftqc_algo_cert-4 qLDPC engine requires lowering_map.block_packing")
@@ -258,11 +260,20 @@ def _audit_lowering_v4(
 
         rb = ft_info.get("resource_breakdown", {})
         q_peak = int(rb.get("Q_peak", sched_info.get("Q_peak", 0)))
-        fac_q = int(rb.get("factory_qubits", 0))
-        bridge_q = int(ftb.get("knill_ancilla_qubits", ftb.get("surgery_bridge_qubits", rb.get("knill_ancilla_qubits", rb.get("surgery_bridge_qubits", 0)))))
+        fac_q = int(rb.get("factory_qubits", ft_info.get("factory_qubits", 0)))
+        bridge_q = int(ftb.get("knill_ancilla_qubits", ftb.get("surgery_bridge_qubits", rb.get("knill_ancilla_qubits", rb.get("surgery_bridge_qubits", ft_info.get("surgery_bridge_qubits", 0))))))
         non_fac_q = q_peak - fac_q
-        blocks = ft_info.get("blocks", [])
-        req_phys_blk = max((int(blk.get("physical_qubits_per_block", 0)) for blk in blocks), default=0)
+        blocks = ft_info.get("blocks") or ft_info.get("certified_cluster_terms", [])
+        mem_blocks = [
+            blk
+            for blk in blocks
+            if blk.get("source") == "live_windowed_qldpc_cluster"
+            or (
+                str(blk.get("role", "")) in ("", "spectator_idle", "data_window", "memory", "idle")
+                and str(blk.get("circuit_kind", "")) not in ("two_block_cnot", "transversal_cnot")
+            )
+        ]
+        req_phys_blk = max((int(blk.get("physical_qubits_per_block", 0)) for blk in mem_blocks), default=0)
 
         if k_pipe >= 2:
             logical_capacity_ok = (n_blk * k_blk >= max(req_k, dag_w) + b_pipe)
@@ -287,7 +298,7 @@ def _audit_lowering_v4(
         z_wins = 0
         win_ticks_x = 0
         win_ticks_z = 0
-        for blk in blocks:
+        for blk in mem_blocks:
             cnt = int(blk.get("count", 1))
             sec = str(blk.get("sector", "XZ")).upper()
             wt = int(blk.get("window_ticks", lmap.get("window_ticks", 20)))
@@ -308,6 +319,16 @@ def _audit_lowering_v4(
             raise ValueError(
                 f"WINDOW-WALL-UNDERCOUNT: missing certified memory windows in X ({x_wins}) or Z ({z_wins}) sector"
             )
+        if bool(lmap.get("window_ticks_certified", False)):
+            if any(
+                str(blk.get("model_scope", "")) == "static" and int(blk.get("window_ticks", 0)) > 20
+                for blk in mem_blocks
+            ):
+                raise ValueError("WINDOW-TICKS-INFLATED: static memory cluster term cannot certify window_ticks > 20")
+            if "window_ticks" in lmap and int(lmap["window_ticks"]) > min(win_ticks_x, win_ticks_z):
+                raise ValueError(
+                    f"WINDOW-TICKS-INFLATED: lowering_map.window_ticks={lmap['window_ticks']} > certified min=({win_ticks_x}, {win_ticks_z})"
+                )
         min_nw_x = n_blk * ((d_live + win_ticks_x - 1) // win_ticks_x)
         min_nw_z = n_blk * ((d_live + win_ticks_z - 1) // win_ticks_z)
         if bool(lmap.get("omit_spectator_idles", False)):
@@ -398,7 +419,7 @@ def audit_lowering(
     )
 
     covered_magic_units = 0
-    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "windowed-symplectic-cluster-cert", "concat-rs-bb", "concat-2d-grid", "aft-correlated-cert"):
+    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "windowed-symplectic-cluster-cert", "concat-rs-bb", "concat-rs-uhr", "concat-2d-grid", "aft-correlated-cert"):
         cons_res = ftb.get("consumed_resources", {})
         res_equiv = lmap.get("resource_to_magic_units", {})
         for rkind, rcnt in cons_res.items():
@@ -511,7 +532,7 @@ def audit_lowering(
                 raise ValueError(
                     f"UNCOSTED-ANCILLA-RETRY: non-factory/non-bridge qubits {non_fac_q} < n_blocks({n_blk}) * physical_qubits_per_block({req_phys_blk})"
                 )
-    elif strict and ft_eng in ("windowed-cluster-cert", "concat-rs-bb"):
+    elif strict and ft_eng in ("windowed-cluster-cert", "concat-rs-bb", "concat-rs-uhr"):
         total_cluster_wins = sum(int(c.get("count", 1)) for c in ftb.get("certified_cluster_terms", []))
         if "qldpc_study" in ftb:
             total_cluster_wins += int(lmap.get("live_qldpc_windows", 1))
@@ -553,7 +574,7 @@ def audit_lowering(
 
         validate_concat_2d_grid_lowering(spec, logical_out, sched_info, ft_info, strict=strict)
 
-    if strict and ft_eng == "concat-rs-bb":
+    if strict and ft_eng in ("concat-rs-bb", "concat-rs-uhr"):
         lp_map = lmap.get("lowering_path")
         lgl_ft = ftb.get("logical_gate_lowering")
         lp_ft = lgl_ft.get("path") if isinstance(lgl_ft, dict) else None
@@ -575,7 +596,7 @@ def audit_lowering(
         elif lp_map == "path2_transversal_rs":
             q_facs = ftb.get("qldpc_factories", {})
             for rk, qf in (q_facs.items() if isinstance(q_facs, dict) else ()):
-                if isinstance(qf, dict) and str(qf.get("scheme", "")) != "two-tier-rs-ccz":
+                if isinstance(qf, dict) and str(qf.get("scheme", "")) not in ("two-tier-rs-ccz", "uhr-two-tier-rs-ccz"):
                     raise ValueError(f"C79-INVALID-PATH2-MAGIC: {rk!r} uses {qf.get('scheme')!r}")
 
     out = {

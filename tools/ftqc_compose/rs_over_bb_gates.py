@@ -45,7 +45,18 @@ def _cached_canonical_rs_code(s_data: int, n_outer: int, d_outer: int, basis_mod
     key = (int(s_data), int(n_outer), int(d_outer), str(basis_mode))
     hit = _CANON_RS_CACHE.get(key)
     if hit is None:
-        hit = qrs.canonical_rs_code(key[0], key[1], key[2], basis_mode=key[3])
+        if key[0] > 12 and key[0] % 6 == 0 and key[1] <= 64:
+            from ftqc_uhr_gadgets.two_tier_uhr_factory import build_parallel_grs_uhr_code
+
+            hit = build_parallel_grs_uhr_code(
+                key[0],
+                n_outer=key[1],
+                d_outer=key[2],
+                s_sym=6,
+                basis_mode=key[3],
+            )
+        else:
+            hit = qrs.canonical_rs_code(key[0], key[1], key[2], basis_mode=key[3])
         _CANON_RS_CACHE[key] = hit
     return hit
 
@@ -514,17 +525,26 @@ def verify_bb_fold_h_outer_code(
     bb_code: str = "bb72",
 ) -> dict[str, Any]:
     """Verify Path 2 Fold-H compatibility against alternating BB logical action M_sigma != I_12."""
+    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
     _reject_floats(outer_spec, "outer_code")
     _reject_floats(fold_h_spec, "fold_h")
-    m_bb = _bb_fold_h_m_sigma(bb_code)
-    ident = [[1 if i == j else 0 for j in range(12)] for i in range(12)]
-    if m_bb == ident:
-        raise ValueError(f"Internal error: expected alternating M_sigma != I_12 on {bb_code}")
-
+    code_obj = load_uhr_css_code(bb_code)
+    is_bb = (getattr(code_obj, "meta", {}) or {}).get("family") == "bb"
     fh_mode = str(fold_h_spec.get("mode", ""))
     s_data = _pos_int(outer_spec.get("s_data", 12), "outer_code.s_data")
     n_outer = _pos_int(outer_spec["n_outer"], "outer_code.n_outer")
     d_outer = _pos_int(outer_spec["d_outer"], "outer_code.d_outer")
+
+    if fh_mode == "self_dual_f64":
+        if not is_bb:
+            raise ValueError(
+                f"C80-NON-SELF-DUAL-FOLD-H: self_dual_f64 requires alternating BB code, got {bb_code!r}"
+            )
+        m_bb = _bb_fold_h_m_sigma(bb_code)
+        ident = [[1 if i == j else 0 for j in range(12)] for i in range(12)]
+        if m_bb == ident:
+            raise ValueError(f"Internal error: expected alternating M_sigma != I_12 on {bb_code}")
 
     if fh_mode == "self_dual_f64":
         if s_data != 12 or n_outer > 64:
@@ -578,6 +598,7 @@ def verify_bb_fold_h_outer_code(
         }
 
     if fh_mode == "psi_cz_teleport":
+        _cached_canonical_rs_code(s_data, n_outer, d_outer, str(outer_spec.get("basis_mode", "self_dual")))
         anc_blks = _pos_int(fold_h_spec.get("ancilla_blocks", 0), "fold_h.ancilla_blocks")
         if anc_blks < n_outer:
             raise ValueError(f"C80-FOLD-H-TELEPORT-ANCILLA: ancilla_blocks={anc_blks} < n_outer={n_outer}")
@@ -588,7 +609,7 @@ def verify_bb_fold_h_outer_code(
         return {
             "mode": "psi_cz_teleport",
             "bb_code": bb_code,
-            "m_sigma_alternating": True,
+            "m_sigma_alternating": bool(is_bb),
             "ancilla_blocks": anc_blks,
             "cat_verify_rounds": cat_rounds,
             "unit_error_exact": unit_err,
@@ -622,10 +643,11 @@ def certify_two_tier_rs_ccz_factory(
             "C79-SAME-SHOT-CCZ-CORRELATION: 64T->2CCZ inside single [8,1,2]_8 block forbidden; require cross-factory interleaving"
         )
 
+    s_data = _pos_int(factory_spec.get("s_data", 12), "two_tier_rs_ccz.s_data")
     k_reg = _pos_int(factory_spec.get("K_reg", 0), "two_tier_rs_ccz.K_reg")
-    req_k_reg = 12 * k_outer
+    req_k_reg = s_data * k_outer
     if k_reg < req_k_reg:
-        raise ValueError(f"C79-UNDERPROVISIONED-RS-CCZ: K_reg={k_reg} < 12*k_outer={req_k_reg}")
+        raise ValueError(f"C79-UNDERPROVISIONED-RS-CCZ: K_reg={k_reg} < {s_data}*k_outer={req_k_reg}")
 
     l_out = _nonneg_int(factory_spec.get("outer_stages", 1), "two_tier_rs_ccz.outer_stages")
     if l_out > 5:
@@ -722,7 +744,7 @@ def certify_two_tier_rs_ccz_factory(
             lead_err + Fraction(n_lower_cliffs, 1) * eps_cliff_stage + Fraction(n_banks, 1) * eps_bank_unit,
         )
 
-    phys_q_per_bb = _pos_int(factory_spec.get("phys_q_per_bb", 144), "phys_q_per_bb")
+    phys_q_per_bb = _pos_int(factory_spec.get("phys_q_per_blk", factory_spec.get("phys_q_per_bb", 144)), "phys_q_per_bb")
     p_in_conc = _pos_int(
         factory_spec.get("inner_parallel_factories", 1 if l_out == 0 else min(8, 8 ** l_out)),
         "two_tier_rs_ccz.inner_parallel_factories",
@@ -738,8 +760,9 @@ def certify_two_tier_rs_ccz_factory(
     t_tcx_fac = _nonneg_int(factory_spec.get("t_tcx", 21), "two_tier_rs_ccz.t_tcx")
     raw_triples = (8 ** l_out) * k_outer
     raw_inner_cycles = (raw_triples + p_in_conc - 1) // p_in_conc
+    t_mem_floor = _pos_int(factory_spec.get("t_mem", 20), "two_tier_rs_ccz.t_mem")
     min_fac_t = max(
-        20,
+        t_mem_floor,
         raw_inner_cycles * inner_unit_t
         + ((raw_triples * w_inj * t_tcx_fac + p_in_conc - 1) // p_in_conc)
         + n_banks * 2 * t_tcx_fac,
@@ -760,7 +783,7 @@ def certify_two_tier_rs_ccz_factory(
         "accept_prob_lower_exact": p_acc_final,
         "unit_qubits": decl_fac_q,
         "unit_ticks": decl_fac_t,
-        "outputs_per_batch": 12 * k_outer,
+        "outputs_per_batch": s_data * k_outer,
     }
 
 
@@ -798,8 +821,13 @@ def _verify_path1_or_path2_terms(
                 kind="cluster_cert", reg_id=reg_id, expected_sha256=ct.get("registry_sha256")
             )
             ler_t = Fraction(0, 1)
-            r_cert = int(payload.get("certified_component_radius", payload.get("r_cert", 2)))
-            n_phys_blk = int(payload.get("physical_qubits_per_block", 0))
+            _p_res = payload.get("result", payload) if isinstance(payload, dict) else {}
+            _qs_e = _e.get("qldpc_study", {}) if isinstance(_e.get("qldpc_study"), dict) else {}
+            r_cert = int(_p_res.get("certified_component_radius", _p_res.get("r_cert", 2)))
+            n_phys_blk = int(_e.get("physical_qubits_per_block", _p_res.get("physical_qubits_per_block", 0)))
+            w_ticks_t = int(ct.get("window_ticks", _e.get("window_ticks", _p_res.get("window_ticks", 21 if role == "tcx_gate" else 20))))
+            vcr_code = _e.get("code") or _p_res.get("code") or _qs_e.get("code") or ct.get("code")
+            vcr_sec = str(_e.get("sector") or _p_res.get("sector") or _qs_e.get("sector") or ct.get("sector") or "XZ").upper()
             subthresh = True
         else:
             vcr = verify_registry_cluster_term(
@@ -813,6 +841,23 @@ def _verify_path1_or_path2_terms(
             sha = str(vcr["sha256"])
             r_cert = int(vcr["r_cert"])
             n_phys_blk = int(vcr.get("physical_qubits_per_block", 0))
+            w_ticks_reg = vcr.get("window_ticks")
+            if str(vcr.get("model_scope", "")) == "circuit" and w_ticks_reg is not None and int(w_ticks_reg) >= 2:
+                if ct.get("window_ticks") is not None and int(ct["window_ticks"]) > int(w_ticks_reg):
+                    raise ValueError(
+                        f"WINDOW-TICKS-INFLATED: term {reg_id!r} window_ticks={ct['window_ticks']} > certified {w_ticks_reg}"
+                    )
+                w_ticks_t = int(w_ticks_reg)
+            else:
+                max_static_wt = int(w_ticks_reg) if (w_ticks_reg is not None and int(w_ticks_reg) >= 2) else 20
+                decl_wt = int(ct.get("window_ticks", max_static_wt))
+                if decl_wt > max_static_wt:
+                    raise ValueError(
+                        f"WINDOW-TICKS-INFLATED: term {reg_id!r} window_ticks={decl_wt} > allowed {max_static_wt}"
+                    )
+                w_ticks_t = decl_wt
+            vcr_code = vcr.get("code") or ct.get("code")
+            vcr_sec = str(vcr.get("sector") or ct.get("sector") or "XZ").upper()
             subthresh = bool(vcr["asymptotic_subthreshold"])
             if strict and not subthresh:
                 raise ValueError(f"ABOVE-KP-THRESHOLD: registry term {reg_id!r} not subthreshold at p={p}")
@@ -831,6 +876,11 @@ def _verify_path1_or_path2_terms(
             "r_cert": r_cert,
             "ler_exact": ler_t,
             "ler_upper": "0" if is_zero else str(ler_t),
+            "unit_ler_hi": "0" if is_zero else str(ler_t),
+            "window_ticks": w_ticks_t,
+            "sector": vcr_sec,
+            "code": vcr_code,
+            "physical_qubits_per_block": n_phys_blk,
             "asymptotic_subthreshold": subthresh,
         })
 
@@ -853,6 +903,7 @@ def verify_path1_fetch_alu(
     strict: bool,
     eff_rates: dict[str, Fraction],
     verify_magic_fn: Any,
+    strict_v4: bool = False,
 ) -> tuple[Fraction, dict[str, Any]]:
     """Verify Path 1 (Cold RS-BB Archive + LG-1 Bridge + Hot 2D Surface ALU)."""
     from .surface_magic_factory import (
@@ -890,8 +941,9 @@ def verify_path1_fetch_alu(
 
     d_ticks = int(sched_info.get("D_ticks", 0))
     total_cold_wins = tinfo["counts_by_role"].get("data_window", 0)
+    t_cold_win = max([int(s["window_ticks"]) for s in tinfo["summaries"] if s["role"] == "data_window"], default=20)
     if strict and d_ticks > 0:
-        req_cold_wins = 2 * n_outer * ((d_ticks + 19) // 20)
+        req_cold_wins = 2 * n_outer * ((d_ticks + t_cold_win - 1) // t_cold_win)
         if total_cold_wins < req_cold_wins:
             raise ValueError(
                 f"INSUFFICIENT-CLUSTER-WINDOWS: cold data_window count {total_cold_wins} < {req_cold_wins}"
@@ -986,7 +1038,12 @@ def verify_path1_fetch_alu(
     # C79: magic factories feed hot ALU (never direct 2D injection into unbridged RS)
     if bool(ft_spec.get("direct_magic_into_multi_block_rs", False)):
         raise ValueError("C79-DIRECT-MAGIC-INJECTION-INTO-RS: Path 1 magic must feed hot surface ALU only")
-    magic_err, derived_facs = verify_magic_fn(ft_spec, p, noise_model, eff_rates, sched_info, closed_box, strict)
+    try:
+        magic_err, derived_facs = verify_magic_fn(
+            ft_spec, p, noise_model, eff_rates, sched_info, closed_box, strict, strict_v4=strict_v4
+        )
+    except TypeError:
+        magic_err, derived_facs = verify_magic_fn(ft_spec, p, noise_model, eff_rates, sched_info, closed_box, strict)
 
     # Space accounting: Q_peak >= Q_cold + Q_hot + Q_bridge + Q_fac
     phys_q_per_bb = max(144, tinfo["max_phys_blk"])
@@ -1006,8 +1063,9 @@ def verify_path1_fetch_alu(
     retry_tail = Fraction(0, 1) if is_zero else (sched_info.get("retry_exhaustion_upper", Fraction(0, 1)) + Fraction(n_xfer_decl) * lg1_res["bank_exhaust_exact"])
     total_ft = min(Fraction(1, 1), outer_cold_err + xfer_err_total + hot_alu_err + magic_err + retry_tail)
 
+    eng_out = str(ft_spec.get("engine", "concat-rs-bb"))
     res_ft = {
-        "engine": "concat-rs-bb",
+        "engine": eng_out,
         "mode": "path1_fetch_alu",
         "path": "path1_fetch_alu",
         "noise_model": noise_model,
@@ -1041,6 +1099,7 @@ def verify_path2_transversal_rs(
     *,
     strict: bool,
     eff_rates: dict[str, Fraction],
+    strict_v4: bool = False,
 ) -> tuple[Fraction, dict[str, Any]]:
     """Verify Path 2 (Transversal BB tcx/fold_H + self-dual F_{2^6} GRS / |Psi_CZ> + two-tier RS-CCZ)."""
     _reject_floats(ft_spec, "ft_bound")
@@ -1071,7 +1130,7 @@ def verify_path2_transversal_rs(
     d_h = _nonneg_int(lgl.get("D_H", 0), "logical_gate_lowering.D_H")
 
     if calls_decl > 1 and calls_decl > s_data * k_outer:
-        raise ValueError(f"C80-SIMD-EXCEEDS-WIDTH: calls={calls_decl} > 12*k_outer={s_data * k_outer}")
+        raise ValueError(f"C80-SIMD-EXCEEDS-WIDTH: calls={calls_decl} > s_data*k_outer={s_data * k_outer}")
     if calls_decl == 1 and k_outer > 1 and w1_option not in ("2b_qalg_codewords", "2a_lane_extract"):
         raise ValueError(f"C80-TRACK-W1-CROSS-LANE: calls=1 with k_outer={k_outer} requires w1_option in ('2b_qalg_codewords', '2a_lane_extract')")
 
@@ -1085,14 +1144,40 @@ def verify_path2_transversal_rs(
     cnt_tcx = tinfo["counts_by_role"].get("tcx_gate", 0)
     cnt_fold_h = tinfo["counts_by_role"].get("fold_h_gate", 0)
     cnt_idle = tinfo["counts_by_role"].get("spectator_idle", 0) + tinfo["counts_by_role"].get("data_window", 0)
-    if (d_cx > 0 or d_ccz > 0) and cnt_tcx < 1:
-        raise ValueError("C80-MISSING-TCX-CERT: Path 2 CX/CCZ gates require certified tcx_gate cluster terms")
-    if d_h > 0 and cnt_fold_h < 1:
+    cnt_tcx_x = sum(s["count"] for s in tinfo["summaries"] if s["role"] == "tcx_gate" and s["sector"] in ("X", "XZ"))
+    cnt_tcx_z = sum(s["count"] for s in tinfo["summaries"] if s["role"] == "tcx_gate" and s["sector"] in ("Z", "XZ"))
+    cnt_idle_x = sum(
+        s["count"]
+        for s in tinfo["summaries"]
+        if s["role"] in ("spectator_idle", "data_window") and s["sector"] in ("X", "XZ")
+    )
+    cnt_idle_z = sum(
+        s["count"]
+        for s in tinfo["summaries"]
+        if s["role"] in ("spectator_idle", "data_window") and s["sector"] in ("Z", "XZ")
+    )
+    fold_h_spec = lgl.get("fold_h")
+    use_psi_cz = isinstance(fold_h_spec, dict) and str(fold_h_spec.get("mode", "")) == "psi_cz_teleport"
+    if (d_cx > 0 or d_ccz > 0 or (d_h > 0 and use_psi_cz)) and cnt_tcx < 1:
+        raise ValueError("C80-MISSING-TCX-CERT: Path 2 CX/CCZ/teleported-H gates require certified tcx_gate cluster terms")
+    if d_h > 0 and not use_psi_cz and cnt_fold_h < 1:
         raise ValueError("C80-MISSING-FOLD-H-CERT: Path 2 Hadamard gates require certified fold_h_gate cluster terms")
 
     bb_code = str(lgl.get("bb_code", "bb72"))
+    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
+    code_obj = load_uhr_css_code(bb_code)
+    is_bb_code = (getattr(code_obj, "meta", {}) or {}).get("family") == "bb"
+    phys_q_per_bb = (
+        144
+        if bb_code == "bb72"
+        else (
+            max(288, tinfo["max_phys_blk"])
+            if is_bb_code
+            else max(code_obj.n + len(code_obj.hx) + len(code_obj.hz), tinfo["max_phys_blk"])
+        )
+    )
     # Fold-H outer algebraic symmetry verification whenever H gates exist or self_dual_f64 declared
-    fold_h_spec = lgl.get("fold_h")
     fh_res = None
     if d_h > 0 or isinstance(fold_h_spec, dict):
         if not isinstance(fold_h_spec, dict):
@@ -1101,17 +1186,39 @@ def verify_path2_transversal_rs(
     else:
         _cached_canonical_rs_code(s_data, n_outer, d_outer, str(outer.get("basis_mode", "self_dual")))
 
-    # LG-4 timing & HS-3 spectator/waiting idle verification
-    t_tcx = _pos_int(lgl.get("T_tcx", 21), "logical_gate_lowering.T_tcx")
-    if t_tcx < 21:
-        raise ValueError(f"C80-TCX-TICKS-TOO-SMALL: T_tcx={t_tcx} < 21")
+    is_uhr_mode = (not is_bb_code) or (s_data != 12) or (str(ft_spec.get("engine", "")) == "concat-rs-uhr")
+    if strict:
+        for s_term in tinfo["summaries"]:
+            t_code = str(s_term.get("code") or "")
+            if (is_uhr_mode or strict_v4) and not t_code:
+                raise ValueError(f"REGISTRY-PARAM-MISMATCH: term {s_term['registry_id']!r} missing code metadata")
+            if t_code and t_code.lower() != bb_code.lower():
+                raise ValueError(
+                    f"REGISTRY-PARAM-MISMATCH: cluster term {s_term['registry_id']!r} code={t_code!r} != bb_code={bb_code!r}"
+                )
+
+    # LG-4 timing & HS-3 spectator/waiting idle verification (live window ticks from verified registry terms)
+    min_tcx_term = max([int(s["window_ticks"]) for s in tinfo["summaries"] if s["role"] == "tcx_gate"], default=21)
+    if is_bb_code and min_tcx_term < 21:
+        min_tcx_term = 21
+    t_tcx = _pos_int(lgl.get("T_tcx", min_tcx_term), "logical_gate_lowering.T_tcx")
+    if t_tcx < min_tcx_term:
+        raise ValueError(f"C80-TCX-TICKS-TOO-SMALL: T_tcx={t_tcx} < {min_tcx_term}")
     t_meas = _pos_int(lgl.get("T_meas", 1), "logical_gate_lowering.T_meas")
     delta_lat = _nonneg_int(lgl.get("Delta_lat", 0), "logical_gate_lowering.Delta_lat")
     t_tele = _pos_int(lgl.get("T_tele", 0), "logical_gate_lowering.T_tele")
     req_t_tele = 4 * t_tcx + 4 * t_meas
     if d_ccz > 0 and t_tele < req_t_tele:
         raise ValueError(f"C80-T-TELE-TOO-SMALL: T_tele={t_tele} < 4*T_tcx+4*T_meas={req_t_tele}")
-    t_fold_h = _pos_int(lgl.get("T_fold_h", 21), "logical_gate_lowering.T_fold_h")
+    min_fh_term = max([int(s["window_ticks"]) for s in tinfo["summaries"] if s["role"] == "fold_h_gate"], default=min_tcx_term if use_psi_cz else 21)
+    t_fold_h = _pos_int(lgl.get("T_fold_h", min_fh_term), "logical_gate_lowering.T_fold_h")
+    if d_h > 0:
+        if use_psi_cz and fh_res is not None and is_uhr_mode:
+            req_psi_t = (2 + int(fh_res["cat_verify_rounds"])) * t_tcx + 2 * t_meas
+            if t_fold_h < req_psi_t:
+                raise ValueError(f"C80-FOLD-H-TICKS-TOO-SMALL: psi_cz_teleport T_fold_h={t_fold_h} < {req_psi_t}")
+        elif t_fold_h < min_fh_term:
+            raise ValueError(f"C80-FOLD-H-TICKS-TOO-SMALL: T_fold_h={t_fold_h} < {min_fh_term}")
 
     req_d_ticks = d_ccz * (t_tele + delta_lat) + d_cx * t_tcx + d_h * t_fold_h
     d_ticks = int(sched_info.get("D_ticks", 0))
@@ -1119,13 +1226,26 @@ def verify_path2_transversal_rs(
         raise ValueError(f"C80-LATENCY-UNDERPRICED: D_ticks={d_ticks} < D_CCZ*(T_tele+Delta_lat)+D_CX*T_tcx+D_H*T_fold_h={req_d_ticks}")
 
     # HS-3 mandatory spectator & Delta_lat waiting idle block-ticks
+    t_mem_win = max(
+        [int(s["window_ticks"]) for s in tinfo["summaries"] if s["role"] in ("spectator_idle", "data_window")],
+        default=20,
+    )
     spec_blks_ccz = max(0, q_alg - 3) * n_outer * (t_tele + delta_lat) + min(3, q_alg) * n_outer * (delta_lat + t_tcx + t_meas)
     spec_blks_cx = max(0, q_alg - 2) * n_outer * t_tcx
     spec_blks_h = max(0, q_alg - 1) * n_outer * t_fold_h
     req_idle_blks = d_ccz * spec_blks_ccz + d_cx * spec_blks_cx + d_h * spec_blks_h
-    req_idle_wins = (req_idle_blks + 19) // 20
+    req_idle_wins = (req_idle_blks + t_mem_win - 1) // t_mem_win
     if strict and cnt_idle < req_idle_wins:
-        raise ValueError(f"C80-MISSING-SPECTATOR-IDLE: spectator_idle windows {cnt_idle} < required ceil({req_idle_blks}/20)={req_idle_wins}")
+        raise ValueError(f"C80-MISSING-SPECTATOR-IDLE: spectator_idle windows {cnt_idle} < required ceil({req_idle_blks}/{t_mem_win})={req_idle_wins}")
+    if strict and is_uhr_mode:
+        if (d_cx > 0 or d_ccz > 0 or (d_h > 0 and use_psi_cz)) and (cnt_tcx_x < 1 or cnt_tcx_z < 1):
+            raise ValueError(
+                f"MISSING-SECTOR-REGISTRY: UHR Path 2 requires both X ({cnt_tcx_x}) and Z ({cnt_tcx_z}) tcx_gate cluster terms"
+            )
+        if cnt_idle_x < req_idle_wins or cnt_idle_z < req_idle_wins:
+            raise ValueError(
+                f"C80-MISSING-SPECTATOR-IDLE: UHR Path 2 per-sector spectator_idle windows (X={cnt_idle_x}, Z={cnt_idle_z}) < required {req_idle_wins}"
+            )
 
     # Two-tier RS-CCZ magic verification (`C79`)
     cons_res = ft_spec.get("consumed_resources", {})
@@ -1141,7 +1261,10 @@ def verify_path2_transversal_rs(
             raise ValueError(f"C76-FREE-SIMD-MAGIC-OR-LATENCY: consumed magic {total_cons} < calls*n_ccz={n_ccz_needed}")
 
         tcx_unit_err = sum((s["ler_exact"] for s in tinfo["summaries"] if s["role"] == "tcx_gate"), Fraction(0, 1))
-        mem_unit_err = sum((s["ler_exact"] for s in tinfo["summaries"] if s["role"] == "spectator_idle"), Fraction(0, 1))
+        mem_unit_err = sum(
+            (s["ler_exact"] for s in tinfo["summaries"] if s["role"] in ("spectator_idle", "data_window")),
+            Fraction(0, 1),
+        )
         out_cap_w1 = calls_decl == 1 and w1_option == "2b_qalg_codewords"
         for rkind, rcnt_raw in cons_res.items():
             ncnt = _pos_int(rcnt_raw, f"consumed_resources[{rkind!r}]")
@@ -1151,15 +1274,117 @@ def verify_path2_transversal_rs(
             qf = q_facs.get(rkind)
             if not isinstance(qf, dict):
                 raise ValueError(f"C79-MISSING-FACTORY: missing qldpc_factories[{rkind!r}]")
-            p_in_ccz = Fraction(0, 1) if is_zero else _nonneg_rat(qf.get("inner_ccz_error_upper", "0"), f"{rkind}.inner_ccz_error_upper")
-            mres = certify_two_tier_rs_ccz_factory(
-                qf,
-                p_in_ccz,
-                tcx_unit_err,
-                outer_code={"n_outer": n_outer, "d_outer": d_outer},
-                p_mem_blk=mem_unit_err,
-                strict=strict,
-            )
+            qf_scheme = str(qf.get("scheme", "two-tier-rs-ccz"))
+            use_uhr_two_tier = strict_v4 or qf_scheme == "uhr-two-tier-rs-ccz" or s_data != 12 or str(ft_spec.get("engine", "")) == "concat-rs-uhr"
+            if use_uhr_two_tier:
+                from ftqc.registry import verify_registry_bound
+                from ftqc_uhr_gadgets.two_tier_uhr_factory import certify_uhr_two_tier_rs_ccz_factory
+
+                in_out_per_batch = None
+                qf_eff = dict(qf)
+                if is_zero:
+                    p_in_ccz = Fraction(0, 1)
+                elif isinstance(qf.get("inner_factory"), dict):
+                    from .algorithm_cert import _certify_surface_in_qldpc_slot, _certify_v4_qldpc_factory_slot
+                    from .qldpc_magic_factories import SURFACE_ROUND_FACTORY_SCHEMES
+
+                    infac = qf["inner_factory"]
+                    insch = str(infac.get("scheme", ""))
+                    if insch in ("two-tier-rs-ccz", "uhr-two-tier-rs-ccz"):
+                        raise ValueError(f"RECURSIVE-TWO-TIER-FACTORY: inner_factory cannot use {insch!r}")
+                    in_dec_cfg = ft_spec.get("decoder", {"algorithm": "equivariant_localized", "detector_range": 1})
+                    in_dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
+                    if insch in SURFACE_ROUND_FACTORY_SCHEMES:
+                        _in_err_tot, ires = _certify_surface_in_qldpc_slot(
+                            insch,
+                            infac,
+                            f"{rkind}.inner_factory",
+                            p,
+                            in_dec_noise,
+                            {"factories": []},
+                            1,
+                            False,
+                            strict_v4=True,
+                        )
+                    else:
+                        _in_err_tot, ires = _certify_v4_qldpc_factory_slot(
+                            insch,
+                            infac,
+                            f"{rkind}.inner_factory",
+                            p,
+                            noise_model,
+                            in_dec_noise,
+                            in_dec_cfg,
+                            {"factories": []},
+                            1,
+                            False,
+                            eff_rates,
+                        )
+                    p_in_ccz = _nonneg_rat(
+                        ires.get("output_error_exact", ires.get("output_error_upper", "1")),
+                        f"{rkind}.inner_factory.output_error",
+                    )
+                    in_q = int(ires.get("unit_qubits", 0))
+                    in_t = int(ires.get("unit_ticks", 0))
+                    if strict and (in_q <= 0 or in_t <= 0):
+                        raise ValueError(
+                            f"FACTORY-FOOTPRINT-MISMATCH: {rkind}.inner_factory returned invalid footprint ({in_q}x{in_t})"
+                        )
+                    qf_eff["inner_factory_unit_qubits"] = max(int(qf.get("inner_factory_unit_qubits", 0)), in_q)
+                    qf_eff["inner_factory_unit_ticks"] = max(int(qf.get("inner_factory_unit_ticks", 0)), in_t)
+                    if "outputs_per_batch" in ires:
+                        in_out_per_batch = _pos_int(int(ires["outputs_per_batch"]), "inner.outputs_per_batch")
+                elif isinstance(qf.get("inner_ccz_registry_id"), str) and qf["inner_ccz_registry_id"]:
+                    _ie, ipay, _isha = verify_registry_bound(
+                        kind="magic_factory",
+                        reg_id=str(qf["inner_ccz_registry_id"]),
+                        expected_sha256=qf.get("inner_ccz_registry_sha256"),
+                    )
+                    ires = ipay.get("result", ipay)
+                    p_in_ccz = _nonneg_rat(
+                        ires.get("output_error_exact", ires.get("output_error_upper", "1")),
+                        f"{rkind}.inner_ccz_registry.output_error",
+                    )
+                    in_q = int(ires.get("unit_qubits", 0))
+                    in_t = int(ires.get("unit_ticks", 0))
+                    if strict and (in_q <= 0 or in_t <= 0):
+                        raise ValueError(
+                            f"FACTORY-FOOTPRINT-MISMATCH: registry[{qf['inner_ccz_registry_id']}] missing positive unit_qubits/unit_ticks"
+                        )
+                    qf_eff["inner_factory_unit_qubits"] = max(int(qf.get("inner_factory_unit_qubits", 0)), in_q)
+                    qf_eff["inner_factory_unit_ticks"] = max(int(qf.get("inner_factory_unit_ticks", 0)), in_t)
+                    if "outputs_per_batch" in ires:
+                        in_out_per_batch = _pos_int(int(ires["outputs_per_batch"]), "inner.outputs_per_batch")
+                else:
+                    raise ValueError(
+                        f"UNVERIFIED-TIER1-SEED: {rkind} ({qf_scheme}) in UHR mode requires live inner_factory or inner_ccz_registry_id"
+                    )
+                mres = certify_uhr_two_tier_rs_ccz_factory(
+                    qf_eff,
+                    p_in_ccz,
+                    tcx_unit_err,
+                    outer_code={"n_outer": n_outer, "d_outer": d_outer},
+                    k_in=s_data,
+                    p_mem_blk=mem_unit_err,
+                    phys_q_per_blk=phys_q_per_bb,
+                    t_tcx=t_tcx,
+                    t_mem=t_mem_win,
+                    inner_outputs_per_batch=in_out_per_batch,
+                    strict=strict,
+                )
+            else:
+                p_in_ccz = Fraction(0, 1) if is_zero else _nonneg_rat(qf.get("inner_ccz_error_upper", "0"), f"{rkind}.inner_ccz_error_upper")
+                mres = certify_two_tier_rs_ccz_factory(
+                    qf,
+                    p_in_ccz,
+                    tcx_unit_err,
+                    outer_code={"n_outer": n_outer, "d_outer": d_outer},
+                    p_mem_blk=mem_unit_err,
+                    strict=strict,
+                )
+            from .surface_magic_factory import assert_no_pooled_retry_boxes
+
+            assert_no_pooled_retry_boxes(matching_boxes, f"{qf_scheme} ({rkind})")
             eff_out_cap = 1 if out_cap_w1 else int(mres["outputs_per_batch"])
             if strict:
                 for fb in matching_boxes:
@@ -1177,7 +1402,11 @@ def verify_path2_transversal_rs(
                         )
             n_batches_used = (ncnt + eff_out_cap - 1) // eff_out_cap
             magic_err = min(Fraction(1, 1), magic_err + Fraction(n_batches_used) * mres["output_error_exact"])
-            derived_facs[rkind] = {k: v for k, v in mres.items() if not isinstance(v, Fraction)}
+            from .algorithm_cert import _sanitize_factory_receipt_dict
+
+            derived_facs[rkind] = _sanitize_factory_receipt_dict(
+                {k: v for k, v in mres.items() if not isinstance(v, Fraction)}
+            )
 
     # Outer error over all time slices (active tcx + fold_h + spectator idle windows across epochs)
     # Conservative bound: p_blk_epoch never averages high-error active windows below peak single-window ler_exact.
@@ -1197,8 +1426,28 @@ def verify_path2_transversal_rs(
         Fraction(active_regs * num_ec) * qrs.rs_tier1_space_failure(n_outer, d_outer, p_blk_epoch, noise_model=noise_model),
     )
 
-    phys_q_per_bb = 144 if bb_code == "bb72" else max(288, tinfo["max_phys_blk"])
-    q_data = active_regs * n_outer * phys_q_per_bb
+    if d_h > 0 and fh_res is not None and fh_res.get("mode") == "psi_cz_teleport" and is_uhr_mode and not is_zero:
+        tcx_all_err = sum((s["ler_exact"] for s in tinfo["summaries"] if s["role"] == "tcx_gate"), Fraction(0, 1))
+        mem_all_err = sum(
+            (s["ler_exact"] for s in tinfo["summaries"] if s["role"] in ("spectator_idle", "data_window")),
+            Fraction(0, 1),
+        )
+        psi_floor = Fraction(2, 1) * qrs.rs_tier1_space_failure(
+            n_outer,
+            d_outer,
+            min(Fraction(1, 1), Fraction(2, 1) * tcx_all_err + mem_all_err),
+            noise_model=noise_model,
+        )
+        if strict and fh_res["unit_error_exact"] < psi_floor:
+            raise ValueError(
+                f"C80-UNDERCOSTED-PSI-CZ-TELEPORT: psi_cz_error_upper={fh_res['unit_error_exact']} < RS floor {psi_floor}"
+            )
+    anc_fold_q_use = (
+        int(fh_res["ancilla_blocks"]) * phys_q_per_bb
+        if (d_h > 0 and fh_res is not None and fh_res.get("mode") == "psi_cz_teleport")
+        else 0
+    )
+    q_data = active_regs * n_outer * phys_q_per_bb + anc_fold_q_use
     q_fac = int(sched_info.get("peak_factory_qubits", 0))
     if not q_fac:
         q_fac = sum(int(fb.get("q_span", 0)) for fb in sched_info.get("factories", []))
@@ -1210,8 +1459,9 @@ def verify_path2_transversal_rs(
     retry_tail = Fraction(0, 1) if is_zero else sched_info.get("retry_exhaustion_upper", Fraction(0, 1))
     total_ft = min(Fraction(1, 1), outer_err + magic_err + fold_anc_err + retry_tail)
 
+    eng_out = str(ft_spec.get("engine", "concat-rs-bb"))
     res_ft = {
-        "engine": "concat-rs-bb",
+        "engine": eng_out,
         "mode": "path2_transversal_rs",
         "path": "path2_transversal_rs",
         "calls": calls_decl,
@@ -1822,7 +2072,9 @@ def design_path2_rs_over_bb_spec(
         vx_fh = verify_registry_cluster_term({"registry_id": fh_x}, physical_p=p_val, noise_model=noise_model, decoder_cfg=dec_cfg, pinned_noise_rates=rates)
         vz_fh = verify_registry_cluster_term({"registry_id": fh_z}, physical_p=p_val, noise_model=noise_model, decoder_cfg=dec_cfg, pinned_noise_rates=rates)
 
-    c_obj = fc_codes.load(bb_code)
+    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
+    c_obj = load_uhr_css_code(bb_code)
     blk_k = c_obj.n - fgf2.rank(c_obj.hx) - fgf2.rank(c_obj.hz)
     inner_bler = Fraction(vx_id["ler_exact"]) + Fraction(vz_id["ler_exact"])
     tcx_bler = Fraction(vx_tx["ler_exact"]) + Fraction(vz_tx["ler_exact"])

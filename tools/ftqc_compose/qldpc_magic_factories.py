@@ -22,7 +22,7 @@ from .surface_magic_factory import (
     _reject_floats,
     certify_surface_t_injection,
 )
-from .tails import SIG, sci, up
+from .tails import SIG, up
 from .transversal_ccz_verify import (
     audit_code_transversal_ccz,
     load_swapped_tricycle_css,
@@ -173,6 +173,43 @@ def stage0_seed_contract(
     handoff_ticks = _nonneg_int(seed_spec.get("handoff_ticks", 0), "stage0.handoff_ticks")
     handoff_err = Fraction(0, 1) if p == 0 else _nonneg_rat(seed_spec.get("handoff_error_exact", "0"), "stage0.handoff_error_exact")
 
+    if mode == "uhr_convolved_injection":
+        from ftqc_uhr_gadgets.convolved_seed import verify_uhr_convolved_injection
+
+        if "code" not in seed_spec or "coupling_polys" not in seed_spec:
+            raise ValueError("STAGE0-UHR-CONVOLVED-MISSING: uhr_convolved_injection requires 'code' and 'coupling_polys'")
+        conv = verify_uhr_convolved_injection(
+            seed_spec["code"],
+            seed_spec["coupling_polys"],
+            pair_program=tuple(tuple(int(x) for x in p_item) for p_item in seed_spec.get("pair_program", ())),
+            single_program=tuple(int(x) for x in seed_spec.get("single_program", (0,))),
+            sector=str(seed_spec.get("sector", "Z")),
+            drop_sz_blocks=tuple(int(x) for x in seed_spec.get("drop_sz_blocks", ())),
+            stage0_spec=seed_spec.get("underlying_stage0_seed", seed_spec.get("stage0_spec")),
+            physical_p=p,
+            noise=noise,
+            check_temporal_complex=bool(seed_spec.get("check_temporal_complex", False)),
+        )
+        u_seed = conv["underlying_stage0_seed"]
+        out_seed = {
+            "mode": "uhr_convolved_injection",
+            "circuit": f"convolved:{conv['code']}",
+            "r_in_exact": str(u_seed["r_in_exact"]),
+            "r_in_upper": str(u_seed["r_in_upper"]),
+            "accept_prob_lower_exact": str(conv["accept_prob_lower_exact"]),
+            "stage0_qubits_per_seed": int(conv["stage0_qubits_per_seed"]) + handoff_qubits,
+            "attempt_ticks": int(conv["attempt_ticks"]),
+            "handoff_ticks": max(int(conv["handoff_ticks"]), handoff_ticks),
+            "handoff_error_exact": str(u_seed["handoff_error_exact"]),
+            "retry_cap_stage0": int(conv["retry_cap_stage0"]),
+            "retry_exhaustion_per_seed": str(conv["retry_exhaustion_per_seed"]),
+            "convolved_port_overhead_qubits": int(conv["port_overhead_qubits"]),
+            "convolved_merged_n": int(conv["merged_n"]),
+        }
+        if "receipt_sha256" in u_seed:
+            out_seed["receipt_sha256"] = u_seed["receipt_sha256"]
+        return out_seed
+
     if p > 0 and handoff_ticks == 0 and handoff_qubits == 0:
         # Require explicit nonzero handoff cost when injecting into encoded qLDPC unless folded explicitly
         explicit_free = bool(seed_spec.get("direct_block_port", False))
@@ -262,7 +299,7 @@ def stage0_seed_contract(
             "retry_exhaustion_per_seed": f"{exh_s0.numerator}/{exh_s0.denominator}",
         }
 
-    raise ValueError(f"Unknown Stage-0 seed mode {mode!r}; expected 'd0_injection' or 'soft_d3_twirled'")
+    raise ValueError(f"Unknown Stage-0 seed mode {mode!r}; expected 'd0_injection', 'soft_d3_twirled', or 'uhr_convolved_injection'")
 
 
 def build_two_block_transversal_cnot_circuit(
@@ -282,7 +319,9 @@ def build_two_block_transversal_cnot_circuit(
     from ftqc_faults.audit.circuit import Circuit
     from ftqc_faults.audit.library import with_idles
 
-    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
+    code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     b = basis.upper()
     if b not in ("X", "Z") or rounds < 1:
         raise RefusalError("INVALID-TWO-BLOCK-SPEC", f"Expected X/Z and rounds>=1, got basis={basis!r}, rounds={rounds}")
@@ -384,6 +423,28 @@ def build_two_block_transversal_cnot_circuit(
     return circ, len(circ.ticks)
 
 
+def two_block_automorphism_perms(
+    circuit: Any,
+    problem: Any,
+    code_spec: Any,
+    sector: str,
+    *,
+    max_group_size: int = 512,
+    code_generators: Any = None,
+) -> list[list[int]]:
+    """Return verified diagonal automorphism permutations for arbitrary 2-block CNOT CSS circuits."""
+    from ftqc_uhr_gadgets.two_block_automorphisms import two_block_automorphism_perms as _impl
+
+    return _impl(
+        circuit,
+        problem,
+        code_spec,
+        sector,
+        max_group_size=max_group_size,
+        code_generators=code_generators,
+    )
+
+
 def bb_two_block_automorphism_perms(
     circuit: Any,
     problem: Any,
@@ -398,50 +459,7 @@ def bb_two_block_automorphism_perms(
     meta = getattr(code, "meta", {}) or {}
     if meta.get("family") != "bb":
         raise RefusalError("INVALID-BB-CODE", f"Expected BB code, got {getattr(code, 'name', code_spec)!r}")
-    l = int(meta["l"])
-    m = int(meta["m"])
-    half_n = l * m
-    stride = circuit.n // 2
-    sec = sector.upper()
-    if len(problem.check_rows) == len(circuit.detectors):
-        sel_dets = list(range(len(circuit.detectors)))
-    else:
-        sel_dets = [i for i, det in enumerate(circuit.detectors) if det and all(circuit.meas[j][3] == sec for j in det)]
-    meas_by_tq = {(t, q): idx for idx, (t, _op, q, _basis) in enumerate(circuit.meas)}
-
-    def shift_q(q: int, dx: int, dy: int) -> int:
-        blk = q // stride
-        loc = q % stride
-        s_idx = loc // half_n
-        idx = loc % half_n
-        ix, iy = divmod(idx, m)
-        return blk * stride + s_idx * half_n + ((ix + dx) % l) * m + ((iy + dy) % m)
-
-    det_only: dict[int, list[int]] = {}
-    for u in range(problem.num_mechanisms):
-        det_only.setdefault(problem.mech_detectors[u], []).append(u)
-
-    perms: list[list[int]] = []
-    for dx, dy in ((1, 0), (0, 1)):
-        dmap = {frozenset(circuit.detectors[d]): i for i, d in enumerate(sel_dets)}
-        sp = [
-            dmap[frozenset(meas_by_tq[(circuit.meas[mm][0], shift_q(circuit.meas[mm][2], dx, dy))] for mm in circuit.detectors[od])]
-            for od in sel_dets
-        ]
-        perm: list[int] = []
-        for u in range(problem.num_mechanisms):
-            ndm = 0
-            cur = problem.mech_detectors[u]
-            while cur:
-                lsb = cur & -cur
-                ndm |= 1 << sp[lsb.bit_length() - 1]
-                cur ^= lsb
-            matches = det_only.get(ndm, [])
-            if len(matches) != 1:
-                raise RefusalError("AUTOMORPHISM-SYM-BROKEN", f"Non-unique shift image at dx={dx}, dy={dy}")
-            perm.append(matches[0])
-        perms.append(perm)
-    return perms
+    return two_block_automorphism_perms(circuit, problem, code, sector)
 
 
 def _certify_single_stage_binary(
@@ -512,7 +530,6 @@ def _certify_single_stage_binary(
         "accept_prob_lower": str(up(p_acc_b, SIG)),
         "output_error_exact": f"{eps_batch.numerator}/{eps_batch.denominator}",
         "output_error_upper": str(up(eps_batch, SIG)),
-        "output_error_sci": sci(eps_batch, 6),
         "p_acc_dist_single": f"{p_acc1.numerator}/{p_acc1.denominator}",
         "eps_dist_single": f"{eps1.numerator}/{eps1.denominator}",
         "eps_cliff_exact": f"{eps_cliff.numerator}/{eps_cliff.denominator}",
@@ -613,7 +630,12 @@ def certify_qldpc_transversal_cnot_distill(
         p1_acc = _nonneg_rat(s1["accept_prob_lower_exact"], "s1.accept_prob_lower_exact")
         k_s1_retry = _pos_int(spec.get("stage1_retry_cap", 4), "stage1_retry_cap")
         exh_s1 = Fraction(0, 1) if p == 0 else n_s1_batches * ((Fraction(1, 1) - p1_acc) ** k_s1_retry)
-        eps_s2 = min(Fraction(1, 1), _nonneg_rat(s2["output_error_exact"], "s2.eps") + exh_s1)
+        stage2_hold_err = (
+            Fraction(n_s1_batches * _ceil_int_div(int(s2["unit_ticks"]), mem_ticks), 1) * mem_ler
+            if (p > 0 and bool(spec.get("stage2_staged_prep", False)))
+            else Fraction(0, 1)
+        )
+        eps_s2 = min(Fraction(1, 1), _nonneg_rat(s2["output_error_exact"], "s2.eps") + exh_s1 + stage2_hold_err)
         p_acc_final = _nonneg_rat(s2["accept_prob_lower_exact"], "s2.p_acc")
         unit_qubits = max(int(s2["unit_qubits"]), k_s1_retry * int(s1["unit_qubits"]) + int(s2["unit_qubits"]))
         unit_ticks = int(s1["unit_ticks"]) + int(s2["unit_ticks"])
@@ -638,7 +660,6 @@ def certify_qldpc_transversal_cnot_distill(
             "accept_prob_lower": str(up(p_acc_final, SIG)),
             "output_error_exact": f"{eps_s2.numerator}/{eps_s2.denominator}",
             "output_error_upper": str(up(eps_s2, SIG)),
-            "output_error_sci": sci(eps_s2, 6),
         }
 
     if cat not in _CATALOG_TARGET_INFO:
@@ -764,5 +785,4 @@ def certify_qldpc_3d_tricycle_factory(
         "accept_prob_lower": "1",
         "output_error_exact": f"{eps_batch.numerator}/{eps_batch.denominator}",
         "output_error_upper": str(up(eps_batch, SIG)),
-        "output_error_sci": sci(eps_batch, 6),
     }

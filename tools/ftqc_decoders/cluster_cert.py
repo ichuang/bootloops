@@ -2408,8 +2408,9 @@ def build_bb_parallel_memory_circuit(
     from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
     from ftqc_faults.audit.circuit import Circuit
     from ftqc_faults.audit.library import with_idles
+    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
 
-    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     b = basis.upper()
     if b not in ("X", "Z") or rounds < 1:
         raise RefusalError("INVALID-MEMORY-SPEC", f"Expected X/Z and rounds>=1, got basis={basis!r}, rounds={rounds}")
@@ -3343,23 +3344,35 @@ def build_qldpc_memory_circuit(
     if sched in ("group_lp", "cpm_pp", "apm_crt"):
         from .lp_schedules import build_group_lp_memory_circuit
         return build_group_lp_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
+    if sched == "group_lp_uhr_fast":
+        from ftqc_uhr_gadgets.interleaved_schedules import build_interleaved_pp_round_layers
+        from .lp_schedules import build_group_lp_memory_circuit
+
+        res_sched = build_interleaved_pp_round_layers(code_spec, bad_hook=bad_hook, verify=True)
+        return build_group_lp_memory_circuit(
+            code_spec,
+            rounds=rounds,
+            basis=basis,
+            bad_hook=bad_hook,
+            custom_round_layers=res_sched["round_layers"],
+            schedule_variant="group_lp_uhr_fast",
+        )
     if sched == "group_lp_uhr":
         from .lp_schedules import UHR_STRENGTHENED_TERM_ORDERS, build_group_lp_memory_circuit
 
         cname = str(getattr(code_spec, "name", code_spec)).lower()
-        if cname == "pp104":
-            sp = UHR_STRENGTHENED_TERM_ORDERS["PP104"]
-            tord = (sp["perm_x"], sp["perm_z"])
-        elif cname == "na2bga_60":
-            sp = UHR_STRENGTHENED_TERM_ORDERS["na2bga_60"]
-            tord = (sp["perm_a"], sp["perm_b"])
-        else:
+        sp = next((v for k, v in UHR_STRENGTHENED_TERM_ORDERS.items() if k.lower() == cname), None)
+        if sp is None:
             raise RefusalError("INVALID-SCHEDULE", f"No UHR strengthened term_order for {cname!r}")
+        if "perm_x" in sp and "perm_z" in sp:
+            tord = (sp["perm_x"], sp["perm_z"])
+        else:
+            tord = (sp["perm_a"], sp["perm_b"])
         return build_group_lp_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook, term_order=tord)
     if sched != "flagged":
         raise RefusalError(
             "INVALID-SCHEDULE",
-            f"Unknown schedule {schedule!r}; expected flagged, bb_parallel, colored, bb_steane_x, bb_steane_z, group_lp, or group_lp_uhr",
+            f"Unknown schedule {schedule!r}; expected flagged, bb_parallel, colored, bb_steane_x, bb_steane_z, group_lp, group_lp_uhr, or group_lp_uhr_fast",
         )
     from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
     from ftqc_faults.audit.circuit import Circuit

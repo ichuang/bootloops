@@ -200,6 +200,10 @@ def _cached_qldpc_problem_with_meta(
             l_str, m_str = rest.split("_fanX", 1)
             L_val, m_val = int(l_str), int(m_str)
             return load_swapped_tricycle_css(L_val, L_val, L_val, fanout_m=m_val)["css_code"]
+        if cname.lower() in ("gprw_64_6_4_css", "gprw_64_6_4_2ccz") or cname.lower().startswith("k4_p"):
+            from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
+            return load_uhr_css_code(cname)
         from ftqc_codes import codes as fcodes
 
         return fcodes.load(cname)
@@ -333,13 +337,17 @@ def verify_registry_cluster_term(
         "r_cert": r_cert,
         "ler_hi_exact": f"{ler_exact.numerator}/{ler_exact.denominator}",
     })
-    code_name = str(entry.get("qldpc_study", {}).get("code", "")) if isinstance(entry.get("qldpc_study"), dict) else ""
-    sec_str = str(entry.get("qldpc_study", {}).get("sector", entry.get("qldpc_study", {}).get("basis", "XZ"))).upper() if isinstance(entry.get("qldpc_study"), dict) else "XZ"
+    qs_meta = entry.get("qldpc_study") if isinstance(entry.get("qldpc_study"), dict) else {}
+    code_name = str(entry.get("code") or cert_body.get("code") or qs_meta.get("code", ""))
+    sec_raw = entry.get("sector") or cert_body.get("sector") or qs_meta.get("sector", qs_meta.get("basis", ""))
+    sec_str = str(sec_raw).upper() if sec_raw else ("XZ" if qs_meta else "")
+    circuit_kind = str(entry.get("circuit_kind") or cert_body.get("circuit_kind") or qs_meta.get("circuit_kind", ""))
     return {
         "registry_id": reg_id,
         "sha256": sha,
         "code": code_name,
         "sector": sec_str,
+        "circuit_kind": circuit_kind,
         "window_ticks": _win_ticks if _win_ticks > 0 else 20,
         "physical_qubits_per_block": _phys_blk_q,
         "model_scope": model_scope,
