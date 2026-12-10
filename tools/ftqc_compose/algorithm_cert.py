@@ -1196,8 +1196,10 @@ def _certify_surface_in_qldpc_slot(
     closed_box: bool,
     *,
     strict_v4: bool,
+    eff_rates: dict[str, Fraction] | None = None,
 ) -> tuple[Fraction, dict]:
-    """Certify any SURFACE_ROUND_FACTORY_SCHEMES entry cleanly inside qLDPC engines (enforcing 6x clock in v4)."""
+    """Certify any SURFACE_ROUND_FACTORY_SCHEMES entry cleanly inside qLDPC engines (enforcing 6x clock & pooled corridor pricing in v4)."""
+    from ftqc.registry import verify_registry_bound
     from .surface_magic_factory import (
         _PPR_CATALOG_SCHEMES,
         _TWO_STAGE_SCHEMES,
@@ -1206,13 +1208,51 @@ def _certify_surface_in_qldpc_slot(
         certify_surface_rm15_factory,
         certify_surface_two_stage_ccz_factory,
         load_bound_cache_receipts,
+        verify_and_price_pooled_surface_boxes,
     )
 
     if qf.get("receipt_cache_paths") is not None:
         _CACHE_RECORDS.extend(load_bound_cache_receipts(qf["receipt_cache_paths"]))
 
-    base_spec = {"physical_p": str(p), "noise": dec_noise}
-    if qscheme == "surface-rm15":
+    fac_p = max([p] + [Fraction(v) for v in eff_rates.values()]) if eff_rates else p
+    base_spec: dict[str, Any] = {"physical_p": f"{fac_p.numerator}/{fac_p.denominator}", "noise": dec_noise}
+    po_fac = qf.get("peierls_options")
+    if po_fac is not None:
+        base_spec["peierls_options"] = po_fac
+    if eff_rates is not None:
+        base_spec["noise_rates"] = {k: f"{Fraction(v).numerator}/{Fraction(v).denominator}" for k, v in eff_rates.items()}
+
+    use_reg = (
+        fac_p > 0
+        and qscheme in ("surface-ccz", "surface-rm15")
+        and isinstance(qf.get("registry_id"), str)
+        and bool(qf.get("registry_id"))
+        and (eff_rates is None or all(Fraction(v) <= fac_p for v in eff_rates.values()))
+    )
+    if use_reg:
+        req_d0 = _pos_int(qf.get("d0", 9), f"{rkind}.d0")
+        req_d1 = _pos_int(qf.get("d1", 13 if qscheme == "surface-rm15" else 15), f"{rkind}.d1")
+        req_d2 = _pos_int(qf.get("d2", 17 if qscheme == "surface-rm15" else 19), f"{rkind}.d2")
+        _fe, fpay, _fsha = verify_registry_bound(
+            kind="magic_factory",
+            reg_id=str(qf["registry_id"]),
+            expected_sha256=qf.get("registry_sha256"),
+        )
+        fpar = _fe.get("parameters", {})
+        if str(fpar.get("scheme", "")) != qscheme:
+            raise ValueError(f"FACTORY-REGISTRY-MISMATCH: scheme {fpar.get('scheme')!r} != {qscheme!r}")
+        if int(fpar.get("d0", 0)) != req_d0 or int(fpar.get("d1", 0)) != req_d1 or int(fpar.get("d2", 0)) != req_d2:
+            raise ValueError(f"FACTORY-REGISTRY-MISMATCH: distances mismatch for {rkind!r}")
+        if qscheme == "surface-rm15" and int(fpar.get("stages", 0)) != int(qf.get("stages", 2)):
+            raise ValueError(f"FACTORY-REGISTRY-MISMATCH: stages mismatch for {rkind!r}")
+        if str(fpar.get("noise", "")) != dec_noise or Fraction(str(fpar.get("physical_p", "0"))) < fac_p:
+            raise ValueError(f"FACTORY-REGISTRY-MISMATCH: noise/p < {dec_noise}/{fac_p}")
+        req_mgf = str((po_fac or {}).get("mgf_mode", "legacy")).lower() if isinstance(po_fac, dict) else "legacy"
+        par_mgf = str(fpar.get("mgf_mode", "legacy")).lower()
+        if po_fac is not None and par_mgf != req_mgf:
+            raise ValueError(f"FACTORY-REGISTRY-MISMATCH: mgf_mode {par_mgf!r} != {req_mgf!r}")
+        der = dict(fpay.get("result", fpay))
+    elif qscheme == "surface-rm15":
         der = certify_surface_rm15_factory({
             **base_spec,
             "d0": _pos_int(qf.get("d0", 9), f"{rkind}.d0"),
@@ -1281,6 +1321,19 @@ def _certify_surface_in_qldpc_slot(
                     f"FACTORY-BATCH-CORRELATION-MISMATCH: factory {fb['name']!r} must set batch_correlated=True"
                 )
 
+    pool_corr_err = verify_and_price_pooled_surface_boxes(
+        matching_boxes,
+        qf,
+        der,
+        rkind,
+        fac_p,
+        dec_noise,
+        strict_v4=strict_v4,
+        default_d=_pos_int(qf.get("d2", qf.get("d_fac", 15)), f"{rkind}.d2"),
+        eff_rates=eff_rates,
+        peierls_options=po_fac,
+    )
+
     info = {
         "scheme": qscheme,
         "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
@@ -1289,7 +1342,9 @@ def _certify_surface_in_qldpc_slot(
         "unit_ticks": req_phys_ticks,
         "unit_rounds": der_rounds,
     }
-    return ncnt * m_unit, info
+    if pool_corr_err > 0:
+        info["pool_corridor_error_upper"] = _rat_up_str(pool_corr_err)
+    return ncnt * m_unit + pool_corr_err, info
 
 
 def _sanitize_factory_receipt_dict(obj: Any) -> Any:
@@ -1446,10 +1501,12 @@ def _certify_v4_qldpc_factory_slot(
         certify_qldpc_3d_tricycle_factory,
         certify_qldpc_transversal_cnot_distill,
     )
+    from .surface_magic_factory import assert_no_pooled_retry_boxes
 
     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+    assert_no_pooled_retry_boxes(matching_boxes, f"{qscheme} ({rkind})")
 
     if qscheme in ("qldpc-transversal-cnot-distill", "qldpc-triorth-ag-ccz", "uhr-transversal-cnot-distill"):
         from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
@@ -2623,7 +2680,7 @@ def _eval_ft_bound(
                 from .qldpc_magic_factories import SURFACE_ROUND_FACTORY_SCHEMES
                 if qscheme in SURFACE_ROUND_FACTORY_SCHEMES:
                     _add_err, _info = _certify_surface_in_qldpc_slot(
-                        qscheme, qf, rkind, p, dec_noise, sched_info, ncnt, closed_box, strict_v4=strict_v4
+                        qscheme, qf, rkind, p, dec_noise, sched_info, ncnt, closed_box, strict_v4=strict_v4, eff_rates=noise_rates
                     )
                     derived_qldpc_facs[rkind] = _info
                     magic_err += _add_err
@@ -2687,9 +2744,12 @@ def _eval_ft_bound(
                         strict=strict,
                     )
                     m_unit = Fraction(der["output_error_exact"])
+                    from .surface_magic_factory import assert_no_pooled_retry_boxes
+
                     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    assert_no_pooled_retry_boxes(matching_boxes, f"{qscheme} ({rkind})")
                     for fb in matching_boxes:
                         if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
                             raise ValueError(
@@ -2753,9 +2813,12 @@ def _eval_ft_bound(
                         if not qf.get("source_sha256") or not qf.get("source_path"):
                             raise ValueError(f"{rkind}: audited-magic-transfer requires source_path and source_sha256")
                         m_unit = _nonneg_rat(qf["unit_error_upper"], f"{rkind}.unit_error_upper")
+                    from .surface_magic_factory import assert_no_pooled_retry_boxes
+
                     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    assert_no_pooled_retry_boxes(matching_boxes, f"{qscheme} ({rkind})")
                     magic_err += ncnt * m_unit
                 else:
                     raise ValueError(f"unknown qldpc_factories scheme {qscheme!r}")
@@ -3109,7 +3172,7 @@ def _eval_ft_bound(
                 from .qldpc_magic_factories import SURFACE_ROUND_FACTORY_SCHEMES
                 if qscheme in SURFACE_ROUND_FACTORY_SCHEMES:
                     _add_err, _info = _certify_surface_in_qldpc_slot(
-                        qscheme, qf, rkind, p, dec_noise, sched_info, ncnt, closed_box, strict_v4=strict_v4
+                        qscheme, qf, rkind, p, dec_noise, sched_info, ncnt, closed_box, strict_v4=strict_v4, eff_rates=eff_rates
                     )
                     derived_qldpc_facs[rkind] = _info
                     magic_err += _add_err
@@ -3193,9 +3256,12 @@ def _eval_ft_bound(
                         strict=True,
                     )
                     m_unit = Fraction(der["output_error_exact"])
+                    from .surface_magic_factory import assert_no_pooled_retry_boxes
+
                     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    assert_no_pooled_retry_boxes(matching_boxes, f"{qscheme} ({rkind})")
                     for fb in matching_boxes:
                         if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
                             raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
@@ -3225,9 +3291,12 @@ def _eval_ft_bound(
                     reg_res = reg_payload.get("result", reg_payload)
                     verified_err = _nonneg_rat(reg_res.get("output_error_exact", reg_res.get("output_error_upper", "1")), f"registry[{reg_id}].output_error_upper")
                     m_unit = max(verified_err, _nonneg_rat(qf["unit_error_upper"], f"{rkind}.unit_error_upper"))
+                    from .surface_magic_factory import assert_no_pooled_retry_boxes
+
                     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    assert_no_pooled_retry_boxes(matching_boxes, f"{qscheme} ({rkind})")
                     magic_err += ncnt * m_unit
                 elif strict_v4 and qscheme in _V4_QLDPC_SCHEMES:
                     _add_err, _info = _certify_v4_qldpc_factory_slot(
@@ -3519,6 +3588,8 @@ def _eval_ft_bound(
                             "output_kind": rkind,
                         })
                     m_unit = Fraction(der["output_error_exact"])
+                    from .surface_magic_factory import verify_and_price_pooled_surface_boxes
+
                     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
@@ -3527,6 +3598,18 @@ def _eval_ft_bound(
                             raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
                         if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
                             raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} < derived")
+                    pool_corr_err = verify_and_price_pooled_surface_boxes(
+                        matching_boxes,
+                        qf,
+                        der,
+                        rkind,
+                        p,
+                        dec_noise,
+                        strict_v4=strict_v4,
+                        default_d=_pos_int(qf.get("d2", 19), f"{rkind}.d2"),
+                        eff_rates=eff_rates,
+                        peierls_options=qf.get("peierls_options"),
+                    )
                     derived_qldpc_facs[rkind] = {
                         "scheme": qscheme,
                         "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
@@ -3534,7 +3617,9 @@ def _eval_ft_bound(
                         "unit_qubits": der["unit_qubits"],
                         "unit_ticks": der["unit_ticks"],
                     }
-                    magic_err += ncnt * m_unit
+                    if pool_corr_err > 0:
+                        derived_qldpc_facs[rkind]["pool_corridor_error_upper"] = _rat_up_str(pool_corr_err)
+                    magic_err += ncnt * m_unit + pool_corr_err
                 elif qscheme in ("pinnacle-inblock-distill", "oratomic-5block-ccz"):
                     from ftqc_codes import codes as fcodes, gf2 as fgf2
                     bcode_req = qf.get("code")
@@ -3603,9 +3688,12 @@ def _eval_ft_bound(
                         strict=True,
                     )
                     m_unit = Fraction(der["output_error_exact"])
+                    from .surface_magic_factory import assert_no_pooled_retry_boxes
+
                     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    assert_no_pooled_retry_boxes(matching_boxes, f"{qscheme} ({rkind})")
                     for fb in matching_boxes:
                         if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
                             raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
@@ -3635,9 +3723,12 @@ def _eval_ft_bound(
                     reg_res = reg_payload.get("result", reg_payload)
                     verified_err = _nonneg_rat(reg_res.get("output_error_exact", reg_res.get("output_error_upper", "1")), f"registry[{reg_id}].output_error_upper")
                     m_unit = max(verified_err, _nonneg_rat(qf["unit_error_upper"], f"{rkind}.unit_error_upper"))
+                    from .surface_magic_factory import assert_no_pooled_retry_boxes
+
                     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
+                    assert_no_pooled_retry_boxes(matching_boxes, f"{qscheme} ({rkind})")
                     magic_err += ncnt * m_unit
                 else:
                     raise ValueError(f"unknown qldpc_factories scheme {qscheme!r}")

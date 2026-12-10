@@ -1098,6 +1098,493 @@ class UhrGadgetsTests(unittest.TestCase):
                 rec_g2_p0 = compose_receipt(spec_g2_p0)
                 _assert_receipt_judge_clean(rec_g2_p0, "rec_g2_p0")
 
+
+    def test_p7_pooled_corridor_pricing_and_refusals(self) -> None:
+        """Verify corridor-priced retry_mode='pooled' on surface factories inside v4 qLDPC/concat-rs-uhr and refusals on underallocation or qLDPC factories."""
+        from ftqc_compose.rs_over_bb_gates import analyze_circuit_gates_and_cuts, verify_lg1_transfer
+        from ftqc_compose.surface_magic_factory import certify_surface_ccz_factory
+        from ftqc_compose.test_depth_and_factory_controls import _A1_PROBLEM_SPEC, _QASM_A1_CQ_ADD8
+
+        p_str = "1/200000"
+        fac_der = certify_surface_ccz_factory(
+            {"physical_p": p_str, "noise": "depolarizing", "d0": 3, "d1": 5, "d2": 7, "output_kind": "ccz"}
+        )
+        uq = int(fac_der["unit_qubits"])
+        ut = 6 * int(fac_der["unit_ticks"])
+        p_acc_s = str(fac_der["accept_prob_lower"])
+
+        # Balanced pooled strip parameters: deliv=7, k_out=3 -> 21 patches
+        cd = 7
+        cw = 7
+        cl = 1
+        mux_q = cw * cl * (2 * cd * cd)
+        drain_t = 6 * ((7 * 3 + cw - 1) // cw) * cd  # 6 * 3 * 7 = 126
+        pool_sz = 10
+        fac_span_q = pool_sz * uq + mux_q
+        t_fac = ut + drain_t
+
+        tau_op = 1
+        delta_lat = 10
+        t_act = 7 * tau_op + 6 * (1 + delta_lat)
+        d_tot = t_fac + t_act
+        deps = []
+        cur_m = t_fac + 7 * tau_op
+        for _ in range(6):
+            t_f = cur_m + 1 + delta_lat
+            deps.append({"t_meas": cur_m, "t_fix": t_f})
+            cur_m = t_f
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            man_path, reg_info = _build_temp_uhr_registry(td_path.joinpath("reg"), p_str=p_str)
+            with registry_scope(man_path):
+                base_logic = [
+                    {
+                        "kind": "qasm3-arith",
+                        "name": "a1_cq_add8",
+                        "qasm3": _QASM_A1_CQ_ADD8,
+                        "problem_spec": dict(_A1_PROBLEM_SPEC),
+                    }
+                ]
+                q_non_wcc = 2000
+                n_w = 5 * ((d_tot + 19) // 20)
+                spec_wcc_pool = {
+                    "kind": "algorithm-cert",
+                    "schema_version": 4,
+                    "cert_schema": "ftqc_algo_cert-4",
+                    "strict_competition": True,
+                    "closed_box": True,
+                    "uncosted": [],
+                    "assumed_contracts": [],
+                    "algorithm": "CQ-Add-8",
+                    "interface": "Track-II-S",
+                    "calls": 1,
+                    "noise_model": "IID-Dep",
+                    "p": p_str,
+                    "hardware": "Clifford+T",
+                    "connectivity": "All-to-All",
+                    "target_eps": "9/10",
+                    "strict_less": True,
+                    "intrinsic": {"mode": "exact-zero"},
+                    "logical_checks": base_logic,
+                    "schedule": {
+                        "mode": "macro-boxes",
+                        "clock_unit": "physical_ticks",
+                        "Q_peak": q_non_wcc + fac_span_q,
+                        "D_ticks": d_tot,
+                        "live_intervals": [[0, q_non_wcc, 0, d_tot, "data_bb18"]],
+                        "boxes": [
+                            {
+                                "name": "data_warmup",
+                                "kind": "idle",
+                                "q_start": 0,
+                                "q_end": q_non_wcc,
+                                "t_start": 0,
+                                "t_end": t_fac,
+                                "locations": q_non_wcc * t_fac,
+                            },
+                            {
+                                "name": "surf_pool_0",
+                                "kind": "factory",
+                                "q_start": q_non_wcc,
+                                "q_end": q_non_wcc + fac_span_q,
+                                "t_start": 0,
+                                "t_end": t_fac,
+                                "locations": fac_span_q * t_fac,
+                                "produces": {
+                                    "kind": "ccz",
+                                    "deliveries": 7,
+                                    "outputs_per_delivery": 1,
+                                    "accept_prob_lower": p_acc_s,
+                                    "retry_cap": 1,
+                                    "retry_mode": "pooled",
+                                    "pool_size": pool_sz,
+                                    "pool_mux_qubits": mux_q,
+                                    "pool_drain_ticks": drain_t,
+                                    "corr_width": cw,
+                                    "corr_length": cl,
+                                    "corridor_distance": cd,
+                                    "output_patches_per_delivery": 3,
+                                    "unit_qubits": uq,
+                                    "unit_ticks": ut,
+                                    "batch_correlated": False,
+                                    "account_rejection": True,
+                                },
+                            },
+                            {
+                                "name": "active_compute",
+                                "kind": "active",
+                                "q_start": 0,
+                                "q_end": q_non_wcc,
+                                "t_start": t_fac,
+                                "t_end": d_tot,
+                                "locations": q_non_wcc * t_act,
+                                "consumes": [{"kind": "ccz", "count": 7}],
+                            },
+                        ],
+                    },
+                    "lowering_map": {
+                        "nonclifford_op_ticks": tau_op,
+                        "reaction_latency_ticks": delta_lat,
+                        "pipeline_depth": 1,
+                        "pipeline_buffer_qubits": 0,
+                        "contended_buffer_qubits_per_stage": 1,
+                        "min_logical_depth_ticks": d_tot,
+                        "live_duration_ticks": d_tot,
+                        "window_ticks": 20,
+                        "window_ticks_certified": True,
+                        "conditional_dependencies": deps,
+                        "magic_resource_weights": {"AND": 1, "CCX": 1, "CCZ": 1, "CSWAP": 1, "T": 1, "TDG": 1},
+                        "resource_to_magic_units": {"ccz": 1},
+                        "min_cluster_windows": 2 * n_w,
+                        "block_packing": {"required_logical_qubits": 17, "k_block": 4, "n_blocks": 5, "min_bridge_qubits": 0},
+                    },
+                    "ft_bound": {
+                        "engine": "windowed-cluster-cert",
+                        "decoder": {"algorithm": "equivariant_localized", "base": {"algorithm": "cluster_grow", "detector_range": 1}, "detector_range": 1},
+                        "certified_cluster_terms": [
+                            {"registry_id": reg_info["bb18_mem_x"]["id"], "registry_sha256": reg_info["bb18_mem_x"]["sha256"], "count": n_w, "sector": "X", "window_ticks": 20},
+                            {"registry_id": reg_info["bb18_mem_z"]["id"], "registry_sha256": reg_info["bb18_mem_z"]["sha256"], "count": n_w, "sector": "Z", "window_ticks": 20},
+                        ],
+                        "consumed_resources": {"ccz": 7},
+                        "qldpc_factories": {"ccz": {"scheme": "surface-ccz", "d0": 3, "d1": 5, "d2": 7}},
+                    },
+                }
+
+                rec_wcc_pool = compose_receipt(spec_wcc_pool)
+                _assert_receipt_judge_clean(rec_wcc_pool, "rec_wcc_pool")
+                ccz_sum = rec_wcc_pool["result"]["ft_bound_summary"]["qldpc_factories"]["ccz"]
+                self.assertIn("pool_corridor_error_upper", ccz_sum)
+                pcorr = Fraction(ccz_sum["pool_corridor_error_upper"])
+                self.assertGreater(pcorr, Fraction(0, 1))
+
+                # Compare against parallel factory with same footprint & identical factory outputs
+                spec_wcc_par = json.loads(json.dumps(spec_wcc_pool))
+                spec_wcc_par["schedule"]["Q_peak"] = q_non_wcc + 7 * 4 * uq
+                spec_wcc_par["schedule"]["D_ticks"] = ut + t_act
+                spec_wcc_par["schedule"]["live_intervals"][0][3] = ut + t_act
+                spec_wcc_par["schedule"]["boxes"][0].update({"t_end": ut, "locations": q_non_wcc * ut})
+                spec_wcc_par["schedule"]["boxes"][1].update({
+                    "q_end": q_non_wcc + 7 * 4 * uq,
+                    "t_end": ut,
+                    "locations": 7 * 4 * uq * ut,
+                    "produces": {
+                        "kind": "ccz",
+                        "deliveries": 7,
+                        "outputs_per_delivery": 1,
+                        "accept_prob_lower": p_acc_s,
+                        "retry_cap": 4,
+                        "retry_mode": "parallel",
+                        "unit_qubits": uq,
+                        "unit_ticks": ut,
+                        "batch_correlated": False,
+                        "account_rejection": True,
+                    },
+                })
+                spec_wcc_par["schedule"]["boxes"][2].update({
+                    "t_start": ut,
+                    "t_end": ut + t_act,
+                    "locations": q_non_wcc * t_act,
+                })
+                spec_wcc_par["lowering_map"]["min_logical_depth_ticks"] = ut + t_act
+                spec_wcc_par["lowering_map"]["live_duration_ticks"] = ut + t_act
+                spec_wcc_par["lowering_map"]["conditional_dependencies"] = [
+                    {"t_meas": d["t_meas"] - drain_t, "t_fix": d["t_fix"] - drain_t}
+                    for d in deps
+                ]
+                rec_wcc_par = compose_receipt(spec_wcc_par)
+                self.assertGreater(
+                    Fraction(rec_wcc_pool["result"]["ft_bound_summary"]["magic_error_upper"]),
+                    Fraction(rec_wcc_par["result"]["ft_bound_summary"]["magic_error_upper"]),
+                )
+
+                # Negative controls in windowed-cluster-cert
+                bad_patches = json.loads(json.dumps(spec_wcc_pool))
+                bad_patches["schedule"]["boxes"][1]["produces"]["output_patches_per_delivery"] = 2
+                bad_patches["schedule"]["boxes"][1]["produces"]["pool_drain_ticks"] = 6 * ((7 * 2 + cw - 1) // cw) * cd
+                with self.assertRaisesRegex(ValueError, "POOL-CORRIDOR-UNDERALLOCATED"):
+                    algorithm_cert_result(bad_patches)
+
+                bad_cd = json.loads(json.dumps(spec_wcc_pool))
+                bad_cd["schedule"]["boxes"][1]["produces"]["corridor_distance"] = 5
+                with self.assertRaisesRegex(ValueError, "POOL-CORRIDOR-UNDERALLOCATED"):
+                    algorithm_cert_result(bad_cd)
+
+                bad_drain = json.loads(json.dumps(spec_wcc_pool))
+                bad_drain["schedule"]["boxes"][1]["produces"]["pool_drain_ticks"] = drain_t // 2
+                with self.assertRaisesRegex(ValueError, "POOL-DRAIN-UNDERALLOCATED"):
+                    algorithm_cert_result(bad_drain)
+
+                # Negative: non-surface qLDPC G1 factory must refuse retry_mode='pooled'
+                drain_g1 = 6 * ((2 * 12 + cw - 1) // cw) * cd
+                t_fac_g1 = 4000 + drain_g1
+                d_tot_g1 = t_fac_g1 + t_act
+                bad_g1_pool = json.loads(json.dumps(spec_wcc_pool))
+                bad_g1_pool["schedule"]["Q_peak"] = q_non_wcc + 8 * 30000 + mux_q
+                bad_g1_pool["schedule"]["D_ticks"] = d_tot_g1
+                bad_g1_pool["schedule"]["live_intervals"][0][3] = d_tot_g1
+                bad_g1_pool["schedule"]["boxes"][0].update({"t_end": t_fac_g1, "locations": q_non_wcc * t_fac_g1})
+                bad_g1_pool["schedule"]["boxes"][1].update({
+                    "q_end": bad_g1_pool["schedule"]["Q_peak"],
+                    "t_end": t_fac_g1,
+                    "locations": (8 * 30000 + mux_q) * t_fac_g1,
+                })
+                bad_g1_pool["schedule"]["boxes"][1]["produces"].update({
+                    "deliveries": 2,
+                    "outputs_per_delivery": 4,
+                    "accept_prob_lower": "1/2",
+                    "batch_correlated": True,
+                    "unit_qubits": 30000,
+                    "unit_ticks": 4000,
+                    "pool_size": 8,
+                    "output_patches_per_delivery": 12,
+                    "pool_drain_ticks": drain_g1,
+                })
+                bad_g1_pool["schedule"]["boxes"][2].update({"t_start": t_fac_g1, "t_end": d_tot_g1})
+                bad_g1_pool["lowering_map"]["min_logical_depth_ticks"] = d_tot_g1
+                bad_g1_pool["lowering_map"]["live_duration_ticks"] = d_tot_g1
+                bad_g1_pool["lowering_map"]["conditional_dependencies"] = [
+                    {"t_meas": d["t_meas"] + (t_fac_g1 - t_fac), "t_fix": d["t_fix"] + (t_fac_g1 - t_fac)}
+                    for d in deps
+                ]
+                bad_g1_pool["ft_bound"]["qldpc_factories"] = {
+                    "ccz": {
+                        "scheme": "uhr-transversal-cnot-distill",
+                        "code": "bb18",
+                        "preset": "bh_14_to_cube_8",
+                        "schedule": "group_lp",
+                        "stage2_staged_prep": True,
+                        "stage0_seed": {
+                            "mode": "d0_injection",
+                            "d0": 3,
+                            "handoff_qubits": 16,
+                            "handoff_ticks": 8,
+                            "handoff_error_exact": "1/10000",
+                        },
+                        "cnot2_registry_id_z": reg_info["bb18_cnot2_z"]["id"],
+                        "cnot2_registry_sha256_z": reg_info["bb18_cnot2_z"]["sha256"],
+                        "cnot2_registry_id_x": reg_info["bb18_cnot2_x"]["id"],
+                        "cnot2_registry_sha256_x": reg_info["bb18_cnot2_x"]["sha256"],
+                        "mem_registry_id_z": reg_info["bb18_mem_z"]["id"],
+                        "mem_registry_sha256_z": reg_info["bb18_mem_z"]["sha256"],
+                        "mem_registry_id_x": reg_info["bb18_mem_x"]["id"],
+                        "mem_registry_sha256_x": reg_info["bb18_mem_x"]["sha256"],
+                    }
+                }
+                with self.assertRaisesRegex(ValueError, "POOL-CORRIDOR-UNSUPPORTED-FOR-QLDPC-FACTORY"):
+                    algorithm_cert_result(bad_g1_pool)
+
+                # Clean & negative tests for concat-rs-uhr (path1_fetch_alu, strict_v4) + pooled surface factory
+                cuts_a1 = analyze_circuit_gates_and_cuts(_QASM_A1_CQ_ADD8, q_hot=4, s_data=4)
+                n_outer = 9  # k_outer=5 (5*4=20>=17), d_outer=3 -> n_outer=9
+                phys_per_blk = 144
+                d_hot = 11
+                q_hot = int(cuts_a1["q_hot_capacity"])
+                lg1_spec = {
+                    "d_hot": d_hot,
+                    "w_blk": n_outer,
+                    "r_maj": 3,
+                    "b": 1,
+                    "phys_q_per_bb": phys_per_blk,
+                    "bridge_qubits": phys_per_blk + phys_per_blk + ((2 * d_hot * d_hot * 5 + 3) // 4),
+                    "unit_ticks": 60,
+                    "bridge_bank": {
+                        "retry_cap": 6,
+                        "slots_per_bank": 1,
+                        "accept_prob_lower": "999/1000",
+                        "cond_error_upper": "1/1000000000",
+                        "bank_qubits": phys_per_blk,
+                        "bank_ticks": 60,
+                    },
+                }
+                q_cold = n_outer * phys_per_blk
+                q_hot_phys = (q_hot * (2 * d_hot * d_hot) * 5 + 3) // 4
+                q_non_p1 = q_cold + q_hot_phys + lg1_spec["bridge_qubits"]
+                n_w_p1 = n_outer * ((d_tot + 19) // 20)
+                spec_p1_pool = {
+                    "kind": "algorithm-cert",
+                    "schema_version": 4,
+                    "cert_schema": "ftqc_algo_cert-4",
+                    "strict_competition": True,
+                    "closed_box": True,
+                    "uncosted": [],
+                    "assumed_contracts": [],
+                    "algorithm": "CQ-Add-8",
+                    "interface": "Track-II-S",
+                    "calls": 1,
+                    "noise_model": "IID-Dep",
+                    "p": p_str,
+                    "hardware": "Clifford+T",
+                    "connectivity": "All-to-All",
+                    "target_eps": "9/10",
+                    "strict_less": True,
+                    "intrinsic": {"mode": "exact-zero"},
+                    "logical_checks": base_logic,
+                    "schedule": {
+                        "mode": "macro-boxes",
+                        "clock_unit": "physical_ticks",
+                        "Q_peak": q_non_p1 + fac_span_q,
+                        "D_ticks": d_tot,
+                        "live_intervals": [[0, q_non_p1, 0, d_tot, "path1_bb18"]],
+                        "boxes": [
+                            {
+                                "name": "data_warmup",
+                                "kind": "idle",
+                                "q_start": 0,
+                                "q_end": q_non_p1,
+                                "t_start": 0,
+                                "t_end": t_fac,
+                                "locations": q_non_p1 * t_fac,
+                            },
+                            {
+                                "name": "surf_pool_p1",
+                                "kind": "factory",
+                                "q_start": q_non_p1,
+                                "q_end": q_non_p1 + fac_span_q,
+                                "t_start": 0,
+                                "t_end": t_fac,
+                                "locations": fac_span_q * t_fac,
+                                "produces": dict(spec_wcc_pool["schedule"]["boxes"][1]["produces"], kind="ccz_d2"),
+                            },
+                            {
+                                "name": "active_compute",
+                                "kind": "active",
+                                "q_start": 0,
+                                "q_end": q_non_p1,
+                                "t_start": t_fac,
+                                "t_end": d_tot,
+                                "locations": q_non_p1 * t_act,
+                                "consumes": [{"kind": "ccz_d2", "count": 7}],
+                            },
+                        ],
+                    },
+                    "lowering_map": {
+                        "nonclifford_op_ticks": tau_op,
+                        "reaction_latency_ticks": delta_lat,
+                        "pipeline_depth": 1,
+                        "pipeline_buffer_qubits": 0,
+                        "contended_buffer_qubits_per_stage": 1,
+                        "min_logical_depth_ticks": d_tot,
+                        "live_duration_ticks": d_tot,
+                        "window_ticks": 20,
+                        "window_ticks_certified": True,
+                        "lowering_path": "path1_fetch_alu",
+                        "conditional_dependencies": deps,
+                        "magic_resource_weights": {"AND": 1, "CCX": 1, "CCZ": 1, "CSWAP": 1, "T": 1, "TDG": 1},
+                        "resource_to_magic_units": {"ccz_d2": 1},
+                        "min_cluster_windows": 2 * n_w_p1,
+                        "block_packing": {"required_logical_qubits": 17, "k_block": 4, "n_blocks": n_outer, "min_bridge_qubits": lg1_spec["bridge_qubits"]},
+                    },
+                    "ft_bound": {
+                        "engine": "concat-rs-uhr",
+                        "mode": "path1_fetch_alu",
+                        "calls": 1,
+                        "num_ec_cycles": (d_tot + 19) // 20,
+                        "unconditional": True,
+                        "use_all_orders": True,
+                        "use_sampled_f_factor": False,
+                        "surgery_bridge_qubits": lg1_spec["bridge_qubits"],
+                        "decoder": {"algorithm": "equivariant_localized", "base": {"algorithm": "cluster_grow", "detector_range": 1}, "detector_range": 1},
+                        "outer_code": {"s_data": 4, "n_outer": n_outer, "d_outer": 3},
+                        "certified_cluster_terms": [
+                            {"registry_id": reg_info["bb18_mem_x"]["id"], "registry_sha256": reg_info["bb18_mem_x"]["sha256"], "role": "data_window", "count": n_w_p1, "sector": "X", "window_ticks": 20},
+                            {"registry_id": reg_info["bb18_mem_z"]["id"], "registry_sha256": reg_info["bb18_mem_z"]["sha256"], "role": "data_window", "count": n_w_p1, "sector": "Z", "window_ticks": 20},
+                        ],
+                        "consumed_resources": {"ccz_d2": 7},
+                        "qldpc_factories": {"ccz_d2": {"scheme": "surface-ccz", "d0": 3, "d1": 5, "d2": 7}},
+                        "logical_gate_lowering": {
+                            "path": "path1_fetch_alu",
+                            "n_transfers": int(cuts_a1["N_min_xfer"]),
+                            "n_min_xfer_per_call": int(cuts_a1["N_min_xfer"]),
+                            "lg1_transfer": lg1_spec,
+                            "hot_alu": {
+                                "d_hot": d_hot,
+                                "q_hot": q_hot,
+                                "clifford_windows": 50,
+                                "memory_windows": 50,
+                            },
+                        },
+                    },
+                }
+
+                rec_p1_pool = compose_receipt(spec_p1_pool)
+                _assert_receipt_judge_clean(rec_p1_pool, "rec_p1_pool")
+                self.assertIn("pool_corridor_error_upper", rec_p1_pool["result"]["ft_bound_summary"]["qldpc_factories"]["ccz_d2"])
+
+                p1_bad_mixed = json.loads(json.dumps(spec_p1_pool))
+                p1_bad_mixed["schedule"]["boxes"][1]["produces"]["unit_ticks"] = int(fac_der["unit_ticks"])
+                with self.assertRaisesRegex(ValueError, "MIXED-CLOCK-FACTORY-UNIT"):
+                    algorithm_cert_result(p1_bad_mixed)
+
+                p1_bad_cd = json.loads(json.dumps(spec_p1_pool))
+                p1_bad_cd["schedule"]["boxes"][1]["produces"]["corridor_distance"] = 5
+                with self.assertRaisesRegex(ValueError, "POOL-CORRIDOR-UNDERALLOCATED"):
+                    algorithm_cert_result(p1_bad_cd)
+
+                p1_bad_drain = json.loads(json.dumps(spec_p1_pool))
+                p1_bad_drain["schedule"]["boxes"][1]["produces"]["pool_drain_ticks"] = drain_t // 2
+                with self.assertRaisesRegex(ValueError, "POOL-DRAIN-UNDERALLOCATED"):
+                    algorithm_cert_result(p1_bad_drain)
+
+                # Negative: non-surface uhr-two-tier-rs-ccz G2 factory must refuse retry_mode='pooled'
+                bad_g2_pool = json.loads(json.dumps(spec_wcc_pool))
+                g2_drain = 6 * ((2 * 90 + cw - 1) // cw) * cd
+                g2_ut = 1200000
+                g2_tfac = g2_ut + g2_drain
+                g2_dtot = g2_tfac + t_act
+                bad_g2_pool["schedule"]["Q_peak"] = q_non_wcc + 8 * 150000 + mux_q
+                bad_g2_pool["schedule"]["D_ticks"] = g2_dtot
+                bad_g2_pool["schedule"]["live_intervals"][0][3] = g2_dtot
+                bad_g2_pool["schedule"]["boxes"][0].update({"t_end": g2_tfac, "locations": q_non_wcc * g2_tfac})
+                bad_g2_pool["schedule"]["boxes"][1].update({
+                    "q_end": bad_g2_pool["schedule"]["Q_peak"],
+                    "t_end": g2_tfac,
+                    "locations": (8 * 150000 + mux_q) * g2_tfac,
+                })
+                bad_g2_pool["schedule"]["boxes"][1]["produces"].update({
+                    "deliveries": 1,
+                    "outputs_per_delivery": 12,
+                    "accept_prob_lower": "1/2",
+                    "batch_correlated": True,
+                    "unit_qubits": 150000,
+                    "unit_ticks": g2_ut,
+                    "pool_size": 8,
+                    "output_patches_per_delivery": 36,
+                    "pool_drain_ticks": g2_drain,
+                })
+                bad_g2_pool["schedule"]["boxes"][2].update({"t_start": g2_tfac, "t_end": g2_dtot})
+                bad_g2_pool["lowering_map"]["min_logical_depth_ticks"] = g2_dtot
+                bad_g2_pool["lowering_map"]["live_duration_ticks"] = g2_dtot
+                bad_g2_pool["lowering_map"]["conditional_dependencies"] = [
+                    {"t_meas": d["t_meas"] + (g2_tfac - t_fac), "t_fix": d["t_fix"] + (g2_tfac - t_fac)}
+                    for d in deps
+                ]
+                bad_g2_pool["ft_bound"]["qldpc_factories"] = {
+                    "ccz": {
+                        "scheme": "uhr-two-tier-rs-ccz",
+                        "code": "bb18",
+                        "outer_code": {"n_outer": 5, "d_outer": 3},
+                        "K_reg": 4,
+                        "outer_stages": 1,
+                        "delivery_mode": "unpack_to_inner_uhr",
+                        "eps_unenc": "1/100000",
+                        "bank_retry_cap": 4,
+                        "bank_accept_prob_lower": "1/2",
+                        "inner_ccz_registry_id": reg_info["gprw64_fac"]["id"],
+                        "inner_ccz_registry_sha256": reg_info["gprw64_fac"]["sha256"],
+                        "cnot2_registry_id_z": reg_info["bb18_cnot2_z"]["id"],
+                        "cnot2_registry_sha256_z": reg_info["bb18_cnot2_z"]["sha256"],
+                        "cnot2_registry_id_x": reg_info["bb18_cnot2_x"]["id"],
+                        "cnot2_registry_sha256_x": reg_info["bb18_cnot2_x"]["sha256"],
+                        "mem_registry_id_z": reg_info["bb18_mem_z"]["id"],
+                        "mem_registry_sha256_z": reg_info["bb18_mem_z"]["sha256"],
+                        "mem_registry_id_x": reg_info["bb18_mem_x"]["id"],
+                        "mem_registry_sha256_x": reg_info["bb18_mem_x"]["sha256"],
+                    }
+                }
+                with self.assertRaisesRegex(ValueError, "POOL-CORRIDOR-UNSUPPORTED-FOR-QLDPC-FACTORY"):
+                    algorithm_cert_result(bad_g2_pool)
+
     def test_p8_cli_and_cluster_oracle_smoke(self) -> None:
         env = dict(os.environ)
         env["PYTHONPATH"] = str(TOOLS_DIR)

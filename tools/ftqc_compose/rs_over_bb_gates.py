@@ -1038,7 +1038,12 @@ def verify_path1_fetch_alu(
     # C79: magic factories feed hot ALU (never direct 2D injection into unbridged RS)
     if bool(ft_spec.get("direct_magic_into_multi_block_rs", False)):
         raise ValueError("C79-DIRECT-MAGIC-INJECTION-INTO-RS: Path 1 magic must feed hot surface ALU only")
-    magic_err, derived_facs = verify_magic_fn(ft_spec, p, noise_model, eff_rates, sched_info, closed_box, strict)
+    try:
+        magic_err, derived_facs = verify_magic_fn(
+            ft_spec, p, noise_model, eff_rates, sched_info, closed_box, strict, strict_v4=strict_v4
+        )
+    except TypeError:
+        magic_err, derived_facs = verify_magic_fn(ft_spec, p, noise_model, eff_rates, sched_info, closed_box, strict)
 
     # Space accounting: Q_peak >= Q_cold + Q_hot + Q_bridge + Q_fac
     phys_q_per_bb = max(144, tinfo["max_phys_blk"])
@@ -1377,6 +1382,9 @@ def verify_path2_transversal_rs(
                     p_mem_blk=mem_unit_err,
                     strict=strict,
                 )
+            from .surface_magic_factory import assert_no_pooled_retry_boxes
+
+            assert_no_pooled_retry_boxes(matching_boxes, f"{qf_scheme} ({rkind})")
             eff_out_cap = 1 if out_cap_w1 else int(mres["outputs_per_batch"])
             if strict:
                 for fb in matching_boxes:

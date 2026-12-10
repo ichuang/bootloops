@@ -47,10 +47,13 @@ def _verify_magic_factories_for_rsbb(
     sched_info: dict[str, Any],
     closed_box: bool,
     strict: bool,
+    *,
+    strict_v4: bool = False,
 ) -> tuple[Fraction, dict[str, Any]]:
     """Verify consumed magic resources against closed-box surface/inblock/registry factories."""
     from ftqc.registry import verify_registry_bound, verify_registry_percolation_term
     from .inblock_factory import certify_inblock_distillation_factory
+    from .surface_magic_factory import assert_no_pooled_retry_boxes, verify_and_price_pooled_surface_boxes
 
     dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
     cons_res = ft_spec.get("consumed_resources", {})
@@ -75,6 +78,16 @@ def _verify_magic_factories_for_rsbb(
                 d1 = _pos_int(qf.get("d1", 9), "d1")
                 d2 = _pos_int(qf.get("d2", 15), "d2")
                 m_unit = Fraction(0, 1)
+                verify_and_price_pooled_surface_boxes(
+                    matching_boxes,
+                    qf,
+                    {"distances": {"d0": d0, "d1": d1, "d2": d2}, "outputs_per_delivery": 1},
+                    rkind,
+                    Fraction(0, 1),
+                    dec_noise,
+                    strict_v4=strict_v4,
+                    default_d=d2,
+                )
                 derived_facs[rkind] = {
                     "scheme": qscheme,
                     "distances": {"d0": d0, "d1": d1, "d2": d2},
@@ -87,7 +100,7 @@ def _verify_magic_factories_for_rsbb(
                 req_d0 = int(qf.get("d0", 3))
                 req_d1 = int(qf.get("d1", 9))
                 req_d2 = int(qf.get("d2", 15))
-                if isinstance(qf.get("registry_id"), str) and qf.get("registry_id"):
+                if isinstance(qf.get("registry_id"), str) and qf.get("registry_id") and all(Fraction(v) <= fac_p for v in eff_rates.values()):
                     _fe, fpay, _fsha = verify_registry_bound(
                         kind="magic_factory",
                         reg_id=str(qf["registry_id"]),
@@ -102,6 +115,10 @@ def _verify_magic_factories_for_rsbb(
                         raise ValueError(f"C79-FACTORY-REGISTRY-MISMATCH: stages mismatch for {rkind!r}")
                     if str(fpar.get("noise", "")) != dec_noise or Fraction(str(fpar.get("physical_p", "0"))) < fac_p:
                         raise ValueError(f"C79-FACTORY-REGISTRY-MISMATCH: noise/p < {dec_noise}/{fac_p}")
+                    req_mgf = str((po_fac or {}).get("mgf_mode", "legacy")).lower() if isinstance(po_fac, dict) else "legacy"
+                    par_mgf = str(fpar.get("mgf_mode", "legacy")).lower()
+                    if po_fac is not None and par_mgf != req_mgf:
+                        raise ValueError(f"C79-FACTORY-REGISTRY-MISMATCH: mgf_mode {par_mgf!r} != {req_mgf!r}")
                     der = dict(fpay.get("result", fpay))
                 elif qscheme == "surface-ccz":
                     fac_call: dict[str, Any] = {
@@ -128,22 +145,45 @@ def _verify_magic_factories_for_rsbb(
                         fac_call["peierls_options"] = po_fac
                     der = certify_surface_rm15_factory(fac_call)
                 m_unit = Fraction(der["output_error_exact"])
+                der_rounds = int(der["unit_ticks"])
+                req_unit_ticks = 6 * der_rounds if strict_v4 else der_rounds
                 for fb in matching_boxes:
                     if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
                         raise ValueError(
                             f"C70-UNCOSTED-CAT-RETRY: factory {fb['name']!r} overstates accept_prob_lower"
                         )
-                    if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
+                    if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < req_unit_ticks:
+                        if strict_v4 and int(fb["unit_ticks"]) < req_unit_ticks:
+                            raise ValueError(
+                                f"MIXED-CLOCK-FACTORY-UNIT: factory {fb['name']!r} unit_ticks={fb['unit_ticks']} < 6*{der_rounds}={req_unit_ticks} physical ticks"
+                            )
                         raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} < derived")
+                pool_corr_err = verify_and_price_pooled_surface_boxes(
+                    matching_boxes,
+                    qf,
+                    der,
+                    rkind,
+                    fac_p,
+                    dec_noise,
+                    strict_v4=strict_v4,
+                    default_d=req_d2,
+                    eff_rates=eff_rates,
+                    peierls_options=po_fac,
+                )
                 derived_facs[rkind] = {
                     "scheme": qscheme,
                     "output_error_upper": str(up(Fraction(str(der.get("output_error_exact", der["output_error_upper"]))), SIG)),
                     "accept_prob_lower": str(down(Fraction(str(der.get("accept_prob_lower_exact", der["accept_prob_lower"]))), SIG)),
                     "unit_qubits": der["unit_qubits"],
-                    "unit_ticks": der["unit_ticks"],
+                    "unit_ticks": req_unit_ticks,
+                    "unit_rounds": der_rounds,
                 }
+                if pool_corr_err > 0:
+                    derived_facs[rkind]["pool_corridor_error_upper"] = str(up(pool_corr_err, SIG))
+                magic_err += pool_corr_err
             magic_err += ncnt * m_unit
         elif qscheme in ("oratomic-5block-ccz", "pinnacle-inblock-distill"):
+            assert_no_pooled_retry_boxes(matching_boxes, f"{qscheme} ({rkind})")
             bcode_req = qf.get("code")
             if not isinstance(bcode_req, str) or not bcode_req:
                 raise ValueError(f"C69-CLUSTER-UNVERIFIED: {rkind} ({qscheme}) requires code")
@@ -274,6 +314,7 @@ def _verify_magic_factories_for_rsbb(
                 raise ValueError(f"C69-CLUSTER-UNVERIFIED: {rkind} ({qscheme}) requires block_registry_id(_x/_z)")
             magic_err += ncnt * m_unit
         elif qscheme == "audited-magic-transfer":
+            assert_no_pooled_retry_boxes(matching_boxes, f"{qscheme} ({rkind})")
             reg_id = qf.get("registry_id")
             if not isinstance(reg_id, str) or not reg_id:
                 raise ValueError(f"C69-CLUSTER-UNVERIFIED: {rkind} requires registry_id")
@@ -584,7 +625,7 @@ def verify_concat_rs_bb_ft_bound(
                     retry_tail += Fraction(n_anc_events) * ((Fraction(1, 1) - p_acc_anc) ** b_cap)
 
     magic_err, derived_facs = _verify_magic_factories_for_rsbb(
-        ft_spec, p, noise_model, eff_rates, sched_info, closed_box, strict
+        ft_spec, p, noise_model, eff_rates, sched_info, closed_box, strict, strict_v4=strict_v4
     )
 
     q_peak = int(sched_info.get("Q_peak", 0))

@@ -1689,3 +1689,138 @@ def audit_soft_cultivation_vs_surface_ppr(spec: dict[str, Any]) -> dict[str, Any
             "output_error_upper": ppr["output_error_upper"],
         },
     }
+
+
+def assert_no_pooled_retry_boxes(matching_boxes: list[dict[str, Any]], context: str) -> None:
+    """Reject retry_mode='pooled' on non-surface qLDPC factories lacking surface-corridor routing."""
+    for fb in matching_boxes:
+        if fb.get("retry_mode") == "pooled":
+            raise ValueError(
+                f"POOL-CORRIDOR-UNSUPPORTED-FOR-QLDPC-FACTORY: {context} factory {fb.get('name', '?')!r} "
+                "cannot use retry_mode='pooled'"
+            )
+
+
+def verify_and_price_pooled_surface_boxes(
+    matching_boxes: list[dict[str, Any]],
+    qf: dict[str, Any],
+    der: dict[str, Any],
+    rkind: str,
+    p_fac: Fraction,
+    dec_noise: str,
+    *,
+    strict_v4: bool,
+    default_d: int,
+    eff_rates: dict[str, Fraction] | None = None,
+    peierls_options: dict[str, Any] | None = None,
+) -> Fraction:
+    """Validate pooled-factory corridor geometry and price surface corridor memory + surgery exposure."""
+    pooled_boxes = [fb for fb in matching_boxes if fb.get("retry_mode") == "pooled"]
+    if not pooled_boxes:
+        return Fraction(0, 1)
+
+    der_out = int(der.get("outputs_per_delivery", 1))
+    qscheme = str(qf.get("scheme", ""))
+    default_patches = 3 if rkind == "ccz" else (3 * der_out if "ccz" in qscheme else der_out)
+    req_patches = int(der.get("output_patches_per_delivery") or default_patches)
+    der_dists = der.get("distances", {})
+    if not isinstance(der_dists, dict):
+        der_dists = {}
+    req_cd = int(
+        der_dists.get(
+            "d_fac",
+            der_dists.get("d2", der_dists.get("d1", qf.get("d_fac", qf.get("d2", default_d)))),
+        )
+    )
+
+    fac_rates_str = (
+        {k: f"{Fraction(v).numerator}/{Fraction(v).denominator}" for k, v in eff_rates.items()}
+        if eff_rates is not None
+        else None
+    )
+    nr_k = _canonical_rates_tuple(fac_rates_str)
+    po_use = qf.get("peierls_options") if qf.get("peierls_options") is not None else peierls_options
+    po_k = _canonical_peierls_tuple(po_use)
+    req_mgf = str((po_use or {}).get("mgf_mode", "legacy")).lower() if isinstance(po_use, dict) else "legacy"
+    p_str = f"{p_fac.numerator}/{p_fac.denominator}"
+    default_rates_only = eff_rates is None or all(Fraction(v) <= p_fac for v in eff_rates.values())
+
+    def _resolve_corridor_ler(reg_key: str, sha_key: str, exp_ckind: str, cd: int, is_mem: bool) -> Fraction:
+        if p_fac == 0:
+            return Fraction(0, 1)
+        rid = qf.get(reg_key)
+        if isinstance(rid, str) and rid and default_rates_only:
+            from ftqc.registry import verify_registry_bound
+
+            ent, pay, _sha = verify_registry_bound(
+                kind="surface_peierls",
+                reg_id=rid,
+                expected_sha256=qf.get(sha_key),
+            )
+            par = ent.get("parameters", {})
+            par_mgf = str(par.get("mgf_mode", "legacy")).lower()
+            if (
+                str(par.get("circuit_kind", "")) != exp_ckind
+                or int(par.get("distance", 0)) < cd
+                or int(par.get("rounds", 0)) < cd
+            ):
+                raise ValueError(
+                    f"POOL-CORRIDOR-UNDERALLOCATED: {rkind}.{reg_key}={rid!r} incompatible with {exp_ckind} d={cd}"
+                )
+            if str(par.get("noise", "")) != dec_noise or Fraction(str(par.get("physical_p", "0"))) < p_fac:
+                raise ValueError(
+                    f"POOL-CORRIDOR-UNDERALLOCATED: {rkind}.{reg_key}={rid!r} noise/p < {dec_noise}/{p_fac}"
+                )
+            if par_mgf != req_mgf and req_mgf == "legacy":
+                # bernoulli bound can legitimately be slightly tighter than legacy MGF; require matching mgf_mode
+                raise ValueError(
+                    f"POOL-CORRIDOR-UNDERALLOCATED: {rkind}.{reg_key}={rid!r} mgf_mode={par_mgf!r} != {req_mgf!r}"
+                )
+            res = pay.get("result", pay)
+            return Fraction(str(res.get("ler_hi_exact", res["ler_hi"])))
+        if is_mem:
+            return _cached_surface_memory_ler(cd, cd, p_str, dec_noise, nr_k, po_k)
+        return _cached_surface_surgery_ler(cd, cd, p_str, dec_noise, nr_k, po_k)
+
+    pool_corr_err = Fraction(0, 1)
+    for fb in pooled_boxes:
+        cd = int(fb.get("corridor_distance", 0))
+        k_out = int(fb.get("output_patches_per_delivery", 0))
+        if k_out < req_patches:
+            raise ValueError(
+                f"POOL-CORRIDOR-UNDERALLOCATED: factory {fb['name']!r} output_patches_per_delivery={k_out} < derived {req_patches}"
+            )
+        if cd < req_cd:
+            raise ValueError(
+                f"POOL-CORRIDOR-UNDERALLOCATED: factory {fb['name']!r} corridor_distance={cd} < factory output distance {req_cd}"
+            )
+        cw = int(fb.get("corr_width", 1))
+        cl = int(fb.get("corr_length", 1))
+        deliv = int(fb.get("deliveries", 1))
+        drain_ticks = int(fb.get("pool_drain_ticks", 0))
+        if strict_v4:
+            min_drain_phys = 6 * ((deliv * k_out + cw - 1) // cw) * cd
+            if drain_ticks < min_drain_phys:
+                raise ValueError(
+                    f"POOL-DRAIN-UNDERALLOCATED: factory {fb['name']!r} pool_drain_ticks={drain_ticks} < 6*min_drain={min_drain_phys}"
+                )
+        if p_fac > 0:
+            denom_d = (6 * cd) if strict_v4 else cd
+            corr_mem_wins = deliv * k_out * ((drain_ticks + denom_d - 1) // denom_d)
+            corr_surg_wins = deliv * k_out * cl
+            eps_mem = _resolve_corridor_ler(
+                "pool_corridor_mem_registry_id",
+                "pool_corridor_mem_registry_sha256",
+                "surface_memory",
+                cd,
+                True,
+            )
+            eps_surg = _resolve_corridor_ler(
+                "pool_corridor_surg_registry_id",
+                "pool_corridor_surg_registry_sha256",
+                "patch_pair",
+                cd,
+                False,
+            )
+            pool_corr_err += Fraction(corr_mem_wins, 1) * eps_mem + Fraction(corr_surg_wins, 1) * eps_surg
+    return pool_corr_err
