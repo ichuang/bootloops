@@ -202,7 +202,7 @@ def parse_qasm3_with_metadata(text: str) -> tuple[KickMixCircuit, dict[str, Any]
 
     q_decl = re.compile(r"^qubit\[(\d+)\]\s+q;$")
     b_decl = re.compile(r"^bit\[(\d+)\]\s+b;$")
-    if_hdr = re.compile(r"^if\s*\(\s*b\[(\d+)\]\s*\)\s*\{$")
+    if_hdr = re.compile(r"^if\s*\(\s*(!\s*)?b\[(\d+)\](?:\s*==\s*([01]))?\s*\)\s*\{$")
     h_re = re.compile(r"^h\s+q\[(\d+)\];$")
     meas_re = re.compile(r"^b\[(\d+)\]\s*=\s*measure\s+q\[(\d+)\];$")
     rst_re = re.compile(r"^reset\s+q\[(\d+)\];$")
@@ -221,6 +221,7 @@ def parse_qasm3_with_metadata(text: str) -> tuple[KickMixCircuit, dict[str, Any]
             idx += 1
         return None
 
+    cond_neg_stack: list[int | None] = []
     i = 0
     while i < len(raw_stmts):
         kind_tag, st = raw_stmts[i]
@@ -243,11 +244,20 @@ def parse_qasm3_with_metadata(text: str) -> tuple[KickMixCircuit, dict[str, Any]
             continue
         mif = if_hdr.match(st)
         if mif:
-            ops.append(KickMixOp("PUSH_CONDITION", condition=int(mif.group(1))))
+            cbit = int(mif.group(2))
+            is_neg = bool(mif.group(1)) or (mif.group(3) == "0")
+            if is_neg:
+                ops.append(KickMixOp("BIT_INVERT", bits=(cbit,)))
+            ops.append(KickMixOp("PUSH_CONDITION", condition=cbit))
+            cond_neg_stack.append(cbit if is_neg else None)
             i += 1
             continue
         if st == "}":
             ops.append(KickMixOp("POP_CONDITION"))
+            if cond_neg_stack:
+                neg_c = cond_neg_stack.pop()
+                if neg_c is not None:
+                    ops.append(KickMixOp("BIT_INVERT", bits=(neg_c,)))
             i += 1
             continue
 
@@ -297,6 +307,7 @@ def parse_qasm3_with_metadata(text: str) -> tuple[KickMixCircuit, dict[str, Any]
                 "x": ("X", None),
                 "cx": ("CX", None),
                 "ccx": ("CCX", None),
+                "and": ("CCX", None),
                 "swap": ("SWAP", None),
                 "cswap": ("CSWAP", None),
                 "z": ("Z", None),

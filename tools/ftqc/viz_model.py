@@ -230,7 +230,7 @@ def extract_view_model(
 
     # Handle bare or wrapped algorithm-cert
     res: dict[str, Any] | None = None
-    if schema in ("ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3"):
+    if schema in ("ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3", "ftqc_algo_cert-4"):
         res = receipt
     elif schema in ("ftqc_compose-1", "ftqc_compose-2"):
         inner = receipt.get("result", {})

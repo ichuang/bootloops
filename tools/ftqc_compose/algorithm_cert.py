@@ -66,6 +66,7 @@ ENGINE_VERSIONS = {
     "native-multi-call-runway-adder": "native-multi-call-runway-adder-1",
     "concat-rs-bb": "concat-rs-bb-2",
     "concat-2d-grid": "concat-2d-grid-1",
+    "aft-correlated-cert": "aft-correlated-cert-1",
 }
 _RATE_KEYS = ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")
 
@@ -1475,6 +1476,7 @@ def _eval_ft_bound(
     strict_v4: bool = False,
     noise_rates: dict[str, Fraction] | None = None,
     raw_schedule: dict | None = None,
+    connectivity: str | None = None,
 ) -> tuple[Fraction, dict]:
     if not isinstance(ft_spec, dict) or "engine" not in ft_spec:
         raise ValueError("ft_bound must be a dict with an engine")
@@ -3441,6 +3443,23 @@ def _eval_ft_bound(
             raw_schedule=raw_schedule,
         )
 
+    if eng == "aft-correlated-cert":
+        from ftqc_aft.aft_compose import eval_aft_ft_bound
+
+        eff_rates = noise_rates if noise_rates is not None else {k: p for k in NOISE_RATE_KEYS}
+        return eval_aft_ft_bound(
+            ft_spec,
+            p,
+            noise_model,
+            sched_info,
+            closed_box,
+            strict=strict,
+            strict_v4=strict_v4,
+            noise_rates=eff_rates,
+            raw_schedule=raw_schedule,
+            connectivity=connectivity,
+        )
+
     raise ValueError(f"unknown ft_bound engine {eng!r}")
 
 
@@ -3646,6 +3665,8 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
         if smode == "explicit-ticks":
             sched_info = _validate_explicit_ticks(sched, interface, hardware, connectivity)
         elif smode == "macro-boxes":
+            if isinstance(spec.get("ft_bound"), dict) and spec["ft_bound"].get("engine") == "aft-correlated-cert" and connectivity != "All-to-All":
+                raise ValueError(f"AFT-CONNECTIVITY-VIOLATION: aft-correlated-cert requires All-to-All, got {connectivity!r}")
             sched_info = _validate_macro_boxes(sched, interface, hardware, connectivity, closed_box, strict=strict)
             if strict and connectivity == "2D-Grid":
                 from .grid_layout import validate_grid_floorplan
@@ -3664,6 +3685,7 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
             strict_v4=strict_v4,
             noise_rates=eff_noise_rates,
             raw_schedule=sched,
+            connectivity=connectivity,
         )
         from .lowering_audit import audit_lowering
 

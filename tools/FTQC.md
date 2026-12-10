@@ -1409,7 +1409,7 @@ earlier entries still lose eight benchmarks, by 1.33–2.15×, and win the
 
 ```sh
 export PYTHONPATH="$PWD/tools"
-python3 run_selftests.py ftqc ftqc_codes ftqc_faults ftqc_extractors ftqc_decoders ftqc_gadgets ftqc_compose ftqc_uncompute ftqc_magic ftqc_non_css
+python3 run_selftests.py ftqc ftqc_aft ftqc_codes ftqc_faults ftqc_extractors ftqc_decoders ftqc_gadgets ftqc_compose ftqc_uncompute ftqc_magic ftqc_non_css
 ```
 
 There is one battery per tool; the `ftqc_faults` entry runs both engines and

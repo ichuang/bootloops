@@ -64,6 +64,12 @@ class RecordModel:
                     target = op.qs[1]
                     sx[q] ^= sx[target]
                     sz[target] ^= sz[q]
+                elif g == "H":
+                    sx[q], sz[q] = sz[q], sx[q]
+                elif g in ("S", "SDG"):
+                    sx[q] ^= sz[q]
+                elif g == "Z_IF":
+                    records[op.record] ^= sz[q]
                 elif g in ("R", "RX"):
                     if (sz[q] if g == "R" else sx[q]) & deterministic:
                         raise ValueError("random declared parity")

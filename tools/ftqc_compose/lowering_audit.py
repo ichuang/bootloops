@@ -133,13 +133,17 @@ def _audit_lowering_v4(
             "CLOCK-UNIT-MISSING: ftqc_algo_cert-4 requires schedule.clock_unit in ('surface_rounds', 'physical_ticks')"
         )
     clock_kappa = 6 if clock_unit == "surface_rounds" else 1
-    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-bb"):
+    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "concat-rs-bb", "aft-correlated-cert"):
         if clock_unit != "physical_ticks":
             raise ValueError(
                 f"CLOCK-UNIT-MISSING: engine {ft_eng!r} requires clock_unit='physical_ticks', got {clock_unit!r}"
             )
-        qldpc_facs = ftb.get("qldpc_factories", {})
-        der_facs = ft_info.get("qldpc_factories", {})
+        if ft_eng == "aft-correlated-cert" and spec.get("connectivity") != "All-to-All":
+            raise ValueError(
+                f"AFT-CONNECTIVITY-VIOLATION: aft-correlated-cert requires All-to-All, got {spec.get('connectivity')!r}"
+            )
+        qldpc_facs = ftb.get("surface_factories", {}) if ft_eng == "aft-correlated-cert" else ftb.get("qldpc_factories", {})
+        der_facs = ft_info.get("aft_factories", {}) if ft_eng == "aft-correlated-cert" else ft_info.get("qldpc_factories", {})
         for rkind, qf in qldpc_facs.items():
             qscheme = str(qf.get("scheme", ""))
             if qscheme in SURFACE_ROUND_FACTORY_SCHEMES:
@@ -240,8 +244,8 @@ def _audit_lowering_v4(
                                 f"UNANCHORED-CONDITIONAL-DEP: dep[{idx}] t_meas={t_m} sees only {started_nc} < {need_nc} causal non-Clifford consumptions"
                             )
 
-    # 4. Per-sector Window Wall & pipeline qubit reservation on qLDPC windowed engines
-    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert"):
+    # 4. Per-sector Window Wall & pipeline qubit reservation on qLDPC & AFT windowed engines
+    if ft_eng in ("windowed-cluster-cert", "windowed-percolation-cert", "aft-correlated-cert"):
         bp = lmap.get("block_packing")
         if not isinstance(bp, dict):
             raise ValueError("LOWERING-MISSING: ftqc_algo_cert-4 qLDPC engine requires lowering_map.block_packing")
@@ -255,7 +259,7 @@ def _audit_lowering_v4(
         rb = ft_info.get("resource_breakdown", {})
         q_peak = int(rb.get("Q_peak", sched_info.get("Q_peak", 0)))
         fac_q = int(rb.get("factory_qubits", 0))
-        bridge_q = int(ftb.get("surgery_bridge_qubits", rb.get("surgery_bridge_qubits", 0)))
+        bridge_q = int(ftb.get("knill_ancilla_qubits", ftb.get("surgery_bridge_qubits", rb.get("knill_ancilla_qubits", rb.get("surgery_bridge_qubits", 0)))))
         non_fac_q = q_peak - fac_q
         blocks = ft_info.get("blocks", [])
         req_phys_blk = max((int(blk.get("physical_qubits_per_block", 0)) for blk in blocks), default=0)
@@ -306,6 +310,8 @@ def _audit_lowering_v4(
             )
         min_nw_x = n_blk * ((d_live + win_ticks_x - 1) // win_ticks_x)
         min_nw_z = n_blk * ((d_live + win_ticks_z - 1) // win_ticks_z)
+        if bool(lmap.get("omit_spectator_idles", False)):
+            raise ValueError("AFT-SPECTATOR-IDLE-MISSING: lowering_map omits spectator idles")
         if x_wins < min_nw_x or z_wins < min_nw_z:
             raise ValueError(
                 f"WINDOW-WALL-UNDERCOUNT: (X={x_wins}, Z={z_wins}) < required per-sector Window Wall ({min_nw_x}, {min_nw_z}) "
@@ -392,7 +398,7 @@ def audit_lowering(
     )
 
     covered_magic_units = 0
-    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "windowed-symplectic-cluster-cert", "concat-rs-bb", "concat-2d-grid"):
+    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "windowed-symplectic-cluster-cert", "concat-rs-bb", "concat-2d-grid", "aft-correlated-cert"):
         cons_res = ftb.get("consumed_resources", {})
         res_equiv = lmap.get("resource_to_magic_units", {})
         for rkind, rcnt in cons_res.items():
@@ -533,6 +539,15 @@ def audit_lowering(
                     f"SURGERY-BRIDGE-UNDERPRICED: surgery_bridge_qubits {ftb.get('surgery_bridge_qubits', 0)} < {min_bridge}"
                 )
 
+    elif strict and ft_eng == "aft-correlated-cert":
+        if spec.get("connectivity") != "All-to-All":
+            raise ValueError("AFT-CONNECTIVITY-VIOLATION: aft-correlated-cert requires All-to-All connectivity")
+        total_aft_wins = sum(int(w.get("count", 1)) for w in ftb.get("aft_windows", []))
+        min_aft = int(lmap.get("min_aft_windows", 1))
+        if total_aft_wins < min_aft:
+            raise ValueError(
+                f"LOWERING-MISSING: aft_windows total count {total_aft_wins} < lowered requirement {min_aft}"
+            )
     elif ft_eng == "concat-2d-grid":
         from .concat_2d_grid import validate_concat_2d_grid_lowering
 
