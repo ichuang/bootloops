@@ -18,8 +18,12 @@ from ftqc_compose.algorithm_cert import CERT_SCHEMA_V4
 from ftqc_compose.surface_magic_factory import certify_surface_rm15_factory
 from ftqc_compose.test_depth_and_factory_controls import _A1_PROBLEM_SPEC, _QASM_A1_CQ_ADD8
 
+from ftqc_aft.aft_compose import eval_aft_ft_bound
 from ftqc_aft.aft_factories import certify_aft_factory
-from ftqc_aft.lop_projector import certify_lop_circuit
+from ftqc_aft.circuits import build_aft_surface_circuit, surface_plaquette_setup
+from ftqc_aft.correlated_cert import certify_windowed_global_cw, verify_resolvent_witness
+from ftqc_aft.lop_projector import certify_lop_circuit, extract_lop_matching_graph
+from ftqc_compose.lowering_audit import audit_lowering
 
 
 _EXACT_RAT_RE = re.compile(r"^-?\d+(/\d+)?$")
@@ -492,9 +496,115 @@ class AftControlsTest(unittest.TestCase):
                 r_reg = receipt(s_reg)
                 self.assertEqual(r_reg["result"]["status"], "certified")
                 self.assertTrue(r_reg["result"]["registry_dependencies"])
+                s_reg_bad = copy.deepcopy(s_reg)
+                s_reg_bad["ft_bound"]["aft_windows"][2]["distance"] = 5
+                with self.assertRaisesRegex(ValueError, "AFT-DISTANCE-COLLAPSE"):
+                    receipt(s_reg_bad)
             with registry_scope(mpath):
                 v_reg = verify_receipt(r_reg, spec_obj_or_path=s_reg, mode="exact")
                 self.assertEqual(v_reg["verdict"], "EXACT")
+
+        # Tampered input_sha256 on ftqc_aft-circuit-1 receipt must be refused
+        crec_bad = copy.deepcopy(crec)
+        crec_bad["input_sha256"] = "0" * 64
+        v_bad = verify_receipt(crec_bad, spec_obj_or_path=cspec, mode="exact")
+        self.assertFalse(v_bad["verified"])
+        self.assertEqual(v_bad["refusal_category"], "INPUT-DIGEST-MISMATCH")
+
+    def test_p9_direct_invariants_and_hooks(self):
+        # M02: even distance guard in surface_plaquette_setup
+        with self.assertRaisesRegex(ValueError, "AFT-DISTANCE-COLLAPSE"):
+            surface_plaquette_setup(4)
+
+        # M03 / M04 / M07: direct extract_lop_matching_graph guards & |S(t)| edge multiplicity
+        cspec_m = build_aft_surface_circuit(3, 1, ["Z"], [("SE", 1)], ["Z"], [(0, "Z")])
+        with self.assertRaisesRegex(ValueError, "AFT-UNSOUND-HYPEREDGE-SPLIT"):
+            extract_lop_matching_graph(cspec_m, "1/10000", split_hyperedges=True)
+        with self.assertRaisesRegex(ValueError, "AFT-LOP-WEIGHT-UNDERCOUNT"):
+            extract_lop_matching_graph(cspec_m, "1/10000", single_block_override=True)
+
+        res_m = extract_lop_matching_graph(cspec_m, "1/10000")
+        cspec_cx = build_aft_surface_circuit(
+            3, 2, ["Z", "Z"], [("SE", 1), ("CX", 0, 1), ("SE", 1)], ["Z", "Z"], [(1, "Z")]
+        )
+        res_cx = extract_lop_matching_graph(cspec_cx, "1/10000")
+        self.assertGreater(res_cx["ler_hi"], Fraction(5, 1) * res_m["ler_hi"])
+        self.assertGreater(sum(res_cx["mg"].edge_probs.values()), Fraction(15, 1000))
+
+        # M09 / M10: CW open-seam buffer overlap & resolvent 1 + T u <= u check
+        cspec_cw = build_aft_surface_circuit(3, 1, ["Z"], [("SE", 2)], ["Z"], [(0, "Z")])
+        mg_cw = extract_lop_matching_graph(cspec_cw, "1/10000")["mg"]
+        eks = sorted(mg_cw.edge_probs.keys())
+        mid = len(eks) // 2
+        ws_bad = [
+            {"name": "w0", "commit_edges": eks[:mid], "buffer_rounds": 1, "distance": 3, "has_open_seam": True},
+            {"name": "w1", "commit_edges": eks[mid:]},
+        ]
+        with self.assertRaisesRegex(ValueError, "AFT-UNPAID-WINDOW-CUT"):
+            certify_windowed_global_cw(mg_cw, ws_bad)
+        with self.assertRaisesRegex(ValueError, "AFT-RESOLVENT-UNVERIFIED"):
+            verify_resolvent_witness(mg_cw, Fraction(30, 1), [Fraction(1, 1)] * (2 * len(eks)), mgf_mode="bernoulli")
+
+        # M11 / M12: batch_correlated=False guard & qLDPC two-stage Stage-1 retry exhaustion inside Bayes
+        with self.assertRaisesRegex(ValueError, "FACTORY-BATCH-CORRELATION-MISMATCH"):
+            certify_aft_factory({"scheme": "aft-8-to-ccz", "d_fac": 5, "r_se": 1, "physical_p": "1/10000", "batch_correlated": False})
+        base_q = {
+            "scheme": "bk_15_to_cube_8",
+            "preset": "bk_15_to_cube_8",
+            "code_family": "qldpc",
+            "block_n": 72,
+            "block_k": 6,
+            "physical_p": "1/10000",
+            "cnot2_ler_exact": "1/1000000",
+            "mem_ler_exact": "1/1000000",
+        }
+        rq1 = certify_aft_factory({**base_q, "stage1_retry_cap": 1})["result"]
+        rq4 = certify_aft_factory({**base_q, "stage1_retry_cap": 4})["result"]
+        self.assertGreater(Fraction(rq1["output_error_exact"]), Fraction(rq4["output_error_exact"]))
+
+        # M13 / M16: direct eval_aft_ft_bound 2D-Grid guard & audit_lowering min_aft_windows check
+        base = _build_aft_a1_spec()
+        with self.assertRaisesRegex(ValueError, "AFT-CONNECTIVITY-VIOLATION"):
+            eval_aft_ft_bound(
+                base["ft_bound"],
+                Fraction(1, 10000),
+                "IID-Dep",
+                {"Q_peak": base["schedule"]["Q_peak"], "D_ticks": base["schedule"]["D_ticks"], "consumed_resources": {"ccz": 7}},
+                True,
+                connectivity="2D-Grid",
+                strict_v4=True,
+                raw_schedule=base["schedule"],
+            )
+        bad_l = copy.deepcopy(base)
+        bad_l["lowering_map"]["min_aft_windows"] = 999999
+        sched_info = {
+            "mode": "macro-boxes",
+            "Q_peak": bad_l["schedule"]["Q_peak"],
+            "D_ticks": bad_l["schedule"]["D_ticks"],
+            "consumed_resources": {"ccz": 7},
+            "consumed_by_mode": {"ccz": {"batch": 7}},
+            "factory_output_units": {"ccz": 7},
+            "factory_output_by_mode": {"ccz": {"batch": 7}},
+            "factory_output_kinds": ["ccz"],
+            "produced_by_kind": {"ccz": []},
+            "active_consumptions": [{"t_use": bad_l["lowering_map"]["conditional_dependencies"][-1]["t_fix"], "kind": "ccz", "count": 7, "box": "a"}],
+            "active_intervals": [[b["t_start"], b["t_end"]] for b in bad_l["schedule"]["boxes"] if b["kind"] == "active"],
+        }
+        ft_info = {
+            "engine": "aft-correlated-cert",
+            "consumed_resources": {"ccz": 7},
+            "resource_breakdown": {"Q_peak": bad_l["schedule"]["Q_peak"], "factory_qubits": 1000},
+            "aft_factories": {"ccz": {"scheme": "aft-two-stage-ccz", "outputs_per_batch": 1, "unit_qubits": 100, "unit_ticks": 100, "accept_prob_lower_exact": "1"}},
+        }
+        with self.assertRaisesRegex(ValueError, "LOWERING-MISSING"):
+            audit_lowering(
+                bad_l,
+                [{"kind": "qasm3-arith", "qasm3": _QASM_A1_CQ_ADD8, "problem_spec": _A1_PROBLEM_SPEC}],
+                sched_info,
+                ft_info,
+                strict=True,
+                strict_v4=False,
+            )
 
 
 if __name__ == "__main__":
