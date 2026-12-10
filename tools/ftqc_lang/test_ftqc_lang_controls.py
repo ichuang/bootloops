@@ -214,7 +214,7 @@ LOWERING = lowering_spec(
     magic_templates={{"default": "ccx_via_ccz"}},
     placed_windows=windows_from_netlist(
         magic_templates={{"default": "ccx_via_ccz"}},
-        max_support=9,
+        max_support=16,
         reaction_latency_ticks=ticks(1),
     ),
     {cond_line}
@@ -250,6 +250,8 @@ ENTRY = entry(
             compile_ftq_source("X = 0.0001\n")
         with self.assertRaisesRegex(ValueError, "FLOAT-FORBIDDEN"):
             compile_ftq_source("X = 1e-4\n")
+        with self.assertRaisesRegex(ValueError, "FLOAT-FORBIDDEN"):
+            compile_ftq_source("if False:\n    X = 0.0001\n")
 
     def test_C106_reject_ast_div(self):
         with self.assertRaisesRegex(ValueError, "DIV-FORBIDDEN"):
@@ -265,6 +267,7 @@ ENTRY = entry(
             "X = ().__class__.__base__.__subclasses__()\n",
             "X = getattr(int, '__name__')\n",
             "X = eval('1+1')\n",
+            "def f():\n    while False:\n        pass\n",
         ):
             with self.assertRaisesRegex(ValueError, "SANDBOX-FORBIDDEN"):
                 compile_ftq_source(bad)
@@ -276,6 +279,8 @@ ENTRY = entry(
             compile_ftq_source("while True:\n    pass\n")
         with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
             compile_ftq_source("X = [i for i in range(100000)]\n")
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+            compile_ftq_source("for i in range(600):\n    for j in range(400):\n        pass\n")
 
     def test_C109_reject_mixed_clocks_and_6x_factory_mismatch(self):
         with self.assertRaisesRegex(ValueError, "MIXED-CLOCK-UNIT"):
@@ -285,6 +290,8 @@ ENTRY = entry(
             compile_ftq_source(src, qasm_override=SAMPLE_QASM_ADD2)
 
     def test_C110_reject_unanchored_dep_and_reaction_latency_violation(self):
+        from ftqc_lang.scheduler import compile_and_verify_schedule_and_lowering
+
         with self.assertRaisesRegex(ValueError, "REACTION-LATENCY-VIOLATION"):
             src = self._valid_surface_hybrid_source(
                 conn="All-to-All",
@@ -297,6 +304,29 @@ ENTRY = entry(
                 cond_line='conditional_dependencies=[{"t_meas": 282, "t_fix": 284}],'
             )
             compile_ftq_source(src, qasm_override=SAMPLE_QASM_ADD2)
+        with self.assertRaisesRegex(ValueError, "REACTION-LATENCY-VIOLATION"):
+            compile_and_verify_schedule_and_lowering(
+                sched_cfg={
+                    "sched_kind": "macro-boxes",
+                    "Q_peak": 10,
+                    "D_ticks": 300,
+                    "clock_unit": "physical_ticks",
+                    "boxes": [{"name": "act", "kind": "active", "q_start": 0, "q_end": 10, "t_start": 0, "t_end": 300, "locations": 3000}],
+                    "live_intervals": [[0, 10, 0, 300, "d"]],
+                },
+                lowering_cfg={
+                    "reaction_latency_ticks": 1,
+                    "nonclifford_op_ticks": 5,
+                    "pipeline_depth": 1,
+                    "conditional_dependencies": [{"t_meas": 282, "t_fix": 283}],
+                },
+                factories_decl=[],
+                problem_meta={"latency_ticks": 1},
+                qasm_text=SAMPLE_QASM_ADD2,
+                strict_v3=True,
+                strict_v4=True,
+                require_zero_wait=False,
+            )
 
     def test_C111_reject_missing_idle_and_overlapping_boxes(self):
         bad_box_src = """
@@ -343,13 +373,16 @@ ENTRY = entry(problem=PROBLEM, schedule=SCHEDULE_NC, architecture=legacy_engine(
             compile_ftq_source(bad_causal)
 
         bad_pool = bad_causal.replace(
+            'Q_peak=qubits(20)',
+            'Q_peak=qubits(35)',
+        ).replace(
             '"t_start": 0, "t_end": 20, "locations": 100, "consumes": [{"kind": "t", "count": 1}]',
             '"t_start": 10, "t_end": 20, "locations": 50, "consumes": [{"kind": "t", "count": 1}]',
         ).replace(
-            '"produces": {"kind": "t", "deliveries": 1, "outputs_per_delivery": 1, "accept_prob_lower": "1", "retry_mode": "parallel", "retry_cap": 1, "unit_qubits": 10, "unit_ticks": 10}',
-            '"produces": {"kind": "t", "deliveries": 1, "outputs_per_delivery": 1, "accept_prob_lower": "1", "retry_mode": "pooled", "pool_size": 2, "pool_mux_qubits": 500, "pool_drain_ticks": 1, "corridor_distance": 3, "unit_qubits": 5, "unit_ticks": 5}',
+            '"q_start": 5, "q_end": 20, "t_start": 0, "t_end": 10, "locations": 150, "produces": {"kind": "t", "deliveries": 1, "outputs_per_delivery": 1, "accept_prob_lower": "1", "retry_mode": "parallel", "retry_cap": 1, "unit_qubits": 10, "unit_ticks": 10}',
+            '"q_start": 5, "q_end": 35, "t_start": 0, "t_end": 10, "locations": 300, "produces": {"kind": "t", "deliveries": 1, "outputs_per_delivery": 1, "accept_prob_lower": "1", "retry_mode": "pooled", "pool_size": 2, "pool_mux_qubits": 18, "pool_drain_ticks": 1, "corridor_distance": 3, "unit_qubits": 5, "unit_ticks": 5}',
         )
-        with self.assertRaisesRegex(ValueError, "POOL-"):
+        with self.assertRaisesRegex(ValueError, "POOL-DRAIN-UNDERALLOCATED"):
             compile_ftq_source(bad_pool)
 
     def test_C113_reject_uncosted_hybrid_bridge_and_connectivity_mismatch(self):
@@ -388,7 +421,7 @@ ENTRY = entry(
         nonclifford_op_ticks=ticks(1),
         block_packing={{"required_logical_qubits": 5, "k_block": 5, "n_blocks": 1}},
         magic_templates={{"default": "ccx_via_ccz"}},
-        placed_windows=windows_from_netlist(magic_templates={{"default": "ccx_via_ccz"}}, max_support=9),
+        placed_windows=windows_from_netlist(magic_templates={{"default": "ccx_via_ccz"}}, max_support=16),
     ),
 )
 """
@@ -543,6 +576,16 @@ ENTRY = entry(
         )
         with self.assertRaisesRegex(ValueError, "DEPTH-BELOW-WINDOW-PATH"):
             compile_ftq_source(src_short, qasm_override=qasm4)
+        qasm2_ser = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[3] q;\ncx q[0], q[1];\ncx q[1], q[2];\n'
+        with self.assertRaisesRegex(ValueError, "DEPTH-BELOW-WINDOW-PATH"):
+            verify_placed_netlist(
+                qasm_text=qasm2_ser,
+                placed_windows=[{"id": "w_pack", "op_ids": ["qasm:0", "qasm:1"], "blocks": [0, 1, 2], "t_start": 0, "t_end": 6, "window_ticks": 6, "max_support_certified": 3}],
+                magic_templates=None,
+                reaction_latency_ticks=0,
+                active_span_ticks=6,
+                reserved_barrier_qubits=0,
+            )
 
     def test_C119_reject_barrier_concurrency_and_unplaced_barriers(self):
         qasm2 = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[4] q;\ncx q[0], q[1];\ncx q[2], q[3];\n'
@@ -553,6 +596,21 @@ ENTRY = entry(
         )
         with self.assertRaisesRegex(ValueError, "BARRIER-CONCURRENCY-UNPAID"):
             compile_ftq_source(src_conc, qasm_override=qasm2)
+        with self.assertRaisesRegex(ValueError, "BARRIER-CONCURRENCY-UNPAID"):
+            verify_placed_netlist(
+                qasm_text=qasm2,
+                placed_windows=[
+                    {"id": "w0", "op_ids": ["qasm:0"], "blocks": [0, 1], "t_start": 0, "t_end": 6, "window_ticks": 6, "max_support_certified": 2},
+                    {"id": "w1", "op_ids": ["qasm:1"], "blocks": [2, 3], "t_start": 0, "t_end": 6, "window_ticks": 6, "max_support_certified": 2},
+                    {"id": "b0", "is_barrier": True, "blocks": [0, 1], "t_start": 6, "t_end": 54, "window_ticks": 48, "ancilla_qubits": 200},
+                    {"id": "b1", "is_barrier": True, "blocks": [2, 3], "t_start": 6, "t_end": 54, "window_ticks": 48, "ancilla_qubits": 200},
+                ],
+                magic_templates=None,
+                reaction_latency_ticks=0,
+                active_span_ticks=60,
+                reserved_barrier_qubits=200,
+                reserved_bridge_qubits=0,
+            )
         src_unpl = self._pure_cx_ftq(
             qasm2, d_ticks=60, reserved_q=200,
             windows_expr='[placed_window("w0", op_ids=["qasm:0"], blocks=[0, 1], t_start=0, t_end=6, max_support_certified=2), placed_window("w1", op_ids=["qasm:1"], blocks=[2, 3], t_start=0, t_end=6, max_support_certified=2), barrier("b_unpl", blocks=[], ancilla_qubits=200)]',
@@ -589,6 +647,22 @@ ENTRY = entry(problem=PROBLEM, qasm=QASM, schedule=SCHEDULE, lowering=LOWERING, 
         )
         with self.assertRaisesRegex(ValueError, "DIVISION-LABEL-MISMATCH"):
             compile_ftq_source(src_div, qasm_override=qasm1)
+        src_div_zones_no_qasm = """
+PROBLEM = problem_ref(
+    "problem.json", algorithm="Z-Div", interface="Track-II-S", calls=1,
+    hardware="Clifford+T", connectivity="All-to-All", noise_model="IID-Dep",
+    p=rat(1, 10000), target_eps=rat(1, 100), strict_less=True,
+    division_name="Division B: 2D-Grid Surface",
+)
+ENTRY = entry(
+    problem=PROBLEM,
+    zones=[zone("z0", "surface_peierls", n_blocks=1, distance=3, buffer_rounds=3)],
+    schedule=schedule_boxes(Q_peak=qubits(50), D_ticks=ticks(20), clock_unit="physical_ticks", boxes=[{"name": "a", "kind": "active", "q_start": 0, "q_end": 50, "t_start": 0, "t_end": 20, "locations": 1000}], live_intervals=[[0, 50, 0, 20, "d"]]),
+    strict_netlist=False,
+)
+"""
+        with self.assertRaisesRegex(ValueError, "DIVISION-LABEL-MISMATCH"):
+            compile_ftq_source(src_div_zones_no_qasm)
 
         # Unbound legacy format parity (no placed_windows) records warning without blocking parity lift
         src_leg = src_div.replace("strict_netlist=True,", "strict_netlist=None,").replace(
@@ -607,6 +681,249 @@ ENTRY = entry(problem=PROBLEM, qasm=QASM, schedule=SCHEDULE, lowering=LOWERING, 
         )
         with self.assertRaisesRegex(ValueError, "AFT-LOP-SUPPORT-UNDERCOUNT"):
             compile_ftq_source(src_fake_bar, qasm_override=qasm3)
+
+    def test_C123_audit_regressions_netlist(self):
+        from ftqc_lang.types import placed_window
+        from ftqc_lang.units import ticks
+
+        # 1. Finding #2: Out-of-order commuting gates across a placed barrier must not undercount |S| or D
+        qasm_ooo = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[4] q;\ncx q[0], q[1];\ncx q[0], q[2];\ncx q[0], q[3];\n'
+        res_ooo = verify_placed_netlist(
+            qasm_text=qasm_ooo,
+            placed_windows=[
+                {"id": "w1", "op_ids": ["qasm:1"], "blocks": [0, 2], "t_start": 0, "t_end": 6, "window_ticks": 6, "max_support_certified": 2, "cert": {"kind": "surface_lop"}},
+                {"id": "b0", "is_barrier": True, "blocks": [0], "t_start": 6, "t_end": 18, "window_ticks": 12, "ancilla_qubits": 18, "cert": {"kind": "surface_knill_barrier", "b_rounds": 1, "d": 3}},
+                {"id": "w0", "op_ids": ["qasm:0"], "blocks": [0, 1], "t_start": 18, "t_end": 24, "window_ticks": 6, "max_support_certified": 3, "cert": {"kind": "surface_lop"}},
+                {"id": "w2", "op_ids": ["qasm:2"], "blocks": [0, 3], "t_start": 24, "t_end": 30, "window_ticks": 6, "max_support_certified": 3, "cert": {"kind": "surface_lop"}},
+            ],
+            magic_templates=None,
+            reaction_latency_ticks=0,
+            active_span_ticks=30,
+            reserved_barrier_qubits=18,
+        )
+        self.assertEqual(res_ooo["max_pullback_support"], 3)
+        self.assertGreaterEqual(res_ooo["critical_path_ticks"], 30)
+
+        # Under-certifying post-barrier pullback |S|=2 must fail
+        with self.assertRaisesRegex(ValueError, "AFT-LOP-SUPPORT-UNDERCOUNT"):
+            verify_placed_netlist(
+                qasm_text=qasm_ooo,
+                placed_windows=[
+                    {"id": "w1", "op_ids": ["qasm:1"], "blocks": [0, 2], "t_start": 0, "t_end": 6, "window_ticks": 6, "max_support_certified": 2, "cert": {"kind": "surface_lop"}},
+                    {"id": "b0", "is_barrier": True, "blocks": [0], "t_start": 6, "t_end": 18, "window_ticks": 12, "ancilla_qubits": 18, "cert": {"kind": "surface_knill_barrier", "b_rounds": 1, "d": 3}},
+                    {"id": "w0", "op_ids": ["qasm:0"], "blocks": [0, 1], "t_start": 18, "t_end": 24, "window_ticks": 6, "max_support_certified": 2, "cert": {"kind": "surface_lop"}},
+                    {"id": "w2", "op_ids": ["qasm:2"], "blocks": [0, 3], "t_start": 24, "t_end": 30, "window_ticks": 6, "max_support_certified": 2, "cert": {"kind": "surface_lop"}},
+                ],
+                magic_templates=None,
+                reaction_latency_ticks=0,
+                active_span_ticks=30,
+                reserved_barrier_qubits=18,
+            )
+
+        # Conditional fixup placed before its measurement must fail R3 causality
+        qasm_t = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] q;\nt q[0];\n'
+        with self.assertRaisesRegex(ValueError, "DEPTH-BELOW-WINDOW-PATH"):
+            verify_placed_netlist(
+                qasm_text=qasm_t,
+                placed_windows=[
+                    {"id": "w_cx", "op_ids": ["lowered:0/0:cx0"], "blocks": [0, 1], "t_start": 0, "t_end": 6, "window_ticks": 6, "cert": {"kind": "surface_lop"}},
+                    {"id": "w_fix", "op_ids": ["lowered:0/3:s_fix"], "blocks": [0], "t_start": 6, "t_end": 12, "window_ticks": 6, "cert": {"kind": "cluster_cert"}},
+                    {"id": "w_meas", "op_ids": ["lowered:0/1:meas0"], "blocks": [1], "t_start": 12, "t_end": 13, "window_ticks": 1, "cert": {"kind": "surface_lop"}},
+                    {"id": "w_rst", "op_ids": ["lowered:0/2:rst0"], "blocks": [1], "t_start": 13, "t_end": 14, "window_ticks": 1, "cert": {"kind": "surface_lop"}},
+                ],
+                magic_templates={"default": "t_teleport"},
+                reaction_latency_ticks=0,
+                active_span_ticks=14,
+                reserved_barrier_qubits=0,
+            )
+
+        # 2. Finding #4: Active-vs-active overlap, 1-tick/1-qubit barrier, 0-tick CX, unplaced 999999 bridge rejected
+        qasm2 = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\ncx q[0], q[1];\ncx q[0], q[1];\n'
+        with self.assertRaisesRegex(ValueError, "WINDOW-COVERAGE-OVERLAP"):
+            verify_placed_netlist(
+                qasm_text=qasm2,
+                placed_windows=[
+                    {"id": "w0", "op_ids": ["qasm:0"], "blocks": [0, 1], "t_start": 0, "t_end": 6, "window_ticks": 6, "cert": {"kind": "surface_lop"}},
+                    {"id": "w1", "op_ids": ["qasm:1"], "blocks": [0, 1], "t_start": 0, "t_end": 6, "window_ticks": 6, "cert": {"kind": "surface_lop"}},
+                ],
+                magic_templates=None, reaction_latency_ticks=0, active_span_ticks=6, reserved_barrier_qubits=0,
+            )
+        with self.assertRaisesRegex(ValueError, "BARRIER-CONCURRENCY-UNPAID"):
+            verify_placed_netlist(
+                qasm_text=qasm2,
+                placed_windows=[
+                    {"id": "w0", "op_ids": ["qasm:0"], "blocks": [0, 1], "t_start": 0, "t_end": 6, "window_ticks": 6, "cert": {"kind": "surface_lop"}},
+                    {"id": "b0", "is_barrier": True, "blocks": [0, 1], "t_start": 6, "t_end": 7, "window_ticks": 1, "ancilla_qubits": 1, "cert": {"kind": "surface_knill_barrier", "b_rounds": 1, "d": 3}},
+                    {"id": "w1", "op_ids": ["qasm:1"], "blocks": [0, 1], "t_start": 7, "t_end": 13, "window_ticks": 6, "cert": {"kind": "surface_lop"}},
+                ],
+                magic_templates=None, reaction_latency_ticks=0, active_span_ticks=13, reserved_barrier_qubits=100,
+            )
+        qasm1cx = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[2] q;\ncx q[0], q[1];\n'
+        with self.assertRaisesRegex(ValueError, "DEPTH-BELOW-WINDOW-PATH"):
+            verify_placed_netlist(
+                qasm_text=qasm1cx,
+                placed_windows=[{"id": "w0", "op_ids": ["qasm:0"], "blocks": [0, 1], "t_start": 0, "t_end": 1, "window_ticks": 0, "cert": {"kind": "surface_lop"}}],
+                magic_templates=None, reaction_latency_ticks=0, active_span_ticks=1, reserved_barrier_qubits=0,
+            )
+        with self.assertRaisesRegex(ValueError, "BARRIER-CONCURRENCY-UNPAID"):
+            verify_placed_netlist(
+                qasm_text=qasm1cx,
+                placed_windows=[{"id": "w0", "op_ids": ["qasm:0"], "blocks": [0, 1], "t_start": 0, "t_end": 6, "window_ticks": 6, "cert": {"kind": "surface_lop"}}],
+                magic_templates=None, reaction_latency_ticks=0, active_span_ticks=6, reserved_barrier_qubits=200,
+                bridges=[{"bridge_id": "huge_unpl", "kind": "teleport_ancilla", "bridge_qubits": 999999}],
+            )
+
+        # 3. Finding #5: Custom t->x dict, ccx->t_teleport arity mismatch, p(pi/4), allow_sector_mixing=True rejected
+        with self.assertRaisesRegex(ValueError, "MAGIC-CONSUMPTION-UNLOWERED"):
+            verify_placed_netlist(
+                qasm_text=qasm_t,
+                placed_windows=[{"id": "w0", "op_ids": ["lowered:0/0:x"], "blocks": [0], "t_start": 0, "t_end": 6, "window_ticks": 6, "cert": {"kind": "surface_lop"}}],
+                magic_templates={"by_kind": {"t": {"ops": [{"kind": "x", "q_slots": [0]}]}}},
+                reaction_latency_ticks=0, active_span_ticks=6, reserved_barrier_qubits=0,
+            )
+        qasm_ccx = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[3] q;\nccx q[0], q[1], q[2];\n'
+        with self.assertRaisesRegex(ValueError, "MAGIC-CONSUMPTION-UNLOWERED"):
+            verify_placed_netlist(
+                qasm_text=qasm_ccx,
+                placed_windows=[], magic_templates={"by_kind": {"ccx": "t_teleport"}},
+                reaction_latency_ticks=0, active_span_ticks=6, reserved_barrier_qubits=0,
+            )
+        qasm_p4 = 'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] q;\np(pi/4) q[0];\n'
+        with self.assertRaisesRegex(ValueError, "MAGIC-CONSUMPTION-UNLOWERED"):
+            verify_placed_netlist(
+                qasm_text=qasm_p4,
+                placed_windows=[{"id": "w0", "op_ids": ["qasm:0"], "blocks": [0], "t_start": 0, "t_end": 6, "window_ticks": 6, "cert": {"kind": "surface_lop"}}],
+                magic_templates=None, reaction_latency_ticks=0, active_span_ticks=6, reserved_barrier_qubits=0,
+            )
+        with self.assertRaisesRegex(ValueError, "RULE-PB-VIOLATION"):
+            placed_window("w_mix", blocks=[0], t_start=ticks(0), t_end=ticks(6), allow_sector_mixing=True)
+
+    def test_C124_audit_regressions_composed_zones_and_sandbox(self):
+        from ftqc_compose.algorithm_cert import algorithm_cert_result
+        from ftqc_lang.composed_zones import eval_composed_zones_ft_bound
+        from ftqc_lang.types import schedule_waves
+        from ftqc_lang.units import ticks
+
+        # 1. Finding #3: CW/memory max() masking, physical_qubits_per_block=1 override, reserved_barrier_qubits=1 bypass
+        eff = {k: Fraction(1, 10000) for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")}
+        bad_mem_mask = {
+            "engine": "composed-zones",
+            "connectivity": "All-to-All",
+            "live_duration_ticks": 240,
+            "zones": [{
+                "zone_id": "zm", "kind": "surface_peierls", "n_blocks": 5, "k_block": 1, "connectivity": "All-to-All",
+                "distance": 3, "buffer_rounds": 3,
+                "windows": [
+                    {"kind": "surface_memory", "distance": 3, "rounds": 40, "count": 1, "sector": "XZ"},
+                    {"kind": "surface_memory", "distance": 3, "rounds": 3, "count": 5, "sector": "XZ"},
+                ],
+            }],
+        }
+        with self.assertRaisesRegex(ValueError, "WINDOW-WALL-UNDERCOUNT"):
+            eval_composed_zones_ft_bound(
+                bad_mem_mask, Fraction(1, 10000), "IID-Dep",
+                {"Q_peak": 500, "D_ticks": 240, "factories": [], "retry_exhaustion_upper": "0"},
+                True, strict=True, strict_v4=True, noise_rates=eff, raw_schedule={"clock_unit": "physical_ticks"},
+            )
+        bad_cw_mask = {
+            "engine": "composed-zones",
+            "connectivity": "All-to-All",
+            "reserved_barrier_qubits": 1,
+            "live_duration_ticks": 200,
+            "zones": [{
+                "zone_id": "z0", "kind": "aft_lop_cw", "n_blocks": 10, "k_block": 1, "connectivity": "All-to-All",
+                "windows": [
+                    {"kind": "surface_cw_partition", "distance": 3, "num_rounds": 20, "buffer_rounds": 3, "count": 1, "sector": "Z", "role": "memory", "physical_qubits_per_block": 1},
+                    {"kind": "surface_cw_partition", "distance": 3, "num_rounds": 20, "buffer_rounds": 3, "count": 1, "sector": "X", "role": "memory", "physical_qubits_per_block": 1},
+                    {"kind": "surface_lop", "distance": 3, "blocks": 1, "ops": [("SE", 1)], "prep_bases": ["Z"], "meas_bases": ["Z"], "terminal_obs": [(0, "Z")], "count": 19, "sector": "Z", "role": "memory"},
+                    {"kind": "surface_lop", "distance": 3, "blocks": 1, "ops": [("SE", 1)], "prep_bases": ["X"], "meas_bases": ["X"], "terminal_obs": [(0, "X")], "count": 19, "sector": "X", "role": "memory"},
+                ],
+            }],
+        }
+        with self.assertRaisesRegex(ValueError, "QUBITS-PER-BLOCK-UNDERSTATED"):
+            eval_composed_zones_ft_bound(
+                bad_cw_mask, Fraction(1, 10000), "IID-Dep",
+                {"Q_peak": 200, "D_ticks": 200, "factories": [], "retry_exhaustion_upper": "0"},
+                True, strict=True, strict_v4=True, noise_rates=eff, raw_schedule={"clock_unit": "physical_ticks"},
+            )
+        # Remove pb=1 override and verify CW max() masking + reserved_barrier_qubits=1 still fails
+        for w in bad_cw_mask["zones"][0]["windows"]:
+            w.pop("physical_qubits_per_block", None)
+        with self.assertRaisesRegex(ValueError, "WINDOW-WALL-UNDERCOUNT|AFT-UNPAID-WINDOW-CUT"):
+            eval_composed_zones_ft_bound(
+                bad_cw_mask, Fraction(1, 10000), "IID-Dep",
+                {"Q_peak": 1000, "D_ticks": 200, "factories": [], "retry_exhaustion_upper": "0"},
+                True, strict=True, strict_v4=True, noise_rates=eff, raw_schedule={"clock_unit": "physical_ticks"},
+            )
+
+        # 2. Finding #8: Mixed clock Ticks inside surface_rounds + pooled surface_factory 6x drain
+        with self.assertRaisesRegex(ValueError, "MIXED-CLOCK-UNIT"):
+            schedule_waves(data_qubits=10, reaction_latency=ticks(1), clock_unit="surface_rounds", waves=[{"active_ticks": ticks(10), "consumes": {}}])
+
+        bad_pool6x = self._valid_surface_hybrid_source(conn="All-to-All").replace(
+            '"retry_mode": "parallel",\n                "retry_cap": 2,\n                "deliveries": 2,\n                "unit_qubits": 2573,\n                "unit_ticks": 282,\n                "accept_prob_lower": "98/100",',
+            '"retry_mode": "pooled",\n                "pool_size": 2,\n                "pool_mux_qubits": 98,\n                "pool_drain_ticks": 7,\n                "corridor_distance": 7,\n                "deliveries": 2,\n                "unit_qubits": 2573,\n                "unit_ticks": 282,\n                "accept_prob_lower": "98/100",',
+        )
+        with self.assertRaisesRegex(ValueError, "POOL-DRAIN-UNDERALLOCATED"):
+            compile_ftq_source(bad_pool6x, qasm_override=SAMPLE_QASM_ADD2)
+
+        # 3. Finding #9: Sequence alloc DoS, AugAssign builtin overwrite, path traversal, inline PROBLEM-MISMATCH
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+            compile_ftq_source("X = [1] * 200005\n")
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+            compile_ftq_source("A = [1] * 1000\nX = []\nfor _ in range(250):\n    X.extend(A)\n")
+        with self.assertRaisesRegex(ValueError, "SANDBOX-FORBIDDEN"):
+            compile_ftq_source("len += 1\n")
+        with tempfile.TemporaryDirectory() as td:
+            sub = Path(td).joinpath("sub")
+            sub.mkdir()
+            Path(td).joinpath("secret.qasm").write_text(SAMPLE_QASM_ADD2, encoding="utf-8")
+            Path(td).joinpath("prob_ext.json").write_text('{"p": "1/1000"}', encoding="utf-8")
+            trav_src = self._valid_surface_hybrid_source(conn="All-to-All").replace('"circuit.qasm"', '"../secret.qasm"')
+            with self.assertRaisesRegex(ValueError, "SANDBOX-FORBIDDEN"):
+                compile_ftq_source(trav_src, entry_dir=sub)
+            # Inline problem_ref conflicting with pinned problem.json -> PROBLEM-MISMATCH
+            sub.joinpath("circuit.qasm").write_text(SAMPLE_QASM_ADD2, encoding="utf-8")
+            sub.joinpath("problem.json").write_text(
+                json.dumps({"algorithm": "WRONG-ALG", "p": "1/10000", "latency_ticks": 1}), encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "PROBLEM-MISMATCH"):
+                compile_ftq_source(self._valid_surface_hybrid_source(conn="All-to-All"), entry_dir=sub)
+
+        # 4. Finding #7: Multi-zone omitted target_zone, 1-block Knill (< 2*stride), concat_2d_grid hot_alu d/6x
+        with self.assertRaisesRegex(ValueError, "HYBRID-UNCOSTED-BRIDGE"):
+            eval_composed_zones_ft_bound(
+                {
+                    "engine": "composed-zones", "connectivity": "All-to-All", "live_duration_ticks": 60,
+                    "zones": [
+                        {"zone_id": "z0", "kind": "surface_peierls", "n_blocks": 1, "k_block": 1, "connectivity": "All-to-All", "distance": 3, "buffer_rounds": 3, "windows": [{"kind": "surface_memory", "distance": 3, "rounds": 4, "count": 3}]},
+                        {"zone_id": "z1", "kind": "surface_peierls", "n_blocks": 1, "k_block": 1, "connectivity": "All-to-All", "distance": 3, "buffer_rounds": 3, "windows": [{"kind": "surface_memory", "distance": 3, "rounds": 4, "count": 3}]},
+                    ],
+                    "bridges": [{"bridge_id": "zbr", "kind": "lattice_surgery_bus", "source": "z0", "target": "z1", "bridge_qubits": 18, "distance": 3, "b_rounds": 3, "count": 1}],
+                    "factories": [{"resource": "t", "kind": "surface_factory", "scheme": "surface-rm15", "params": {"d0": 3, "d1": 5, "d2": 7, "stages": 1}}],
+                    "consumed_resources": {"t": 1},
+                },
+                Fraction(1, 10000), "IID-Dep", {"Q_peak": 200, "D_ticks": 60, "factories": [], "retry_exhaustion_upper": "0"},
+                True, strict=True, strict_v4=True, noise_rates=eff, raw_schedule={"clock_unit": "physical_ticks"},
+            )
+        with self.assertRaisesRegex(ValueError, "HYBRID-UNCOSTED-BRIDGE"):
+            eval_composed_zones_ft_bound(
+                {
+                    "engine": "composed-zones", "connectivity": "All-to-All", "live_duration_ticks": 60,
+                    "reserved_barrier_qubits": 17,
+                    "zones": [{"zone_id": "z0", "kind": "surface_peierls", "n_blocks": 1, "k_block": 1, "connectivity": "All-to-All", "distance": 3, "buffer_rounds": 3, "windows": [{"kind": "surface_memory", "distance": 3, "rounds": 4, "count": 3}]}],
+                    "bridges": [{"bridge_id": "kb", "kind": "placement_b_knill", "source": "z0", "target": "z0", "bridge_qubits": 17, "distance": 3, "b_rounds": 3, "count": 1}],
+                },
+                Fraction(1, 10000), "IID-Dep", {"Q_peak": 200, "D_ticks": 60, "factories": [], "retry_exhaustion_upper": "0"},
+                True, strict=True, strict_v4=True, noise_rates=eff, raw_schedule={"clock_unit": "physical_ticks"},
+            )
+
+        # 5. Finding #1: Direct composed-zones spec omitting placed_windows must be refused by algorithm_cert_result
+        _ir, spec_raw = compile_ftq_source(self._valid_surface_hybrid_source(), qasm_override=SAMPLE_QASM_ADD2)
+        spec_raw["lowering_map"].pop("placed_windows", None)
+        spec_raw.pop("strict_netlist", None)
+        with self.assertRaisesRegex(ValueError, "LOWERING-MISSING"):
+            algorithm_cert_result(spec_raw)
 
 
 if __name__ == "__main__":

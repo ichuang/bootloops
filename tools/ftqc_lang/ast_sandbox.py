@@ -8,10 +8,10 @@ from typing import Any
 
 from .units import Rat, Ticks, Rounds, Qubits
 
-MAX_STEPS_DEFAULT = 2000000
+MAX_STEPS_DEFAULT = 200000
 MAX_DEPTH_DEFAULT = 16
 MAX_RANGE_LEN = 50000
-MAX_ALLOC_ITEMS = 1000000
+MAX_ALLOC_ITEMS = 200000
 
 _FORBIDDEN_NAMES = frozenset({
     "__import__",
@@ -234,6 +234,22 @@ class _SandboxEvaluator:
         if self.alloc_items > self.max_alloc:
             raise ValueError(f"SANDBOX-LIMIT: exceeded allocation limit ({self.max_alloc})")
 
+    def _track_seq_op(self, op_type: type, left: Any, right: Any) -> None:
+        if op_type is ast.Mult:
+            if isinstance(left, (list, tuple, str)) and type(right) is int:
+                n = len(left) * right if right > 0 else 0
+                if right > self.max_alloc or n > self.max_alloc - self.alloc_items:
+                    raise ValueError(f"SANDBOX-LIMIT: exceeded allocation limit ({self.max_alloc})")
+                self._alloc(n)
+            elif isinstance(right, (list, tuple, str)) and type(left) is int:
+                n = len(right) * left if left > 0 else 0
+                if left > self.max_alloc or n > self.max_alloc - self.alloc_items:
+                    raise ValueError(f"SANDBOX-LIMIT: exceeded allocation limit ({self.max_alloc})")
+                self._alloc(n)
+        elif op_type is ast.Add:
+            if isinstance(left, (list, tuple, str)) and isinstance(right, (list, tuple, str)):
+                self._alloc(len(left) + len(right))
+
     def run_module(self, tree: ast.Module) -> dict[str, Any]:
         env: dict[str, Any] = dict(self.builtins_map)
         for stmt in tree.body:
@@ -276,11 +292,14 @@ class _SandboxEvaluator:
         if isinstance(stmt, ast.AugAssign):
             if not isinstance(stmt.target, ast.Name):
                 raise ValueError("SANDBOX-FORBIDDEN: augmented assign requires variable name")
+            if stmt.target.id in self.builtins_map:
+                raise ValueError(f"SANDBOX-FORBIDDEN: cannot overwrite builtin {stmt.target.id!r}")
             cur = self._lookup(stmt.target.id, env)
             rhs = self._eval_expr(stmt.value, env)
             op_fn = _BIN_OPS.get(type(stmt.op))
             if op_fn is None:
                 raise ValueError(f"SANDBOX-FORBIDDEN: operator {type(stmt.op).__name__} forbidden")
+            self._track_seq_op(type(stmt.op), cur, rhs)
             env[stmt.target.id] = op_fn(cur, rhs)
             return
         if isinstance(stmt, ast.Assert):
@@ -451,6 +470,7 @@ class _SandboxEvaluator:
             op_fn = _BIN_OPS.get(type(expr.op))
             if op_fn is None:
                 raise ValueError(f"SANDBOX-FORBIDDEN: binop {type(expr.op).__name__} forbidden")
+            self._track_seq_op(type(expr.op), left, right)
             return op_fn(left, right)
         if isinstance(expr, ast.BoolOp):
             if isinstance(expr.op, ast.And):
@@ -524,10 +544,7 @@ class _SandboxEvaluator:
             fn_obj = self._eval_expr(expr.func, env)
             pos_args: list[Any] = []
             for a in expr.args:
-                if isinstance(a, ast.Starred):
-                    pos_args.extend(list(self._eval_expr(a.value, env)))
-                else:
-                    pos_args.append(self._eval_expr(a, env))
+                pos_args.append(self._eval_expr(a, env))
             kw_args: dict[str, Any] = {}
             for kw in expr.keywords:
                 if kw.arg is None:
@@ -540,6 +557,21 @@ class _SandboxEvaluator:
             if isinstance(fn_obj, _UserFunc):
                 return self._call_user_func(fn_obj, pos_args, kw_args)
             if callable(fn_obj):
+                self_obj = getattr(fn_obj, "__self__", None)
+                mname = getattr(fn_obj, "__name__", None)
+                if isinstance(self_obj, list):
+                    if mname == "append":
+                        self._alloc(1)
+                    elif mname == "extend" and pos_args:
+                        seq = pos_args[0]
+                        if isinstance(seq, (list, tuple, str, dict, range)):
+                            if isinstance(seq, range) and len(seq) > MAX_RANGE_LEN:
+                                raise ValueError(f"SANDBOX-LIMIT: range length {len(seq)} > {MAX_RANGE_LEN}")
+                            self._alloc(len(seq))
+                    elif mname == "copy":
+                        self._alloc(len(self_obj))
+                elif isinstance(self_obj, dict) and mname == "copy":
+                    self._alloc(len(self_obj))
                 if fn_obj is range and len(pos_args) >= 1:
                     r_obj = range(*pos_args)
                     if len(r_obj) > MAX_RANGE_LEN:

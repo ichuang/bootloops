@@ -16,6 +16,7 @@ from typing import Any
 if hasattr(sys, "set_int_max_str_digits"):
     sys.set_int_max_str_digits(0)
 
+STD_CLIFFORD_OPS = frozenset({"id", "x", "y", "z", "h", "s", "sdg", "sx", "sxdg", "cx", "cz", "swap", "reset", "measure"})
 NON_CLIFFORD_OPS = frozenset({"ccx", "ccz", "cswap", "and", "t", "tdg"})
 TWO_Q_OR_ROT_CLIFFORD = frozenset({"cx", "cz", "h", "s", "sdg", "swap"})
 Z_READ_ROLES = frozenset({"z", "s", "sdg", "t", "tdg", "cz", "ccz"})
@@ -29,6 +30,9 @@ DEFAULT_MAGIC_TEMPLATES: dict[str, list[dict[str, Any]]] = {
         {"tag": "meas0", "kind": "measure", "q_slots": [], "alloc_magic": 0, "default_ticks": 1, "role": "meas"},
         {"tag": "meas1", "kind": "measure", "q_slots": [], "alloc_magic": 1, "default_ticks": 1, "role": "meas"},
         {"tag": "meas2", "kind": "measure", "q_slots": [], "alloc_magic": 2, "default_ticks": 1, "role": "meas"},
+        {"tag": "rst0", "kind": "reset", "q_slots": [], "alloc_magic": 0, "default_ticks": 1, "role": "reset"},
+        {"tag": "rst1", "kind": "reset", "q_slots": [], "alloc_magic": 1, "default_ticks": 1, "role": "reset"},
+        {"tag": "rst2", "kind": "reset", "q_slots": [], "alloc_magic": 2, "default_ticks": 1, "role": "reset"},
         {"tag": "fix01", "kind": "cz", "q_slots": [0, 1], "cond_magic": 2, "default_ticks": 6, "role": "cond_fixup"},
         {"tag": "fix02", "kind": "cz", "q_slots": [0, 2], "cond_magic": 1, "default_ticks": 6, "role": "cond_fixup"},
         {"tag": "fix12", "kind": "cz", "q_slots": [1, 2], "cond_magic": 0, "default_ticks": 6, "role": "cond_fixup"},
@@ -41,6 +45,9 @@ DEFAULT_MAGIC_TEMPLATES: dict[str, list[dict[str, Any]]] = {
         {"tag": "meas0", "kind": "measure", "q_slots": [], "alloc_magic": 0, "default_ticks": 1, "role": "meas"},
         {"tag": "meas1", "kind": "measure", "q_slots": [], "alloc_magic": 1, "default_ticks": 1, "role": "meas"},
         {"tag": "meas2", "kind": "measure", "q_slots": [], "alloc_magic": 2, "default_ticks": 1, "role": "meas"},
+        {"tag": "rst0", "kind": "reset", "q_slots": [], "alloc_magic": 0, "default_ticks": 1, "role": "reset"},
+        {"tag": "rst1", "kind": "reset", "q_slots": [], "alloc_magic": 1, "default_ticks": 1, "role": "reset"},
+        {"tag": "rst2", "kind": "reset", "q_slots": [], "alloc_magic": 2, "default_ticks": 1, "role": "reset"},
         {"tag": "fix01", "kind": "cz", "q_slots": [0, 1], "cond_magic": 2, "default_ticks": 6, "role": "cond_fixup"},
         {"tag": "fix02", "kind": "cz", "q_slots": [0, 2], "cond_magic": 1, "default_ticks": 6, "role": "cond_fixup"},
         {"tag": "fix12", "kind": "cz", "q_slots": [1, 2], "cond_magic": 0, "default_ticks": 6, "role": "cond_fixup"},
@@ -49,16 +56,29 @@ DEFAULT_MAGIC_TEMPLATES: dict[str, list[dict[str, Any]]] = {
     "jones_4t": [
         {"tag": "t0_cx", "kind": "cx", "q_slots": [0], "alloc_magic": 0, "default_ticks": 6, "role": "entangle"},
         {"tag": "t1_cx", "kind": "cx", "q_slots": [1], "alloc_magic": 1, "default_ticks": 6, "role": "entangle"},
+        {"tag": "cx02_a", "kind": "cx", "q_slots": [0, 2], "default_ticks": 6, "role": "entangle"},
         {"tag": "t2_cx", "kind": "cx", "q_slots": [2], "alloc_magic": 2, "default_ticks": 6, "role": "entangle"},
-        {"tag": "t3_cx", "kind": "cx", "q_slots": [0, 1], "alloc_magic": 3, "default_ticks": 6, "role": "entangle"},
+        {"tag": "cx12_a", "kind": "cx", "q_slots": [1, 2], "default_ticks": 6, "role": "entangle"},
+        {"tag": "t3_cx", "kind": "cx", "q_slots": [2], "alloc_magic": 3, "default_ticks": 6, "role": "entangle"},
         {"tag": "h_tgt", "kind": "h", "q_slots": [2], "default_ticks": 6, "role": "basis"},
-        {"tag": "cz_fix", "kind": "cz", "q_slots": [0, 2], "default_ticks": 6, "role": "cond_fixup"},
-        {"tag": "meas_t", "kind": "measure", "q_slots": [], "alloc_magic": 0, "default_ticks": 1, "role": "meas"},
+        {"tag": "meas_t0", "kind": "measure", "q_slots": [], "alloc_magic": 0, "default_ticks": 1, "role": "meas"},
+        {"tag": "meas_t1", "kind": "measure", "q_slots": [], "alloc_magic": 1, "default_ticks": 1, "role": "meas"},
+        {"tag": "meas_t2", "kind": "measure", "q_slots": [], "alloc_magic": 2, "default_ticks": 1, "role": "meas"},
+        {"tag": "meas_t3", "kind": "measure", "q_slots": [], "alloc_magic": 3, "default_ticks": 1, "role": "meas"},
+        {"tag": "rst_t0", "kind": "reset", "q_slots": [], "alloc_magic": 0, "default_ticks": 1, "role": "reset"},
+        {"tag": "rst_t1", "kind": "reset", "q_slots": [], "alloc_magic": 1, "default_ticks": 1, "role": "reset"},
+        {"tag": "rst_t2", "kind": "reset", "q_slots": [], "alloc_magic": 2, "default_ticks": 1, "role": "reset"},
+        {"tag": "rst_t3", "kind": "reset", "q_slots": [], "alloc_magic": 3, "default_ticks": 1, "role": "reset"},
+        {"tag": "cz_fix", "kind": "cz", "q_slots": [0, 2], "cond_magic": 0, "default_ticks": 6, "role": "cond_fixup"},
+        {"tag": "s_fix1", "kind": "s", "q_slots": [1], "cond_magic": 1, "default_ticks": 6, "role": "cond_fixup"},
+        {"tag": "s_fix2", "kind": "s", "q_slots": [2], "cond_magic": 2, "default_ticks": 6, "role": "cond_fixup"},
+        {"tag": "s_fix3", "kind": "s", "q_slots": [2], "cond_magic": 3, "default_ticks": 6, "role": "cond_fixup"},
         {"tag": "h_out", "kind": "h", "q_slots": [2], "default_ticks": 6, "role": "basis"},
     ],
     "t_teleport": [
         {"tag": "cx0", "kind": "cx", "q_slots": [0], "alloc_magic": 0, "default_ticks": 6, "role": "entangle"},
         {"tag": "meas0", "kind": "measure", "q_slots": [], "alloc_magic": 0, "default_ticks": 1, "role": "meas"},
+        {"tag": "rst0", "kind": "reset", "q_slots": [], "alloc_magic": 0, "default_ticks": 1, "role": "reset"},
         {"tag": "s_fix", "kind": "s", "q_slots": [0], "cond_magic": 0, "default_ticks": 6, "role": "cond_fixup"},
     ],
     "and_gadget": [
@@ -67,9 +87,25 @@ DEFAULT_MAGIC_TEMPLATES: dict[str, list[dict[str, Any]]] = {
         {"tag": "cx1", "kind": "cx", "q_slots": [1], "alloc_magic": 1, "default_ticks": 6, "role": "entangle"},
         {"tag": "cx2", "kind": "cx", "q_slots": [2], "alloc_magic": 2, "default_ticks": 6, "role": "entangle"},
         {"tag": "meas0", "kind": "measure", "q_slots": [], "alloc_magic": 0, "default_ticks": 1, "role": "meas"},
+        {"tag": "meas1", "kind": "measure", "q_slots": [], "alloc_magic": 1, "default_ticks": 1, "role": "meas"},
+        {"tag": "meas2", "kind": "measure", "q_slots": [], "alloc_magic": 2, "default_ticks": 1, "role": "meas"},
+        {"tag": "rst0", "kind": "reset", "q_slots": [], "alloc_magic": 0, "default_ticks": 1, "role": "reset"},
+        {"tag": "rst1", "kind": "reset", "q_slots": [], "alloc_magic": 1, "default_ticks": 1, "role": "reset"},
+        {"tag": "rst2", "kind": "reset", "q_slots": [], "alloc_magic": 2, "default_ticks": 1, "role": "reset"},
         {"tag": "fix12", "kind": "cz", "q_slots": [0, 1], "cond_magic": 0, "default_ticks": 6, "role": "cond_fixup"},
+        {"tag": "fix02", "kind": "cz", "q_slots": [0, 2], "cond_magic": 1, "default_ticks": 6, "role": "cond_fixup"},
+        {"tag": "fix01", "kind": "cz", "q_slots": [1, 2], "cond_magic": 2, "default_ticks": 6, "role": "cond_fixup"},
         {"tag": "h_post", "kind": "h", "q_slots": [2], "default_ticks": 6, "role": "basis"},
     ],
+}
+
+TEMPLATE_EXPECTED_ARITY: dict[str, int] = {
+    "ccz_teleport": 3,
+    "ccx_via_ccz": 3,
+    "jones_4t": 3,
+    "and_gadget": 3,
+    "t_teleport": 1,
+    "tdg_teleport": 1,
 }
 
 
@@ -214,18 +250,20 @@ def parse_qasm3_netlist(qasm_text: str) -> dict[str, Any]:
             i += 1
             continue
 
-        mg = re.match(r"^([A-Za-z_]\w*)(?:\([^)]*\))?\s+(.+);$", st)
+        mg = re.match(r"^([A-Za-z_]\w*)(\s*\([^)]*\))?\s+(.+);$", st)
         if not mg:
             raise ValueError(f"QASM3-PARSE-ERROR: unsupported statement {st!r}")
         gname = mg.group(1).lower()
-        qargs = tuple(qidx(r, int(j)) for r, j in idx_re.findall(mg.group(2)))
+        has_params = bool(mg.group(2))
+        qargs = tuple(qidx(r, int(j)) for r, j in idx_re.findall(mg.group(3)))
         ops.append({
             "op_id": f"qasm:{len(ops)}",
             "kind": gname,
             "qubits": qargs,
             "bits": (),
             "conds": tuple(conds),
-            "is_nc": gname in NON_CLIFFORD_OPS,
+            "has_params": has_params,
+            "is_nc": (gname in NON_CLIFFORD_OPS) or (gname not in STD_CLIFFORD_OPS) or has_params,
         })
         i += 1
 
@@ -261,8 +299,17 @@ def _expand_netlist_with_magic_templates(
                 f"MAGIC-CONSUMPTION-UNLOWERED: non-Clifford op {op['op_id']} ({kind}) lacks magic_templates lowering"
             )
         if isinstance(tpl_spec, str):
+            if tpl_spec not in TEMPLATE_EXPECTED_ARITY:
+                raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: unknown template {tpl_spec!r}")
+            exp_arity = TEMPLATE_EXPECTED_ARITY[tpl_spec]
+            if len(op["qubits"]) != exp_arity:
+                raise ValueError(
+                    f"MAGIC-CONSUMPTION-UNLOWERED: template {tpl_spec!r} expects {exp_arity}-qubit gate, got {kind} on {len(op['qubits'])} qubits"
+                )
             if tpl_spec == "ccz_teleport" and kind in ("ccx", "and"):
                 steps = DEFAULT_MAGIC_TEMPLATES["ccx_via_ccz"]
+            elif tpl_spec == "tdg_teleport":
+                steps = DEFAULT_MAGIC_TEMPLATES["t_teleport"]
             elif tpl_spec in DEFAULT_MAGIC_TEMPLATES:
                 steps = DEFAULT_MAGIC_TEMPLATES[tpl_spec]
             else:
@@ -275,6 +322,64 @@ def _expand_netlist_with_magic_templates(
         if not steps:
             raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: empty lowering steps for {op['op_id']}")
 
+        # Strict R5 invariant: every expanded template (including custom dicts) must teleport magic ancillas cleanly
+        alloc_slots: set[int] = set()
+        entangled_step_idx: dict[int, int] = {}
+        measured_step_idx: dict[int, int] = {}
+        reset_step_idx: dict[int, int] = {}
+        touched_data: set[int] = set()
+        last_magic_touch: dict[int, int] = {}
+        fixup_after_meas = False
+        for s_idx, step in enumerate(steps):
+            if not isinstance(step, dict) or "kind" not in step:
+                raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: invalid template step {step!r}")
+            sk = str(step["kind"]).lower()
+            if sk in NON_CLIFFORD_OPS or sk not in STD_CLIFFORD_OPS:
+                raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: template step kind {sk!r} is not a lowered Clifford/meas/reset")
+            qslots = list(step.get("q_slots", []))
+            for qs_i in qslots:
+                if type(qs_i) is not int or qs_i < 0 or qs_i >= len(op["qubits"]):
+                    raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: q_slots[{qs_i!r}] out of range for {op['op_id']}")
+                touched_data.add(qs_i)
+            n_q = len(qslots) + (1 if "alloc_magic" in step else 0)
+            if sk in ("cx", "cz", "swap") and n_q != 2:
+                raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: 2Q gate {sk!r} in {op['op_id']} has {n_q} qubits")
+            if "alloc_magic" in step:
+                ms = int(step["alloc_magic"])
+                if ms < 0:
+                    raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: negative alloc_magic={ms}")
+                alloc_slots.add(ms)
+                if sk in ("cx", "cz") and len(qslots) == 1:
+                    entangled_step_idx[ms] = s_idx
+                elif sk == "measure" and len(qslots) == 0:
+                    if ms in measured_step_idx:
+                        raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: duplicate measure on magic slot {ms}")
+                    measured_step_idx[ms] = s_idx
+                elif sk == "reset" and len(qslots) == 0:
+                    reset_step_idx[ms] = s_idx
+                last_magic_touch[ms] = s_idx
+            if "cond_magic" in step:
+                cm = int(step["cond_magic"])
+                if cm in measured_step_idx and s_idx > measured_step_idx[cm] and len(qslots) >= 1:
+                    if sk in ("x", "y", "z", "h", "s", "sdg", "cx", "cz"):
+                        fixup_after_meas = True
+
+        if len(alloc_slots) < 1:
+            raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: template for {op['op_id']} ({kind}) allocates 0 magic ancillas")
+        if len(touched_data) < len(op["qubits"]):
+            raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: template for {op['op_id']} omits target qubit slots")
+        for ms in sorted(alloc_slots):
+            if ms not in entangled_step_idx:
+                raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: magic slot {ms} lacks 2Q cx/cz coupling in {op['op_id']}")
+            if ms not in measured_step_idx or measured_step_idx[ms] <= entangled_step_idx[ms]:
+                raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: magic slot {ms} unmeasured after entangling in {op['op_id']}")
+            if ms not in reset_step_idx or reset_step_idx[ms] <= measured_step_idx[ms]:
+                raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: magic slot {ms} lacks post-measure reset before reuse in {op['op_id']}")
+            if last_magic_touch.get(ms, -1) != reset_step_idx[ms]:
+                raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: magic slot {ms} touched after reset in {op['op_id']}")
+        if not fixup_after_meas:
+            raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: template for {op['op_id']} lacks conditional Clifford fixup")
+
         max_m_slot = max(
             [int(s["alloc_magic"]) for s in steps if "alloc_magic" in s]
             + [int(s["cond_magic"]) for s in steps if "cond_magic" in s],
@@ -282,7 +387,7 @@ def _expand_netlist_with_magic_templates(
         )
         peak_extra_magic = max(peak_extra_magic, max_m_slot + 1)
 
-        cond_base_bit = int(parsed["num_bits"]) + idx * 8
+        cond_base_bit = int(parsed["num_bits"]) + idx * max(8, max_m_slot + 1)
         for sub_idx, step in enumerate(steps):
             skind = str(step["kind"]).lower()
             qs: list[int] = []
@@ -353,6 +458,7 @@ def verify_placed_netlist(
     min_aft_windows_declared: int | None = None,
     connectivity: str | None = None,
     division_name: str | None = None,
+    reserved_bridge_qubits: int | None = None,
 ) -> dict[str, Any]:
     """Independent R1-R7 audit of placed windows, Clifford pullback |S|, critical path, and barriers."""
     # R7 metadata consistency (C121)
@@ -378,6 +484,13 @@ def verify_placed_netlist(
     unplaced_barriers: list[str] = []
     window_ids_seen: set[str] = set()
     ops_per_window: dict[str, int] = {}
+    nonbarrier_by_wire: dict[int, list[tuple[int, int, str]]] = {}
+    all_win_blocks: set[int] = set()
+    active_win_count = 0
+    idle_win_count = 0
+    min_b_rounds: int | None = None
+    max_b_rounds: int | None = None
+    min_b_anc: int | None = None
 
     for w_idx, w in enumerate(placed_windows):
         wid = str(w.get("id", f"w_{w_idx}"))
@@ -397,9 +510,26 @@ def verify_placed_netlist(
         if is_bar:
             if valid_interval:
                 anc_q = int(w.get("ancilla_qubits", 0))
-                if anc_q <= 0:
-                    raise ValueError(f"BARRIER-CONCURRENCY-UNPAID: placed barrier {wid!r} has ancilla_qubits={anc_q} <= 0")
+                b_cert = w.get("cert", {}) if isinstance(w.get("cert"), dict) else {}
+                b_rounds = int(b_cert.get("b_rounds", 1))
+                d_bar = int(b_cert.get("d", 3))
+                if b_rounds <= 0 or d_bar < 3:
+                    raise ValueError(f"BARRIER-CONCURRENCY-UNPAID: placed barrier {wid!r} invalid b_rounds={b_rounds}, d={d_bar}")
+                wt_bar = int(w.get("window_ticks", te - ts))
+                min_b_dur = max(wt_bar, 6 * b_rounds + 6)
+                if te - ts < min_b_dur:
+                    raise ValueError(
+                        f"BARRIER-CONCURRENCY-UNPAID: placed barrier {wid!r} duration {te - ts} < min {min_b_dur} (6*b_rounds+6)"
+                    )
+                min_anc = max(18, 2 * d_bar * d_bar)
+                if anc_q < min_anc:
+                    raise ValueError(
+                        f"BARRIER-CONCURRENCY-UNPAID: placed barrier {wid!r} has ancilla_qubits={anc_q} < min {min_anc}"
+                    )
                 barrier_intervals.append((int(ts), int(te), anc_q, wid))
+                min_b_rounds = b_rounds if min_b_rounds is None else min(min_b_rounds, b_rounds)
+                max_b_rounds = b_rounds if max_b_rounds is None else max(max_b_rounds, b_rounds)
+                min_b_anc = anc_q if min_b_anc is None else min(min_b_anc, anc_q)
                 for b in blocks:
                     placed_barriers_by_wire.setdefault(int(b), []).append((int(ts), int(te), wid))
             else:
@@ -409,6 +539,10 @@ def verify_placed_netlist(
         if is_idle:
             if not valid_interval:
                 raise ValueError(f"WINDOW-COVERAGE-GAP: idle window {wid!r} lacks explicit blocks and [t_start, t_end)")
+            idle_win_count += 1
+            for b in blocks:
+                nonbarrier_by_wire.setdefault(int(b), []).append((int(ts), int(te), wid))
+                all_win_blocks.add(int(b))
             continue
 
         if not valid_interval:
@@ -422,6 +556,12 @@ def verify_placed_netlist(
             covered_here.append(f"qasm:{int(q_i)}")
         for l_id in w.get("lowered_ops", []):
             covered_here.append(str(l_id))
+        if not covered_here and wt < 1:
+            raise ValueError(f"DEPTH-BELOW-WINDOW-PATH: empty active window {wid!r} has window_ticks={wt} < 1")
+        active_win_count += 1
+        for b in blocks:
+            nonbarrier_by_wire.setdefault(int(b), []).append((int(ts), int(te), wid))
+            all_win_blocks.add(int(b))
         for oid in covered_here:
             if oid not in op_by_id:
                 raise ValueError(f"WINDOW-COVERAGE-GAP: window {wid!r} claims unknown op {oid!r}")
@@ -433,7 +573,32 @@ def verify_placed_netlist(
             if not set(op_obj["qubits"]).issubset(block_set):
                 raise ValueError(f"WINDOW-COVERAGE-GAP: window {wid!r} blocks {blocks} omit op {oid} qubits {op_obj['qubits']}")
             op_to_window[oid] = w
+        if covered_here:
+            all_pauli_or_reset = all(
+                op_by_id[oid][1]["kind"] in ("x", "y", "z", "reset") and not op_by_id[oid][1]["conds"]
+                for oid in covered_here
+            )
+            all_meas = all(op_by_id[oid][1]["kind"] == "measure" for oid in covered_here)
+            if not all_pauli_or_reset:
+                min_wt = 1 if all_meas else 6
+                if wt < min_wt or (te - ts) < min_wt:
+                    raise ValueError(
+                        f"DEPTH-BELOW-WINDOW-PATH: non-Pauli Clifford window {wid!r} window_ticks={wt}, span={te - ts} < min {min_wt}"
+                    )
         ops_per_window[wid] = len(covered_here)
+
+    # Active/idle windows cannot overlap each other on shared blocks (O(W log W))
+    for b_wire, wlist in nonbarrier_by_wire.items():
+        if len(wlist) > 1:
+            sw = sorted(wlist, key=lambda x: (x[0], x[1], x[2]))
+            prev_ts, prev_te, prev_wid = sw[0]
+            for cur_ts, cur_te, cur_wid in sw[1:]:
+                if cur_ts < prev_te:
+                    raise ValueError(
+                        f"WINDOW-COVERAGE-OVERLAP: windows {prev_wid!r} [{prev_ts},{prev_te}) and {cur_wid!r} [{cur_ts},{cur_te}) overlap on block {b_wire}"
+                    )
+                if cur_te > prev_te:
+                    prev_ts, prev_te, prev_wid = cur_ts, cur_te, cur_wid
 
     # Active windows cannot overlap placed barriers on shared blocks (O(W log K))
     sorted_barriers_by_wire: dict[int, list[tuple[int, int, str]]] = {}
@@ -477,43 +642,130 @@ def verify_placed_netlist(
             f"WINDOW-COVERAGE-GAP: {len(missing_ops)} op(s) uncovered by placed windows (first={missing_ops[0]!r})"
         )
 
-    # R4 Concurrency sweep-line over placed barriers + placed bridges
-    events: list[tuple[int, int, int]] = []
+    # R4 Concurrency sweep-line over placed barriers + placed bridges + unplaced bridge baseline
+    def _sweep_peak(ev: list[tuple[int, int, int]]) -> int:
+        if not ev:
+            return 0
+        ev_s = sorted(ev, key=lambda x: (x[0], x[1]))
+        cur_c = 0
+        pk_c = 0
+        for _tick, is_start, delta_q in ev_s:
+            if is_start:
+                cur_c += delta_q
+                if cur_c > pk_c:
+                    pk_c = cur_c
+            else:
+                cur_c -= delta_q
+        return pk_c
+
+    events_bar: list[tuple[int, int, int]] = []
     for ts, te, anc_q, _wid in barrier_intervals:
-        events.append((ts, 1, anc_q))
-        events.append((te, 0, anc_q))
+        events_bar.append((ts, 1, anc_q))
+        events_bar.append((te, 0, anc_q))
+    events_br: list[tuple[int, int, int]] = []
+    static_unplaced_bridge_q = 0
+    unplaced_knill_bridge_q = 0
     for br in bridges or []:
         bts = br.get("t_start")
         bte = br.get("t_end")
-        if type(bts) is int and type(bte) is int and 0 <= bts < bte:
-            bq = int(br.get("bridge_qubits", 0))
-            events.append((bts, 1, bq))
-            events.append((bte, 0, bq))
-    events.sort(key=lambda x: (x[0], x[1]))
-    cur_conc = 0
-    peak_conc = 0
-    for _tick, is_start, delta_q in events:
-        if is_start:
-            cur_conc += delta_q
-            if cur_conc > peak_conc:
-                peak_conc = cur_conc
+        bq = int(br.get("bridge_qubits", 0))
+        if bq <= 0:
+            raise ValueError(f"BARRIER-CONCURRENCY-UNPAID: bridge has non-positive bridge_qubits={bq}")
+        if bts is not None or bte is not None:
+            if type(bts) is not int or type(bte) is not int or bts < 0 or bte <= bts:
+                raise ValueError(f"BARRIER-CONCURRENCY-UNPAID: placed bridge has invalid interval [{bts!r}, {bte!r})")
+            br_lat = int(br.get("latency_ticks", 0))
+            if bte - bts < br_lat:
+                raise ValueError(f"DEPTH-BELOW-WINDOW-PATH: placed bridge duration {bte - bts} < latency_ticks {br_lat}")
+            if br.get("kind") == "placement_b_knill":
+                events_bar.append((bts, 1, bq))
+                events_bar.append((bte, 0, bq))
+            else:
+                events_br.append((bts, 1, bq))
+                events_br.append((bte, 0, bq))
         else:
-            cur_conc -= delta_q
-    if peak_conc > int(reserved_barrier_qubits):
-        raise ValueError(
-            f"BARRIER-CONCURRENCY-UNPAID: peak concurrent barrier/bridge qubits {peak_conc} > reserved {reserved_barrier_qubits}"
-        )
+            if br.get("kind") == "placement_b_knill":
+                unplaced_knill_bridge_q += bq
+            else:
+                static_unplaced_bridge_q += bq
 
-    # R3 Placed-window 3-bucket commuting DAG critical path + causal placement + barrier duration billing
-    ws: list[tuple[str | None, list[int], list[int]]] = [(None, [], []) for _ in range(total_wires)]
-    bit_meas_node: dict[int, int] = {}
-    fin_ticks: list[int] = []
+    peak_conc = _sweep_peak(events_bar)
+    peak_br_conc = _sweep_peak(events_br)
+    res_bar_cap = int(reserved_barrier_qubits)
+    if reserved_bridge_qubits is None:
+        peak_all = _sweep_peak(events_bar + events_br) + static_unplaced_bridge_q
+        if peak_all > res_bar_cap or unplaced_knill_bridge_q > res_bar_cap:
+            raise ValueError(
+                f"BARRIER-CONCURRENCY-UNPAID: peak concurrent barrier/bridge qubits {max(peak_all, unplaced_knill_bridge_q)} > reserved {res_bar_cap}"
+            )
+    else:
+        res_br_cap = int(reserved_bridge_qubits)
+        if peak_conc > res_bar_cap or unplaced_knill_bridge_q > res_bar_cap:
+            raise ValueError(
+                f"BARRIER-CONCURRENCY-UNPAID: peak concurrent barrier/Knill qubits {max(peak_conc, unplaced_knill_bridge_q)} > reserved barrier {res_bar_cap}"
+            )
+        if peak_br_conc + static_unplaced_bridge_q > res_br_cap:
+            raise ValueError(
+                f"BARRIER-CONCURRENCY-UNPAID: bridge qubits {peak_br_conc + static_unplaced_bridge_q} > available bridge budget {res_br_cap}"
+            )
+
+    # Precompute physical execution order for R3 and R2
+    op_windows = [op_to_window[op["op_id"]] for op in expanded_ops]
+    op_starts = [int(w["t_start"]) for w in op_windows]
+    op_ends = [int(w["t_end"]) for w in op_windows]
+    time_order = sorted(range(len(expanded_ops)), key=lambda j: (op_ends[j], op_starts[j], j))
+    rank_of_op = [0] * len(expanded_ops)
+    for _r_i, _j_op in enumerate(time_order):
+        rank_of_op[_j_op] = _r_i
+
+    # QASM non-commuting DAG predecessors (QASM order) for causal enforcement under physical reordering
+    qasm_role_state: list[tuple[str | None, list[int], list[int]]] = [(None, [], []) for _ in range(total_wires)]
+    qasm_noncomm_preds: list[list[tuple[int, int]]] = [[] for _ in range(len(expanded_ops))]
+    meas_node_by_bit: dict[int, int] = {}
+    for q_idx, q_op in enumerate(expanded_ops):
+        if q_op["kind"] == "measure":
+            for bw in q_op["bits"]:
+                meas_node_by_bit[bw] = q_idx
+        for w_q, r_q in _op_roles(q_op["kind"], q_op["qubits"]):
+            c_role, c_nodes, p_nodes = qasm_role_state[w_q]
+            if r_q in ("Z_READ", "X_WRITE") and c_role == r_q:
+                for pn in p_nodes:
+                    qasm_noncomm_preds[q_idx].append((pn, w_q))
+                c_nodes.append(q_idx)
+            else:
+                npv = c_nodes if c_nodes else p_nodes
+                for pn in npv:
+                    qasm_noncomm_preds[q_idx].append((pn, w_q))
+                qasm_role_state[w_q] = (r_q, [q_idx], npv)
+
+    # R3 Chronological placed-window + barrier + QASM DAG critical path
+    fin_ticks: dict[int, int] = {}
     win_start_ticks: dict[str, int] = {}
     win_fin_ticks: dict[str, int] = {}
+    last_win_on_wire: dict[int, dict[str, Any]] = {}
+
+    def _barrier_ticks_between(wire: int, t_lo: int, t_hi: int) -> int:
+        s_list = sorted_barriers_by_wire.get(wire)
+        if not s_list or t_hi <= t_lo:
+            return 0
+        bstarts = bar_starts_by_wire[wire]
+        idx_b = bisect_left(bstarts, t_lo)
+        n_b = len(s_list)
+        acc_b = 0
+        while idx_b < n_b and bstarts[idx_b] < t_hi:
+            b_ts, b_te, _bid = s_list[idx_b]
+            if b_te <= t_hi:
+                acc_b += (b_te - b_ts)
+            idx_b += 1
+        return acc_b
 
     def _causal_pred_finish(pnode: int, cur_w: dict[str, Any], wire: int | None = None, extra_lat: int = 0) -> int:
-        prev_op = expanded_ops[pnode]
-        prev_w = op_to_window[prev_op["op_id"]]
+        if pnode not in fin_ticks:
+            prev_w = op_windows[pnode]
+            raise ValueError(
+                f"DEPTH-BELOW-WINDOW-PATH: window {cur_w.get('id')!r} [{cur_w['t_start']},{cur_w['t_end']}) executes before non-commuting pred {prev_w.get('id')!r} [{prev_w['t_start']},{prev_w['t_end']})"
+            )
+        prev_w = op_windows[pnode]
         prev_wid = str(prev_w.get("id", ""))
         p_end = int(prev_w["t_end"])
         c_start = int(cur_w["t_start"])
@@ -524,68 +776,58 @@ def verify_placed_netlist(
                 )
             base = max(fin_ticks[pnode], win_fin_ticks.get(prev_wid, fin_ticks[pnode])) + extra_lat
             if wire is not None:
-                s_list = sorted_barriers_by_wire.get(wire)
-                if s_list:
-                    bstarts = bar_starts_by_wire[wire]
-                    idx_b = bisect_left(bstarts, p_end)
-                    n_b = len(s_list)
-                    while idx_b < n_b and bstarts[idx_b] < c_start:
-                        b_ts, b_te, _bid = s_list[idx_b]
-                        if b_te <= c_start:
-                            base += (b_te - b_ts)
-                        idx_b += 1
+                base += _barrier_ticks_between(wire, p_end, c_start)
             return base
         return fin_ticks[pnode] + extra_lat
 
-    for idx, op in enumerate(expanded_ops):
-        w = op_to_window[op["op_id"]]
+    for idx in time_order:
+        op = expanded_ops[idx]
+        w = op_windows[idx]
         wid = str(w.get("id", ""))
         kind = op["kind"]
         qs = op["qubits"]
         start_t = 0
         cross_start_t = 0
         for bk in op["conds"]:
-            if bk in bit_meas_node:
-                prev_idx = bit_meas_node[bk]
+            if bk in meas_node_by_bit:
+                prev_idx = meas_node_by_bit[bk]
                 val_t = _causal_pred_finish(prev_idx, w, extra_lat=1 + int(reaction_latency_ticks))
                 start_t = max(start_t, val_t)
-                if op_to_window[expanded_ops[prev_idx]["op_id"]] is not w:
+                if op_windows[prev_idx] is not w:
                     cross_start_t = max(cross_start_t, val_t)
-        for wire, role in _op_roles(kind, qs):
-            cur_role, cur_nodes, prev_nodes = ws[wire]
-            if role in ("Z_READ", "X_WRITE") and cur_role == role:
-                for pnode in prev_nodes:
-                    val_t = _causal_pred_finish(pnode, w, wire=wire)
-                    start_t = max(start_t, val_t)
-                    if op_to_window[expanded_ops[pnode]["op_id"]] is not w:
-                        cross_start_t = max(cross_start_t, val_t)
-                cur_nodes.append(idx)
-            else:
-                npv = cur_nodes if cur_nodes else prev_nodes
-                for pnode in npv:
-                    val_t = _causal_pred_finish(pnode, w, wire=wire)
-                    start_t = max(start_t, val_t)
-                    if op_to_window[expanded_ops[pnode]["op_id"]] is not w:
-                        cross_start_t = max(cross_start_t, val_t)
-                ws[wire] = (role, [idx], npv)
+        for pn, w_q in qasm_noncomm_preds[idx]:
+            val_t = _causal_pred_finish(pn, w, wire=w_q)
+            start_t = max(start_t, val_t)
+            if op_windows[pn] is not w:
+                cross_start_t = max(cross_start_t, val_t)
+        for wire in qs:
+            pw = last_win_on_wire.get(int(wire))
+            if pw is not None and pw is not w:
+                p_end = int(pw["t_end"])
+                c_start = int(w["t_start"])
+                pw_fin = win_fin_ticks[str(pw.get("id", ""))]
+                val_w = pw_fin + _barrier_ticks_between(int(wire), p_end, c_start)
+                start_t = max(start_t, val_w)
+                cross_start_t = max(cross_start_t, val_w)
 
         if kind in ("x", "z", "y", "reset") and not op["conds"]:
             step_dur = int(w.get("window_ticks", 0)) if (ops_per_window.get(wid, 1) == 1 and int(w.get("window_ticks", 0)) > 0) else 0
             w_dur = int(w.get("window_ticks", 0))
         else:
-            w_dur = int(w.get("window_ticks", op.get("default_ticks", 1 if kind == "measure" else 6)))
+            min_gate = 1 if kind == "measure" else 6
+            w_dur = int(w.get("window_ticks", op.get("default_ticks", min_gate)))
             if ops_per_window.get(wid, 1) == 1:
-                step_dur = w_dur
+                step_dur = max(min_gate, w_dur)
             else:
-                step_dur = int(op.get("default_ticks", 1 if kind == "measure" else 6))
+                step_dur = max(min_gate, int(op.get("default_ticks", min_gate)))
         op_fin = start_t + step_dur
-        fin_ticks.append(op_fin)
+        fin_ticks[idx] = op_fin
         w_st = max(win_start_ticks.get(wid, 0), cross_start_t)
         win_start_ticks[wid] = w_st
-        win_fin_ticks[wid] = max(win_fin_ticks.get(wid, 0), w_st + w_dur, op_fin)
-        if kind == "measure":
-            for bwire in op["bits"]:
-                bit_meas_node[bwire] = idx
+        win_fin = max(win_fin_ticks.get(wid, 0), w_st + w_dur, op_fin)
+        win_fin_ticks[wid] = win_fin
+        for wire in qs:
+            last_win_on_wire[int(wire)] = w
 
     placed_bounds = [
         (int(w["t_start"]), int(w["t_end"]))
@@ -593,7 +835,7 @@ def verify_placed_netlist(
         if not bool(w.get("is_idle", False)) and type(w.get("t_start")) is int and type(w.get("t_end")) is int
     ]
     placed_span = (max(b for _, b in placed_bounds) - min(a for a, _ in placed_bounds)) if placed_bounds else 0
-    crit_path_ticks = max(max(fin_ticks, default=0), max(win_fin_ticks.values(), default=0))
+    crit_path_ticks = max(max(fin_ticks.values(), default=0), max(win_fin_ticks.values(), default=0))
     if bridges:
         crit_path_ticks = max(crit_path_ticks, max((int(br.get("latency_ticks", 0)) for br in bridges), default=0))
     if int(active_span_ticks) < crit_path_ticks:
@@ -622,74 +864,56 @@ def verify_placed_netlist(
         return False
 
     win_by_id = {str(w.get("id", f"w_{wi}")): w for wi, w in enumerate(placed_windows)}
-    ops_on_wire: list[list[int]] = [[] for _ in range(total_wires)]
-    op_windows: list[dict[str, Any]] = []
-    op_ends: list[int] = []
-    op_starts: list[int] = []
-    for j, op in enumerate(expanded_ops):
-        w_j = op_to_window[op["op_id"]]
-        op_windows.append(w_j)
-        op_ends.append(int(w_j["t_end"]))
-        op_starts.append(int(w_j["t_start"]))
-        for q in op["qubits"]:
+    ops_on_wire_ranks: list[list[int]] = [[] for _ in range(total_wires)]
+    wire_ends_sorted: list[list[int]] = [[] for _ in range(total_wires)]
+    for r_i, j_op in enumerate(time_order):
+        for q in expanded_ops[j_op]["qubits"]:
             if 0 <= q < total_wires:
-                ops_on_wire[q].append(j)
-
-    wire_suffix_min_end: list[list[int]] = [[] for _ in range(total_wires)]
-    for q in range(total_wires):
-        lst = ops_on_wire[q]
-        if lst:
-            smin = [0] * len(lst)
-            cur_min = op_ends[lst[-1]]
-            for p_i in range(len(lst) - 1, -1, -1):
-                ve = op_ends[lst[p_i]]
-                if ve < cur_min:
-                    cur_min = ve
-                smin[p_i] = cur_min
-            wire_suffix_min_end[q] = smin
+                ops_on_wire_ranks[q].append(r_i)
+                wire_ends_sorted[q].append(op_ends[j_op])
 
     seeds: list[tuple[int, int, dict[int, str]]] = []
     for idx, op in enumerate(expanded_ops):
         if op["kind"] == "measure":
             t_op = op_starts[idx]
-            seeds.append((idx, t_op, {op["qubits"][0]: "Z"}))
+            seeds.append((rank_of_op[idx], t_op, {op["qubits"][0]: "Z"}))
     t_end_max = max((int(w["t_end"]) for w in placed_windows if type(w.get("t_end")) is int), default=0) + 1
     for qwire in range(total_wires):
-        seeds.append((len(expanded_ops), t_end_max, {qwire: "Z"}))
-        seeds.append((len(expanded_ops), t_end_max, {qwire: "X"}))
+        seeds.append((len(time_order), t_end_max, {qwire: "Z"}))
+        seeds.append((len(time_order), t_end_max, {qwire: "X"}))
     for b_ts, _b_te, _anc_q, wid_b in barrier_intervals:
         b_blocks = list(win_by_id.get(wid_b, {}).get("blocks", []))
         for bq in b_blocks:
-            seeds.append((len(expanded_ops), int(b_ts), {int(bq): "Z"}))
-            seeds.append((len(expanded_ops), int(b_ts), {int(bq): "X"}))
+            seeds.append((len(time_order), int(b_ts), {int(bq): "Z"}))
+            seeds.append((len(time_order), int(b_ts), {int(bq): "X"}))
 
     max_support_by_win: dict[str, int] = {str(w.get("id", f"w_{wi}")): len(w.get("blocks", [])) for wi, w in enumerate(placed_windows)}
     sector_mixed_by_win: dict[str, bool] = {}
     global_max_s = 1
 
-    for start_idx, t_last_obs, obs_init in seeds:
+    for start_r, t_last_obs, obs_init in seeds:
         obs = dict(obs_init)
         wire_last_t: dict[int, int] = {q: t_last_obs for q in obs}
         t_seed_cap = t_last_obs
-        cur_j = start_idx
-        while obs and cur_j > 0:
-            next_j = -1
+        cur_r = start_r
+        while obs and cur_r > 0:
+            next_r = -1
             for q in obs:
-                lst = ops_on_wire[q]
+                lst = ops_on_wire_ranks[q]
                 if not lst:
                     continue
-                pos = bisect_left(lst, cur_j)
-                cap_pos = bisect_right(wire_suffix_min_end[q], t_seed_cap)
+                pos = bisect_left(lst, cur_r)
+                cap_pos = bisect_right(wire_ends_sorted[q], t_seed_cap)
                 if cap_pos < pos:
                     pos = cap_pos
                 if pos > 0:
                     cand = lst[pos - 1]
-                    if cand > next_j:
-                        next_j = cand
-            if next_j < 0:
+                    if cand > next_r:
+                        next_r = cand
+            if next_r < 0:
                 break
-            j = next_j
-            cur_j = j
+            cur_r = next_r
+            j = time_order[next_r]
             if op_ends[j] > t_seed_cap:
                 continue
             op = expanded_ops[j]
@@ -707,8 +931,8 @@ def verify_placed_netlist(
                 continue
 
             k = op["kind"]
-            if k in NON_CLIFFORD_OPS:
-                break
+            if k in NON_CLIFFORD_OPS or k not in STD_CLIFFORD_OPS:
+                raise ValueError(f"MAGIC-CONSUMPTION-UNLOWERED: non-Clifford op {op['op_id']} ({k}) unlowered in R2")
             if k == "reset":
                 for rq in qs:
                     obs.pop(rq, None)
@@ -771,26 +995,44 @@ def verify_placed_netlist(
             if len(obs) > global_max_s:
                 global_max_s = len(obs)
 
-    # Enforce certified support bound >= pullback |S|
+    # Enforce certified support bound >= pullback |S| and collect stats for composed_zones cross-check
+    win_counts_by_kind: dict[str, int] = {}
+    min_wt_by_kind: dict[str, int] = {}
+    max_sup_by_kind: dict[str, int] = {}
+    min_d_by_kind: dict[str, int] = {}
+    nontrivial_lop_count = 0
+    nontrivial_cluster_count = 0
     for w_idx, w in enumerate(placed_windows):
         if bool(w.get("is_barrier", False)) or bool(w.get("is_idle", False)):
             continue
         wid = str(w.get("id", f"w_{w_idx}"))
         comp_s = max_support_by_win.get(wid, len(w.get("blocks", [])))
         cert = w.get("cert", {}) if isinstance(w.get("cert"), dict) else {}
+        ckind = str(cert.get("kind", "surface_lop"))
         cert_s = int(w.get("max_support_certified", cert.get("max_active_support", len(w.get("blocks", [])))))
         if cert_s < comp_s:
             raise ValueError(
                 f"AFT-LOP-SUPPORT-UNDERCOUNT: window {wid!r} certifies |S|={cert_s} < Clifford pullback |S|={comp_s}"
             )
         if sector_mixed_by_win.get(wid, False):
-            ckind = str(cert.get("kind", ""))
-            if ckind == "surface_lop" and not bool(w.get("allow_sector_mixing", False)):
-                # Enforce Rule P-B cluster_cert when H/CZ mixes X/Z sectors without a barrier cut
+            if ckind not in ("cluster_cert", "surface_peierls", "symplectic_cluster_cert"):
+                # Enforce Rule P-B cluster cert when H/CZ/S mixes X/Z sectors without a barrier cut
                 if not w.get("cluster_fallback_registry_id"):
                     raise ValueError(
                         f"AFT-LOP-SUPPORT-UNDERCOUNT: window {wid!r} mixes X/Z via H/CZ/S without Rule P-B cluster cert or barrier"
                     )
+        win_counts_by_kind[ckind] = win_counts_by_kind.get(ckind, 0) + 1
+        wt_cur = int(w.get("window_ticks", int(w["t_end"]) - int(w["t_start"])))
+        if wt_cur > 0:
+            min_wt_by_kind[ckind] = wt_cur if ckind not in min_wt_by_kind else min(min_wt_by_kind[ckind], wt_cur)
+            if ckind == "surface_lop":
+                nontrivial_lop_count += 1
+            elif ckind in ("cluster_cert", "surface_peierls", "symplectic_cluster_cert"):
+                nontrivial_cluster_count += 1
+        max_sup_by_kind[ckind] = max(max_sup_by_kind.get(ckind, 1), comp_s)
+        if "d" in cert:
+            d_val = int(cert["d"])
+            min_d_by_kind[ckind] = d_val if ckind not in min_d_by_kind else min(min_d_by_kind[ckind], d_val)
 
     if unplaced_barriers:
         raise ValueError(
@@ -799,13 +1041,29 @@ def verify_placed_netlist(
 
     return {
         "verified": True,
+        "qasm_width": int(parsed["width"]),
         "op_count_qasm": len(parsed["ops"]),
         "op_count_expanded": len(expanded_ops),
         "window_count": len(placed_windows),
+        "active_window_count": active_win_count,
+        "idle_window_count": idle_win_count,
         "barrier_count": len(barrier_intervals),
         "peak_concurrent_barrier_qubits": peak_conc,
+        "static_unplaced_bridge_qubits": static_unplaced_bridge_q,
+        "unplaced_knill_bridge_qubits": unplaced_knill_bridge_q,
         "critical_path_ticks": crit_path_ticks,
+        "placed_span_ticks": placed_span,
         "max_pullback_support": global_max_s,
+        "window_counts_by_kind": win_counts_by_kind,
+        "nontrivial_lop_window_count": nontrivial_lop_count,
+        "nontrivial_cluster_window_count": nontrivial_cluster_count,
+        "min_window_ticks_by_kind": min_wt_by_kind,
+        "max_support_by_kind": max_sup_by_kind,
+        "min_certified_d_by_kind": min_d_by_kind,
+        "min_barrier_rounds": min_b_rounds or 0,
+        "max_barrier_rounds": max_b_rounds or 0,
+        "min_barrier_ancillas": min_b_anc or 0,
+        "block_ids_used": sorted(all_win_blocks),
     }
 
 
@@ -859,8 +1117,10 @@ def windows_from_netlist(
             old = comp_of.pop(q, None)
             if old is not None:
                 rem = old - bar_set
-                for rq in rem:
-                    comp_of[rq] = set(rem)
+                if any(r >= 0 for r in rem):
+                    for rq in rem:
+                        if rq >= 0:
+                            comp_of[rq] = set(rem)
 
     for idx, op in enumerate(expanded_ops):
         kind = op["kind"]
@@ -873,11 +1133,14 @@ def windows_from_netlist(
                 return u
 
             while len(_touch_union()) > int(max_support):
-                cand_comps = [comp_of[q] for q in qs if q in comp_of and len(comp_of[q]) >= 1]
+                cand_comps = [comp_of[q] for q in qs if q in comp_of and any(x >= 0 for x in comp_of[q])]
                 if not cand_comps:
                     break
                 best_comp = max(cand_comps, key=lambda s: (len(s), sorted(s)))
-                _emit_barrier(sorted(best_comp))
+                real_bar = sorted(q_c for q_c in best_comp if q_c >= 0)
+                if not real_bar:
+                    break
+                _emit_barrier(real_bar)
 
         t_op_start = max((wire_t.get(q, 0) for q in qs), default=0)
         for bk in op["conds"]:
@@ -905,7 +1168,6 @@ def windows_from_netlist(
             "t_end": t_op_end,
             "window_ticks": wt_use,
             "max_support_certified": max(int(max_support), len(qs)),
-            "allow_sector_mixing": True,
             "cert": cert_obj,
         })
         for q in qs:
@@ -915,8 +1177,11 @@ def windows_from_netlist(
                 old = comp_of.pop(q, None)
                 if old is not None:
                     rem = old - set(qs)
-                    for rq in rem:
-                        comp_of[rq] = set(rem)
+                    if any(r >= 0 for r in rem):
+                        rem_ghost = rem | {-(idx + 1)}
+                        for rq in rem_ghost:
+                            if rq >= 0:
+                                comp_of[rq] = set(rem_ghost)
         elif kind == "measure":
             for bwire in op["bits"]:
                 bit_t[bwire] = t_op_end

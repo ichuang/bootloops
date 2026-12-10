@@ -293,10 +293,21 @@ def _audit_lowering_v4(
                 )
         if ft_eng == "composed-zones" and isinstance(ft_info.get("zones"), list) and ft_info["zones"]:
             sum_zone_phys = sum(int(z.get("total_physical_qubits", 0)) for z in ft_info["zones"])
-            sum_bridge_q = sum(int(br.get("bridge_qubits", 0)) for br in ft_info.get("bridges", []))
-            if non_fac_q < sum_zone_phys + sum_bridge_q:
+            knill_br_q = sum(
+                int(br.get("bridge_qubits", 0))
+                for br in ft_info.get("bridges", [])
+                if br.get("kind") == "placement_b_knill"
+            )
+            non_knill_br_q = sum(
+                int(br.get("bridge_qubits", 0))
+                for br in ft_info.get("bridges", [])
+                if br.get("kind") != "placement_b_knill"
+            )
+            res_bar_ftb = int(ftb.get("reserved_barrier_qubits", 0))
+            req_aux_la = non_knill_br_q + max(knill_br_q, res_bar_ftb)
+            if non_fac_q < sum_zone_phys + req_aux_la:
                 raise ValueError(
-                    f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < zones({sum_zone_phys}) + bridge({sum_bridge_q})"
+                    f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < zones({sum_zone_phys}) + aux({req_aux_la})"
                 )
         elif req_phys_blk > 0 and non_fac_q < n_blk * req_phys_blk + bridge_q:
             raise ValueError(
@@ -589,46 +600,67 @@ def audit_lowering(
             raise ValueError("COMPOSED-ZONES-MISSING: ft_info.zones cannot be empty")
         if not ft_info.get("blocks"):
             raise ValueError("LOWERING-MISSING: composed-zones requires non-empty certified blocks")
+    elif ft_eng == "concat-2d-grid":
+        from .concat_2d_grid import validate_concat_2d_grid_lowering
+
+        validate_concat_2d_grid_lowering(spec, logical_out, sched_info, ft_info, strict=strict)
 
     pw_lmap = lmap.get("placed_windows") if isinstance(lmap, dict) else None
+    need_nl_check = pw_lmap is not None or bool(spec.get("strict_netlist", False)) or (strict and ft_eng == "composed-zones")
     div_lbl = str(spec.get("division_name") or spec.get("division_id") or ftb.get("division_name") or ftb.get("division_id") or "")
-    if (pw_lmap is not None or bool(spec.get("strict_netlist", False))) and div_lbl:
+    if need_nl_check and div_lbl:
         low_div = div_lbl.lower()
         if spec.get("connectivity") == "All-to-All" and ("2d-grid" in low_div or "2d_grid" in low_div or "grid surface" in low_div):
             raise ValueError(f"DIVISION-LABEL-MISMATCH: All-to-All incompatible with division {div_lbl!r}")
         if spec.get("connectivity") == "2D-Grid" and "all-to-all" in low_div:
             raise ValueError(f"DIVISION-LABEL-MISMATCH: 2D-Grid incompatible with division {div_lbl!r}")
     q_chk_nl = next((c for c in spec.get("logical_checks", []) if isinstance(c, dict) and isinstance(c.get("qasm3"), str)), None)
-    if (pw_lmap is not None or bool(spec.get("strict_netlist", False))) and q_chk_nl is not None:
+    if need_nl_check and q_chk_nl is not None:
+        from ftqc_lang.composed_zones import validate_netlist_against_composed_zones
         from ftqc_lang.netlist_checker import verify_placed_netlist
 
+        if strict and ft_eng == "composed-zones" and (not isinstance(pw_lmap, list) or not pw_lmap):
+            raise ValueError(
+                "LOWERING-MISSING: strict composed-zones requires non-empty lowering_map.placed_windows when QASM3 is present"
+            )
         act_boxes_nl = [b for b in spec.get("schedule", {}).get("boxes", []) if b.get("kind") == "active"]
         act_span_nl = (
             max(int(b["t_end"]) for b in act_boxes_nl) - min(int(b["t_start"]) for b in act_boxes_nl)
             if act_boxes_nl
             else int(spec.get("schedule", {}).get("D_ticks", 0))
         )
-        res_bar_nl = lmap.get("reserved_barrier_qubits")
+        bridges_nl = ftb.get("bridges", [])
+        res_bar_nl = lmap.get("reserved_barrier_qubits") if isinstance(lmap, dict) else None
         if res_bar_nl is None:
             res_bar_nl = ftb.get("reserved_barrier_qubits")
         if res_bar_nl is None:
-            res_bar_nl = sum(int(br.get("bridge_qubits", 0)) for br in ftb.get("bridges", []))
-        verify_placed_netlist(
+            res_bar_nl = sum(
+                int(br.get("bridge_qubits", 0))
+                for br in bridges_nl
+                if br.get("kind") == "placement_b_knill"
+            )
+        res_br_nl = None
+        if ft_eng == "composed-zones":
+            fac_q_nl = int(sched_info.get("peak_factory_qubits", 0)) or sum(
+                int(fb.get("q_span", 0)) for fb in sched_info.get("factories", [])
+            )
+            zone_q_nl = sum(int(z.get("total_physical_qubits", 0)) for z in ft_info.get("zones", []))
+            res_br_nl = max(0, int(sched_info.get("Q_peak", 0)) - fac_q_nl - zone_q_nl - int(res_bar_nl or 0))
+        nl_audit = verify_placed_netlist(
             qasm_text=q_chk_nl["qasm3"],
             placed_windows=pw_lmap if isinstance(pw_lmap, list) else [],
-            magic_templates=lmap.get("magic_templates"),
-            reaction_latency_ticks=int(lmap.get("reaction_latency_ticks", 0)),
+            magic_templates=lmap.get("magic_templates") if isinstance(lmap, dict) else None,
+            reaction_latency_ticks=int(lmap.get("reaction_latency_ticks", 0)) if isinstance(lmap, dict) else 0,
             active_span_ticks=act_span_nl,
             reserved_barrier_qubits=int(res_bar_nl or 0),
-            bridges=ftb.get("bridges", []),
-            min_aft_windows_declared=lmap.get("min_aft_windows"),
+            bridges=bridges_nl,
+            min_aft_windows_declared=lmap.get("min_aft_windows") if isinstance(lmap, dict) else None,
             connectivity=spec.get("connectivity"),
             division_name=div_lbl or None,
+            reserved_bridge_qubits=res_br_nl,
         )
-    elif ft_eng == "concat-2d-grid":
-        from .concat_2d_grid import validate_concat_2d_grid_lowering
-
-        validate_concat_2d_grid_lowering(spec, logical_out, sched_info, ft_info, strict=strict)
+        if strict and ft_eng == "composed-zones":
+            validate_netlist_against_composed_zones(nl_audit, ftb, ft_info, sched_info)
 
     if strict and ft_eng in ("concat-rs-bb", "concat-rs-uhr"):
         lp_map = lmap.get("lowering_path")

@@ -19,7 +19,12 @@ def _load_qasm_for_ir(ir_doc: dict[str, Any], entry_dir: Path | None, qasm_text:
     qspec = ir_doc.get("qasm")
     if not isinstance(qspec, dict) or not qspec.get("path") or entry_dir is None:
         return None
-    qpath = entry_dir.resolve().joinpath(str(qspec["path"])).resolve()
+    root = entry_dir.resolve()
+    qpath = root.joinpath(str(qspec["path"])).resolve()
+    try:
+        qpath.relative_to(root)
+    except ValueError:
+        raise ValueError(f"SANDBOX-FORBIDDEN: relative path {qspec['path']!r} escapes entry directory") from None
     if not qpath.is_file():
         raise ValueError(f"MISSING-EXTERNAL-FILE: qasm path {qspec['path']!r} missing")
     qbytes = qpath.read_bytes()

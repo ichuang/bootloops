@@ -41,7 +41,14 @@ def _rect_covered_by_data_boxes(
                 )
 
 
-def _verify_factory_prod_spec(prod: dict[str, Any], q_span: int, t_span: int, label: str, clock_unit: str | None) -> None:
+def _verify_factory_prod_spec(
+    prod: dict[str, Any],
+    q_span: int,
+    t_span: int,
+    label: str,
+    clock_unit: str | None,
+    fdecl: dict[str, Any] | None = None,
+) -> None:
     retry_mode = str(prod.get("retry_mode", "parallel"))
     unit_q = exact_pos_int(prod["unit_qubits"], f"{label}.unit_qubits")
     unit_t = exact_pos_int(prod["unit_ticks"], f"{label}.unit_ticks")
@@ -76,7 +83,12 @@ def _verify_factory_prod_spec(prod: dict[str, Any], q_span: int, t_span: int, la
         min_mux = corr_w * corr_l * (2 * corr_d * corr_d)
         if pool_mux < min_mux:
             raise ValueError(f"POOL-CORRIDOR-UNDERALLOCATED: {label} pool_mux_qubits={pool_mux} < min_mux={min_mux}")
-        kappa_mult = 6 if (clock_unit == "physical_ticks" and prod.get("_scale_drain_6x", False)) else 1
+        is_surf_corr = (
+            bool(prod.get("_scale_drain_6x", False))
+            or bool(prod.get("surface_round_corridor", False))
+            or (fdecl is not None and str(fdecl.get("kind", "")) == "surface_factory")
+        )
+        kappa_mult = 6 if (clock_unit == "physical_ticks" and is_surf_corr) else 1
         min_drain = kappa_mult * ceil_div(deliveries * k_out, corr_w) * corr_d
         if pool_drain < min_drain:
             raise ValueError(f"POOL-DRAIN-UNDERALLOCATED: {label} pool_drain_ticks={pool_drain} < min_drain={min_drain}")
@@ -156,6 +168,8 @@ def _build_pooled_prod(pool_cfg: dict[str, Any], fac_lookup: dict[str, dict[str,
         "corr_length": corr_l,
         "output_patches_per_delivery": k_out,
     }
+    if bool(pool_cfg.get("surface_round_corridor", False)):
+        prod["surface_round_corridor"] = True
     if fdecl.get("decoupling_registry_id"):
         prod["decoupling_registry_id"] = fdecl["decoupling_registry_id"]
     return prod
@@ -454,14 +468,14 @@ def compile_and_verify_schedule_and_lowering(
                 raise ValueError(f"INVALID-FACTORY: boxes[{idx}] missing produces")
             rkind = str(prod["kind"])
             fdecl = fac_lookup.get(rkind)
-            if strict_v4 and clock_unit == "physical_ticks" and fdecl is not None:
-                sch = str(fdecl.get("scheme", ""))
-                ur = fdecl.get("unit_rounds")
+            if strict_v4 and clock_unit == "physical_ticks":
+                sch = str((fdecl or {}).get("scheme", prod.get("scheme", "")) or "")
+                ur = (fdecl or {}).get("unit_rounds", prod.get("unit_rounds"))
                 if sch in SURFACE_ROUND_FACTORY_SCHEMES and ur is not None and int(prod["unit_ticks"]) < 6 * int(ur):
                     raise ValueError(
                         f"MIXED-CLOCK-FACTORY-UNIT: factory {b.get('name', rkind)!r} unit_ticks={prod['unit_ticks']} < 6 * {ur} = {6 * int(ur)}"
                     )
-            _verify_factory_prod_spec(prod, qe - qs, te - ts, f"boxes[{idx}]", clock_unit)
+            _verify_factory_prod_spec(prod, qe - qs, te - ts, f"boxes[{idx}]", clock_unit, fdecl=fdecl)
 
     # 2. Complete spectator-idle coverage across every live interval
     for iv_idx, iv in enumerate(live_intervals):

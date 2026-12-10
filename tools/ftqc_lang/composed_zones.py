@@ -82,15 +82,127 @@ def _factory_code_family(f: dict[str, Any]) -> str:
     return fkind
 
 
+def _checked_cert_bounds(
+    item: dict[str, Any],
+    cert_wt: int,
+    cert_pb: int,
+    label: str,
+) -> tuple[int, int]:
+    """Reject caller overrides that overstate window_ticks or understate physical_qubits_per_block."""
+    raw_wt = item.get("window_ticks")
+    if raw_wt is not None:
+        wt = exact_pos_int(raw_wt, f"{label}.window_ticks")
+        if wt > cert_wt:
+            raise ValueError(
+                f"WINDOW-TICKS-OVERSTATED: {label} window_ticks={wt} > certified {cert_wt}"
+            )
+    else:
+        wt = cert_wt
+    raw_pb = item.get("physical_qubits_per_block")
+    if raw_pb is not None:
+        pb = exact_pos_int(raw_pb, f"{label}.physical_qubits_per_block")
+        if pb < cert_pb:
+            raise ValueError(
+                f"QUBITS-PER-BLOCK-UNDERSTATED: {label} physical_qubits_per_block={pb} < certified {cert_pb}"
+            )
+    else:
+        pb = cert_pb
+    return wt, pb
+
+
+def _eval_hot_alu_windows(
+    z: dict[str, Any],
+    zid: str,
+    *,
+    p_str: str,
+    dec_noise: str,
+    nr_k: tuple[tuple[str, str], ...],
+    po_k: tuple[Any, ...],
+    is_zero: bool,
+    min_d: int = 3,
+) -> tuple[Fraction, int, int | None]:
+    """Price and validate physical qubits, distance, and 6x clock divisibility for hot ALU windows."""
+    from ftqc_compose.surface_magic_factory import (
+        _cached_surface_memory_ler,
+        _cached_surface_surgery_ler,
+    )
+
+    alu_err = Fraction(0, 1)
+    alu_peak_q = 0
+    alu_min_ord: int | None = None
+    for hw_idx, hw in enumerate(z.get("hot_alu_windows") or []):
+        hcnt = exact_pos_int(hw.get("count", 1), f"zone({zid}).hot_alu_windows[{hw_idx}].count")
+        hd = exact_pos_int(hw.get("distance", min_d), f"zone({zid}).hot_alu_windows[{hw_idx}].distance")
+        if hd < min_d:
+            raise ValueError(f"WINDOW-DISTANCE-MISMATCH: zone {zid!r} hot_alu distance={hd} < {min_d}")
+        hticks = exact_pos_int(hw.get("ticks", 6 * hd), f"zone({zid}).hot_alu_windows[{hw_idx}].ticks")
+        if hticks % 6 != 0:
+            raise ValueError(f"C65-CLOCK-DIVISIBILITY: zone {zid!r} hot_alu ticks={hticks} not divisible by 6")
+        if hticks < 6 * hd:
+            raise ValueError(f"WINDOW-DISTANCE-MISMATCH: zone {zid!r} hot_alu ticks={hticks} < 6*d={6 * hd}")
+        hrounds = hticks // 6
+        hk = str(hw.get("kind", "memory"))
+        if hk == "memory":
+            hl = Fraction(0, 1) if is_zero else _cached_surface_memory_ler(hd, hrounds, p_str, dec_noise, nr_k, po_k)
+            patch_q = 2 * hd * hd
+        elif hk in ("patch_pair", "surgery"):
+            hl = Fraction(0, 1) if is_zero else _cached_surface_surgery_ler(hd, hrounds, p_str, dec_noise, nr_k, po_k)
+            patch_q = 4 * hd * hd
+        else:
+            raise ValueError(f"UNKNOWN-WINDOW-KIND: zone {zid!r} hot_alu kind {hk!r}")
+        alu_err += hcnt * hl
+        alu_peak_q = max(alu_peak_q, patch_q)
+        ord_h = (hd + 1) // 2
+        alu_min_ord = ord_h if alu_min_ord is None else min(alu_min_ord, ord_h)
+    return alu_err, alu_peak_q, alu_min_ord
+
+
+def _check_unpaid_window_cut(
+    zid: str,
+    n_blocks: int,
+    mem_summaries: list[dict[str, Any]],
+    d_live: int,
+    has_knill_barrier: bool,
+) -> None:
+    """Enforce CW partition or placed Knill barriers when long-lived memory uses short AFT/cluster windows."""
+    if not mem_summaries:
+        return
+    has_short_mem = any(
+        m.get("kind") != "surface_cw_partition" and int(m.get("window_ticks", 0)) < d_live
+        for m in mem_summaries
+    )
+    if not has_short_mem or has_knill_barrier:
+        return
+    cw_x_cov = sum(
+        int(m.get("count", 1)) * min(int(m.get("window_ticks", 0)), d_live)
+        for m in mem_summaries
+        if str(m.get("sector", "XZ")).upper() in ("X", "XZ")
+        and (m.get("kind") == "surface_cw_partition" or int(m.get("window_ticks", 0)) >= d_live)
+    )
+    cw_z_cov = sum(
+        int(m.get("count", 1)) * min(int(m.get("window_ticks", 0)), d_live)
+        for m in mem_summaries
+        if str(m.get("sector", "XZ")).upper() in ("Z", "XZ")
+        and (m.get("kind") == "surface_cw_partition" or int(m.get("window_ticks", 0)) >= d_live)
+    )
+    if cw_x_cov < n_blocks * d_live or cw_z_cov < n_blocks * d_live:
+        raise ValueError(
+            f"AFT-UNPAID-WINDOW-CUT: zone {zid!r} long-lived memory (d_live={d_live}) requires full CW coverage "
+            f"(X_cov={cw_x_cov}, Z_cov={cw_z_cov} < {n_blocks * d_live}) or placed Knill barriers"
+        )
+
+
 def _check_zone_window_wall(
     zone_id: str,
     n_blocks: int,
     mem_summaries: list[dict[str, Any]],
     d_live: int,
 ) -> None:
-    """Enforce per-sector X and Z Window Wall coverage independently for every memory zone."""
+    """Enforce per-sector X and Z Window Wall count AND block-tick conservation independently for every zone."""
     xw = 0
     zw = 0
+    x_cov = 0
+    z_cov = 0
     wtx = 0
     wtz = 0
     for blk in mem_summaries:
@@ -99,20 +211,26 @@ def _check_zone_window_wall(
         wt = int(blk.get("window_ticks", 0))
         if wt <= 0:
             raise ValueError(f"WINDOW-WALL-UNDERCOUNT: zone {zone_id!r} block lacks positive window_ticks")
+        cov = cnt * min(wt, d_live)
         if sec in ("X", "XZ"):
             xw += cnt
+            x_cov += cov
             wtx = max(wtx, wt)
         if sec in ("Z", "XZ"):
             zw += cnt
+            z_cov += cov
             wtz = max(wtz, wt)
-    if xw == 0 or zw == 0 or wtx <= 0 or wtz <= 0:
-        raise ValueError(f"WINDOW-WALL-UNDERCOUNT: zone {zone_id!r} lacks certified X ({xw}) or Z ({zw}) memory windows")
+    if xw < n_blocks or zw < n_blocks or wtx <= 0 or wtz <= 0:
+        raise ValueError(
+            f"WINDOW-WALL-UNDERCOUNT: zone {zone_id!r} lacks certified X ({xw}) or Z ({zw}) memory windows for n_blocks={n_blocks}"
+        )
     req_x = n_blocks * ceil_div(d_live, wtx)
     req_z = n_blocks * ceil_div(d_live, wtz)
-    if xw < req_x or zw < req_z:
+    req_cov = n_blocks * d_live
+    if xw < req_x or zw < req_z or x_cov < req_cov or z_cov < req_cov:
         raise ValueError(
-            f"WINDOW-WALL-UNDERCOUNT: zone {zone_id!r} (X={xw}, Z={zw}) < required ({req_x}, {req_z}) "
-            f"for n_blocks={n_blocks}, d_live={d_live}, T_win=({wtx}, {wtz})"
+            f"WINDOW-WALL-UNDERCOUNT: zone {zone_id!r} (X={xw}/{req_x}, X_cov={x_cov}/{req_cov}, Z={zw}/{req_z}, Z_cov={z_cov}/{req_cov}) "
+            f"for n_blocks={n_blocks}, d_live={d_live}"
         )
 
 
@@ -162,24 +280,27 @@ def _eval_zone(
         raise ValueError(f"AFT-SPECTATOR-IDLE-MISSING: zone {zid!r} omits spectator idles")
 
     n_blocks = exact_pos_int(z.get("n_blocks", 1), f"zone({zid}).n_blocks")
+    k_blk = exact_pos_int(z.get("k_block", 1), f"zone({zid}).k_block")
+    if zkind in ("cluster_cert", "percolation_cert", "symplectic_cluster_cert") and k_blk > 1:
+        addr = z.get("addressability")
+        if addr not in ("transversal_block", "addressed_surgery", "hot_alu_fetch"):
+            raise ValueError(
+                f"MISSING-ZONE-ADDRESSABILITY: {zkind} zone {zid!r} with k_block={k_blk} > 1 must declare addressability"
+            )
     z_rates = _validate_pinned_rates(p, eff_rates, z.get("noise_rates"), f"zones.{zid}")
     dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
     p_str = rat_str(p)
     z_rates_str = {k: rat_str(v) for k, v in z_rates.items()}
     z_err = Fraction(0, 1)
     min_order: int | None = None
-    phys_per_blk = int(z.get("physical_qubits_per_block") or 0)
+    claimed_phys_blk = exact_pos_int(z["physical_qubits_per_block"], f"zone({zid}).physical_qubits_per_block") if z.get("physical_qubits_per_block") is not None else 0
+    phys_per_blk = claimed_phys_blk
+    cert_min_pb = 0
+    extra_zone_alu_q = 0
     win_summaries: list[dict[str, Any]] = []
     mem_summaries: list[dict[str, Any]] = []
 
     if zkind == "cluster_cert":
-        k_blk = exact_pos_int(z.get("k_block", 1), f"zone({zid}).k_block")
-        if k_blk > 1:
-            addr = z.get("addressability")
-            if addr not in ("transversal_block", "addressed_surgery", "hot_alu_fetch"):
-                raise ValueError(
-                    f"MISSING-ZONE-ADDRESSABILITY: cluster_cert zone {zid!r} with k_block={k_blk} > 1 must declare addressability"
-                )
         dec_cfg = z.get("decoder")
         if dec_cfg is None:
             raise ValueError(f"NON-LOCAL-DECODER-REFUSED: zone {zid!r} requires local decoder")
@@ -203,11 +324,13 @@ def _eval_zone(
                 )
                 unit_ler = vcr["ler_exact"]
                 t_cl = int(vcr["r_cert"])
-                wt = int(tm.get("window_ticks", vcr["window_ticks"]))
-                pb = int(tm.get("physical_qubits_per_block", vcr["physical_qubits_per_block"]))
+                cert_pb_tm = int(vcr["physical_qubits_per_block"])
+                wt, pb = _checked_cert_bounds(tm, int(vcr["window_ticks"]), cert_pb_tm, f"zone({zid}).terms[{tidx}]")
+                cert_min_pb = max(cert_min_pb, cert_pb_tm)
                 blk_item = {
                     "zone_id": zid,
                     "name": tm.get("name", vcr["registry_id"]),
+                    "kind": "cluster_cert",
                     "source": "registry_cluster_cert",
                     "registry_id": vcr["registry_id"],
                     "registry_sha256": vcr["sha256"],
@@ -230,11 +353,13 @@ def _eval_zone(
                 )
                 unit_ler = Fraction(pb_res["ler_hi_exact"])
                 t_cl = int(pb_res["r_cert"])
-                wt = int(tm.get("window_ticks", pb_res["window_ticks"]))
-                pb = int(tm.get("physical_qubits_per_block", pb_res["physical_qubits_per_block"]))
+                cert_pb_tm = int(pb_res["physical_qubits_per_block"])
+                wt, pb = _checked_cert_bounds(tm, int(pb_res["window_ticks"]), cert_pb_tm, f"zone({zid}).terms[{tidx}]")
+                cert_min_pb = max(cert_min_pb, cert_pb_tm)
                 blk_item = {
                     "zone_id": zid,
                     "name": tm.get("name", f"{zid}_pb_{tidx}"),
+                    "kind": "cluster_cert",
                     "source": "live_rule_pb_cluster",
                     "sector": str(tm.get("sector", pb_res["sector"])).upper(),
                     "role": str(tm.get("role", "data_window")),
@@ -252,13 +377,19 @@ def _eval_zone(
             win_summaries.append(blk_item)
             if blk_item["role"] in ("", "spectator_idle", "data_window", "memory", "idle"):
                 mem_summaries.append(blk_item)
-        if mem_summaries:
-            max_w_ticks = max(int(m.get("window_ticks", 0)) for m in mem_summaries)
-            has_cw = any(m.get("kind") == "surface_cw_partition" for m in mem_summaries)
-            if d_live > max_w_ticks and not has_cw and not has_knill_barrier:
-                raise ValueError(
-                    f"AFT-UNPAID-WINDOW-CUT: zone {zid!r} long-lived memory (d_live={d_live} > max_win={max_w_ticks}) requires surface_cw_partition or placed Knill barriers"
-                )
+        _check_unpaid_window_cut(zid, n_blocks, mem_summaries, d_live, has_knill_barrier)
+        if z.get("hot_alu_windows"):
+            alu_e, alu_q, alu_ord = _eval_hot_alu_windows(
+                z, zid,
+                p_str=p_str, dec_noise=dec_noise,
+                nr_k=_canonical_rates_tuple(z_rates_str),
+                po_k=_canonical_peierls_tuple(z.get("peierls_options")),
+                is_zero=(p == 0 and all(v == 0 for v in z_rates.values())),
+            )
+            z_err += alu_e
+            extra_zone_alu_q += alu_q
+            if alu_ord is not None:
+                min_order = alu_ord if min_order is None else min(min_order, alu_ord)
 
     elif zkind == "aft_lop_cw":
         wins = z.get("windows") or z.get("terms") or []
@@ -285,8 +416,9 @@ def _eval_zone(
                 )
                 unit_ler = vreg["ler_exact"]
                 d_circ = int(vreg["d_circ"])
-                wt = int(ws.get("window_ticks", vreg["window_ticks"]))
-                pb = int(ws.get("physical_qubits_per_block", vreg["physical_qubits_per_block"]))
+                cert_pb_w = int(vreg["physical_qubits_per_block"])
+                wt, pb = _checked_cert_bounds(ws, int(vreg["window_ticks"]), cert_pb_w, f"zone({zid}).windows[{widx}]")
+                cert_min_pb = max(cert_min_pb, cert_pb_w)
                 blk_item = {
                     "zone_id": zid,
                     "name": ws.get("name", vreg["registry_id"]),
@@ -298,6 +430,7 @@ def _eval_zone(
                     "role": str(ws.get("role", "memory")),
                     "distance": d_circ,
                     "d_circ": d_circ,
+                    "blocks_support": int(vreg.get("active_support_size", ws.get("blocks", 1))),
                     "window_ticks": wt,
                     "physical_qubits_per_block": pb,
                     "count": wcnt,
@@ -331,8 +464,9 @@ def _eval_zone(
                 )
                 unit_ler = res["ler_hi"]
                 d_circ = int(res["d_circ"])
-                wt = int(ws.get("window_ticks", res["ticks"]))
-                pb = int(ws.get("physical_qubits_per_block", cspec["stride"]))
+                cert_pb_w = int(cspec["stride"])
+                wt, pb = _checked_cert_bounds(ws, int(res["ticks"]), cert_pb_w, f"zone({zid}).windows[{widx}]")
+                cert_min_pb = max(cert_min_pb, cert_pb_w)
                 blk_item = {
                     "zone_id": zid,
                     "name": res["name"],
@@ -342,6 +476,7 @@ def _eval_zone(
                     "role": str(ws.get("role", "memory")),
                     "distance": d,
                     "d_circ": d_circ,
+                    "blocks_support": blocks_n,
                     "window_ticks": wt,
                     "physical_qubits_per_block": pb,
                     "count": wcnt,
@@ -351,12 +486,16 @@ def _eval_zone(
                 d = exact_pos_int(ws["distance"], f"zone({zid}).windows[{widx}].distance")
                 num_r = exact_pos_int(ws["num_rounds"], f"zone({zid}).windows[{widx}].num_rounds")
                 b_r = exact_nonneg_int(ws.get("buffer_rounds", d), "buffer_rounds")
+                cw_p = rat_str(max(w_rates.values()))
+                cw_sec = str(ws.get("sector", "Z")).upper()
+                if cw_sec not in ("Z", "X", "XZ"):
+                    raise ValueError(f"INVALID-SECTOR: zone {zid!r} CW sector {cw_sec!r}")
                 cw_res = certify_surface_cw_partition(
                     d=d,
                     num_rounds=num_r,
                     commit_ends=[int(x) for x in ws.get("commit_ends", [num_r])],
                     buffer_rounds=b_r,
-                    p=p_str,
+                    p=cw_p,
                     noise_model=noise_model,
                     mgf_mode=ws.get("mgf_mode"),
                     s=Fraction(str(ws.get("s_chernoff", "30"))),
@@ -365,16 +504,17 @@ def _eval_zone(
                 )
                 if not cw_res["certified"]:
                     raise ValueError(f"AFT-RESOLVENT-UNVERIFIED: zone {zid!r} CW partition did not certify")
-                unit_ler = Fraction(cw_res["bound"])
+                unit_ler = (2 if cw_sec == "XZ" else 1) * Fraction(cw_res["bound"])
                 d_circ = d
-                wt = int(ws.get("window_ticks", cw_res["window_ticks"]))
-                pb = int(ws.get("physical_qubits_per_block", cw_res["physical_qubits_per_block"]))
+                cert_pb_w = int(cw_res["physical_qubits_per_block"])
+                wt, pb = _checked_cert_bounds(ws, int(cw_res["window_ticks"]), cert_pb_w, f"zone({zid}).windows[{widx}]")
+                cert_min_pb = max(cert_min_pb, cert_pb_w)
                 blk_item = {
                     "zone_id": zid,
                     "name": ws.get("name", f"{zid}_cw_{widx}"),
                     "kind": "surface_cw_partition",
                     "source": "live_resolvent_cw",
-                    "sector": str(ws.get("sector", "XZ")).upper(),
+                    "sector": cw_sec,
                     "role": str(ws.get("role", "memory")),
                     "distance": d,
                     "window_ticks": wt,
@@ -391,13 +531,7 @@ def _eval_zone(
             win_summaries.append(blk_item)
             if blk_item["role"] in ("", "spectator_idle", "data_window", "memory", "idle"):
                 mem_summaries.append(blk_item)
-        if mem_summaries:
-            max_w_ticks = max(int(m.get("window_ticks", 0)) for m in mem_summaries)
-            has_cw = any(m.get("kind") == "surface_cw_partition" for m in mem_summaries)
-            if d_live > max_w_ticks and not has_cw and not has_knill_barrier:
-                raise ValueError(
-                    f"AFT-UNPAID-WINDOW-CUT: zone {zid!r} long-lived memory (d_live={d_live} > max_win={max_w_ticks}) requires surface_cw_partition or placed Knill barriers"
-                )
+        _check_unpaid_window_cut(zid, n_blocks, mem_summaries, d_live, has_knill_barrier)
 
     elif zkind == "surface_peierls":
         d = exact_pos_int(z.get("distance") or 3, f"zone({zid}).distance")
@@ -412,6 +546,7 @@ def _eval_zone(
         po_k = _canonical_peierls_tuple(po_dict)
         if po_dict and str(po_dict.get("mgf_mode", "legacy")).lower() == "bernoulli" and dec_noise != "depolarizing":
             raise ValueError(f"BERNOULLI-LS-FORBIDDEN: zone {zid!r}")
+        max_surg_d = 0
         for widx, ws in enumerate(wins):
             wk = str(ws.get("kind", "surface_memory"))
             wd = exact_pos_int(ws.get("distance", d), f"zone({zid}).windows[{widx}].distance")
@@ -426,14 +561,16 @@ def _eval_zone(
             elif wk in ("patch_pair", "surgery"):
                 unit_ler = Fraction(0, 1) if p == 0 else _cached_surface_surgery_ler(wd, wr, p_str, dec_noise, nr_k, po_k)
                 role = "surgery"
-                pb_default = 4 * wd * wd
+                pb_default = 2 * wd * wd
+                max_surg_d = max(max_surg_d, wd)
             else:
                 raise ValueError(f"UNKNOWN-WINDOW-KIND: zone {zid!r} surface_peierls kind {wk!r}")
             z_err += wcnt * unit_ler
             ord_h = (wd + 1) // 2
             min_order = ord_h if min_order is None else min(min_order, ord_h)
-            pb = int(ws.get("physical_qubits_per_block", pb_default))
-            wt = int(ws.get("window_ticks", 6 * wr))
+            wt, pb = _checked_cert_bounds(ws, 6 * wr, pb_default, f"zone({zid}).windows[{widx}]")
+            cert_min_pb = max(cert_min_pb, pb_default)
+            phys_per_blk = max(phys_per_blk, pb)
             blk_item = {
                 "zone_id": zid,
                 "name": ws.get("name", f"{zid}_{wk}_{widx}"),
@@ -454,6 +591,10 @@ def _eval_zone(
         if not mem_summaries and win_summaries:
             # Explicit surface_memory windows must still cover live spectator duration
             raise ValueError(f"WINDOW-WALL-UNDERCOUNT: zone {zid!r} surface_peierls lacks surface_memory windows")
+        if max_surg_d > 0 and n_blocks * phys_per_blk < 4 * max_surg_d * max_surg_d:
+            raise ValueError(
+                f"QUBITS-PER-BLOCK-UNDERSTATED: zone {zid!r} surgery total qubits {n_blocks * phys_per_blk} < 4*d^2={4 * max_surg_d * max_surg_d}"
+            )
 
     elif zkind == "percolation_cert":
         terms = z.get("terms") or []
@@ -472,8 +613,9 @@ def _eval_zone(
             )
             c_ler = vpr["ler_exact"]
             t_cl = int(vpr["t_core"])
-            wt = int(pt.get("window_ticks", vpr["circuit_ticks"]))
-            pb = int(pt.get("physical_qubits_per_block", vpr["physical_qubits_per_block"]))
+            cert_pb_p = int(vpr["physical_qubits_per_block"])
+            wt, pb = _checked_cert_bounds(pt, int(vpr["circuit_ticks"]), cert_pb_p, f"zone({zid}).terms[{tidx}]")
+            cert_min_pb = max(cert_min_pb, cert_pb_p)
             z_err += cnt * c_ler
             ord_h = t_cl + 1
             min_order = ord_h if min_order is None else min(min_order, ord_h)
@@ -481,6 +623,7 @@ def _eval_zone(
             blk_item = {
                 "zone_id": zid,
                 "name": pt.get("label", vpr["registry_id"]),
+                "kind": "percolation_cert",
                 "source": "registry_percolation_cert",
                 "registry_id": vpr["registry_id"],
                 "registry_sha256": vpr["sha256"],
@@ -495,6 +638,18 @@ def _eval_zone(
             }
             win_summaries.append(blk_item)
             mem_summaries.append(blk_item)
+        if z.get("hot_alu_windows"):
+            alu_e, alu_q, alu_ord = _eval_hot_alu_windows(
+                z, zid,
+                p_str=p_str, dec_noise=dec_noise,
+                nr_k=_canonical_rates_tuple(z_rates_str),
+                po_k=_canonical_peierls_tuple(z.get("peierls_options")),
+                is_zero=(p == 0 and all(v == 0 for v in z_rates.values())),
+            )
+            z_err += alu_e
+            extra_zone_alu_q += alu_q
+            if alu_ord is not None:
+                min_order = alu_ord if min_order is None else min(min_order, alu_ord)
 
     elif zkind == "symplectic_cluster_cert":
         dec_cfg = z.get("decoder")
@@ -515,8 +670,9 @@ def _eval_zone(
             )
             c_ler = vsr["ler_exact"]
             w_max = int(vsr["w_max"])
-            wt = int(st.get("window_ticks", vsr["circuit_ticks"]))
-            pb = int(st.get("physical_qubits_per_block", vsr["physical_qubits_per_block"]))
+            cert_pb_s = int(vsr["physical_qubits_per_block"])
+            wt, pb = _checked_cert_bounds(st, int(vsr["circuit_ticks"]), cert_pb_s, f"zone({zid}).terms[{tidx}]")
+            cert_min_pb = max(cert_min_pb, cert_pb_s)
             z_err += cnt * c_ler
             ord_h = w_max + 1
             min_order = ord_h if min_order is None else min(min_order, ord_h)
@@ -524,6 +680,7 @@ def _eval_zone(
             blk_item = {
                 "zone_id": zid,
                 "name": st.get("label", vsr["registry_id"]),
+                "kind": "symplectic_cluster_cert",
                 "source": "registry_symplectic_cluster_cert",
                 "registry_id": vsr["registry_id"],
                 "registry_sha256": vsr["sha256"],
@@ -538,6 +695,18 @@ def _eval_zone(
             }
             win_summaries.append(blk_item)
             mem_summaries.append(blk_item)
+        if z.get("hot_alu_windows"):
+            alu_e, alu_q, alu_ord = _eval_hot_alu_windows(
+                z, zid,
+                p_str=p_str, dec_noise=dec_noise,
+                nr_k=_canonical_rates_tuple(z_rates_str),
+                po_k=_canonical_peierls_tuple(z.get("peierls_options")),
+                is_zero=(p == 0 and all(v == 0 for v in z_rates.values())),
+            )
+            z_err += alu_e
+            extra_zone_alu_q += alu_q
+            if alu_ord is not None:
+                min_order = alu_ord if min_order is None else min(min_order, alu_ord)
 
     elif zkind == "concat_2d_grid":
         from ftqc_compose.concat_2d_grid import _check_unpack_conflicts_and_price
@@ -619,37 +788,40 @@ def _eval_zone(
             unpack_evs, cold_by_id, d_alu, p_str, dec_noise, nr_k, po_k, is_zero
         )
         z_err += unpack_err
-        phys_per_blk = max(phys_per_blk, ceil_div(cold_phys_q + hallway_q, n_blocks))
-        # Hot ALU windows inside concat_2d_grid zone (if declared)
-        for hw in z.get("hot_alu_windows") or []:
-            hcnt = exact_pos_int(hw.get("count", 1), "hot_alu_windows.count")
-            hd = exact_pos_int(hw.get("distance", d_alu), "hot_alu_windows.distance")
-            hticks = exact_pos_int(hw.get("ticks", 6 * hd), "hot_alu_windows.ticks")
-            hrounds = ceil_div(hticks, 6)
-            hk = str(hw.get("kind", "memory"))
-            if hk == "memory":
-                hl = Fraction(0, 1) if is_zero else _cached_surface_memory_ler(hd, hrounds, p_str, dec_noise, nr_k, po_k)
-            else:
-                hl = Fraction(0, 1) if is_zero else _cached_surface_surgery_ler(hd, hrounds, p_str, dec_noise, nr_k, po_k)
-            z_err += hcnt * hl
-            ord_h = (hd + 1) // 2
-            min_order = ord_h if min_order is None else min(min_order, ord_h)
+        alu_e, alu_peak_q, alu_ord = _eval_hot_alu_windows(
+            z, zid,
+            p_str=p_str, dec_noise=dec_noise,
+            nr_k=nr_k, po_k=po_k, is_zero=is_zero,
+            min_d=d_alu,
+        )
+        z_err += alu_e
+        if alu_ord is not None:
+            min_order = alu_ord if min_order is None else min(min_order, alu_ord)
+        req_cold_pb = ceil_div(cold_phys_q + hallway_q + alu_peak_q, n_blocks)
+        cert_min_pb = max(cert_min_pb, req_cold_pb)
+        phys_per_blk = max(phys_per_blk, req_cold_pb)
 
     else:
         raise ValueError(f"UNKNOWN-ZONE-KIND: {zkind!r}")
 
+    if claimed_phys_blk > 0 and claimed_phys_blk < cert_min_pb:
+        raise ValueError(
+            f"QUBITS-PER-BLOCK-UNDERSTATED: zone {zid!r} physical_qubits_per_block={claimed_phys_blk} < certified {cert_min_pb}"
+        )
     _check_zone_window_wall(zid, n_blocks, mem_summaries, d_live)
+    total_zone_phys = n_blocks * phys_per_blk + extra_zone_alu_q
     zone_summary = {
         "zone_id": zid,
         "kind": zkind,
         "n_blocks": n_blocks,
-        "k_block": exact_pos_int(z.get("k_block", 1), f"zone({zid}).k_block"),
+        "k_block": k_blk,
         "physical_qubits_per_block": phys_per_blk,
-        "total_physical_qubits": n_blocks * phys_per_blk,
+        "hot_alu_qubits": extra_zone_alu_q,
+        "total_physical_qubits": total_zone_phys,
         "error_upper": _rat_up_str(z_err),
         "effective_fault_order": min_order if min_order is not None else 2,
     }
-    return z_err, n_blocks * phys_per_blk, (min_order or 2), win_summaries, zone_summary
+    return z_err, total_zone_phys, (min_order or 2), win_summaries, zone_summary
 
 
 @lru_cache(maxsize=64)
@@ -671,7 +843,7 @@ def _cached_placement_b_knill_ler(
     min_req_q = 0
     for sk in secs:
         kcirc, kmeta = build_placement_b_knill_circuit(d, sector=sk, b_rounds=b_r, split_detectors=True, with_spectator_idles=True)
-        min_req_q = max(min_req_q, int(kmeta["physical_qubits_per_block"]))
+        min_req_q = max(min_req_q, 2 * int(kmeta["physical_qubits_per_block"]))
         mg = extract_matching_graph_from_circuit(kcirc, p_str, sector=sk, noise=dec_noise, noise_rates=b_rates_str)
         mp = certify_matching_peierls(mg, mgf_mode=mgf)
         if int(mp["d_circ"] or 0) < d:
@@ -770,6 +942,9 @@ def _eval_bridge(
             )
             unit_ler = ver["ler_exact"]
             ord_h = int(ver["r_cert"]) + 1
+        req_bq = int(ver["physical_qubits_per_block"])
+        if bq < req_bq:
+            raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: bridge {bid!r} bridge_qubits={bq} < certified {req_bq}")
         b_err = cnt * unit_ler
     else:
         raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: unknown bridge kind {bkind!r}")
@@ -787,6 +962,80 @@ def _eval_bridge(
     }
 
 
+def validate_netlist_against_composed_zones(
+    netlist_audit: dict[str, Any],
+    ft_spec: dict[str, Any],
+    ft_info: dict[str, Any],
+    sched_info: dict[str, Any],
+) -> None:
+    """Cross-validate R1-R7 netlist audit counts/support/barriers against priced composed_zones terms."""
+    zones_sum = ft_info.get("zones") or []
+    total_logical_cap = sum(int(z["n_blocks"]) * int(z["k_block"]) for z in zones_sum)
+    q_width = int(netlist_audit.get("qasm_width", 0))
+    if total_logical_cap < q_width:
+        raise ValueError(
+            f"WINDOW-COVERAGE-GAP: composed-zones capacity {total_logical_cap} < qasm_width {q_width}"
+        )
+
+    crit_ticks = int(netlist_audit.get("critical_path_ticks", 0))
+    d_ticks = int(sched_info.get("D_ticks", 0))
+    d_live = exact_pos_int(ft_spec.get("live_duration_ticks", d_ticks), "ft_bound.live_duration_ticks")
+    if d_ticks < crit_ticks or d_live < crit_ticks:
+        raise ValueError(
+            f"DEPTH-BELOW-WINDOW-PATH: D_ticks={d_ticks}, live_duration={d_live} < critical_path={crit_ticks}"
+        )
+
+    n_bar = int(netlist_audit.get("barrier_count", 0))
+    bridges = list(ft_spec.get("bridges") or [])
+    knill_bars = [br for br in bridges if br.get("kind") == "placement_b_knill"]
+    if n_bar > 0:
+        total_knill_cnt = sum(int(br.get("count", 1)) for br in knill_bars)
+        if total_knill_cnt < n_bar:
+            raise ValueError(
+                f"BARRIER-CONCURRENCY-UNPAID: placement_b_knill count {total_knill_cnt} < placed barriers {n_bar}"
+            )
+        min_b_r = int(netlist_audit.get("min_barrier_rounds", 1))
+        for br in knill_bars:
+            b_r = int(br.get("b_rounds", br["distance"]))
+            if b_r < min_b_r:
+                raise ValueError(
+                    f"BARRIER-CONCURRENCY-UNPAID: placement_b_knill b_rounds={b_r} < placed barrier min_rounds={min_b_r}"
+                )
+        knill_q = sum(int(br.get("bridge_qubits", 0)) for br in knill_bars)
+        res_bar_q = exact_nonneg_int(ft_spec.get("reserved_barrier_qubits", 0), "ft_bound.reserved_barrier_qubits")
+        peak_bar_q = int(netlist_audit.get("peak_concurrent_barrier_qubits", 0))
+        if max(knill_q, res_bar_q) < peak_bar_q:
+            raise ValueError(
+                f"BARRIER-CONCURRENCY-UNPAID: Knill/reserved budget {max(knill_q, res_bar_q)} < peak barrier {peak_bar_q}"
+            )
+
+    ft_zones = list(ft_spec.get("zones") or [])
+    if any(z.get("kind") == "aft_lop_cw" for z in ft_zones):
+        all_blocks = list(ft_info.get("blocks") or [])
+        need_lop = int(netlist_audit.get("nontrivial_lop_window_count", 0))
+        lop_blocks = [b for b in all_blocks if b.get("kind") == "surface_lop"]
+        priced_lop_cnt = sum(int(b.get("count", 1)) for b in lop_blocks)
+        if priced_lop_cnt < need_lop:
+            raise ValueError(
+                f"AFT-LOP-SUPPORT-UNDERCOUNT: priced surface_lop count {priced_lop_cnt} < netlist LOP windows {need_lop}"
+            )
+        if need_lop > 0:
+            need_sup = int((netlist_audit.get("max_support_by_kind") or {}).get("surface_lop", 1))
+            max_priced_sup = max((int(b.get("blocks_support", 1)) for b in lop_blocks), default=0)
+            if max_priced_sup < need_sup:
+                raise ValueError(
+                    f"AFT-LOP-SUPPORT-UNDERCOUNT: max priced LOP support {max_priced_sup} < pullback |S|={need_sup}"
+                )
+        need_clus = int(netlist_audit.get("nontrivial_cluster_window_count", 0))
+        if need_clus > 0:
+            clus_kinds = ("cluster_cert", "surface_peierls", "surface_memory", "patch_pair", "surgery", "symplectic_cluster_cert")
+            priced_clus_cnt = sum(int(b.get("count", 1)) for b in all_blocks if b.get("kind") in clus_kinds)
+            if priced_clus_cnt < need_clus:
+                raise ValueError(
+                    f"AFT-LOP-SUPPORT-UNDERCOUNT: priced Rule P-B cluster/peierls windows {priced_clus_cnt} < {need_clus}"
+                )
+
+
 def eval_composed_zones_ft_bound(
     ft_spec: dict[str, Any],
     p: Fraction,
@@ -799,6 +1048,7 @@ def eval_composed_zones_ft_bound(
     noise_rates: dict[str, Fraction] | None = None,
     raw_schedule: dict[str, Any] | None = None,
     connectivity: str | None = None,
+    netlist_audit: dict[str, Any] | None = None,
 ) -> tuple[Fraction, dict[str, Any]]:
     """Evaluate `ft_bound.engine == 'composed-zones'` inside `algorithm_cert`."""
     from ftqc_aft.aft_compose import _rat_up_str
@@ -854,14 +1104,16 @@ def eval_composed_zones_ft_bound(
 
     # Enforce mandatory bridge connectivity across zones and mismatched zone/factory code families
     bridge_edges: set[tuple[str, str]] = set()
-    bridged_targets: set[str] = set()
+    addr_bridged_zones: set[str] = set()
+    _addr_kinds = frozenset({"teleport_ancilla", "lg1_fetch_alu", "lattice_surgery_bus", "unpack_hallway"})
     for br in bridges:
         s_node = str(br["source"])
         t_node = str(br["target"])
         bridge_edges.add((s_node, t_node))
         bridge_edges.add((t_node, s_node))
-        bridged_targets.add(t_node)
-        bridged_targets.add(s_node)
+        if str(br.get("kind", "")) in _addr_kinds:
+            addr_bridged_zones.add(t_node)
+            addr_bridged_zones.add(s_node)
 
     if len(zones) > 1:
         root_z = str(zones[0]["zone_id"])
@@ -880,18 +1132,24 @@ def eval_composed_zones_ft_bound(
 
     for f in factories_in:
         tz = f.get("target_zone")
-        if tz is None and len(zones) == 1:
-            tz = zones[0]["zone_id"]
-        if tz is not None and tz in zone_map:
-            zfam = _zone_code_family(zone_map[tz])
-            ffam = _factory_code_family(f)
-            if zfam != ffam:
-                f_node = f"factory:{f['resource']}"
-                has_bridge = (f_node, tz) in bridge_edges or (str(f["resource"]), tz) in bridge_edges or (tz in bridged_targets)
-                if not has_bridge:
-                    raise ValueError(
-                        f"HYBRID-UNCOSTED-BRIDGE: factory {f['resource']!r} ({ffam}) injects into zone {tz!r} ({zfam}) without costed bridge"
-                    )
+        if tz is None:
+            if len(zones) == 1:
+                tz = zones[0]["zone_id"]
+            else:
+                raise ValueError(
+                    f"HYBRID-UNCOSTED-BRIDGE: factory {f['resource']!r} omits target_zone in multi-zone layout"
+                )
+        if tz not in zone_map:
+            raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: factory {f['resource']!r} targets unknown zone {tz!r}")
+        zfam = _zone_code_family(zone_map[tz])
+        ffam = _factory_code_family(f)
+        if zfam != ffam:
+            f_node = f"factory:{f['resource']}"
+            has_bridge = (f_node, tz) in bridge_edges or (str(f["resource"]), tz) in bridge_edges
+            if not has_bridge:
+                raise ValueError(
+                    f"HYBRID-UNCOSTED-BRIDGE: factory {f['resource']!r} ({ffam}) injects into zone {tz!r} ({zfam}) without costed bridge"
+                )
 
     # Evaluate Zones
     zone_err = Fraction(0, 1)
@@ -902,18 +1160,18 @@ def eval_composed_zones_ft_bound(
     for z in zones:
         zid_cur = str(z["zone_id"])
         k_blk_cur = exact_pos_int(z.get("k_block", 1), f"zone({zid_cur}).k_block")
-        if z.get("kind") == "cluster_cert" and k_blk_cur > 1:
+        if z.get("kind") in ("cluster_cert", "percolation_cert", "symplectic_cluster_cert") and k_blk_cur > 1:
             addr_cur = z.get("addressability")
             if addr_cur in ("addressed_surgery", "hot_alu_fetch"):
-                has_br_or_alu = (zid_cur in bridged_targets) or bool(z.get("hot_alu_windows"))
+                has_br_or_alu = (zid_cur in addr_bridged_zones) or bool(z.get("hot_alu_windows"))
                 if not has_br_or_alu:
                     raise ValueError(
-                        f"HYBRID-UNCOSTED-BRIDGE: zone {zid_cur!r} addressability={addr_cur!r} requires costed bridge or hot_alu_windows"
+                        f"HYBRID-UNCOSTED-BRIDGE: zone {zid_cur!r} addressability={addr_cur!r} requires costed addressing bridge or hot_alu_windows"
                     )
         zone_has_knill = any(
             br.get("kind") == "placement_b_knill" and (str(br.get("source")) == zid_cur or str(br.get("target")) == zid_cur)
             for br in bridges
-        ) or int(ft_spec.get("reserved_barrier_qubits", 0)) > 0
+        )
         ze, zq, zord, zblks, zsum = _eval_zone(
             z,
             p=p,
@@ -1066,11 +1324,13 @@ def eval_composed_zones_ft_bound(
         fac_q = sum(int(fb.get("q_span", 0)) for fb in sched_info.get("factories", []))
     pipe_buf_q = exact_nonneg_int(ft_spec.get("pipeline_buffer_qubits", 0), "ft_bound.pipeline_buffer_qubits")
     res_bar_q = exact_nonneg_int(ft_spec.get("reserved_barrier_qubits", 0), "ft_bound.reserved_barrier_qubits")
+    knill_bridge_q = sum(int(bs["bridge_qubits"]) for bs in bridge_summaries if bs.get("kind") == "placement_b_knill")
+    non_knill_bridge_q = sum(int(bs["bridge_qubits"]) for bs in bridge_summaries if bs.get("kind") != "placement_b_knill")
     non_fac_q = q_peak - fac_q
-    req_aux_q = max(total_bridge_q, res_bar_q)
+    req_aux_q = non_knill_bridge_q + max(knill_bridge_q, res_bar_q)
     if non_fac_q < total_zone_q + req_aux_q + pipe_buf_q:
         raise ValueError(
-            f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < zones({total_zone_q}) + bridge/barrier({req_aux_q}) + pipe({pipe_buf_q})"
+            f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < zones({total_zone_q}) + non_knill({non_knill_bridge_q}) + max(knill={knill_bridge_q}, res_bar={res_bar_q}) + pipe({pipe_buf_q})"
         )
 
     total_ft = min(Fraction(1, 1), zone_err + bridge_err + magic_err + retry_tail)
@@ -1078,7 +1338,7 @@ def eval_composed_zones_ft_bound(
     if eff_order < 2:
         raise ValueError(f"composed-zones effective_fault_order={eff_order} < 2")
 
-    return total_ft, {
+    ft_info = {
         "engine": "composed-zones",
         "ft_engine_version": "composed-zones-1",
         "connectivity": conn,
@@ -1090,6 +1350,8 @@ def eval_composed_zones_ft_bound(
             "Q_peak": q_peak,
             "zone_qubits": total_zone_q,
             "bridge_qubits": total_bridge_q,
+            "knill_bridge_qubits": knill_bridge_q,
+            "non_knill_bridge_qubits": non_knill_bridge_q,
             "pipeline_buffer_qubits": pipe_buf_q,
             "factory_qubits": fac_q,
         },
@@ -1099,3 +1361,6 @@ def eval_composed_zones_ft_bound(
         "retry_exhaustion_upper": _rat_up_str(retry_tail),
         "effective_fault_order": eff_order,
     }
+    if netlist_audit is not None:
+        validate_netlist_against_composed_zones(netlist_audit, ft_spec, ft_info, sched_info)
+    return total_ft, ft_info

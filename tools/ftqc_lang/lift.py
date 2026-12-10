@@ -153,8 +153,8 @@ def lift_spec_to_ftq(
         ) + "\n    }"
         prob_kw.append(f"    noise_rates={nr_str}")
     lmap_raw = spec.get("lowering_map")
-    if isinstance(lmap_raw, dict) and "reaction_latency_ticks" in lmap_raw:
-        prob_kw.append(f'    latency_ticks=ticks({int(lmap_raw["reaction_latency_ticks"])})')
+    if spec.get("latency_ticks") is not None:
+        prob_kw.append(f'    latency_ticks=ticks({int(spec["latency_ticks"])})')
 
     lines.append("PROBLEM = problem_ref(")
     lines.append(",\n".join(prob_kw) + ",")

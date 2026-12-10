@@ -27,6 +27,24 @@ CONNECTIVITIES = frozenset({"All-to-All", "2D-Grid"})
 NOISE_MODELS = frozenset({"IID-Dep", "LS"})
 
 
+def _validate_clock_unit(obj: Any, clock_unit: str | None, path: str = "schedule") -> None:
+    """Ensure typed Ticks/Rounds wrappers match clock_unit before normalize_exact unwraps them."""
+    if isinstance(obj, Rounds) and clock_unit == "physical_ticks":
+        raise ValueError(
+            f"MIXED-CLOCK-UNIT: Rounds object at {path} inside physical_ticks schedule; convert via rounds_to_ticks()"
+        )
+    if isinstance(obj, Ticks) and clock_unit == "surface_rounds":
+        raise ValueError(
+            f"MIXED-CLOCK-UNIT: Ticks object at {path} inside surface_rounds schedule"
+        )
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            _validate_clock_unit(v, clock_unit, f"{path}.{k}")
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            _validate_clock_unit(v, clock_unit, f"{path}[{i}]")
+
+
 def normalize_exact(obj: Any, path: str = "ftql") -> Any:
     """Recursively convert FTQL values into zero-float exact canonical JSON primitives."""
     reject_floats(obj, path)
@@ -462,6 +480,15 @@ def schedule_waves(
     """Declarative multi-wave spacetime schedule synthesized & verified by `scheduler.py`."""
     if clock_unit not in ("physical_ticks", "surface_rounds"):
         raise ValueError(f"CLOCK-UNIT-MISSING: invalid clock_unit {clock_unit!r}")
+    for nm, val in (
+        ("reaction_latency", reaction_latency),
+        ("warmup_ticks", warmup_ticks),
+        ("tail_ticks", tail_ticks),
+        ("waves", waves),
+        ("grid", grid),
+        ("grid_floorplan", grid_floorplan),
+    ):
+        _validate_clock_unit(val, clock_unit, f"schedule_waves.{nm}")
     return {
         "_ftql_kind": "schedule",
         "sched_kind": "waves",
@@ -497,6 +524,15 @@ def schedule_pooled(
     """Declarative single/batch pooled-factory schedule synthesized & verified by `scheduler.py`."""
     if clock_unit not in ("physical_ticks", "surface_rounds"):
         raise ValueError(f"CLOCK-UNIT-MISSING: invalid clock_unit {clock_unit!r}")
+    for nm, val in (
+        ("active_ticks", active_ticks),
+        ("warmup_ticks", warmup_ticks),
+        ("consumes", consumes),
+        ("factory_pool", factory_pool),
+        ("grid", grid),
+        ("grid_floorplan", grid_floorplan),
+    ):
+        _validate_clock_unit(val, clock_unit, f"schedule_pooled.{nm}")
     cons_list = (
         [{"kind": str(k), "count": exact_pos_int(v, f"consumes.{k}"), "batch_mode": "batch"} for k, v in sorted(consumes.items()) if v]
         if isinstance(consumes, dict)
@@ -534,6 +570,15 @@ def schedule_boxes(
     """Explicit macro-boxes schedule validated strictly against overlap, idles, and causality."""
     if clock_unit is not None and clock_unit not in ("physical_ticks", "surface_rounds"):
         raise ValueError(f"CLOCK-UNIT-MISSING: invalid clock_unit {clock_unit!r}")
+    for nm, val in (
+        ("D_ticks", D_ticks),
+        ("boxes", boxes),
+        ("live_intervals", live_intervals),
+        ("reaction_latency", reaction_latency),
+        ("grid", grid),
+        ("grid_floorplan", grid_floorplan),
+    ):
+        _validate_clock_unit(val, clock_unit, f"schedule_boxes.{nm}")
     return {
         "_ftql_kind": "schedule",
         "sched_kind": "macro-boxes",
@@ -675,6 +720,11 @@ def placed_window(
     cluster_fallback_registry_id: str | None = None,
 ) -> dict[str, Any]:
     """Construct a placed active/idle netlist window record (`R1`-`R3`)."""
+    if bool(allow_sector_mixing):
+        raise ValueError(
+            "RULE-PB-VIOLATION: allow_sector_mixing escape hatch is removed; "
+            "place an explicit barrier, use cluster_cert / surface_peierls, or supply cluster_fallback_registry_id"
+        )
     ts = _require_ticks_int(t_start, f"placed_window({win_id}).t_start")
     te = _require_ticks_int(t_end, f"placed_window({win_id}).t_end")
     wt = _require_ticks_int(window_ticks, f"placed_window({win_id}).window_ticks") if window_ticks is not None else (te - ts)
@@ -686,7 +736,6 @@ def placed_window(
         "t_end": te,
         "window_ticks": wt,
         "is_idle": bool(is_idle),
-        "allow_sector_mixing": bool(allow_sector_mixing),
         "cert": normalize_exact(cert or {"kind": "surface_lop", "max_active_support": max(1, len(blks))}, "cert"),
     }
     if op_ids is not None:

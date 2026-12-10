@@ -70,7 +70,12 @@ def _resolve_problem_and_qasm(
     prob = dict(raw_entry["problem"])
     prob_disk: dict[str, Any] | None = dict(problem_override) if problem_override is not None else None
     if prob_disk is None and entry_dir is not None and prob.get("path"):
-        ppath = entry_dir.resolve().joinpath(str(prob["path"])).resolve()
+        root = entry_dir.resolve()
+        ppath = root.joinpath(str(prob["path"])).resolve()
+        try:
+            ppath.relative_to(root)
+        except ValueError:
+            raise ValueError(f"SANDBOX-FORBIDDEN: relative path {prob['path']!r} escapes entry directory") from None
         if ppath.is_file():
             raw_bytes = ppath.read_bytes()
             actual_sha = hashlib.sha256(raw_bytes).hexdigest()
@@ -103,15 +108,33 @@ def _resolve_problem_and_qasm(
             "division_name",
             "division_id",
         ):
+            if prob.get(key) is not None and key in prob_disk and prob[key] != prob_disk[key]:
+                raise ValueError(f"PROBLEM-MISMATCH: inline problem_ref.{key}={prob[key]!r} != pinned {prob_disk[key]!r}")
             if prob.get(key) is None and key in prob_disk:
                 prob[key] = prob_disk[key]
-        if prob.get("p") is None and "p" in prob_disk:
-            prob["p"] = rat_str(exact_fraction(prob_disk["p"], "problem.p"))
-        if prob.get("noise_rates") is None and "noise_rates" in prob_disk:
-            prob["noise_rates"] = {k: rat_str(exact_fraction(v, f"problem.noise_rates.{k}")) for k, v in prob_disk["noise_rates"].items()}
-        if prob.get("target_eps") is None and "target_eps" in prob_disk:
+        if "p" in prob_disk:
+            p_disk = exact_fraction(prob_disk["p"], "problem.p")
+            if prob.get("p") is not None and exact_fraction(prob["p"], "problem_ref.p") != p_disk:
+                raise ValueError(f"PROBLEM-MISMATCH: inline problem_ref.p={prob['p']!r} != pinned {prob_disk['p']!r}")
+            if prob.get("p") is None:
+                prob["p"] = rat_str(p_disk)
+        if "noise_rates" in prob_disk:
+            nr_disk = {k: exact_fraction(v, f"problem.noise_rates.{k}") for k, v in prob_disk["noise_rates"].items()}
+            if prob.get("noise_rates") is not None:
+                nr_in = {k: exact_fraction(v, f"problem_ref.noise_rates.{k}") for k, v in prob["noise_rates"].items()}
+                if nr_in != nr_disk:
+                    raise ValueError("PROBLEM-MISMATCH: inline problem_ref.noise_rates != pinned problem.noise_rates")
+            else:
+                prob["noise_rates"] = {k: rat_str(v) for k, v in nr_disk.items()}
+        if "target_eps" in prob_disk:
             te = prob_disk["target_eps"]
-            prob["target_eps"] = normalize_exact(te, "problem.target_eps") if isinstance(te, dict) else rat_str(exact_fraction(te, "problem.target_eps"))
+            norm_te = normalize_exact(te, "problem.target_eps") if isinstance(te, dict) else rat_str(exact_fraction(te, "problem.target_eps"))
+            if prob.get("target_eps") is not None:
+                norm_in = normalize_exact(prob["target_eps"], "problem_ref.target_eps") if isinstance(prob["target_eps"], dict) else rat_str(exact_fraction(prob["target_eps"], "problem_ref.target_eps"))
+                if norm_in != norm_te:
+                    raise ValueError(f"PROBLEM-MISMATCH: inline problem_ref.target_eps={norm_in!r} != pinned {norm_te!r}")
+            else:
+                prob["target_eps"] = norm_te
         if prob.get("intrinsic") is None:
             prob["intrinsic"] = prob_disk.get("intrinsic_spec", {"mode": "exact-zero"})
         if prob.get("problem_spec") is None and "problem_spec" in prob_disk:
@@ -255,9 +278,26 @@ def eval_ftq_to_ir(
             if act_boxes
             else int(sched_out["D_ticks"])
         )
+        bridges_nl = raw_entry["architecture"].get("bridges", [])
         res_bar = lmap_out.get("reserved_barrier_qubits")
         if res_bar is None:
-            res_bar = sum(int(br.get("bridge_qubits", 0)) for br in raw_entry["architecture"].get("bridges", []))
+            res_bar = sum(
+                int(br.get("bridge_qubits", 0))
+                for br in bridges_nl
+                if br.get("kind") == "placement_b_knill"
+            )
+        res_br_q: int | None = None
+        if arch_mode == "composed-zones":
+            fac_q_nl = sum(
+                int(b["q_end"]) - int(b["q_start"])
+                for b in sched_out.get("boxes", [])
+                if b.get("kind") == "factory"
+            )
+            zone_q_nl = sum(
+                int(z.get("n_blocks", 1)) * int(z.get("physical_qubits_per_block") or 0)
+                for z in raw_entry["architecture"].get("zones", [])
+            )
+            res_br_q = max(0, int(sched_out["Q_peak"]) - fac_q_nl - zone_q_nl - int(res_bar))
         audit_nl = verify_placed_netlist(
             qasm_text=qasm_text,
             placed_windows=pw,
@@ -265,10 +305,11 @@ def eval_ftq_to_ir(
             reaction_latency_ticks=int(lmap_out.get("reaction_latency_ticks", 0)),
             active_span_ticks=act_span,
             reserved_barrier_qubits=int(res_bar),
-            bridges=raw_entry["architecture"].get("bridges", []),
+            bridges=bridges_nl,
             min_aft_windows_declared=(lmap_out.get("extras") or {}).get("min_aft_windows"),
             connectivity=prob.get("connectivity"),
             division_name=div_lbl or None,
+            reserved_bridge_qubits=res_br_q,
         )
         lmap_out["netlist_audit"] = audit_nl
         window_binding = "strict-placed"
