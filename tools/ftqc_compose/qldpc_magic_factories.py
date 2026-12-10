@@ -319,7 +319,9 @@ def build_two_block_transversal_cnot_circuit(
     from ftqc_faults.audit.circuit import Circuit
     from ftqc_faults.audit.library import with_idles
 
-    code = fc_codes.load(code_spec) if isinstance(code_spec, str) else code_spec
+    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
+    code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     b = basis.upper()
     if b not in ("X", "Z") or rounds < 1:
         raise RefusalError("INVALID-TWO-BLOCK-SPEC", f"Expected X/Z and rounds>=1, got basis={basis!r}, rounds={rounds}")

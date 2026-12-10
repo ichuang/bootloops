@@ -525,26 +525,26 @@ def verify_bb_fold_h_outer_code(
     bb_code: str = "bb72",
 ) -> dict[str, Any]:
     """Verify Path 2 Fold-H compatibility against alternating BB logical action M_sigma != I_12."""
-    from ftqc_codes import codes as fc_codes
+    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
 
     _reject_floats(outer_spec, "outer_code")
     _reject_floats(fold_h_spec, "fold_h")
-    code_obj = fc_codes.load(bb_code)
+    code_obj = load_uhr_css_code(bb_code)
     is_bb = (getattr(code_obj, "meta", {}) or {}).get("family") == "bb"
     fh_mode = str(fold_h_spec.get("mode", ""))
     s_data = _pos_int(outer_spec.get("s_data", 12), "outer_code.s_data")
     n_outer = _pos_int(outer_spec["n_outer"], "outer_code.n_outer")
     d_outer = _pos_int(outer_spec["d_outer"], "outer_code.d_outer")
 
-    if is_bb:
+    if fh_mode == "self_dual_f64":
+        if not is_bb:
+            raise ValueError(
+                f"C80-NON-SELF-DUAL-FOLD-H: self_dual_f64 requires alternating BB code, got {bb_code!r}"
+            )
         m_bb = _bb_fold_h_m_sigma(bb_code)
         ident = [[1 if i == j else 0 for j in range(12)] for i in range(12)]
         if m_bb == ident:
             raise ValueError(f"Internal error: expected alternating M_sigma != I_12 on {bb_code}")
-    elif fh_mode == "self_dual_f64":
-        raise ValueError(
-            f"C80-NON-SELF-DUAL-FOLD-H: self_dual_f64 requires alternating BB code, got {bb_code!r}"
-        )
 
     if fh_mode == "self_dual_f64":
         if s_data != 12 or n_outer > 64:
@@ -2064,7 +2064,9 @@ def design_path2_rs_over_bb_spec(
         vx_fh = verify_registry_cluster_term({"registry_id": fh_x}, physical_p=p_val, noise_model=noise_model, decoder_cfg=dec_cfg, pinned_noise_rates=rates)
         vz_fh = verify_registry_cluster_term({"registry_id": fh_z}, physical_p=p_val, noise_model=noise_model, decoder_cfg=dec_cfg, pinned_noise_rates=rates)
 
-    c_obj = fc_codes.load(bb_code)
+    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+
+    c_obj = load_uhr_css_code(bb_code)
     blk_k = c_obj.n - fgf2.rank(c_obj.hx) - fgf2.rank(c_obj.hz)
     inner_bler = Fraction(vx_id["ler_exact"]) + Fraction(vz_id["ler_exact"])
     tcx_bler = Fraction(vx_tx["ler_exact"]) + Fraction(vz_tx["ler_exact"])
