@@ -237,6 +237,7 @@ def eval_ftq_to_ir(
                 if wcfg.get("reserved_barrier_qubits") is not None
                 else lcfg_in.get("reserved_barrier_qubits")
             ),
+            default_cert_kind=wcfg.get("default_cert_kind"),
         )
         lcfg_in["placed_windows"] = synth["placed_windows"]
         if lcfg_in.get("reserved_barrier_qubits") is None:

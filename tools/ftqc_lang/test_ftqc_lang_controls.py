@@ -925,6 +925,50 @@ ENTRY = entry(
         with self.assertRaisesRegex(ValueError, "LOWERING-MISSING"):
             algorithm_cert_result(spec_raw)
 
+    def test_C125_window_ticks_map_cert_kind_and_invalid_key(self) -> None:
+        from ftqc_lang.netlist_checker import windows_from_netlist
+
+        qasm_c125 = "OPENQASM 3.0;\nqubit[2] q;\nbit[1] c;\nh q[0];\ncx q[0], q[1];\nc[0] = measure q[1];\n"
+        # (a) Cert-kind keys apply to surface_lop (cx) and cluster_cert (h), while measure keeps 1 tick
+        res_aft = windows_from_netlist(
+            qasm_text=qasm_c125,
+            magic_templates=None,
+            max_support=2,
+            window_ticks_map={"surface_lop": 15, "cluster_cert": 24, "surface_memory": 8},
+            barrier_rounds=7,
+            barrier_ancilla_qubits=100,
+        )
+        by_kind = {w["cert"]["kind"]: w["window_ticks"] for w in res_aft["placed_windows"] if not w.get("is_barrier") and w.get("window_ticks", 0) > 1}
+        self.assertEqual(by_kind["cluster_cert"], 24)
+        self.assertEqual(by_kind["surface_lop"], 15)
+        meas_wins = [w for w in res_aft["placed_windows"] if w.get("window_ticks") == 1 and not w.get("is_barrier")]
+        self.assertEqual(len(meas_wins), 1)
+
+        # (b) default_cert_kind="surface_peierls" emits surface_peierls cert kinds and 90 ticks
+        res_surf = windows_from_netlist(
+            qasm_text=qasm_c125,
+            magic_templates=None,
+            max_support=256,
+            window_ticks_map={"surface_peierls": 90},
+            barrier_rounds=15,
+            barrier_ancilla_qubits=0,
+            default_cert_kind="surface_peierls",
+        )
+        non_meas = [w for w in res_surf["placed_windows"] if not w.get("is_barrier") and w.get("window_ticks", 0) > 1]
+        self.assertEqual(len(non_meas), 2)
+        self.assertTrue(all(w["cert"]["kind"] == "surface_peierls" and w["window_ticks"] == 90 for w in non_meas))
+
+        # (c) Unrecognized window_ticks_map key must fail cleanly
+        with self.assertRaisesRegex(ValueError, "INVALID-WINDOW-TICKS-KEY"):
+            windows_from_netlist(
+                qasm_text=qasm_c125,
+                magic_templates=None,
+                max_support=2,
+                window_ticks_map={"bogus_key": 42},
+                barrier_rounds=7,
+                barrier_ancilla_qubits=100,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

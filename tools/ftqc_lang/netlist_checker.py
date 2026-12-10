@@ -1079,6 +1079,7 @@ def windows_from_netlist(
     reaction_latency_ticks: int = 0,
     reserved_barrier_qubits: int | None = None,
     cert_factory_fn: Any = None,
+    default_cert_kind: str | None = None,
 ) -> dict[str, Any]:
     """Deterministically build placed windows + inserted barriers from QASM netlist and self-verify with verify_placed_netlist."""
     if int(max_support) < 2:
@@ -1086,6 +1087,24 @@ def windows_from_netlist(
     parsed = parse_qasm3_netlist(qasm_text)
     expanded_ops, _ = _expand_netlist_with_magic_templates(parsed, magic_templates)
     wt_map = window_ticks_map or {}
+    allowed_wt_keys = (
+        STD_CLIFFORD_OPS
+        | frozenset({
+            "surface_lop",
+            "cluster_cert",
+            "surface_peierls",
+            "surface_memory",
+            "surface_surgery",
+            "patch_pair",
+            "ccz_factory",
+            "surface_cw_partition",
+            "symplectic_cluster_cert",
+            "default",
+        })
+    )
+    for wt_k in wt_map:
+        if wt_k not in allowed_wt_keys:
+            raise ValueError(f"INVALID-WINDOW-TICKS-KEY: unknown key {wt_k!r} in window_ticks_map")
     b_ticks = int(barrier_ticks if barrier_ticks is not None else (6 * int(barrier_rounds) + 6))
 
     placed: list[dict[str, Any]] = []
@@ -1146,20 +1165,33 @@ def windows_from_netlist(
         for bk in op["conds"]:
             if bk in bit_t:
                 t_op_start = max(t_op_start, bit_t[bk] + 1 + int(reaction_latency_ticks))
+        cert_obj = (
+            cert_factory_fn(op, int(max_support))
+            if cert_factory_fn is not None
+            else (
+                {"kind": str(default_cert_kind), "max_active_support": max(int(max_support), len(qs))}
+                if default_cert_kind is not None
+                else {"kind": "cluster_cert" if kind in ("h", "s", "sdg", "cz") else "surface_lop", "max_active_support": max(int(max_support), len(qs))}
+            )
+        )
+        cert_kind = str(cert_obj.get("kind", ""))
         if kind in ("x", "z", "y", "reset") and not op["conds"]:
             dur = int(wt_map.get(kind, 0))
             t_op_end = t_op_start + max(1, dur)
             wt_use = 0
         else:
-            dur = int(wt_map.get(kind, op.get("default_ticks", 1 if kind == "measure" else 6)))
+            if kind in wt_map:
+                dur = int(wt_map[kind])
+            elif kind == "measure":
+                dur = int(op.get("default_ticks", 1))
+            elif cert_kind in wt_map:
+                dur = int(wt_map[cert_kind])
+            elif "default" in wt_map:
+                dur = int(wt_map["default"])
+            else:
+                dur = int(op.get("default_ticks", 6))
             t_op_end = t_op_start + max(1, dur)
             wt_use = max(1, dur)
-
-        cert_obj = (
-            cert_factory_fn(op, int(max_support))
-            if cert_factory_fn is not None
-            else {"kind": "cluster_cert" if kind in ("h", "s", "sdg", "cz") else "surface_lop", "max_active_support": max(int(max_support), len(qs))}
-        )
         placed.append({
             "id": f"w_{idx}",
             "op_ids": [op["op_id"]],

@@ -805,6 +805,7 @@ def windows_from_netlist_spec(
     barrier_ticks: Any = None,
     reaction_latency_ticks: Any = None,
     reserved_barrier_qubits: Any = None,
+    default_cert_kind: str | None = None,
 ) -> dict[str, Any]:
     """Build or declare deferred placed-windows + barriers synthesis from SHA-pinned QASM netlist."""
     wt_m = {str(k): _require_ticks_int(v, f"window_ticks_map.{k}") for k, v in (window_ticks_map or {}).items()}
@@ -813,6 +814,7 @@ def windows_from_netlist_spec(
     bt = _require_ticks_int(barrier_ticks, "barrier_ticks") if barrier_ticks is not None else None
     rlat = _require_ticks_int(reaction_latency_ticks, "reaction_latency_ticks") if reaction_latency_ticks is not None else 0
     rbq = qubits_to_int(reserved_barrier_qubits) if reserved_barrier_qubits is not None else None
+    dck = str(default_cert_kind) if default_cert_kind is not None else None
     if qasm_text is not None:
         from .netlist_checker import windows_from_netlist
 
@@ -826,6 +828,7 @@ def windows_from_netlist_spec(
             barrier_ticks=bt,
             reaction_latency_ticks=rlat,
             reserved_barrier_qubits=rbq,
+            default_cert_kind=dck,
         )
     return {
         "_ftql_kind": "netlist_windows_auto",
@@ -837,4 +840,5 @@ def windows_from_netlist_spec(
         "barrier_ticks": bt,
         "reaction_latency_ticks": rlat,
         "reserved_barrier_qubits": rbq,
+        "default_cert_kind": dck,
     }
