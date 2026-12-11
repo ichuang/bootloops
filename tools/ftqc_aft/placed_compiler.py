@@ -16,9 +16,14 @@ Zero IEEE-754 floats and zero ast.Div operators.
 from __future__ import annotations
 
 import bisect
+from contextlib import contextmanager
+from contextvars import ContextVar
 from fractions import Fraction
 import hashlib
+from pathlib import Path
 from typing import Any
+
+from ftqc.provenance import parse_strict_json, reject_floats
 
 from ftqc_compose.qasm_dag import analyze_qasm3_dag, parse_qasm3_dag_ops
 
@@ -41,6 +46,200 @@ def _ceil_div(num: int, den: int) -> int:
 
 def _rat_str(val: Fraction) -> str:
     return f"{val.numerator}/{val.denominator}"
+
+_STAGE4A_STATE: ContextVar[dict[str, Any] | None] = ContextVar("aft_stage4a_table_state", default=None)
+
+
+@contextmanager
+def stage4a_table_scope(
+    tables_path: str | Path | None,
+    *,
+    fail_closed: bool = False,
+    expect_git_sha: str | None = None,
+):
+    """Bind precomputed Stage 4A exact tables (`stage4a_tables.json`) for fast placed compilation/audit."""
+    if tables_path is None:
+        yield None
+        return
+    raw_text = Path(tables_path).read_text(encoding="utf-8")
+    tables = parse_strict_json(raw_text)
+    reject_floats(tables, "stage4a_tables")
+    if expect_git_sha is not None and str(tables.get("bootloops_git_sha", "")) != str(expect_git_sha):
+        raise ValueError(
+            f"AFT-STAGE4A-SHA-MISMATCH: expected {expect_git_sha!r}, got {tables.get('bootloops_git_sha')!r}"
+        )
+    from . import correlated_cert as _cc
+
+    prev_cw = dict(_cc._CW_PERIODIC_CACHE)
+    for tkey, rec in tables.get("cw", {}).items():
+        parts = str(tkey).split("|")
+        if len(parts) != 4:
+            continue
+        d_s, p_s, nm_s, sec_s = parts
+        ck = (int(d_s), p_s, nm_s, sec_s)
+        if bool(rec.get("certified")):
+            _cc._CW_PERIODIC_CACHE[ck] = {
+                "certified": True,
+                "per_d_slab": Fraction(str(rec["per_d_slab"])),
+                "d_circ": int(rec["d_circ"]),
+                "physical_qubits_per_block": int(rec["physical_qubits_per_block"]),
+                "rho_glob": Fraction(str(rec["rho_glob"])),
+                "sector": sec_s,
+            }
+        else:
+            _cc._CW_PERIODIC_CACHE[ck] = {
+                "certified": False,
+                "bound": Fraction(1, 1),
+                "d_circ": 0,
+                "physical_qubits_per_block": int(rec.get("physical_qubits_per_block", 2 * int(d_s) * int(d_s) - 1)),
+                "rho_glob": Fraction(1, 1),
+            }
+    tok = _STAGE4A_STATE.set({"tables": tables, "fail_closed": bool(fail_closed)})
+    try:
+        yield tables
+    finally:
+        _STAGE4A_STATE.reset(tok)
+        _cc._CW_PERIODIC_CACHE.clear()
+        _cc._CW_PERIODIC_CACHE.update(prev_cw)
+
+
+def _stage4a_active() -> dict[str, Any] | None:
+    return _STAGE4A_STATE.get()
+
+
+def _stage4a_norm_p(p_str: str) -> str:
+    pf = Fraction(p_str)
+    return f"{pf.numerator}/{pf.denominator}"
+
+
+def stage4a_lookup_lop(
+    *, d: int, support: int, r_se: int, p_str: str, noise_model: str, sector: str, has_h: bool
+) -> dict[str, Any] | None:
+    st = _STAGE4A_STATE.get()
+    if st is None:
+        return None
+    sup = max(1, int(support))
+    tkey = f"{int(d)}|{sup}|{int(r_se)}|{_stage4a_norm_p(p_str)}|{noise_model}|{sector}|{int(bool(has_h))}"
+    rec = st["tables"].get("lop", {}).get(tkey)
+    if rec is None:
+        if st["fail_closed"]:
+            raise ValueError(f"AFT-STAGE4A-CACHE-MISS: lop {tkey!r}")
+        return None
+    return {
+        "d_circ": int(rec["d_circ"]),
+        "ler_exact": Fraction(str(rec["ler_exact"])),
+        "window_ticks": int(rec["window_ticks"]),
+        "physical_qubits_per_block": int(rec["physical_qubits_per_block"]),
+        "max_active_support": int(rec["max_active_support"]),
+    }
+
+
+def stage4a_lookup_knill(*, d: int, b_rounds: int, p_str: str, noise_model: str) -> dict[str, Any] | None:
+    st = _STAGE4A_STATE.get()
+    if st is None:
+        return None
+    tkey = f"{int(d)}|{int(b_rounds)}|{_stage4a_norm_p(p_str)}|{noise_model}"
+    rec = st["tables"].get("knill", {}).get(tkey)
+    if rec is None:
+        if st["fail_closed"]:
+            raise ValueError(f"AFT-STAGE4A-CACHE-MISS: knill {tkey!r}")
+        return None
+    return {
+        "knill_err": Fraction(str(rec["knill_err"])),
+        "knill_ticks": int(rec["knill_ticks"]),
+        "d_circ": int(rec["d_circ"]),
+        "physical_qubits_per_block": int(rec["physical_qubits_per_block"]),
+    }
+
+
+def stage4a_lookup_cw(*, d: int, total_rounds: int, p_str: str, noise_model: str, sector: str) -> dict[str, Any] | None:
+    st = _STAGE4A_STATE.get()
+    if st is None or int(total_rounds) <= 3 * int(d):
+        return None
+    sec_u = str(sector).upper()
+    tkey = f"{int(d)}|{_stage4a_norm_p(p_str)}|{noise_model}|{sec_u}"
+    rec = st["tables"].get("cw", {}).get(tkey)
+    if rec is None:
+        if st["fail_closed"]:
+            raise ValueError(f"AFT-STAGE4A-CACHE-MISS: cw {tkey!r}")
+        return None
+    if not bool(rec.get("certified")):
+        return {
+            "certified": False,
+            "bound": Fraction(1, 1),
+            "d_circ": 0,
+            "physical_qubits_per_block": int(rec.get("physical_qubits_per_block", 2 * int(d) * int(d) - 1)),
+            "rho_glob": Fraction(1, 1),
+        }
+    n_slabs = (int(total_rounds) + int(d) - 1) // int(d)
+    return {
+        "certified": True,
+        "bound": min(Fraction(1, 1), n_slabs * Fraction(str(rec["per_d_slab"]))),
+        "d_circ": int(rec["d_circ"]),
+        "physical_qubits_per_block": int(rec["physical_qubits_per_block"]),
+        "rho_glob": Fraction(str(rec["rho_glob"])),
+        "sector": sec_u,
+    }
+
+
+def stage4a_lookup_rule_pb(*, d: int, r_se: int, p_str: str, noise_model: str) -> dict[str, Any] | None:
+    st = _STAGE4A_STATE.get()
+    if st is None:
+        return None
+    tkey = f"{int(d)}|{int(r_se)}|{_stage4a_norm_p(p_str)}|{noise_model}"
+    rec = st["tables"].get("rule_pb", {}).get(tkey)
+    if rec is None:
+        if st["fail_closed"]:
+            raise ValueError(f"AFT-STAGE4A-CACHE-MISS: rule_pb {tkey!r}")
+        return None
+    return {
+        "ler_hi_exact": str(rec["ler_hi_exact"]),
+        "physical_qubits_per_block": int(rec["physical_qubits_per_block"]),
+    }
+
+
+def stage4a_lookup_factory(fcfg: dict[str, Any]) -> dict[str, Any] | None:
+    st = _STAGE4A_STATE.get()
+    if st is None:
+        return None
+    if fcfg.get("noise_rates") is not None or fcfg.get("peierls_options") is not None or fcfg.get("seed_budget") is not None:
+        return None
+    scheme = str(fcfg.get("scheme", ""))
+    p_str = _stage4a_norm_p(str(fcfg.get("physical_p", "")))
+    nm = str(fcfg.get("noise_model", "IID-Dep"))
+    if scheme == "surface-ccz":
+        if int(fcfg.get("d0", 3)) != 3:
+            return None
+        d1 = int(fcfg.get("d1", 15))
+        d2 = int(fcfg.get("d2", 19))
+        tkey = f"surface-ccz|{d1}|{d2}|{p_str}|{nm}"
+    else:
+        r_se = int(fcfg.get("r_se", 1))
+        if r_se != 1 or not bool(fcfg.get("dedicated_outputs", True)):
+            return None
+        if "stage1_catalog" in fcfg or "stage2_catalog" in fcfg:
+            return None
+        pl = int(bool(fcfg.get("placed_internal_support", True)))
+        sm = fcfg.get("factory_barrier_s_max")
+        sm_s = "none" if sm is None else str(sm)
+        if scheme in ("aft-8-to-ccz", "aft-15-to-1"):
+            df = int(fcfg.get("d_fac", 5))
+            tkey = f"{scheme}|{df}|{r_se}|{p_str}|{pl}|{sm_s}|{nm}"
+        elif scheme in ("aft-two-stage-ccz", "aft-two-stage-t", "aft-15-to-1-to-ccz", "aft-15-to-1->8-to-ccz", "aft-two-stage"):
+            d1 = int(fcfg.get("d1", fcfg.get("d_fac", 5)))
+            d2 = int(fcfg.get("d2", d1 + 2))
+            tkey = f"{scheme}|{d1}|{d2}|{r_se}|{p_str}|{pl}|{sm_s}|{nm}"
+        else:
+            return None
+    rec = st["tables"].get("factory", {}).get(tkey)
+    if rec is None:
+        if st["fail_closed"]:
+            raise ValueError(f"AFT-STAGE4A-CACHE-MISS: factory {tkey!r}")
+        return None
+    if not bool(rec.get("certified")):
+        raise ValueError(str(rec.get("error") or f"Factory {tkey!r} failed certification"))
+    return {"certified": True, "result": dict(rec["result"])}
+
 
 
 def _lower_qasm3(
@@ -344,6 +543,12 @@ def _certify_lop_window_cached(
     ck = (d, sup, r_se, p_str, noise_model, sector, has_h)
     if ck in cache:
         return cache[ck]
+    s4a_lop = stage4a_lookup_lop(
+        d=d, support=sup, r_se=r_se, p_str=p_str, noise_model=noise_model, sector=sector, has_h=has_h
+    )
+    if s4a_lop is not None:
+        cache[ck] = s4a_lop
+        return s4a_lop
 
     p_frac = Fraction(p_str)
     ax = "X" if sector == "X" else "Z"
@@ -448,6 +653,10 @@ def compile_placed_aft_spec(
     if knill_ck in cache:
         knill_err = Fraction(cache[knill_ck]["knill_err"])
         knill_ticks = int(cache[knill_ck]["knill_ticks"])
+    elif (s4a_kn := stage4a_lookup_knill(d=d, b_rounds=br, p_str=p_str, noise_model=noise_model)) is not None:
+        knill_err = Fraction(s4a_kn["knill_err"])
+        knill_ticks = int(s4a_kn["knill_ticks"])
+        cache[knill_ck] = {"knill_err": knill_err, "knill_ticks": knill_ticks}
     else:
         knill_err = Fraction(0, 1)
         knill_ticks = 0
@@ -470,7 +679,11 @@ def compile_placed_aft_spec(
 
         fac_ck = ("surface_factory", tuple(sorted((k, repr(v)) for k, v in fcfg.items())), dec_noise)
         if fac_ck not in cache:
-            cache[fac_ck] = certify_surface_ccz_factory({**fcfg, "physical_p": p_str, "noise": dec_noise})
+            s4a_f = stage4a_lookup_factory(fcfg)
+            if s4a_f is not None:
+                cache[fac_ck] = dict(s4a_f["result"])
+            else:
+                cache[fac_ck] = certify_surface_ccz_factory({**fcfg, "physical_p": p_str, "noise": dec_noise})
         sres = cache[fac_ck]
         u_q = int(sres["unit_qubits"])
         u_rounds = int(sres["unit_ticks"])
@@ -482,7 +695,8 @@ def compile_placed_aft_spec(
         fcfg["placed_internal_support"] = True
         fac_ck = ("aft_factory", tuple(sorted((k, repr(v)) for k, v in fcfg.items())))
         if fac_ck not in cache:
-            cache[fac_ck] = certify_aft_factory(fcfg)
+            s4a_f = stage4a_lookup_factory(fcfg)
+            cache[fac_ck] = s4a_f if s4a_f is not None else certify_aft_factory(fcfg)
         frec = cache[fac_ck]["result"]
         u_q = int(frec["unit_qubits"])
         u_t = int(frec["unit_ticks"])
@@ -731,11 +945,16 @@ def compile_placed_aft_spec(
         rsup = req_sup_by_id[wid]
         w["max_support_certified"] = rsup
         if w["kind"] == "qldpc_cluster":
-            pb_res = certify_rule_pb_cluster(
-                {"gadget": "surface_cz_mix", "distance": d, "r_se": r_se, "max_cluster_size": 2},
-                physical_p=p_str,
-                noise_model=noise_model,
-                decoder_cfg={"algorithm": "cluster_grow", "detector_range": max(1, (d - 1) // 2)},
+            s4a_pb = stage4a_lookup_rule_pb(d=d, r_se=r_se, p_str=p_str, noise_model=noise_model)
+            pb_res = (
+                s4a_pb
+                if s4a_pb is not None
+                else certify_rule_pb_cluster(
+                    {"gadget": "surface_cz_mix", "distance": d, "r_se": r_se, "max_cluster_size": 2},
+                    physical_p=p_str,
+                    noise_model=noise_model,
+                    decoder_cfg={"algorithm": "cluster_grow", "detector_range": max(1, (d - 1) // 2)},
+                )
             )
             w["unit_upper"] = pb_res["ler_hi_exact"]
         else:
@@ -747,12 +966,17 @@ def compile_placed_aft_spec(
     t_end_all = max((int(w["t_end"]) for w in placed_windows), default=t_warmup + 1)
     d_act = max(1, t_end_all - t_warmup)
     total_rounds = max(2, _ceil_div(t_end_all, 6))
-    cw_idle = certify_surface_cw_periodic_bound(
-        d=d,
-        total_rounds=total_rounds,
-        p=p_str,
-        noise_model=noise_model,
-        sector="XZ",
+    s4a_cw = stage4a_lookup_cw(d=d, total_rounds=total_rounds, p_str=p_str, noise_model=noise_model, sector="XZ")
+    cw_idle = (
+        s4a_cw
+        if s4a_cw is not None
+        else certify_surface_cw_periodic_bound(
+            d=d,
+            total_rounds=total_rounds,
+            p=p_str,
+            noise_model=noise_model,
+            sector="XZ",
+        )
     )
     cw_bound_per_blk = Fraction(cw_idle["bound"])
     for b_idx in range(width):

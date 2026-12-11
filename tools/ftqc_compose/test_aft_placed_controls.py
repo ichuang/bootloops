@@ -13,7 +13,7 @@ from ftqc_aft.aft_factories import certify_aft_factory
 from ftqc_aft.circuits import build_aft_surface_circuit
 from ftqc_aft.correlated_cert import certify_surface_cw_partition, certify_surface_cw_periodic_bound
 from ftqc_aft.lop_projector import analyze_active_epoch_pullback
-from ftqc_aft.placed_compiler import compile_placed_aft_spec
+from ftqc_aft.placed_compiler import compile_placed_aft_spec, stage4a_table_scope
 from ftqc_aft.placed_schema import expand_lowering_template
 from ftqc_aft.placed_verify import verify_placed_spec
 from ftqc_compose.algorithm_cert import algorithm_cert_result
@@ -323,6 +323,114 @@ class TestAftPlacedControls(unittest.TestCase):
         bad["division_name"] = "2D-Grid Surface (Delta_lat=0)"
         with self.assertRaisesRegex(ValueError, "DIVISION-LABEL-MISMATCH"):
             algorithm_cert_result(bad)
+
+
+
+    def test_p8_stage4a_table_scope_parity_and_fail_closed(self) -> None:
+        import json
+        import tempfile
+        from ftqc_aft.correlated_cert import certify_surface_cw_partition
+        from ftqc_aft.lop_projector import extract_lop_matching_graph
+        from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_circuit
+        from ftqc_aft.circuits import build_placement_b_knill_circuit
+
+        d, p_str = 3, "1/200000"
+        cold_spec = compile_placed_aft_spec(
+            _a1_bench(), track="aft_placed_direct_ccz", d=d, r_se=1, s_max=4, p_str=p_str, target_eps="9/10"
+        )
+        cold_cert = algorithm_cert_result(cold_spec)
+
+        tables = {"bootloops_git_sha": "testsha", "lop": {}, "knill": {}, "cw": {}, "rule_pb": {}, "factory": {}}
+        # Populate LOP entries seen in a1 at d=3
+        for sup in (1, 2, 3, 4):
+            for hh in (False, True):
+                for sec in ("Z", "X"):
+                    ax = sec
+                    if sup == 1:
+                        ops = [("H", 0), ("SE", 1)] if hh else [("SE", 1)]
+                        preps = ["Z" if (hh and ax == "X") else ("X" if hh else ax)]
+                        sp = build_aft_surface_circuit(d, 1, preps, ops, [ax], [(0, ax)], name=f"t_s1_{hh}_{ax}")
+                    elif sup == 2:
+                        ops = [("SE", 1), ("H", 0), ("SE", 1), ("CX", 0, 1), ("SE", 1)] if hh else [("SE", 1), ("CX", 0, 1), ("SE", 1)]
+                        preps = ["X" if (hh and ax == "Z") else ("Z" if hh else ax), ax]
+                        sp = build_aft_surface_circuit(d, 2, preps, ops, [ax, ax], [(1, ax)], name=f"t_s2_{hh}_{ax}")
+                    else:
+                        ops = [("SE", 1)] + ([("H", 0), ("SE", 1)] if hh else [])
+                        act = list(range(sup))
+                        while len(act) > 1:
+                            nxt = []
+                            for i in range(0, len(act) - 1, 2):
+                                ops.append(("CX", act[i], act[i + 1]))
+                                nxt.append(act[i + 1])
+                            if len(act) % 2 == 1:
+                                nxt.append(act[-1])
+                            ops.append(("SE", 1))
+                            act = nxt
+                        preps = [ax] * sup
+                        if hh:
+                            preps[0] = "X" if ax == "Z" else "Z"
+                        sp = build_aft_surface_circuit(d, sup, preps, ops, [ax] * sup, [(sup - 1, ax)], name=f"t_s{sup}_{hh}_{ax}")
+                    lr = extract_lop_matching_graph(sp, Fraction(p_str), noise_model="IID-Dep")
+                    tables["lop"][f"{d}|{sup}|1|{p_str}|IID-Dep|{sec}|{int(hh)}"] = {
+                        "d_circ": int(lr["d_circ"]),
+                        "ler_exact": f"{Fraction(lr['ler_hi']).numerator}/{Fraction(lr['ler_hi']).denominator}",
+                        "window_ticks": int(lr["ticks"]),
+                        "physical_qubits_per_block": 2 * d * d - 1,
+                        "max_active_support": sup,
+                    }
+        k_err = Fraction(0, 1)
+        k_t = 0
+        for sk in ("Z", "X"):
+            kc, km = build_placement_b_knill_circuit(d, sector=sk, b_rounds=d, split_detectors=True, with_spectator_idles=True)
+            k_t = max(k_t, int(km["ticks"]))
+            mgk = extract_matching_graph_from_circuit(kc, p_str, sector=sk, noise="depolarizing")
+            mpk = certify_matching_peierls(mgk, mgf_mode="bernoulli")
+            k_err += Fraction(mpk["ler_hi_exact"])
+        tables["knill"][f"{d}|{d}|{p_str}|IID-Dep"] = {
+            "knill_err": f"{k_err.numerator}/{k_err.denominator}",
+            "knill_ticks": k_t,
+            "d_circ": d,
+            "physical_qubits_per_block": 2 * d * d - 1,
+        }
+        per_d_sum = Fraction(0, 1)
+        for ax in ("Z", "X"):
+            sl = certify_surface_cw_partition(d=d, num_rounds=3 * d, commit_ends=[d, 2 * d, 3 * d], buffer_rounds=d, p=p_str, noise_model="IID-Dep", seam_pinned=True, sector=ax)
+            per_d_sum += max(Fraction(w["eps_local"]) + Fraction(w["eps_escape_tail"]) for w in sl["windows"])
+        tables["cw"][f"{d}|{p_str}|IID-Dep|XZ"] = {
+            "certified": True,
+            "per_d_slab": f"{per_d_sum.numerator}/{per_d_sum.denominator}",
+            "d_circ": d,
+            "physical_qubits_per_block": 2 * d * d - 1,
+            "rho_glob": "1/1000",
+        }
+        frec = certify_aft_factory({"scheme": "aft-8-to-ccz", "d_fac": 5, "r_se": 1, "placed_internal_support": True, "factory_barrier_s_max": 4, "physical_p": p_str, "noise_model": "IID-Dep"})
+        tables["factory"][f"aft-8-to-ccz|5|1|{p_str}|1|4|IID-Dep"] = {"certified": True, "result": frec["result"]}
+
+        with tempfile.TemporaryDirectory() as td:
+            tpath = os.path.join(td, "stage4a_tables.json")
+            with open(tpath, "w", encoding="utf-8") as fh:
+                json.dump(tables, fh)
+            with self.assertRaisesRegex(ValueError, "AFT-STAGE4A-SHA-MISMATCH"):
+                with stage4a_table_scope(tpath, fail_closed=True, expect_git_sha="wrong"):
+                    pass
+            with stage4a_table_scope(tpath, fail_closed=True, expect_git_sha="testsha"):
+                warm_spec = compile_placed_aft_spec(
+                    _a1_bench(), track="aft_placed_direct_ccz", d=d, r_se=1, s_max=4, p_str=p_str, target_eps="9/10"
+                )
+                warm_cert = algorithm_cert_result(warm_spec)
+            self.assertEqual(Fraction(warm_cert["eps_ft_upper"]), Fraction(cold_cert["eps_ft_upper"]))
+            self.assertEqual(warm_cert["Q_peak"], cold_cert["Q_peak"])
+            self.assertEqual(warm_cert["D_ticks"], cold_cert["D_ticks"])
+
+            # Delete one required LOP key and assert fail-closed refusal
+            del tables["lop"][f"{d}|1|1|{p_str}|IID-Dep|Z|0"]
+            with open(tpath, "w", encoding="utf-8") as fh:
+                json.dump(tables, fh)
+            with self.assertRaisesRegex(ValueError, "AFT-STAGE4A-CACHE-MISS"):
+                with stage4a_table_scope(tpath, fail_closed=True):
+                    compile_placed_aft_spec(
+                        _a1_bench(), track="aft_placed_direct_ccz", d=d, r_se=1, s_max=4, p_str=p_str, target_eps="9/10"
+                    )
 
 
 if __name__ == "__main__":

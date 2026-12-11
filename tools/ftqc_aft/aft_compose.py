@@ -583,7 +583,13 @@ def eval_aft_placed_ft_bound(
     live_cache: dict[tuple[Any, ...], tuple[Fraction, int, int]] = {}
     blk_phys_ref = int(ft_spec.get("physical_qubits_per_block", 0))
 
-    from .placed_compiler import _certify_lop_window_cached
+    from .placed_compiler import (
+        _certify_lop_window_cached,
+        stage4a_lookup_cw,
+        stage4a_lookup_factory,
+        stage4a_lookup_knill,
+        stage4a_lookup_rule_pb,
+    )
     lop_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
 
     for idx, w in enumerate(placed):
@@ -631,18 +637,30 @@ def eval_aft_placed_ft_bound(
                 raise ValueError(f"AFT-UNPAID-WINDOW-CUT: {wid!r} b_rounds={b_rounds} < d={d}")
             ck = ("knill", d, b_rounds)
             if ck not in live_cache:
-                from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_circuit
-                k_ler = Fraction(0, 1)
-                k_d = d
-                k_p = blk_phys_ref
-                for sk in ("Z", "X"):
-                    kc, km = build_placement_b_knill_circuit(d, sector=sk, b_rounds=b_rounds, split_detectors=True, with_spectator_idles=True)
-                    k_p = max(k_p, int(km["physical_qubits_per_block"]))
-                    mg_k = extract_matching_graph_from_circuit(kc, p_str, sector=sk, noise=dec_noise, noise_rates=rate_str_map)
-                    mp_k = certify_matching_peierls(mg_k, mgf_mode="bernoulli" if noise_model == "IID-Dep" else "legacy")
-                    k_d = min(k_d, int(mp_k["d_circ"] or 0))
-                    k_ler += Fraction(mp_k["ler_hi_exact"])
-                live_cache[ck] = (k_ler, k_d, k_p)
+                s4a_kn = (
+                    stage4a_lookup_knill(d=d, b_rounds=b_rounds, p_str=p_str, noise_model=noise_model)
+                    if rate_str_map is None
+                    else None
+                )
+                if s4a_kn is not None:
+                    live_cache[ck] = (
+                        Fraction(s4a_kn["knill_err"]),
+                        int(s4a_kn["d_circ"]),
+                        max(blk_phys_ref, int(s4a_kn["physical_qubits_per_block"])),
+                    )
+                else:
+                    from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_circuit
+                    k_ler = Fraction(0, 1)
+                    k_d = d
+                    k_p = blk_phys_ref
+                    for sk in ("Z", "X"):
+                        kc, km = build_placement_b_knill_circuit(d, sector=sk, b_rounds=b_rounds, split_detectors=True, with_spectator_idles=True)
+                        k_p = max(k_p, int(km["physical_qubits_per_block"]))
+                        mg_k = extract_matching_graph_from_circuit(kc, p_str, sector=sk, noise=dec_noise, noise_rates=rate_str_map)
+                        mp_k = certify_matching_peierls(mg_k, mgf_mode="bernoulli" if noise_model == "IID-Dep" else "legacy")
+                        k_d = min(k_d, int(mp_k["d_circ"] or 0))
+                        k_ler += Fraction(mp_k["ler_hi_exact"])
+                    live_cache[ck] = (k_ler, k_d, k_p)
             unit_ler, d_circ, blk_p = live_cache[ck]
             if d_circ < d:
                 raise ValueError(f"AFT-DISTANCE-COLLAPSE: Knill {wid!r} d_circ={d_circ} < d={d}")
@@ -656,12 +674,21 @@ def eval_aft_placed_ft_bound(
             sec_w = str(w.get("sector", "XZ")).upper()
             ck = ("cw", d, num_r, sec_w)
             if ck not in live_cache:
-                cw_res = certify_surface_cw_periodic_bound(
-                    d=d,
-                    total_rounds=num_r,
-                    p=p_str,
-                    noise_model=noise_model,
-                    sector=sec_w,
+                s4a_cw = (
+                    stage4a_lookup_cw(d=d, total_rounds=num_r, p_str=p_str, noise_model=noise_model, sector=sec_w)
+                    if rate_str_map is None
+                    else None
+                )
+                cw_res = (
+                    s4a_cw
+                    if s4a_cw is not None
+                    else certify_surface_cw_periodic_bound(
+                        d=d,
+                        total_rounds=num_r,
+                        p=p_str,
+                        noise_model=noise_model,
+                        sector=sec_w,
+                    )
                 )
                 if not cw_res["certified"]:
                     raise ValueError(f"AFT-RESOLVENT-UNVERIFIED: CW {wid!r} failed certification")
@@ -675,11 +702,20 @@ def eval_aft_placed_ft_bound(
             r_se_pb = int(w.get("r_se", 1))
             ck = ("pb", d, r_se_pb)
             if ck not in live_cache:
-                pb_res = certify_rule_pb_cluster(
-                    {"gadget": "surface_cz_mix", "distance": d, "r_se": r_se_pb, "max_cluster_size": 2},
-                    physical_p=p_str,
-                    noise_model=noise_model,
-                    decoder_cfg={"algorithm": "cluster_grow", "detector_range": max(1, (d - 1) // 2)},
+                s4a_pb = (
+                    stage4a_lookup_rule_pb(d=d, r_se=r_se_pb, p_str=p_str, noise_model=noise_model)
+                    if rate_str_map is None
+                    else None
+                )
+                pb_res = (
+                    s4a_pb
+                    if s4a_pb is not None
+                    else certify_rule_pb_cluster(
+                        {"gadget": "surface_cz_mix", "distance": d, "r_se": r_se_pb, "max_cluster_size": 2},
+                        physical_p=p_str,
+                        noise_model=noise_model,
+                        decoder_cfg={"algorithm": "cluster_grow", "detector_range": max(1, (d - 1) // 2)},
+                    )
                 )
                 live_cache[ck] = (Fraction(pb_res["ler_hi_exact"]), d, int(pb_res["physical_qubits_per_block"]))
             unit_ler, d_circ, blk_p = live_cache[ck]
@@ -709,7 +745,8 @@ def eval_aft_placed_ft_bound(
             fspec["placed_internal_support"] = True
             fspec["physical_p"] = p_str
             fspec["noise_model"] = noise_model
-            fac_rec = certify_aft_factory(fspec)
+            s4a_fac = stage4a_lookup_factory(fspec) if rate_str_map is None else None
+            fac_rec = s4a_fac if s4a_fac is not None else certify_aft_factory(fspec)
             der = fac_rec["result"]
             out_per = int(der["outputs_per_batch"])
             m_unit = Fraction(der["output_error_exact"])
@@ -738,12 +775,64 @@ def eval_aft_placed_ft_bound(
             }
         elif rkind in surf_facs:
             from ftqc_compose.algorithm_cert import _certify_surface_in_qldpc_slot
+            from ftqc_compose.surface_magic_factory import verify_and_price_pooled_surface_boxes
 
             fspec = dict(surf_facs[rkind])
             qscheme = str(fspec["scheme"])
-            _add_e, _sinfo = _certify_surface_in_qldpc_slot(
-                qscheme, fspec, rkind, p, dec_noise, sched_info, ncnt, closed_box, strict_v4=True
+            s4a_sfac = (
+                stage4a_lookup_factory({**fspec, "physical_p": p_str, "noise_model": noise_model})
+                if (
+                    rate_str_map is None
+                    and qscheme == "surface-ccz"
+                    and not isinstance(fspec.get("registry_id"), str)
+                    and fspec.get("peierls_options") is None
+                    and int(fspec.get("d0", 3)) == 3
+                )
+                else None
             )
+            if s4a_sfac is not None:
+                der_sf = dict(s4a_sfac["result"])
+                m_unit_sf = Fraction(der_sf["output_error_exact"])
+                der_rounds_sf = int(der_sf["unit_ticks"])
+                req_phys_ticks_sf = 6 * der_rounds_sf
+                der_out_sf = int(der_sf.get("outputs_per_delivery", 1))
+                der_corr_sf = bool(der_sf.get("batch_correlated", False))
+                for fb in matching_boxes:
+                    if Fraction(fb["accept_prob_lower"]) > Fraction(der_sf["accept_prob_lower_exact"]):
+                        raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der_sf['accept_prob_lower']}")
+                    if int(fb["unit_qubits"]) < int(der_sf["unit_qubits"]):
+                        raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} unit_qubits < {der_sf['unit_qubits']}")
+                    if int(fb["unit_ticks"]) < req_phys_ticks_sf:
+                        raise ValueError(f"MIXED-CLOCK-FACTORY-UNIT: factory {fb['name']!r} unit_ticks < {req_phys_ticks_sf}")
+                    if int(fb.get("outputs_per_delivery", 1)) != der_out_sf:
+                        raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} outputs_per_delivery != {der_out_sf}")
+                    if der_corr_sf and not bool(fb.get("batch_correlated", False)):
+                        raise ValueError(f"FACTORY-BATCH-CORRELATION-MISMATCH: factory {fb['name']!r} must set batch_correlated=True")
+                pool_corr_err = verify_and_price_pooled_surface_boxes(
+                    matching_boxes,
+                    fspec,
+                    der_sf,
+                    rkind,
+                    p,
+                    dec_noise,
+                    strict_v4=True,
+                    default_d=int(fspec.get("d2", fspec.get("d_fac", 15))),
+                    eff_rates=None,
+                    peierls_options=None,
+                )
+                _add_e = ncnt * m_unit_sf + pool_corr_err
+                _sinfo = {
+                    "scheme": qscheme,
+                    "output_error_upper": _rat_up_str(der_sf.get("output_error_exact", der_sf["output_error_upper"])),
+                    "accept_prob_lower": der_sf.get("accept_prob_lower_exact", der_sf["accept_prob_lower"]),
+                    "unit_qubits": der_sf["unit_qubits"],
+                    "unit_ticks": req_phys_ticks_sf,
+                    "unit_rounds": der_rounds_sf,
+                }
+            else:
+                _add_e, _sinfo = _certify_surface_in_qldpc_slot(
+                    qscheme, fspec, rkind, p, dec_noise, sched_info, ncnt, closed_box, strict_v4=True
+                )
             magic_err += _add_e
             derived_factories[rkind] = {
                 "scheme": _sinfo["scheme"],
