@@ -566,16 +566,33 @@ def _certify_surface_cw_single_sector(
             "windows": [{"name": ws["name"], "d_circ": d, "eps_local": Fraction(0, 1), "eps_escape_tail": Fraction(0, 1)} for ws in wspecs],
         }
 
-    s_val = s if s is not None else Fraction(30, 1)
     l_val = l_cap if l_cap is not None else (d + 8)
-    cw_res = certify_windowed_global_cw(
-        mg_full,
-        wspecs,
-        s=s_val,
-        mgf_mode=eff_mgf,
-        l_cap=l_val,
-        seam_pinned=seam_pinned,
-    )
+    if s is not None:
+        cw_res = certify_windowed_global_cw(
+            mg_full,
+            wspecs,
+            s=s,
+            mgf_mode=eff_mgf,
+            l_cap=l_val,
+            seam_pinned=seam_pinned,
+        )
+    else:
+        cw_res = None
+        for s_cand in (Fraction(30, 1), Fraction(15, 1), Fraction(8, 1), Fraction(4, 1)):
+            cand_res = certify_windowed_global_cw(
+                mg_full,
+                wspecs,
+                s=s_cand,
+                mgf_mode=eff_mgf,
+                l_cap=l_val,
+                seam_pinned=seam_pinned,
+            )
+            if cand_res["certified"] and (cw_res is None or not cw_res["certified"] or cand_res["bound"] < cw_res["bound"]):
+                cw_res = cand_res
+            if cw_res is None:
+                cw_res = cand_res
+            if cand_res["certified"] and cand_res["bound"] < Fraction(1, 2):
+                break
     cw_res["window_ticks"] = len(circ.ticks)
     cw_res["physical_qubits_per_block"] = int(sp["stride"])
     cw_res["sector"] = ax_s

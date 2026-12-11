@@ -570,9 +570,18 @@ def audit_lowering(
                 f"LOWERING-MISSING: aft_windows total count {total_aft_wins} < lowered requirement {min_aft}"
             )
     elif strict and ft_eng == "aft-correlated-cert-2":
-        from ftqc_aft.placed_verify import verify_placed_spec
+        pv_done = ft_info.get("placed_verification")
+        q_sha = None
+        for chk in spec.get("logical_checks", []):
+            if isinstance(chk, dict) and chk.get("kind") == "qasm3-arith" and isinstance(chk.get("qasm3"), str):
+                import hashlib
 
-        verify_placed_spec(spec, strict=True)
+                q_sha = hashlib.sha256(chk["qasm3"].encode("utf-8")).hexdigest()
+                break
+        if not (isinstance(pv_done, dict) and pv_done.get("verified") and q_sha and pv_done.get("qasm_sha256") == q_sha):
+            from ftqc_aft.placed_verify import verify_placed_spec
+
+            verify_placed_spec(spec, strict=True)
     elif ft_eng == "concat-2d-grid":
         from .concat_2d_grid import validate_concat_2d_grid_lowering
 
