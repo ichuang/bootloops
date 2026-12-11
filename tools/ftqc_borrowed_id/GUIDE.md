@@ -22,3 +22,9 @@ python3 -m ftqc_borrowed_id catalog
 python3 -m ftqc_borrowed_id check tools/ftqc_borrowed_id/examples/sgj_10_2_2_catalytic.json -o out_rec.json
 python3 -m ftqc verify out_rec.json --spec tools/ftqc_borrowed_id/examples/sgj_10_2_2_catalytic.json --mode exact
 ```
+
+## License
+
+MIT License. Copyright (c) 2026 MIT. Documentation is
+licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
+root; third-party components keep their own licenses (THIRD_PARTY.md).

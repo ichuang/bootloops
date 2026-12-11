@@ -59,3 +59,9 @@ python3 -m ftqc_uhr_gadgets audit-girth --code pp104
 python3 -m ftqc_uhr_gadgets search-schedule --code pp104 --max-ticks 14
 python3 -m unittest ftqc_uhr_gadgets.test_uhr_gadgets -v
 ```
+
+## License
+
+MIT License. Copyright (c) 2026 MIT. Documentation is
+licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
+root; third-party components keep their own licenses (THIRD_PARTY.md).

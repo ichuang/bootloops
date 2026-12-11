@@ -18,3 +18,9 @@ Zero-float, exact-rational (`fractions.Fraction`) certification suite for Algori
   - `PYTHONPATH=tools python3 -m ftqc_aft circuit spec.json -o receipt.json`
   - `PYTHONPATH=tools python3 -m ftqc_aft factory spec.json -o receipt.json`
   - `PYTHONPATH=tools python3 -m ftqc_aft compose spec.json --registry manifest.json -o receipt.json`
+
+## License
+
+MIT License. Copyright (c) 2026 MIT. Documentation is
+licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
+root; third-party components keep their own licenses (THIRD_PARTY.md).

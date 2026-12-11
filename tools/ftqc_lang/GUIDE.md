@@ -21,3 +21,9 @@ PYTHONPATH=tools python3 -m ftqc_lang compile entry.ftq --ir-out ir.json -o spec
 PYTHONPATH=tools python3 -m ftqc_lang lift spec.json -o entry.ftq
 PYTHONPATH=tools python3 -m ftqc_lang verify entry.ftq --ir ir.json --spec spec.json --registry registry/registry_manifest.json
 ```
+
+## License
+
+MIT License. Copyright (c) 2026 MIT. Documentation is
+licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
+root; third-party components keep their own licenses (THIRD_PARTY.md).
