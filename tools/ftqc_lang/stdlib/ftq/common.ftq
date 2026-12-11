@@ -1,0 +1,42 @@
+# FTQL stdlib common helpers (pure sandboxed FTQL)
+def ccx_magic_map():
+    return {"default": "ccx_via_ccz"}
+
+def make_sgj_ccz(d0=3, d_fac=9, d1=9, d2=9, r_inj=6, target_zone="aft_alu", connectivity="All-to-All"):
+    return factory(
+        "ccz",
+        "surface_factory",
+        "surface-sgj12-cs2-ccz",
+        code_family="surface",
+        target_zone=target_zone,
+        connectivity=connectivity,
+        outputs_per_delivery="auto",
+        output_patches_per_delivery="auto",
+        batch_correlated="auto",
+        retry_cap="auto",
+        params={"d0": d0, "d_fac": d_fac, "d1": d1, "d2": d2, "r_inj": r_inj},
+    )
+
+def auto_single_wave(resource="ccz", deliveries=8, name="main_wave", retry_cap="auto"):
+    return schedule_waves(
+        data_qubits="auto",
+        bridge_qubits="auto",
+        clock_unit="physical_ticks",
+        waves=[
+            {
+                "name": name,
+                "active_ticks": "auto",
+                "factory_lead_ticks": "auto",
+                "consumes": {resource: deliveries},
+                "batch_mode": "batch",
+                "factories": [
+                    {
+                        "resource": resource,
+                        "deliveries": deliveries,
+                        "retry_mode": "parallel",
+                        "retry_cap": retry_cap,
+                    }
+                ],
+            }
+        ],
+    )

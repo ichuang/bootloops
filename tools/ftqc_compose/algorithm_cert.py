@@ -4265,9 +4265,40 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
     passed = (eps_total < target_eps) if strict_less else (eps_total <= target_eps)
     if not passed:
         cmp_sym = "<" if strict_less else "<="
-        raise ValueError(
+        z_err_f = Fraction(str(ft_info.get("zone_error_upper", "0")))
+        b_err_f = Fraction(str(ft_info.get("bridge_error_upper", "0")))
+        m_err_f = Fraction(str(ft_info.get("magic_error_upper", "0")))
+        r_err_f = Fraction(str(ft_info.get("retry_exhaustion_upper", sched_info.get("retry_exhaustion_upper", "0"))))
+        comp_map: dict[str, Fraction] = {
+            "eps_alg": eps_alg,
+            "zones": z_err_f,
+            "bridges": b_err_f,
+            "factories": m_err_f,
+            "retry_exhaustion": r_err_f,
+        }
+        if z_err_f == 0 and b_err_f == 0 and m_err_f == 0 and r_err_f == 0 and eps_ft > 0:
+            comp_map["ft_bound"] = eps_ft
+        dom_key = max(sorted(comp_map.keys()), key=lambda k: comp_map[k])
+        overshoot_f = eps_total - target_eps
+        exc_eb = ValueError(
             f"error budget exceeded: eps_total={sci(eps_total, 8)} not {cmp_sym} target={sci(target_eps, 8)}"
         )
+        setattr(exc_eb, "refusal_code", "ERROR-BUDGET-EXCEEDED")
+        setattr(exc_eb, "explanation", {
+            "code": "ERROR-BUDGET-EXCEEDED",
+            "eps_alg": f"{eps_alg.numerator}/{eps_alg.denominator}",
+            "eps_ft": f"{eps_ft.numerator}/{eps_ft.denominator}",
+            "eps_total": f"{eps_total.numerator}/{eps_total.denominator}",
+            "target_eps": f"{target_eps.numerator}/{target_eps.denominator}",
+            "strict_less": strict_less,
+            "overshoot": f"{overshoot_f.numerator}/{overshoot_f.denominator}",
+            "dominant_term": dom_key,
+            "breakdown": {
+                k: f"{v.numerator}/{v.denominator}"
+                for k, v in comp_map.items()
+            },
+        })
+        raise exc_eb
 
     if "ft_engine_version" not in ft_info:
         eng_name = ft_info.get("engine", "")

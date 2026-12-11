@@ -89,6 +89,10 @@ def _require_ticks_int(val: Any, label: str) -> int:
     return ticks_to_int(val)
 
 
+def _is_auto(val: Any) -> bool:
+    return val is None or val == "auto"
+
+
 def problem_ref(
     path: str = "problem.json",
     *,
@@ -270,12 +274,12 @@ def factory(
     unit_ticks: Any = None,
     unit_rounds: Any = None,
     unit_qubits: Any = None,
-    outputs_per_delivery: int = 1,
-    output_patches_per_delivery: int | None = None,
+    outputs_per_delivery: int | str | None = None,
+    output_patches_per_delivery: int | str | None = None,
     accept_prob_lower: Any = None,
-    batch_correlated: bool | None = None,
+    batch_correlated: bool | str | None = None,
     retry_mode: str = "parallel",
-    retry_cap: int = 1,
+    retry_cap: int | str | None = 1,
     params: dict[str, Any] | None = None,
     noise_rates: dict[str, Any] | None = None,
     peierls_options: dict[str, Any] | None = None,
@@ -285,10 +289,14 @@ def factory(
         raise ValueError(f"UNKNOWN-FACTORY-KIND: {kind!r}")
     if connectivity is not None and connectivity not in CONNECTIVITIES:
         raise ValueError(f"HYBRID-CONNECTIVITY-VIOLATION: factory {resource!r} connectivity {connectivity!r} invalid")
-    ut_val = ticks_to_int(unit_ticks) if unit_ticks is not None else None
-    ur_val = rounds_to_int(unit_rounds) if unit_rounds is not None else None
-    uq_val = qubits_to_int(unit_qubits) if unit_qubits is not None else None
-    p_acc = rat_str(exact_fraction(accept_prob_lower, f"factory({resource}).accept_prob_lower")) if accept_prob_lower is not None else None
+    ut_val = None if _is_auto(unit_ticks) else ticks_to_int(unit_ticks)
+    ur_val = None if _is_auto(unit_rounds) else rounds_to_int(unit_rounds)
+    uq_val = None if _is_auto(unit_qubits) else qubits_to_int(unit_qubits)
+    opd_val = None if _is_auto(outputs_per_delivery) else exact_pos_int(outputs_per_delivery, f"factory({resource}).outputs_per_delivery")
+    oppd_val = None if _is_auto(output_patches_per_delivery) else exact_pos_int(output_patches_per_delivery, f"factory({resource}).output_patches_per_delivery")
+    p_acc = None if _is_auto(accept_prob_lower) else rat_str(exact_fraction(accept_prob_lower, f"factory({resource}).accept_prob_lower"))
+    bc_val = None if _is_auto(batch_correlated) else bool(batch_correlated)
+    rc_val = None if _is_auto(retry_cap) else exact_pos_int(retry_cap, f"factory({resource}).retry_cap")
     return {
         "_ftql_kind": "factory",
         "resource": str(resource),
@@ -300,16 +308,12 @@ def factory(
         "unit_ticks": ut_val,
         "unit_rounds": ur_val,
         "unit_qubits": uq_val,
-        "outputs_per_delivery": exact_pos_int(outputs_per_delivery, f"factory({resource}).outputs_per_delivery"),
-        "output_patches_per_delivery": (
-            exact_pos_int(output_patches_per_delivery, f"factory({resource}).output_patches_per_delivery")
-            if output_patches_per_delivery is not None
-            else None
-        ),
+        "outputs_per_delivery": opd_val,
+        "output_patches_per_delivery": oppd_val,
         "accept_prob_lower": p_acc,
-        "batch_correlated": batch_correlated,
+        "batch_correlated": bc_val,
         "retry_mode": str(retry_mode),
-        "retry_cap": exact_pos_int(retry_cap, f"factory({resource}).retry_cap"),
+        "retry_cap": rc_val,
         "params": normalize_exact(params or {}, f"factory({resource}).params"),
         "noise_rates": normalize_exact(noise_rates, f"factory({resource}).noise_rates") if noise_rates is not None else None,
         "peierls_options": normalize_exact(peierls_options, f"factory({resource}).peierls_options") if peierls_options is not None else None,
@@ -322,13 +326,13 @@ def bridge(
     *,
     source: str,
     target: str,
-    bridge_qubits: Any,
+    bridge_qubits: Any = None,
     latency: Any = None,
     latency_ticks: Any = None,
     connectivity: str | None = None,
-    count: int = 1,
-    distance: int | None = None,
-    b_rounds: int | None = None,
+    count: int | str | None = 1,
+    distance: int | str | None = None,
+    b_rounds: int | str | None = None,
     windows: list[dict[str, Any]] | None = None,
     registry_id: str | None = None,
     registry_sha256: str | None = None,
@@ -345,12 +349,15 @@ def bridge(
     valid_kinds = {"placement_b_knill", "lattice_surgery_bus", "teleport_ancilla", "lg1_fetch_alu", "unpack_hallway"}
     if kind not in valid_kinds:
         raise ValueError(f"UNKNOWN-BRIDGE-KIND: {kind!r} not in {sorted(valid_kinds)}")
-    bq = exact_pos_int(qubits_to_int(bridge_qubits), f"bridge({bridge_id}).bridge_qubits")
+    bq = None if _is_auto(bridge_qubits) else exact_pos_int(qubits_to_int(bridge_qubits), f"bridge({bridge_id}).bridge_qubits")
     lat_in = latency if latency is not None else latency_ticks
     lat = _require_ticks_int(lat_in, f"bridge({bridge_id}).latency") if lat_in is not None else 0
     if connectivity is not None and connectivity not in CONNECTIVITIES:
         raise ValueError(f"HYBRID-CONNECTIVITY-VIOLATION: bridge {bridge_id!r} connectivity {connectivity!r} invalid")
     err_str = rat_str(exact_fraction(error_upper, f"bridge({bridge_id}).error_upper")) if error_upper is not None else None
+    cnt_val = None if _is_auto(count) else exact_pos_int(count, f"bridge({bridge_id}).count")
+    dist_val = None if _is_auto(distance) else exact_pos_int(distance, f"bridge({bridge_id}).distance")
+    br_val = None if _is_auto(b_rounds) else exact_nonneg_int(b_rounds, f"bridge({bridge_id}).b_rounds")
     out_br = {
         "_ftql_kind": "bridge",
         "bridge_id": str(bridge_id),
@@ -360,9 +367,9 @@ def bridge(
         "bridge_qubits": bq,
         "latency_ticks": lat,
         "connectivity": connectivity,
-        "count": exact_pos_int(count, f"bridge({bridge_id}).count"),
-        "distance": exact_pos_int(distance, f"bridge({bridge_id}).distance") if distance is not None else None,
-        "b_rounds": exact_nonneg_int(b_rounds, f"bridge({bridge_id}).b_rounds") if b_rounds is not None else None,
+        "count": cnt_val,
+        "distance": dist_val,
+        "b_rounds": br_val,
         "windows": normalize_exact(windows or [], f"bridge({bridge_id}).windows"),
         "registry_id": registry_id,
         "registry_sha256": registry_sha256,
@@ -464,7 +471,7 @@ def lowering_spec(
 
 def schedule_waves(
     *,
-    data_qubits: Any,
+    data_qubits: Any = None,
     waves: list[dict[str, Any]],
     clock_unit: str = "physical_ticks",
     reaction_latency: Any = None,
@@ -489,12 +496,14 @@ def schedule_waves(
         ("grid_floorplan", grid_floorplan),
     ):
         _validate_clock_unit(val, clock_unit, f"schedule_waves.{nm}")
+    dq_val = None if _is_auto(data_qubits) else exact_pos_int(qubits_to_int(data_qubits), "data_qubits")
+    bq_val = None if _is_auto(bridge_qubits) else qubits_to_int(bridge_qubits)
     return {
         "_ftql_kind": "schedule",
         "sched_kind": "waves",
         "clock_unit": clock_unit,
-        "data_qubits": exact_pos_int(qubits_to_int(data_qubits), "data_qubits"),
-        "bridge_qubits": qubits_to_int(bridge_qubits),
+        "data_qubits": dq_val,
+        "bridge_qubits": bq_val,
         "pipeline_buffer_qubits": qubits_to_int(pipeline_buffer_qubits),
         "reaction_latency_ticks": _require_ticks_int(reaction_latency, "reaction_latency") if reaction_latency is not None else 0,
         "warmup_ticks": _require_ticks_int(warmup_ticks, "warmup_ticks") if warmup_ticks is not None else 0,
@@ -509,8 +518,8 @@ def schedule_waves(
 
 def schedule_pooled(
     *,
-    data_qubits: Any,
-    active_ticks: Any,
+    data_qubits: Any = None,
+    active_ticks: Any = None,
     consumes: dict[str, int] | list[dict[str, Any]],
     factory_pool: dict[str, Any],
     clock_unit: str = "physical_ticks",
@@ -538,14 +547,17 @@ def schedule_pooled(
         if isinstance(consumes, dict)
         else normalize_exact(consumes, "consumes")
     )
+    dq_val = None if _is_auto(data_qubits) else exact_pos_int(qubits_to_int(data_qubits), "data_qubits")
+    bq_val = None if _is_auto(bridge_qubits) else qubits_to_int(bridge_qubits)
+    at_val = None if _is_auto(active_ticks) else _require_ticks_int(active_ticks, "active_ticks")
     return {
         "_ftql_kind": "schedule",
         "sched_kind": "pooled",
         "clock_unit": clock_unit,
-        "data_qubits": exact_pos_int(qubits_to_int(data_qubits), "data_qubits"),
-        "bridge_qubits": qubits_to_int(bridge_qubits),
+        "data_qubits": dq_val,
+        "bridge_qubits": bq_val,
         "pipeline_buffer_qubits": qubits_to_int(pipeline_buffer_qubits),
-        "active_ticks": _require_ticks_int(active_ticks, "active_ticks"),
+        "active_ticks": at_val,
         "warmup_ticks": _require_ticks_int(warmup_ticks, "warmup_ticks") if warmup_ticks is not None else None,
         "consumes": cons_list,
         "factory_pool": normalize_exact(factory_pool, "factory_pool"),
@@ -806,15 +818,21 @@ def windows_from_netlist_spec(
     reaction_latency_ticks: Any = None,
     reserved_barrier_qubits: Any = None,
     default_cert_kind: str | None = None,
+    barrier_distance: int | str | None = None,
+    barrier_ancilla_per_block: bool = False,
+    endpoint_closed: bool = False,
 ) -> dict[str, Any]:
     """Build or declare deferred placed-windows + barriers synthesis from SHA-pinned QASM netlist."""
     wt_m = {str(k): _require_ticks_int(v, f"window_ticks_map.{k}") for k, v in (window_ticks_map or {}).items()}
     br = exact_pos_int(barrier_rounds, "barrier_rounds")
-    baq = qubits_to_int(barrier_ancilla_qubits)
+    baq = None if _is_auto(barrier_ancilla_qubits) else qubits_to_int(barrier_ancilla_qubits)
     bt = _require_ticks_int(barrier_ticks, "barrier_ticks") if barrier_ticks is not None else None
     rlat = _require_ticks_int(reaction_latency_ticks, "reaction_latency_ticks") if reaction_latency_ticks is not None else 0
-    rbq = qubits_to_int(reserved_barrier_qubits) if reserved_barrier_qubits is not None else None
+    rbq = None if _is_auto(reserved_barrier_qubits) else qubits_to_int(reserved_barrier_qubits)
     dck = str(default_cert_kind) if default_cert_kind is not None else None
+    bdist = None if _is_auto(barrier_distance) else exact_pos_int(barrier_distance, "barrier_distance")
+    bapb = bool(barrier_ancilla_per_block)
+    epc = bool(endpoint_closed)
     if qasm_text is not None:
         from .netlist_checker import windows_from_netlist
 
@@ -824,11 +842,14 @@ def windows_from_netlist_spec(
             max_support=exact_pos_int(max_support, "max_support"),
             window_ticks_map=wt_m,
             barrier_rounds=br,
-            barrier_ancilla_qubits=baq,
+            barrier_ancilla_qubits=200 if baq is None else baq,
             barrier_ticks=bt,
             reaction_latency_ticks=rlat,
             reserved_barrier_qubits=rbq,
             default_cert_kind=dck,
+            barrier_distance=bdist,
+            barrier_ancilla_per_block=bapb,
+            endpoint_closed=epc,
         )
     return {
         "_ftql_kind": "netlist_windows_auto",
@@ -841,4 +862,7 @@ def windows_from_netlist_spec(
         "reaction_latency_ticks": rlat,
         "reserved_barrier_qubits": rbq,
         "default_cert_kind": dck,
+        "barrier_distance": bdist,
+        "barrier_ancilla_per_block": bapb,
+        "endpoint_closed": epc,
     }

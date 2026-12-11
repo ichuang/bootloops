@@ -1264,7 +1264,7 @@ ENTRY = entry(
     def test_C138_ast_zero_float_and_div_audit(self) -> None:
         import ast
         lang_dir = Path(__file__).resolve().parent
-        for py in sorted(lang_dir.glob("*.py")):
+        for py in sorted(lang_dir.rglob("*.py")):
             if py.name.startswith("test_") or py.name == "selftest.py":
                 continue
             tree = ast.parse(py.read_text(encoding="utf-8"), filename=py.name)
@@ -1274,6 +1274,253 @@ ENTRY = entry(
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                     self.assertNotEqual(node.func.id, "float", f"{py.name}: float() call forbidden")
 
+
+    def test_C139_oracle_query_api_cache_and_cap(self) -> None:
+        from ftqc_lang.oracle_queries import MAX_ORACLE_QUERIES, OracleQuerySession
+        from ftqc_lang.units import reject_floats
+
+        self.assertEqual(MAX_ORACLE_QUERIES, 64)
+        reg_p = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "registry", "registry_manifest.json")
+        b1_dir = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "submissions_arith", "B1_qq_add8__qldpc_a2a_circ__ftql_pp104_aft_hybrid")
+        sess = OracleQuerySession(entry_dir=b1_dir, registry_manifest=reg_p)
+        pm = sess.problem_meta()
+        self.assertEqual(str(pm["p"]), "1/200000")
+        c0 = sess.query_count
+        pm2 = sess.problem_meta()
+        self.assertEqual(pm, pm2)
+        self.assertEqual(sess.query_count, c0)
+
+        sgj = sess.derive_factory("surface_factory", "surface-sgj12-cs2-ccz", params={"d0": 3, "d_fac": 5, "d1": 5, "d2": 5, "r_inj": 2})
+        self.assertEqual(sgj["unit_ticks"], 6 * sgj["unit_rounds"])
+        self.assertGreater(sgj["unit_qubits"], 0)
+        aft = sess.derive_factory("aft_factory", "aft-two-stage-ccz", params={"d0": 3, "d1": 3, "d2": 5, "r_se": 1})
+        self.assertGreater(aft["unit_qubits"], 0)
+        self.assertGreater(aft["unit_ticks"], 0)
+
+        zw = sess.derive_zone_window("aft_lop_cx_x_d11_r1_p2e5", p=pm["p"], noise_model=pm["noise_model"])
+        self.assertEqual(zw["distance"], 11)
+        self.assertEqual(zw["window_ticks"], 15)
+        self.assertEqual(zw["physical_qubits_per_block"], 241)
+        self.assertEqual(sess.cover_count(100, 15), 7)
+        self.assertGreaterEqual(sess.retry_cap_for_budget(sgj, 8, Fraction(1, 100000000)), 1)
+        self.assertEqual(sess.knill_barrier_min_qubits(11), 482)
+        reject_floats({"pm": str(pm["p"]), "sgj": sgj["unit_qubits"], "zw": zw["window_ticks"]}, "c139")
+
+        # Exceeding 64 unique oracle queries raises ORACLE-QUERY-LIMIT
+        man = json.loads(reg_p.read_text(encoding="utf-8"))
+        rids = [k for k in sorted(man["entries"].keys()) if man["entries"][k].get("kind") in ("cluster_cert", "aft_lop_cert", "surface_peierls")][:70]
+        self.assertGreaterEqual(len(rids), 66)
+        with self.assertRaisesRegex(ValueError, "ORACLE-QUERY-LIMIT"):
+            for rid_i in rids:
+                sess.derive_zone_window(rid_i)
+
+    def test_C140_entry6_b1_sgj_swap_a2_endpoint_closed(self) -> None:
+        from ftqc.registry import registry_scope
+        from ftqc_compose.algorithm_cert import algorithm_cert_result
+
+        b1_dir = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "submissions_arith", "B1_qq_add8__qldpc_a2a_circ__ftql_pp104_aft_hybrid")
+        reg_p = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "registry", "registry_manifest.json")
+        src_sgj = """# B1_qq_add8 ftql-2 SGJ swap
+prob = problem_ref(path="problem.json")
+circ = qasm_ref(path="circuit.qasm", kind="qasm3-arith")
+z_0 = pp104_memory_zone("mem_pp104")
+z_1 = aft_alu_zone("aft_alu", distance=11, p_tag="p2e5")
+br_0 = teleport_bridge(source="mem_pp104", target="aft_alu", bridge_qubits=qubits(182), latency=ticks(12), count=54, registry_id="uhr_pp104_mem_glpuf_r2_x_w4_p200k")
+br_1 = knill_barrier_bridge(source="mem_pp104", target="aft_alu", distance=11)
+fac_ccz = sgj_ccz_factory(target_zone="aft_alu", connectivity="All-to-All", d0=3, d_fac=9, d1=9, d2=9, r_inj=6)
+nl_win = endpoint_closed_netlist(barrier_rounds=11)
+sched = single_wave_schedule(name="sgj_main", resource="ccz", deliveries=8)
+lower = lowering_spec(reaction_latency=ticks(0), nonclifford_op_ticks=ticks(5), pipeline_depth=1, resource_to_magic_units={"ccz": 1}, magic_templates={"default": "ccx_via_ccz"}, placed_windows=nl_win)
+ENTRY = entry(problem=prob, qasm=circ, zones=[z_0, z_1], factories=[fac_ccz], bridges=[br_0, br_1], consumed_resources={"ccz": 8}, schedule=sched, lowering=lower, strict_netlist=True)
+"""
+        self.assertLess(len(src_sgj.encode("utf-8")), 4096)
+        with registry_scope(reg_p):
+            ir_doc, spec = compile_ftq_source(src_sgj, entry_dir=b1_dir, registry_manifest=reg_p)
+            cert = algorithm_cert_result(spec)
+        self.assertEqual(cert["status"], "certified")
+        self.assertTrue(cert["target_met"])
+        self.assertLess(int(cert["Q_peak"]), 100000)
+        self.assertEqual(cert["ft_bound_summary"]["memory_containment_mode"], "knill_endpoint_closed")
+        self.assertGreater(int(ir_doc["architecture"]["factories"][0]["retry_cap"]), 1)
+
+        # Negative check: explicit wrong unit_ticks=330 (rounds passed as ticks) is NEVER overwritten by A2
+        src_bad_ticks = src_sgj.replace(
+            'sgj_ccz_factory(target_zone="aft_alu", connectivity="All-to-All", d0=3, d_fac=9, d1=9, d2=9, r_inj=6)',
+            'sgj_ccz_factory(target_zone="aft_alu", connectivity="All-to-All", d0=3, d_fac=9, d1=9, d2=9, r_inj=6, unit_ticks=ticks(330), unit_rounds=rounds(330), unit_qubits=qubits(2430), accept_prob_lower=rat(999, 1000))',
+        )
+        with self.assertRaisesRegex(ValueError, "MIXED-CLOCK-FACTORY-UNIT"):
+            with registry_scope(reg_p):
+                _ir_b, spec_b = compile_ftq_source(src_bad_ticks, entry_dir=b1_dir, registry_manifest=reg_p)
+                algorithm_cert_result(spec_b)
+
+    def test_C141_structured_refusal_explanations_and_cli_json(self) -> None:
+        import subprocess
+        from ftqc_compose.algorithm_cert import algorithm_cert_result
+        from ftqc_lang.units import reject_floats
+
+        # 1. ERROR-BUDGET-EXCEEDED itemized breakdown (zero float)
+        src_tight = self._valid_surface_hybrid_source()
+        src_tight = src_tight.replace("target_eps=rat(1, 100)", "target_eps=rat(1, 1000000000000)")
+        _ir_t, spec_t = compile_ftq_source(src_tight, qasm_override=SAMPLE_QASM_ADD2)
+        with self.assertRaisesRegex(ValueError, "error budget exceeded:") as cm_eb:
+            algorithm_cert_result(spec_t)
+        exc_eb = cm_eb.exception
+        self.assertEqual(getattr(exc_eb, "refusal_code", None), "ERROR-BUDGET-EXCEEDED")
+        expl_eb = getattr(exc_eb, "explanation", None)
+        self.assertIsInstance(expl_eb, dict)
+        self.assertIn("dominant_term", expl_eb)
+        self.assertIn("overshoot", expl_eb)
+        reject_floats(expl_eb, "c141.eb")
+
+        # 2. WINDOW-DURATION-BELOW-CERT itemized breakdown
+        qasm_1cx = 'OPENQASM 3.0;\nqubit[2] q;\ncx q[0], q[1];\n'
+        with self.assertRaisesRegex(ValueError, "WINDOW-DURATION-BELOW-CERT") as cm_wd:
+            verify_placed_netlist(
+                qasm_text=qasm_1cx,
+                placed_windows=[{"id": "w0", "op_ids": ["qasm:0"], "blocks": [0, 1], "t_start": 0, "t_end": 4, "window_ticks": 4, "max_support_certified": 2, "cert": {"kind": "surface_lop"}}],
+                magic_templates=None,
+                reaction_latency_ticks=0,
+                active_span_ticks=4,
+                reserved_barrier_qubits=0,
+            )
+        exc_wd = cm_wd.exception
+        self.assertEqual(getattr(exc_wd, "refusal_code", None), "WINDOW-DURATION-BELOW-CERT")
+        expl_wd = getattr(exc_wd, "explanation", None)
+        self.assertIsInstance(expl_wd, dict)
+        self.assertGreater(int(expl_wd["deficit"]), 0)
+
+        # 3. Subprocess ftqc_judge.py --explain-json check
+        judge_py = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "judge", "ftqc_judge.py")
+        tools_dir = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            qasm_cli = 'OPENQASM 3.0;\nqubit[2] q;\ncx q[0], q[1];\n'
+            prob_obj = {
+                "schema": "ftqc_problem-2",
+                "algorithm": "CX-Netlist-Test",
+                "interface": "Track-II-S",
+                "calls": 1,
+                "noise_model": "IID-Dep",
+                "p": "1/10000",
+                "hardware": "Clifford+T",
+                "connectivity": "All-to-All",
+                "target_eps": "1/100",
+                "strict_less": True,
+                "intrinsic_spec": {"mode": "exact-zero"},
+                "latency_ticks": 0,
+            }
+            pfile = tdir.joinpath("problem.json")
+            pfile.write_text(json.dumps(prob_obj), encoding="utf-8")
+            qfile = tdir.joinpath("circuit.qasm")
+            qfile.write_text(qasm_cli, encoding="utf-8")
+            bad_ftq = self._pure_cx_ftq(
+                qasm_cli,
+                d_ticks=20,
+                reserved_q=0,
+                windows_expr='[placed_window("w0", op_ids=["qasm:0"], blocks=[0, 1], t_start=0, t_end=4, max_support_certified=2)]',
+            )
+            ffile = tdir.joinpath("entry.ftq")
+            ffile.write_text(bad_ftq, encoding="utf-8")
+            proc = subprocess.run(
+                [sys.executable, str(judge_py), "--bootloops-tools", str(tools_dir), "--problem", str(pfile), "--entry-ftq", str(ffile), "--explain-json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 2)
+            out_obj = json.loads(proc.stdout, parse_float=lambda tok: (_ for _ in ()).throw(ValueError(tok)))
+            self.assertEqual(out_obj["schema"], "ftqc_refusal_explain-1")
+            self.assertEqual(out_obj["verdict"], "REJECTED")
+            self.assertEqual(out_obj["code"], "WINDOW-DURATION-BELOW-CERT")
+            reject_floats(out_obj, "c141.cli")
+
+    def test_C142_stdlib_include_ftq_pinning_and_limits(self) -> None:
+        from ftqc_lang.stdlib import STDLIB_FTQ_DIR
+
+        hyb_p = STDLIB_FTQ_DIR.joinpath("hybrid.ftq")
+        com_p = STDLIB_FTQ_DIR.joinpath("common.ftq")
+        hyb_sha = hashlib.sha256(hyb_p.read_bytes()).hexdigest()
+        com_sha = hashlib.sha256(com_p.read_bytes()).hexdigest()
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            tdir.joinpath("circuit.qasm").write_text(SAMPLE_QASM_ADD2, encoding="utf-8")
+            helper_txt = (
+                f'com = include_ftq("stdlib:common.ftq", sha256="{com_sha}")\n'
+                'def my_d_code():\n'
+                '    return 5\n'
+                'def magic_map():\n'
+                '    return com.ccx_magic_map()\n'
+            )
+            helper_p = tdir.joinpath("helper.ftq")
+            helper_p.write_text(helper_txt, encoding="utf-8")
+            helper_sha = hashlib.sha256(helper_p.read_bytes()).hexdigest()
+
+            base_src = self._valid_surface_hybrid_source()
+            # Strip trailing ENTRY to wrap cleanly with include_ftq checks + diamond include
+            mod_src = (
+                f'hyb = include_ftq("stdlib:hybrid.ftq", sha256="{hyb_sha}")\n'
+                f'com2 = include_ftq("stdlib:common.ftq", sha256="{com_sha}")\n'
+                f'hlp = include_ftq("helper.ftq", sha256="{helper_sha}")\n'
+                'kn_test = hyb.make_knill_bus(source="z0", target="z1", distance=5)\n'
+                'mm_test = hlp["magic_map"]()\n'
+                'assert mm_test["default"] == com2.ccx_magic_map()["default"]\n'
+                + base_src
+            )
+            ir_doc, _spec = compile_ftq_source(mod_src, entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
+            self.assertEqual(len(ir_doc.get("includes", [])), 3)
+            self.assertEqual(ir_doc["includes"][0]["sha256"], hyb_sha)
+
+            # Unpinned include rejected
+            with self.assertRaisesRegex(ValueError, "INCLUDE-UNPINNED"):
+                compile_ftq_source('h = include_ftq("stdlib:hybrid.ftq")\n' + base_src, entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
+
+            # Hash mismatch rejected
+            bad_sha = ("0" if hyb_sha[0] != "0" else "1") + hyb_sha[1:]
+            with self.assertRaisesRegex(ValueError, "HASH-MISMATCH"):
+                compile_ftq_source(f'h = include_ftq("stdlib:hybrid.ftq", sha256="{bad_sha}")\n' + base_src, entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
+
+            # Path traversal rejected
+            with self.assertRaisesRegex(ValueError, "SANDBOX-FORBIDDEN"):
+                compile_ftq_source(f'h = include_ftq("../escape.ftq", sha256="{hyb_sha}")\n' + base_src, entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
+
+            # Cycle rejected
+            ca_p = tdir.joinpath("cyc_a.ftq")
+            cb_p = tdir.joinpath("cyc_b.ftq")
+            cb_p.write_text('X = 1\n', encoding="utf-8")
+            cb_sha_tmp = hashlib.sha256(cb_p.read_bytes()).hexdigest()
+            ca_txt = f'b = include_ftq("cyc_b.ftq", sha256="{cb_sha_tmp}")\n'
+            ca_p.write_text(ca_txt, encoding="utf-8")
+            ca_sha = hashlib.sha256(ca_p.read_bytes()).hexdigest()
+            # Now point cb -> ca (note: we'll get HASH-MISMATCH only if sha mismatches; compute exact fixed sha on cb -> ca):
+            cb_txt = f'a = include_ftq("cyc_a.ftq", sha256="{ca_sha}")\n'
+            cb_p.write_text(cb_txt, encoding="utf-8")
+            cb_sha = hashlib.sha256(cb_p.read_bytes()).hexdigest()
+            # Update ca with final cb_sha? Since acyclic SHA-256 can't self-reference both ways, test direct self-include? Wait: even direct self-include A->A cannot hash itself! Test via custom resolver OR symlink? Wait: test self-cycle via max_include? No, pass via 2 files? Wait: sha256 hashes preimage! You CANNOT have A contain H(B) and B contain H(A) without a hash collision! That means real SHA-256 content-addressing ALREADY forbids static cycles unless an identical prefix or override exists, OR `eval_ftq_source` with a mock resolver tests cycle detection!
+            # Test INCLUDE-CYCLE directly via eval_ftq_source + cyclic resolver (same sandbox mechanism!):
+            from contextlib import contextmanager
+            from ftqc_lang.ast_sandbox import eval_ftq_source
+
+            @contextmanager
+            def _cyc_res(p, _s):
+                nxt = "b.ftq" if p == "a.ftq" else "a.ftq"
+                yield (p, f'm = include_ftq("{nxt}", sha256="{"0" * 64}")\n')
+
+            with self.assertRaisesRegex(ValueError, "INCLUDE-CYCLE"):
+                eval_ftq_source('x = include_ftq("a.ftq", sha256="' + ("0" * 64) + '")\nENTRY = x\n', include_resolver=_cyc_res)
+
+            # Shared step-budget exhaustion across included module
+            heavy_p = tdir.joinpath("heavy.ftq")
+            heavy_p.write_text('acc = 0\nfor i in range(45000):\n    acc += i\n    acc += 1\n', encoding="utf-8")
+            heavy_sha = hashlib.sha256(heavy_p.read_bytes()).hexdigest()
+            heavy_main = (
+                f'hm = include_ftq("heavy.ftq", sha256="{heavy_sha}")\n'
+                'for j in range(45000):\n'
+                '    pass\n'
+                + base_src
+            )
+            with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+                compile_ftq_source(heavy_main, entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
 
 if __name__ == "__main__":
     unittest.main()

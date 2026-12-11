@@ -1,0 +1,28 @@
+# FTQL stdlib qLDPC+AFT hybrid helpers (pure sandboxed FTQL)
+def make_knill_bus(source="mem_pp104", target="aft_alu", distance=11, bridge_id="knill_barrier_bus"):
+    return bridge(
+        bridge_id,
+        "placement_b_knill",
+        source=source,
+        target=target,
+        bridge_qubits="auto",
+        latency=ticks(6),
+        connectivity="All-to-All",
+        count="auto",
+        distance=distance,
+        b_rounds="auto",
+        sector="XZ",
+    )
+
+def make_endpoint_closed_netlist(barrier_rounds=11, max_support=2):
+    return windows_from_netlist(
+        magic_templates={"default": "ccx_via_ccz"},
+        max_support=max_support,
+        barrier_rounds=barrier_rounds,
+        barrier_ancilla_qubits="auto",
+        barrier_distance="auto",
+        barrier_ancilla_per_block=True,
+        reaction_latency_ticks=ticks(0),
+        reserved_barrier_qubits="auto",
+        endpoint_closed=True,
+    )

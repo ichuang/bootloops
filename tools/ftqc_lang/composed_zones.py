@@ -13,7 +13,7 @@ from fractions import Fraction
 from functools import lru_cache
 from typing import Any
 
-from .units import ceil_div, exact_fraction, exact_nonneg_int, exact_pos_int, rat_str
+from .units import ceil_div, exact_fraction, exact_nonneg_int, exact_pos_int, raise_refusal, rat_str
 
 ALL_TO_ALL_ONLY_ZONES = frozenset({
     "cluster_cert",
@@ -186,9 +186,18 @@ def _check_unpaid_window_cut(
     if cw_x_cov >= n_blocks * d_live and cw_z_cov >= n_blocks * d_live:
         return "cw_dual_sector"
     if not has_knill_barrier or not has_netlist_audit:
-        raise ValueError(
+        raise_refusal(
+            "AFT-UNPAID-WINDOW-CUT",
             f"AFT-UNPAID-WINDOW-CUT: zone {zid!r} long-lived memory (d_live={d_live}) requires dual-sector CW coverage "
-            f"(X_cov={cw_x_cov}, Z_cov={cw_z_cov} vs {n_blocks * d_live}) or netlist-verified Knill endpoint closure"
+            f"(X_cov={cw_x_cov}, Z_cov={cw_z_cov} vs {n_blocks * d_live}) or netlist-verified Knill endpoint closure",
+            explanation={
+                "code": "AFT-UNPAID-WINDOW-CUT",
+                "entity": zid,
+                "d_live": d_live,
+                "required": n_blocks * d_live,
+                "actual_x_cov": cw_x_cov,
+                "actual_z_cov": cw_z_cov,
+            },
         )
     return "knill_endpoint_closed"
 
@@ -913,7 +922,11 @@ def _eval_bridge(
         d = exact_pos_int(br["distance"], f"bridge({bid}).distance")
         b_r = exact_nonneg_int(br.get("b_rounds", d), f"bridge({bid}).b_rounds")
         if b_r < d:
-            raise ValueError(f"AFT-UNPAID-WINDOW-CUT: bridge {bid!r} b_rounds={b_r} < distance={d}")
+            raise_refusal(
+                "AFT-UNPAID-WINDOW-CUT",
+                f"AFT-UNPAID-WINDOW-CUT: bridge {bid!r} b_rounds={b_r} < distance={d}",
+                explanation={"code": "AFT-UNPAID-WINDOW-CUT", "entity": bid, "actual": b_r, "required": d, "deficit": d - b_r},
+            )
         sec_mode = str(br.get("sector", "XZ")).upper()
         unit_ler, min_req_q = _cached_placement_b_knill_ler(
             d,
@@ -1027,12 +1040,16 @@ def validate_netlist_against_composed_zones(
             req_cx = int(zs.get("oracle_cnot_ticks", 0))
             if req_cx > 0:
                 if "cnot" in min_act_role and int(min_act_role["cnot"]) < req_cx:
-                    raise ValueError(
-                        f"WINDOW-DURATION-BELOW-CERT: zone {zid_v!r} active cnot window_ticks={min_act_role['cnot']} < certified {req_cx}"
+                    raise_refusal(
+                        "WINDOW-DURATION-BELOW-CERT",
+                        f"WINDOW-DURATION-BELOW-CERT: zone {zid_v!r} active cnot window_ticks={min_act_role['cnot']} < certified {req_cx}",
+                        explanation={"code": "WINDOW-DURATION-BELOW-CERT", "entity": str(zid_v), "actual": int(min_act_role["cnot"]), "required": req_cx, "deficit": req_cx - int(min_act_role["cnot"])},
                     )
                 if "surface_lop" in min_act_kind and int(min_act_kind["surface_lop"]) < req_cx:
-                    raise ValueError(
-                        f"WINDOW-DURATION-BELOW-CERT: zone {zid_v!r} active surface_lop window_ticks={min_act_kind['surface_lop']} < certified {req_cx}"
+                    raise_refusal(
+                        "WINDOW-DURATION-BELOW-CERT",
+                        f"WINDOW-DURATION-BELOW-CERT: zone {zid_v!r} active surface_lop window_ticks={min_act_kind['surface_lop']} < certified {req_cx}",
+                        explanation={"code": "WINDOW-DURATION-BELOW-CERT", "entity": str(zid_v), "actual": int(min_act_kind["surface_lop"]), "required": req_cx, "deficit": req_cx - int(min_act_kind["surface_lop"])},
                     )
         if zk in ("cluster_cert", "percolation_cert", "symplectic_cluster_cert"):
             req_cl = int(zs.get("oracle_cluster_ticks", 0))
@@ -1058,8 +1075,10 @@ def validate_netlist_against_composed_zones(
     if n_bar > 0:
         total_knill_cnt = sum(int(br.get("count", 1)) for br in knill_bars)
         if total_knill_cnt < req_knill_cuts:
-            raise ValueError(
-                f"BARRIER-CONCURRENCY-UNPAID: placement_b_knill count {total_knill_cnt} < required placed barrier cuts {req_knill_cuts}"
+            raise_refusal(
+                "BARRIER-CONCURRENCY-UNPAID",
+                f"BARRIER-CONCURRENCY-UNPAID: placement_b_knill count {total_knill_cnt} < required placed barrier cuts {req_knill_cuts}",
+                explanation={"code": "BARRIER-CONCURRENCY-UNPAID", "entity": "placement_b_knill", "actual": total_knill_cnt, "required": req_knill_cuts, "deficit": req_knill_cuts - total_knill_cnt},
             )
         min_b_r = int(netlist_audit.get("min_barrier_rounds", 1))
         for br in knill_bars:
@@ -1081,8 +1100,10 @@ def validate_netlist_against_composed_zones(
         res_bar_q = exact_nonneg_int(ft_spec.get("reserved_barrier_qubits", 0), "ft_bound.reserved_barrier_qubits")
         peak_bar_q = int(netlist_audit.get("peak_concurrent_barrier_qubits", 0))
         if max(knill_q, res_bar_q) < peak_bar_q:
-            raise ValueError(
-                f"BARRIER-CONCURRENCY-UNPAID: Knill/reserved budget {max(knill_q, res_bar_q)} < peak barrier {peak_bar_q}"
+            raise_refusal(
+                "BARRIER-CONCURRENCY-UNPAID",
+                f"BARRIER-CONCURRENCY-UNPAID: Knill/reserved budget {max(knill_q, res_bar_q)} < peak barrier {peak_bar_q}",
+                explanation={"code": "BARRIER-CONCURRENCY-UNPAID", "entity": "barrier_budget", "actual": max(knill_q, res_bar_q), "required": peak_bar_q, "deficit": peak_bar_q - max(knill_q, res_bar_q)},
             )
 
     # S3: Enforce per-block endpoint-closed epoch containment & per-barrier zone stride/distance
@@ -1122,16 +1143,24 @@ def validate_netlist_against_composed_zones(
                     b_req_d = max(b_req_d, int(bz.get("distance", 3)))
                     b_req_anc += 2 * int(bz.get("physical_qubits_per_block", 0))
             if int(bi_d.get("b_rounds", 0)) < b_req_d:
-                raise ValueError(
-                    f"BARRIER-CONCURRENCY-UNPAID: KNILL-WIDTH-DEFICIT: barrier {bi_d.get('id')!r} b_rounds={bi_d.get('b_rounds')} < zone distance {b_req_d}"
+                raise_refusal(
+                    "BARRIER-CONCURRENCY-UNPAID",
+                    f"BARRIER-CONCURRENCY-UNPAID: KNILL-WIDTH-DEFICIT: barrier {bi_d.get('id')!r} b_rounds={bi_d.get('b_rounds')} < zone distance {b_req_d}",
+                    explanation={"code": "BARRIER-CONCURRENCY-UNPAID", "subcode": "KNILL-WIDTH-DEFICIT", "entity": str(bi_d.get("id")), "actual": int(bi_d.get("b_rounds", 0)), "required": b_req_d, "deficit": b_req_d - int(bi_d.get("b_rounds", 0))},
                 )
             if int(bi_d.get("t_end", 0)) - int(bi_d.get("t_start", 0)) < 6 * int(bi_d.get("b_rounds", 0)) + 6:
-                raise ValueError(
-                    f"BARRIER-CONCURRENCY-UNPAID: barrier {bi_d.get('id')!r} physical width < 6*b_rounds+6"
+                act_w = int(bi_d.get("t_end", 0)) - int(bi_d.get("t_start", 0))
+                req_w = 6 * int(bi_d.get("b_rounds", 0)) + 6
+                raise_refusal(
+                    "BARRIER-CONCURRENCY-UNPAID",
+                    f"BARRIER-CONCURRENCY-UNPAID: barrier {bi_d.get('id')!r} physical width < 6*b_rounds+6",
+                    explanation={"code": "BARRIER-CONCURRENCY-UNPAID", "entity": str(bi_d.get("id")), "actual": act_w, "required": req_w, "deficit": req_w - act_w},
                 )
             if b_req_anc > 0 and int(bi_d.get("ancilla_qubits", 0)) < b_req_anc:
-                raise ValueError(
-                    f"BARRIER-CONCURRENCY-UNPAID: barrier {bi_d.get('id')!r} ancilla_qubits={bi_d.get('ancilla_qubits')} < 2*sum(stride)={b_req_anc}"
+                raise_refusal(
+                    "BARRIER-CONCURRENCY-UNPAID",
+                    f"BARRIER-CONCURRENCY-UNPAID: barrier {bi_d.get('id')!r} ancilla_qubits={bi_d.get('ancilla_qubits')} < 2*sum(stride)={b_req_anc}",
+                    explanation={"code": "BARRIER-CONCURRENCY-UNPAID", "entity": str(bi_d.get("id")), "actual": int(bi_d.get("ancilla_qubits", 0)), "required": b_req_anc, "deficit": b_req_anc - int(bi_d.get("ancilla_qubits", 0))},
                 )
 
         for ncz in non_cw_aft_zones:
@@ -1146,8 +1175,10 @@ def validate_netlist_against_composed_zones(
                 and int(br.get("b_rounds", br.get("distance", 0))) >= nz_d
             )
             if nz_cuts_needed > nz_knill_paid:
-                raise ValueError(
-                    f"AFT-UNPAID-WINDOW-CUT: zone {nz_id!r} placed Knill cuts {nz_cuts_needed} > paid cuts {nz_knill_paid} at d>={nz_d}"
+                raise_refusal(
+                    "AFT-UNPAID-WINDOW-CUT",
+                    f"AFT-UNPAID-WINDOW-CUT: zone {nz_id!r} placed Knill cuts {nz_cuts_needed} > paid cuts {nz_knill_paid} at d>={nz_d}",
+                    explanation={"code": "AFT-UNPAID-WINDOW-CUT", "entity": nz_id, "required": nz_cuts_needed, "actual": nz_knill_paid, "deficit": nz_cuts_needed - nz_knill_paid},
                 )
 
         per_blk = netlist_audit.get("per_block_audit") or {}
@@ -1158,16 +1189,22 @@ def validate_netlist_against_composed_zones(
                 continue
             w_mem_lim = int(bz.get("w_cert_mem", 0))
             if b_res.get("multi_block_desync"):
-                raise ValueError(
-                    f"MEMORY-CONTAINMENT-GAP: block {bi} multi-block window {b_res['multi_block_desync']!r} violates barrier lockstep"
+                raise_refusal(
+                    "MEMORY-CONTAINMENT-GAP",
+                    f"MEMORY-CONTAINMENT-GAP: block {bi} multi-block window {b_res['multi_block_desync']!r} violates barrier lockstep",
+                    explanation={"code": "MEMORY-CONTAINMENT-GAP", "entity": str(bz["zone_id"]), "block": bi, "window": str(b_res["multi_block_desync"])},
                 )
             if b_res.get("has_multi_window_straddle") or b_res.get("has_active_mem_gap"):
-                raise ValueError(
-                    f"MEMORY-CONTAINMENT-GAP: AFT-UNPAID-WINDOW-CUT: block {bi} in non-CW zone {bz['zone_id']!r} straddles active/memory windows without intervening Knill barrier"
+                raise_refusal(
+                    "MEMORY-CONTAINMENT-GAP",
+                    f"MEMORY-CONTAINMENT-GAP: AFT-UNPAID-WINDOW-CUT: block {bi} in non-CW zone {bz['zone_id']!r} straddles active/memory windows without intervening Knill barrier",
+                    explanation={"code": "MEMORY-CONTAINMENT-GAP", "entity": str(bz["zone_id"]), "block": bi},
                 )
             if w_mem_lim > 0 and int(b_res.get("max_mem_seg_ticks", 0)) > w_mem_lim:
-                raise ValueError(
-                    f"MEMORY-CONTAINMENT-GAP: AFT-UNPAID-WINDOW-CUT: block {bi} in non-CW zone {bz['zone_id']!r} unbarriered span {b_res['max_mem_seg_ticks']} > w_cert_mem={w_mem_lim}"
+                raise_refusal(
+                    "MEMORY-CONTAINMENT-GAP",
+                    f"MEMORY-CONTAINMENT-GAP: AFT-UNPAID-WINDOW-CUT: block {bi} in non-CW zone {bz['zone_id']!r} unbarriered span {b_res['max_mem_seg_ticks']} > w_cert_mem={w_mem_lim}",
+                    explanation={"code": "MEMORY-CONTAINMENT-GAP", "entity": str(bz["zone_id"]), "block": bi, "actual": int(b_res.get("max_mem_seg_ticks", 0)), "required": w_mem_lim},
                 )
 
     ft_zones = list(ft_spec.get("zones") or [])
@@ -1491,9 +1528,12 @@ def eval_composed_zones_ft_bound(
     non_knill_bridge_q = sum(int(bs["bridge_qubits"]) for bs in bridge_summaries if bs.get("kind") != "placement_b_knill")
     non_fac_q = q_peak - fac_q
     req_aux_q = non_knill_bridge_q + max(knill_bridge_q, res_bar_q)
-    if non_fac_q < total_zone_q + req_aux_q + pipe_buf_q:
-        raise ValueError(
-            f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < zones({total_zone_q}) + non_knill({non_knill_bridge_q}) + max(knill={knill_bridge_q}, res_bar={res_bar_q}) + pipe({pipe_buf_q})"
+    req_non_fac = total_zone_q + req_aux_q + pipe_buf_q
+    if non_fac_q < req_non_fac:
+        raise_refusal(
+            "UNCOSTED-ANCILLA-RETRY",
+            f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < zones({total_zone_q}) + non_knill({non_knill_bridge_q}) + max(knill={knill_bridge_q}, res_bar={res_bar_q}) + pipe({pipe_buf_q})",
+            explanation={"code": "UNCOSTED-ANCILLA-RETRY", "entity": "Q_peak", "actual": non_fac_q, "required": req_non_fac, "deficit": req_non_fac - non_fac_q},
         )
 
     total_ft = min(Fraction(1, 1), zone_err + bridge_err + magic_err + retry_tail)

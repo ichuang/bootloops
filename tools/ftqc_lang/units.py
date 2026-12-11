@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 import math
-from typing import Any
+from typing import Any, NoReturn
 
 MAX_INT_BITS = 1 << 20        # B = 1,048,576 bits (post-reduction scalar cap)
 MAX_STR_LEN = 200_000         # L_str = 200,000 chars
@@ -675,3 +675,20 @@ def qubits_to_int(val: Any) -> int:
     if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
         return val
     raise ValueError(f"INVALID-QUBITS-VALUE: expected Qubits or nonnegative int, got {val!r}")
+
+
+def raise_refusal(
+    code: str,
+    message: str,
+    *,
+    explanation: dict[str, Any] | None = None,
+) -> NoReturn:
+    """Raise ValueError annotated with machine-readable refusal code & zero-float explanation."""
+    exc = ValueError(message)
+    setattr(exc, "refusal_code", str(code))
+    if explanation is not None:
+        reject_floats(explanation, f"refusal.{code}")
+        setattr(exc, "explanation", explanation)
+    else:
+        setattr(exc, "explanation", None)
+    raise exc

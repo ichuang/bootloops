@@ -39,6 +39,8 @@ MAX_STEPS_DEFAULT = 200000
 MAX_DEPTH_DEFAULT = 16
 MAX_RANGE_LEN = 50000
 MAX_ALLOC_ITEMS = 200000
+MAX_INCLUDE_DEPTH = 4
+MAX_TOTAL_INCLUDES = 16
 
 _FORBIDDEN_NAMES = frozenset({
     "__import__",
@@ -159,6 +161,27 @@ class _BoundSandboxMethod:
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         return self.evaluator._invoke_bound_method(self.obj, self.name, list(args), kwargs)
+
+
+class _FtqNamespace:
+    """Frozen exported namespace from an included `.ftq` module."""
+
+    def __init__(self, name: str, exports: dict[str, Any]) -> None:
+        self._name = str(name)
+        self._exports = dict(exports)
+
+    def get_export(self, key: str) -> Any:
+        if not isinstance(key, str) or key.startswith("_"):
+            raise ValueError(f"SANDBOX-FORBIDDEN: private attribute {key!r} on module {self._name!r}")
+        if key not in self._exports:
+            raise ValueError(f"NAME-ERROR: module {self._name!r} has no export {key!r}")
+        return self._exports[key]
+
+    def __getitem__(self, key: str) -> Any:
+        return self.get_export(key)
+
+    def __repr__(self) -> str:
+        return f"<ftq_module {self._name!r}>"
 
 
 def _check_ident(name: str, where: str) -> None:
@@ -285,13 +308,25 @@ def _validate_ast(tree: ast.Module) -> None:
 
 
 class _SandboxEvaluator:
-    def __init__(self, builtins_map: dict[str, Any], max_steps: int, max_depth: int, max_alloc: int):
+    def __init__(
+        self,
+        builtins_map: dict[str, Any],
+        max_steps: int,
+        max_depth: int,
+        max_alloc: int,
+        *,
+        include_resolver: Any = None,
+    ):
         self.max_steps = max_steps
         self.max_depth = max_depth
         self.max_alloc = max_alloc
         self.steps = 0
         self.alloc_items = 0
         self.depth = 0
+        self.include_depth = 0
+        self.total_includes = 0
+        self.active_includes: list[str] = []
+        self.include_resolver = include_resolver
         self.active_stack: list[str] = []
         self.builtins_map = dict(builtins_map)
         self._install_tracked_builtins()
@@ -939,7 +974,41 @@ class _SandboxEvaluator:
             "str": _t_str,
             "int": _t_int,
             "abs": _t_abs,
+            "include_ftq": ev._builtin_include,
         })
+
+    def _builtin_include(self, path: Any, sha256: Any = None) -> _FtqNamespace:
+        self._tick(1)
+        if not isinstance(path, str) or not path:
+            raise ValueError("CALL-ERROR: include_ftq(path, sha256) requires non-empty str path")
+        if self.include_resolver is None:
+            raise ValueError("SANDBOX-FORBIDDEN: include_ftq requires ir include_resolver")
+        if self.include_depth >= MAX_INCLUDE_DEPTH:
+            raise ValueError(f"SANDBOX-LIMIT: exceeded include_ftq max depth ({MAX_INCLUDE_DEPTH})")
+        self.total_includes += 1
+        if self.total_includes > MAX_TOTAL_INCLUDES:
+            raise ValueError(f"SANDBOX-LIMIT: exceeded max total include_ftq calls ({MAX_TOTAL_INCLUDES})")
+        with self.include_resolver(path, sha256) as (canon_id, inc_src):
+            if canon_id in self.active_includes:
+                raise ValueError(f"INCLUDE-CYCLE: cyclic include_ftq involving {canon_id!r}")
+            try:
+                inc_tree = ast.parse(inc_src, mode="exec")
+            except SyntaxError as exc:
+                raise ValueError(f"FTQL-SYNTAX-ERROR: {path}: {exc}") from exc
+            _validate_ast(inc_tree)
+            self.include_depth += 1
+            self.active_includes.append(canon_id)
+            try:
+                inc_env = self.run_module(inc_tree)
+            finally:
+                self.active_includes.pop()
+                self.include_depth -= 1
+            exports = {
+                k: v
+                for k, v in inc_env.items()
+                if not k.startswith("_") and k not in self.builtins_map
+            }
+            return _FtqNamespace(canon_id, exports)
 
     def run_module(self, tree: ast.Module) -> dict[str, Any]:
         env: dict[str, Any] = dict(self.builtins_map)
@@ -1051,21 +1120,26 @@ class _SandboxEvaluator:
         for k, v in fn.closure.items():
             if k not in self.builtins_map:
                 bound[k] = v
+        assigned_params: set[str] = set()
         for idx, val in enumerate(pos_args):
-            bound[arg_names[idx]] = val
+            pname = arg_names[idx]
+            bound[pname] = val
+            assigned_params.add(pname)
         for k, v in kw_args.items():
             if k not in arg_names:
                 raise ValueError(f"CALL-ERROR: {fn.name}() got unexpected keyword {k!r}")
-            if k in bound:
+            if k in assigned_params:
                 raise ValueError(f"CALL-ERROR: {fn.name}() got multiple values for {k!r}")
             bound[k] = v
+            assigned_params.add(k)
         for idx in range(n_args):
             aname = arg_names[idx]
-            if aname not in bound:
+            if aname not in assigned_params:
                 def_idx = idx - n_req
                 if def_idx < 0:
                     raise ValueError(f"CALL-ERROR: {fn.name}() missing required argument {aname!r}")
                 bound[aname] = self._eval_expr(fn.args.defaults[def_idx], fn.closure)
+                assigned_params.add(aname)
         self.depth += 1
         self.active_stack.append(fn.name)
         try:
@@ -1212,6 +1286,9 @@ class _SandboxEvaluator:
             allowed = _SAFE_METHODS.get(type(obj))
             if allowed and expr.attr in allowed:
                 return _BoundSandboxMethod(self, obj, expr.attr)
+            if isinstance(obj, _FtqNamespace):
+                self._tick(1)
+                return obj.get_export(expr.attr)
             if isinstance(obj, (Ticks, Rounds, Qubits)) and expr.attr in ("count", "kappa"):
                 return getattr(obj, expr.attr)
             raise ValueError(f"SANDBOX-FORBIDDEN: attribute access .{expr.attr} on {type(obj).__name__} forbidden")
@@ -1310,6 +1387,7 @@ def eval_ftq_source(
     max_depth: int = MAX_DEPTH_DEFAULT,
     max_alloc: int = MAX_ALLOC_ITEMS,
     return_env: bool = False,
+    include_resolver: Any = None,
 ) -> dict[str, Any]:
     """Parse, statically sandbox-check, and deterministically evaluate an FTQL `.ftq` program."""
     if not isinstance(source_text, str):
@@ -1320,7 +1398,13 @@ def eval_ftq_source(
         raise ValueError(f"FTQL-SYNTAX-ERROR: {exc}") from exc
     _validate_ast(tree)
     builtins_map = _safe_builtins(extra_api or {})
-    ev = _SandboxEvaluator(builtins_map, max_steps=max_steps, max_depth=max_depth, max_alloc=max_alloc)
+    ev = _SandboxEvaluator(
+        builtins_map,
+        max_steps=max_steps,
+        max_depth=max_depth,
+        max_alloc=max_alloc,
+        include_resolver=include_resolver,
+    )
     env = ev.run_module(tree)
     if return_env:
         return env

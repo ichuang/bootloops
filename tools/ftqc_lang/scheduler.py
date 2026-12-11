@@ -5,7 +5,7 @@ from __future__ import annotations
 from fractions import Fraction
 from typing import Any
 
-from .units import ceil_div, exact_fraction, exact_nonneg_int, exact_pos_int
+from .units import ceil_div, exact_fraction, exact_nonneg_int, exact_pos_int, raise_refusal
 
 
 def _boxes_overlap_2d(a: dict[str, Any], b: dict[str, Any]) -> bool:
@@ -52,20 +52,50 @@ def _verify_factory_prod_spec(
     retry_cap = exact_pos_int(prod.get("retry_cap", 1), f"{label}.retry_cap")
     out_per = exact_pos_int(prod.get("outputs_per_delivery", 1), f"{label}.outputs_per_delivery")
     if out_per > 1 and not bool(prod.get("batch_correlated", False)):
-        raise ValueError(
-            f"BATCH-CORRELATED-REQUIRED: {label} outputs_per_delivery={out_per} > 1 requires batch_correlated=True"
+        raise_refusal(
+            "BATCH-CORRELATED-REQUIRED",
+            f"BATCH-CORRELATED-REQUIRED: {label} outputs_per_delivery={out_per} > 1 requires batch_correlated=True",
+            explanation={"code": "BATCH-CORRELATED-REQUIRED", "entity": label, "outputs_per_delivery": out_per},
         )
     p_acc = exact_fraction(prod["accept_prob_lower"], f"{label}.accept_prob_lower")
     if not (0 < p_acc <= 1):
         raise ValueError(f"INVALID-FACTORY: {label}.accept_prob_lower must be in (0, 1]")
     if clock_unit == "physical_ticks" and prod.get("factory_clock_unit") == "surface_rounds_unconverted":
-        raise ValueError(f"MIXED-CLOCK-FACTORY-UNIT: {label} marks factory_clock_unit='surface_rounds_unconverted'")
+        raise_refusal(
+            "MIXED-CLOCK-FACTORY-UNIT",
+            f"MIXED-CLOCK-FACTORY-UNIT: {label} marks factory_clock_unit='surface_rounds_unconverted'",
+            explanation={"code": "MIXED-CLOCK-FACTORY-UNIT", "entity": label, "clock_unit": clock_unit},
+        )
     if retry_mode == "parallel":
-        if q_span < deliveries * retry_cap * unit_q or t_span < unit_t:
-            raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: {label} ({q_span}x{t_span}) too small for parallel retry_cap={retry_cap}")
+        req_q = deliveries * retry_cap * unit_q
+        if q_span < req_q or t_span < unit_t:
+            raise_refusal(
+                "FACTORY-FOOTPRINT-MISMATCH",
+                f"FACTORY-FOOTPRINT-MISMATCH: {label} ({q_span}x{t_span}) too small for parallel retry_cap={retry_cap}",
+                explanation={
+                    "code": "FACTORY-FOOTPRINT-MISMATCH",
+                    "entity": label,
+                    "actual_qubits": q_span,
+                    "required_qubits": req_q,
+                    "actual_ticks": t_span,
+                    "required_ticks": unit_t,
+                },
+            )
     elif retry_mode == "sequential":
-        if q_span < unit_q or t_span < deliveries * retry_cap * unit_t:
-            raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: {label} ({q_span}x{t_span}) too small for sequential retry_cap={retry_cap}")
+        req_t = deliveries * retry_cap * unit_t
+        if q_span < unit_q or t_span < req_t:
+            raise_refusal(
+                "FACTORY-FOOTPRINT-MISMATCH",
+                f"FACTORY-FOOTPRINT-MISMATCH: {label} ({q_span}x{t_span}) too small for sequential retry_cap={retry_cap}",
+                explanation={
+                    "code": "FACTORY-FOOTPRINT-MISMATCH",
+                    "entity": label,
+                    "actual_qubits": q_span,
+                    "required_qubits": unit_q,
+                    "actual_ticks": t_span,
+                    "required_ticks": req_t,
+                },
+            )
     elif retry_mode == "pooled":
         pool_size = exact_pos_int(prod["pool_size"], f"{label}.pool_size")
         if pool_size < deliveries:
@@ -119,30 +149,40 @@ def _factory_box_dims(prod: dict[str, Any], *, clock_unit: str | None) -> tuple[
     raise ValueError(f"INVALID-FACTORY: unknown retry_mode {rmode!r}")
 
 
+def _pick_field(prim: dict[str, Any], fallback: dict[str, Any], key: str, default: Any = None) -> Any:
+    val = prim.get(key)
+    if val is not None and val != "auto":
+        return val
+    fval = fallback.get(key)
+    if fval is not None and fval != "auto":
+        return fval
+    return default
+
+
 def _build_pooled_prod(pool_cfg: dict[str, Any], fac_lookup: dict[str, dict[str, Any]]) -> dict[str, Any]:
     rkind = str(pool_cfg["resource"])
     fdecl = fac_lookup.get(rkind, {})
-    unit_q = exact_pos_int(pool_cfg.get("unit_qubits", fdecl.get("unit_qubits", 0)), f"pool({rkind}).unit_qubits")
-    unit_t = exact_pos_int(pool_cfg.get("unit_ticks", fdecl.get("unit_ticks", 0)), f"pool({rkind}).unit_ticks")
-    p_acc = str(pool_cfg.get("accept_prob_lower", fdecl.get("accept_prob_lower") or "1"))
-    out_per = exact_pos_int(pool_cfg.get("outputs_per_delivery", fdecl.get("outputs_per_delivery", 1)), f"pool({rkind}).outputs_per_delivery")
-    deliv = exact_pos_int(pool_cfg.get("deliveries", 1), f"pool({rkind}).deliveries")
+    unit_q = exact_pos_int(_pick_field(pool_cfg, fdecl, "unit_qubits", 0), f"pool({rkind}).unit_qubits")
+    unit_t = exact_pos_int(_pick_field(pool_cfg, fdecl, "unit_ticks", 0), f"pool({rkind}).unit_ticks")
+    p_acc = str(_pick_field(pool_cfg, fdecl, "accept_prob_lower", "1"))
+    out_per = exact_pos_int(_pick_field(pool_cfg, fdecl, "outputs_per_delivery", 1), f"pool({rkind}).outputs_per_delivery")
+    deliv = exact_pos_int(_pick_field(pool_cfg, {}, "deliveries", 1), f"pool({rkind}).deliveries")
     corr_d = exact_pos_int(pool_cfg["corridor_distance"], f"pool({rkind}).corridor_distance")
-    corr_w = exact_pos_int(pool_cfg.get("corr_width", 1), f"pool({rkind}).corr_width")
-    corr_l = exact_pos_int(pool_cfg.get("corr_length", 1), f"pool({rkind}).corr_length")
+    corr_w = exact_pos_int(_pick_field(pool_cfg, {}, "corr_width", 1), f"pool({rkind}).corr_width")
+    corr_l = exact_pos_int(_pick_field(pool_cfg, {}, "corr_length", 1), f"pool({rkind}).corr_length")
     k_out = exact_pos_int(
-        pool_cfg.get("output_patches_per_delivery", fdecl.get("output_patches_per_delivery") or out_per),
+        _pick_field(pool_cfg, fdecl, "output_patches_per_delivery", out_per),
         f"pool({rkind}).output_patches_per_delivery",
     )
     pool_size = exact_pos_int(pool_cfg["pool_size"], f"pool({rkind}).pool_size")
     pool_mux = exact_pos_int(
-        pool_cfg.get("pool_mux_qubits", corr_w * corr_l * (2 * corr_d * corr_d)),
+        _pick_field(pool_cfg, {}, "pool_mux_qubits", corr_w * corr_l * (2 * corr_d * corr_d)),
         f"pool({rkind}).pool_mux_qubits",
     )
     scale_6x = (fdecl.get("kind") == "surface_factory") or bool(pool_cfg.get("surface_round_corridor", False))
     min_drain_phys = (6 if scale_6x else 1) * ceil_div(deliv * k_out, corr_w) * corr_d
     pool_drain = exact_pos_int(
-        pool_cfg.get("pool_drain_ticks", min_drain_phys),
+        _pick_field(pool_cfg, {}, "pool_drain_ticks", min_drain_phys),
         f"pool({rkind}).pool_drain_ticks",
     )
     prod = {
@@ -151,13 +191,9 @@ def _build_pooled_prod(pool_cfg: dict[str, Any], fac_lookup: dict[str, dict[str,
         "deliveries": deliv,
         "accept_prob_lower": p_acc,
         "account_rejection": bool(pool_cfg.get("account_rejection", True)),
-        "batch_correlated": bool(
-            pool_cfg.get("batch_correlated")
-            if pool_cfg.get("batch_correlated") is not None
-            else (fdecl.get("batch_correlated") if fdecl.get("batch_correlated") is not None else out_per > 1)
-        ),
+        "batch_correlated": bool(_pick_field(pool_cfg, fdecl, "batch_correlated", out_per > 1)),
         "retry_mode": "pooled",
-        "retry_cap": exact_pos_int(pool_cfg.get("retry_cap", 1), f"pool({rkind}).retry_cap"),
+        "retry_cap": exact_pos_int(_pick_field(pool_cfg, fdecl, "retry_cap", 1), f"pool({rkind}).retry_cap"),
         "unit_qubits": unit_q,
         "unit_ticks": unit_t,
         "pool_size": pool_size,
@@ -211,21 +247,26 @@ def _synthesize_waves_schedule(
             else:
                 rkind = str(f_spec["resource"])
                 fdecl = fac_lookup.get(rkind, {})
-                unit_q = exact_pos_int(f_spec.get("unit_qubits", fdecl.get("unit_qubits", 0)), f"waves[{w_idx}].fac[{f_idx}].unit_qubits")
-                unit_t = exact_pos_int(f_spec.get("unit_ticks", fdecl.get("unit_ticks", 0)), f"waves[{w_idx}].fac[{f_idx}].unit_ticks")
-                out_per = exact_pos_int(f_spec.get("outputs_per_delivery", fdecl.get("outputs_per_delivery", 1)), "outputs_per_delivery")
+                unit_q = exact_pos_int(_pick_field(f_spec, fdecl, "unit_qubits", 0), f"waves[{w_idx}].fac[{f_idx}].unit_qubits")
+                unit_t = exact_pos_int(_pick_field(f_spec, fdecl, "unit_ticks", 0), f"waves[{w_idx}].fac[{f_idx}].unit_ticks")
+                out_per = exact_pos_int(_pick_field(f_spec, fdecl, "outputs_per_delivery", 1), "outputs_per_delivery")
                 prod = {
                     "kind": rkind,
                     "outputs_per_delivery": out_per,
-                    "deliveries": exact_pos_int(f_spec.get("deliveries", 1), "deliveries"),
-                    "accept_prob_lower": str(f_spec.get("accept_prob_lower", fdecl.get("accept_prob_lower") or "1")),
+                    "deliveries": exact_pos_int(_pick_field(f_spec, {}, "deliveries", 1), "deliveries"),
+                    "accept_prob_lower": str(_pick_field(f_spec, fdecl, "accept_prob_lower", "1")),
                     "account_rejection": bool(f_spec.get("account_rejection", True)),
-                    "batch_correlated": bool(f_spec.get("batch_correlated") if f_spec.get("batch_correlated") is not None else out_per > 1),
+                    "batch_correlated": bool(_pick_field(f_spec, fdecl, "batch_correlated", out_per > 1)),
                     "retry_mode": rmode,
-                    "retry_cap": exact_pos_int(f_spec.get("retry_cap", fdecl.get("retry_cap", 1)), "retry_cap"),
+                    "retry_cap": exact_pos_int(_pick_field(f_spec, fdecl, "retry_cap", 1), "retry_cap"),
                     "unit_qubits": unit_q,
                     "unit_ticks": unit_t,
                 }
+                oppd = _pick_field(f_spec, fdecl, "output_patches_per_delivery")
+                if oppd is not None:
+                    prod["output_patches_per_delivery"] = exact_pos_int(oppd, "output_patches_per_delivery")
+                if fdecl.get("unit_rounds") is not None:
+                    prod["unit_rounds"] = exact_pos_int(fdecl["unit_rounds"], "unit_rounds")
             dq, dt = _factory_box_dims(prod, clock_unit=clock_unit)
             dq = exact_pos_int(f_spec.get("q_span", dq), "factory.q_span")
             dt = exact_pos_int(f_spec.get("t_span", dt), "factory.t_span")
@@ -472,8 +513,16 @@ def compile_and_verify_schedule_and_lowering(
                 sch = str((fdecl or {}).get("scheme", prod.get("scheme", "")) or "")
                 ur = (fdecl or {}).get("unit_rounds", prod.get("unit_rounds"))
                 if sch in SURFACE_ROUND_FACTORY_SCHEMES and ur is not None and int(prod["unit_ticks"]) < 6 * int(ur):
-                    raise ValueError(
-                        f"MIXED-CLOCK-FACTORY-UNIT: factory {b.get('name', rkind)!r} unit_ticks={prod['unit_ticks']} < 6 * {ur} = {6 * int(ur)}"
+                    raise_refusal(
+                        "MIXED-CLOCK-FACTORY-UNIT",
+                        f"MIXED-CLOCK-FACTORY-UNIT: factory {b.get('name', rkind)!r} unit_ticks={prod['unit_ticks']} < 6 * {ur} = {6 * int(ur)}",
+                        explanation={
+                            "code": "MIXED-CLOCK-FACTORY-UNIT",
+                            "entity": str(b.get("name", rkind)),
+                            "actual": int(prod["unit_ticks"]),
+                            "required": 6 * int(ur),
+                            "deficit": 6 * int(ur) - int(prod["unit_ticks"]),
+                        },
                     )
             _verify_factory_prod_spec(prod, qe - qs, te - ts, f"boxes[{idx}]", clock_unit, fdecl=fdecl)
 

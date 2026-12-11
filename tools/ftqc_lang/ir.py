@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
+from fractions import Fraction
 import hashlib
 import json
 from pathlib import Path
@@ -9,7 +11,9 @@ from typing import Any
 
 from .ast_sandbox import eval_ftq_source
 from .netlist_checker import verify_placed_netlist, windows_from_netlist
+from .oracle_queries import OracleQuerySession
 from .scheduler import compile_and_verify_schedule_and_lowering
+from .stdlib import STDLIB_API, STDLIB_FTQ_DIR
 from .types import (
     barrier,
     bridge,
@@ -29,7 +33,7 @@ from .types import (
     windows_from_netlist_spec,
     zone,
 )
-from .units import exact_fraction, rat_str, reject_floats
+from .units import ceil_div, exact_fraction, rat_str, reject_floats
 
 
 def _no_float(tok: str):
@@ -90,7 +94,6 @@ def _resolve_problem_and_qasm(
         if prob.get("sha256") and problem_override is not None:
             raw_obj_sha = sha256_obj(prob_disk)
             if prob["sha256"] != raw_obj_sha and entry_dir is None:
-                # Allow either canonical JSON sha256 or raw file sha256 when entry_dir present
                 raise ValueError(f"HASH-MISMATCH: problem sha256 {prob['sha256']!r} != {raw_obj_sha!r}")
         for key in (
             "algorithm",
@@ -108,33 +111,29 @@ def _resolve_problem_and_qasm(
                 raise ValueError(f"PROBLEM-MISMATCH: inline problem_ref.{key}={prob[key]!r} != pinned {prob_disk[key]!r}")
             if prob.get(key) is None and key in prob_disk:
                 prob[key] = prob_disk[key]
-        if "p" in prob_disk:
-            p_disk = exact_fraction(prob_disk["p"], "problem.p")
-            if prob.get("p") is not None and exact_fraction(prob["p"], "problem_ref.p") != p_disk:
-                raise ValueError(f"PROBLEM-MISMATCH: inline problem_ref.p={prob['p']!r} != pinned {prob_disk['p']!r}")
-            if prob.get("p") is None:
-                prob["p"] = rat_str(p_disk)
-        if "noise_rates" in prob_disk:
-            nr_disk = {k: exact_fraction(v, f"problem.noise_rates.{k}") for k, v in prob_disk["noise_rates"].items()}
-            if prob.get("noise_rates") is not None:
-                nr_in = {k: exact_fraction(v, f"problem_ref.noise_rates.{k}") for k, v in prob["noise_rates"].items()}
-                if nr_in != nr_disk:
-                    raise ValueError("PROBLEM-MISMATCH: inline problem_ref.noise_rates != pinned problem.noise_rates")
-            else:
-                prob["noise_rates"] = {k: rat_str(v) for k, v in nr_disk.items()}
-        if "target_eps" in prob_disk:
-            te = prob_disk["target_eps"]
-            norm_te = normalize_exact(te, "problem.target_eps") if isinstance(te, dict) else rat_str(exact_fraction(te, "problem.target_eps"))
-            if prob.get("target_eps") is not None:
-                norm_in = normalize_exact(prob["target_eps"], "problem_ref.target_eps") if isinstance(prob["target_eps"], dict) else rat_str(exact_fraction(prob["target_eps"], "problem_ref.target_eps"))
-                if norm_in != norm_te:
-                    raise ValueError(f"PROBLEM-MISMATCH: inline problem_ref.target_eps={norm_in!r} != pinned {norm_te!r}")
-            else:
-                prob["target_eps"] = norm_te
-        if prob.get("intrinsic") is None:
-            prob["intrinsic"] = prob_disk.get("intrinsic_spec", {"mode": "exact-zero"})
-        if prob.get("problem_spec") is None and "problem_spec" in prob_disk:
-            prob["problem_spec"] = prob_disk["problem_spec"]
+        if "p" in prob_disk and prob_disk["p"] is not None:
+            dp = rat_str(exact_fraction(prob_disk["p"], "problem.json.p"))
+            if prob.get("p") is not None and prob["p"] != dp:
+                raise ValueError(f"PROBLEM-MISMATCH: inline p={prob['p']!r} != pinned {dp!r}")
+            prob["p"] = dp
+        if "target_eps" in prob_disk and prob_disk["target_eps"] is not None:
+            dte_raw = prob_disk["target_eps"]
+            dte = normalize_exact(dte_raw, "problem.json.target_eps") if isinstance(dte_raw, dict) else rat_str(exact_fraction(dte_raw, "problem.json.target_eps"))
+            if prob.get("target_eps") is not None and prob["target_eps"] != dte:
+                raise ValueError(f"PROBLEM-MISMATCH: inline target_eps={prob['target_eps']!r} != pinned {dte!r}")
+            prob["target_eps"] = dte
+        if "intrinsic_spec" in prob_disk and prob.get("intrinsic") is None:
+            prob["intrinsic"] = normalize_exact(prob_disk["intrinsic_spec"], "problem.json.intrinsic_spec")
+        if "noise_rates" in prob_disk and prob_disk["noise_rates"] is not None and prob.get("noise_rates") is None:
+            prob["noise_rates"] = normalize_exact(prob_disk["noise_rates"], "problem.json.noise_rates")
+        if "problem_spec" in prob_disk and prob_disk["problem_spec"] is not None:
+            if prob.get("problem_spec") is not None and prob["problem_spec"] != normalize_exact(prob_disk["problem_spec"], "problem.json.problem_spec"):
+                raise ValueError("PROBLEM-MISMATCH: inline problem_spec != pinned problem_spec")
+            prob["problem_spec"] = normalize_exact(prob_disk["problem_spec"], "problem.json.problem_spec")
+
+    for req_k in ("algorithm", "interface", "hardware", "connectivity", "noise_model", "p", "target_eps"):
+        if prob.get(req_k) is None:
+            raise ValueError(f"PROBLEM-MISMATCH: missing required field {req_k!r} on problem_ref")
     if prob.get("intrinsic") is None:
         prob["intrinsic"] = {"mode": "exact-zero"}
 
@@ -153,7 +152,6 @@ def _resolve_problem_and_qasm(
     return prob, qasm_text
 
 
-
 def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tuple[dict[str, int], dict[int, int], dict[int, int]]:
     """Extract conservative oracle active window_ticks floors & per-block zone distance/stride."""
     oracle_min: dict[str, int] = {}
@@ -166,6 +164,10 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tupl
     except Exception:
         reg_lookup = None
     aft_zones = [z for z in zones_list if isinstance(z, dict) and z.get("kind") == "aft_lop_cw"]
+    has_non_sp_aft = bool(aft_zones) or any(
+        isinstance(zz, dict) and zz.get("kind") in ("cluster_cert", "percolation_cert", "symplectic_cluster_cert")
+        for zz in zones_list
+    )
     blk_off = 0
     for z in zones_list:
         if not isinstance(z, dict):
@@ -175,10 +177,7 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tupl
         zd = z.get("distance")
         pb = z.get("physical_qubits_per_block")
         wins = z.get("windows") or z.get("terms") or []
-        if zk == "surface_peierls" and not aft_zones and not any(
-            isinstance(zz, dict) and zz.get("kind") in ("cluster_cert", "percolation_cert", "symplectic_cluster_cert")
-            for zz in zones_list
-        ):
+        if zk == "surface_peierls" and not has_non_sp_aft:
             sp_min = 6 * int(zd or 3)
             r_vals = [int(w.get("rounds", zd or 3)) for w in wins if isinstance(w, dict)]
             if r_vals:
@@ -191,6 +190,36 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tupl
             if r_vals:
                 sp_min = 6 * min(r_vals)
             oracle_min["surface_peierls"] = max(oracle_min.get("surface_peierls", 0), sp_min)
+        elif zk == "cluster_cert":
+            cl_wt = 0
+            d_z = int(zd or 3)
+            st_z = int(pb or 0)
+            for w in wins:
+                if not isinstance(w, dict):
+                    continue
+                rid = w.get("registry_id")
+                wt_w = w.get("window_ticks")
+                if rid and reg_lookup is not None and reg_lookup.has_active_registry():
+                    try:
+                        _ent_p, entry_p, _sha_p = reg_lookup._verify_entry_digest(str(rid), w.get("registry_sha256"))
+                        res_p = entry_p.get("result", entry_p)
+                        wt_cand = _ent_p.get("window_ticks") or res_p.get("window_ticks")
+                        if wt_cand is not None:
+                            wt_w = int(wt_cand)
+                        pb_cand = _ent_p.get("physical_qubits_per_block") or res_p.get("physical_qubits_per_block")
+                        if pb_cand is not None:
+                            st_z = max(st_z, int(pb_cand))
+                    except Exception:
+                        pass
+                if wt_w is not None:
+                    cl_wt = max(cl_wt, int(wt_w))
+            if cl_wt > 0:
+                oracle_min["cluster_cert"] = max(oracle_min.get("cluster_cert", 0), cl_wt)
+            for bi in range(blk_off, blk_off + nb):
+                dist_by_blk[bi] = max(dist_by_blk.get(bi, 0), d_z)
+                if st_z > 0:
+                    stride_by_blk[bi] = max(stride_by_blk.get(bi, 0), st_z)
+            blk_off += nb
         elif zk == "aft_lop_cw":
             cx_wt = 0
             d_z = int(zd or 3)
@@ -228,17 +257,338 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tupl
     return oracle_min, dist_by_blk, stride_by_blk
 
 
+def _auto_fill_entry_A2(
+    raw_entry: dict[str, Any],
+    prob: dict[str, Any],
+    oracle_sess: OracleQuerySession,
+) -> dict[str, int]:
+    """A2 Phase 1: Derive omitted/'auto' factory & zone physical_qubits_per_block."""
+    arch = raw_entry["architecture"]
+    if arch.get("mode") != "composed-zones":
+        return {}
+    raw_facs = arch.get("factories", [])
+    prob_p = prob.get("p")
+    prob_nm = str(prob.get("noise_model") or "IID-Dep")
+    prob_nr = prob.get("noise_rates")
+    sched_cu = str(raw_entry["schedule"].get("clock_unit") or "physical_ticks")
+
+    for fdecl in raw_facs:
+        wants_oracle = any(
+            fdecl.get(k) is None for k in ("unit_qubits", "unit_ticks", "accept_prob_lower")
+        )
+        if wants_oracle and prob_p is not None and fdecl.get("kind") in ("surface_factory", "aft_factory", "qldpc_factory"):
+            der = oracle_sess.derive_factory(
+                fdecl,
+                p=prob_p,
+                noise_model=prob_nm,
+                noise_rates=prob_nr if fdecl.get("noise_rates") is None else fdecl["noise_rates"],
+            )
+            if fdecl.get("unit_qubits") is None:
+                fdecl["unit_qubits"] = int(der["unit_qubits"])
+            if fdecl.get("unit_rounds") is None:
+                fdecl["unit_rounds"] = int(der["unit_rounds"])
+            if fdecl.get("unit_ticks") is None:
+                fdecl["unit_ticks"] = int(der["unit_rounds"]) if sched_cu == "surface_rounds" else int(der["unit_ticks"])
+            if fdecl.get("outputs_per_delivery") is None:
+                fdecl["outputs_per_delivery"] = int(der["outputs_per_delivery"])
+            if fdecl.get("output_patches_per_delivery") is None:
+                fdecl["output_patches_per_delivery"] = int(der["output_patches_per_delivery"])
+            if fdecl.get("accept_prob_lower") is None:
+                fdecl["accept_prob_lower"] = rat_str(der["accept_prob_lower"])
+            if fdecl.get("batch_correlated") is None:
+                fdecl["batch_correlated"] = bool(der["batch_correlated"])
+        elif fdecl.get("outputs_per_delivery") is None:
+            fdecl["outputs_per_delivery"] = 1
+
+    for z in arch.get("zones", []):
+        if z.get("physical_qubits_per_block") is None:
+            if z.get("kind") == "surface_peierls" and z.get("distance") is not None:
+                zd_p = int(z["distance"])
+                z["physical_qubits_per_block"] = 2 * zd_p * zd_p
+            else:
+                max_pb = 0
+                for it in (z.get("windows") or z.get("terms") or []):
+                    if isinstance(it, dict) and it.get("registry_id"):
+                        try:
+                            info = oracle_sess.derive_zone_window(
+                                str(it["registry_id"]),
+                                registry_sha256=it.get("registry_sha256"),
+                            )
+                            max_pb = max(max_pb, int(info.get("physical_qubits_per_block", 0)))
+                        except Exception:
+                            pass
+                if max_pb > 0:
+                    z["physical_qubits_per_block"] = max_pb
+    return {}
+
+
+def _auto_fill_schedule_and_bridges_A2(
+    raw_entry: dict[str, Any],
+    prob: dict[str, Any],
+    lcfg_in: dict[str, Any] | None,
+    oracle_sess: OracleQuerySession,
+    z_dist_blk: dict[int, int],
+    synth_min_active: int | None,
+    synth_audit: dict[str, Any] | None,
+) -> None:
+    """A2 Phase 2: Derive omitted/'auto' bridge widths/cuts/qubits & schedule dimensions before scheduler validation."""
+    arch = raw_entry["architecture"]
+    zones_list = arch.get("zones", [])
+    bridges = arch.get("bridges", [])
+    raw_facs = arch.get("factories", [])
+
+    for br in bridges:
+        if br.get("kind") == "placement_b_knill":
+            if br.get("distance") is None and z_dist_blk:
+                br["distance"] = max(z_dist_blk.values())
+            if br.get("b_rounds") is None:
+                if synth_audit is not None and int(synth_audit.get("max_barrier_rounds", 0)) > 0:
+                    br["b_rounds"] = max(int(br.get("distance") or 3), int(synth_audit["max_barrier_rounds"]))
+                elif br.get("distance") is not None:
+                    br["b_rounds"] = int(br["distance"])
+            if br.get("count") is None and synth_audit is not None:
+                br["count"] = max(
+                    1,
+                    int(synth_audit.get("total_barrier_cuts", 0)),
+                    int(synth_audit.get("barrier_count", 0)),
+                )
+            if br.get("bridge_qubits") is None and br.get("distance") is not None:
+                d_br = int(br["distance"])
+                br["bridge_qubits"] = 2 * (2 * d_br * d_br - 1)
+        else:
+            if br.get("bridge_qubits") is None and br.get("registry_id"):
+                zinfo = oracle_sess.derive_zone_window(
+                    str(br["registry_id"]),
+                    registry_sha256=br.get("registry_sha256"),
+                )
+                if int(zinfo.get("physical_qubits_per_block", 0)) > 0:
+                    br["bridge_qubits"] = int(zinfo["physical_qubits_per_block"])
+            if br.get("bridge_qubits") is None:
+                raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: bridge {br.get('bridge_id')!r} missing bridge_qubits")
+            if br.get("count") is None:
+                br["count"] = 1
+
+    sched_cfg = raw_entry["schedule"]
+    skind = sched_cfg.get("sched_kind")
+    if skind in ("waves", "pooled"):
+        if sched_cfg.get("data_qubits") is None and zones_list:
+            sched_cfg["data_qubits"] = sum(
+                int(z.get("n_blocks", 1)) * int(z.get("physical_qubits_per_block") or 0)
+                for z in zones_list
+            )
+        if sched_cfg.get("bridge_qubits") is None:
+            knill_q = sum(int(br.get("bridge_qubits") or 0) for br in bridges if br.get("kind") == "placement_b_knill")
+            non_knill_q = sum(int(br.get("bridge_qubits") or 0) for br in bridges if br.get("kind") != "placement_b_knill")
+            res_bar_q = int((lcfg_in or {}).get("reserved_barrier_qubits") or 0)
+            sched_cfg["bridge_qubits"] = non_knill_q + max(knill_q, res_bar_q)
+
+        te_raw = prob.get("target_eps", "1/1000000")
+        te_eff = te_raw.get("alg_plus", "1/1000000") if isinstance(te_raw, dict) else te_raw
+        max_tail = exact_fraction(te_eff, "target_eps") * Fraction(1, 100)
+        fac_map = {str(f["resource"]): f for f in raw_facs}
+        derived_rcaps: dict[str, int] = {}
+
+        if skind == "waves":
+            waves_list = sched_cfg.get("waves", [])
+            n_w = max(1, len(waves_list))
+            for w in waves_list:
+                if w.get("active_ticks") in (None, "auto") and synth_min_active is not None:
+                    w["active_ticks"] = ceil_div(synth_min_active, n_w)
+                max_box_dt = 0
+                for fbox in w.get("factories", []):
+                    rname = str(fbox.get("resource", ""))
+                    fd = fac_map.get(rname, {})
+                    p_acc_fb = (
+                        fbox.get("accept_prob_lower")
+                        if fbox.get("accept_prob_lower") not in (None, "auto")
+                        else (fd.get("accept_prob_lower") or "1")
+                    )
+                    deliv_fb = int(fbox.get("deliveries", 1))
+                    rmode_fb = str(fbox.get("retry_mode", fd.get("retry_mode", "parallel")))
+                    if fbox.get("retry_cap") in (None, "auto") or (
+                        "retry_cap" not in fbox and fd.get("retry_cap") is None
+                    ):
+                        rc_val = oracle_sess.retry_cap_for_budget(
+                            p_acc_fb,
+                            deliv_fb,
+                            max_tail,
+                            retry_mode=rmode_fb,
+                        )
+                        fbox["retry_cap"] = rc_val
+                    else:
+                        raw_rc = fbox.get("retry_cap") if fbox.get("retry_cap") not in (None, "auto") else fd.get("retry_cap", 1)
+                        rc_val = int(raw_rc or 1)
+                    derived_rcaps[rname] = max(derived_rcaps.get(rname, 1), rc_val)
+
+                    ut_fb = int(
+                        fbox.get("unit_ticks")
+                        if fbox.get("unit_ticks") not in (None, "auto")
+                        else (fd.get("unit_ticks") or 0)
+                    )
+                    if rmode_fb == "sequential":
+                        dt_fb = deliv_fb * rc_val * ut_fb
+                    elif rmode_fb == "pooled":
+                        corr_d = int(fbox.get("corridor_distance", 3))
+                        corr_w = int(fbox.get("corr_width", 1))
+                        k_out = int(
+                            fbox.get("output_patches_per_delivery")
+                            or fd.get("output_patches_per_delivery")
+                            or fbox.get("outputs_per_delivery")
+                            or fd.get("outputs_per_delivery")
+                            or 1
+                        )
+                        scale_6x = (fd.get("kind") == "surface_factory") or bool(fbox.get("surface_round_corridor", False))
+                        drain_d = (6 if scale_6x else 1) * ceil_div(deliv_fb * k_out, corr_w) * corr_d
+                        drain_fb = int(fbox.get("pool_drain_ticks", drain_d))
+                        dt_fb = ut_fb + drain_fb
+                    else:
+                        dt_fb = ut_fb
+                    max_box_dt = max(max_box_dt, dt_fb)
+                if w.get("factory_lead_ticks") in (None, "auto"):
+                    w["factory_lead_ticks"] = max_box_dt
+        elif skind == "pooled":
+            if sched_cfg.get("active_ticks") is None and synth_min_active is not None:
+                sched_cfg["active_ticks"] = synth_min_active
+            fp = sched_cfg.get("factory_pool")
+            if isinstance(fp, dict):
+                rname = str(fp.get("resource", ""))
+                fd = fac_map.get(rname, {})
+                p_acc_fp = (
+                    fp.get("accept_prob_lower")
+                    if fp.get("accept_prob_lower") not in (None, "auto")
+                    else (fd.get("accept_prob_lower") or "1")
+                )
+                deliv_fp = int(fp.get("deliveries", 1))
+                if fp.get("retry_cap") in (None, "auto") or (
+                    "retry_cap" not in fp and fd.get("retry_cap") is None
+                ):
+                    rc_val = oracle_sess.retry_cap_for_budget(
+                        p_acc_fp,
+                        deliv_fp,
+                        max_tail,
+                        retry_mode="pooled",
+                    )
+                    fp["retry_cap"] = rc_val
+                    derived_rcaps[rname] = max(derived_rcaps.get(rname, 1), rc_val)
+
+        for fdecl in raw_facs:
+            if fdecl.get("retry_cap") is None:
+                fdecl["retry_cap"] = derived_rcaps.get(str(fdecl["resource"]), 1)
+    else:
+        for fdecl in raw_facs:
+            if fdecl.get("retry_cap") is None:
+                fdecl["retry_cap"] = 1
+
+
+def _auto_fill_post_schedule_A2(
+    raw_entry: dict[str, Any],
+    sched_out: dict[str, Any],
+    audit_nl: dict[str, Any] | None,
+    oracle_sess: OracleQuerySession,
+) -> None:
+    """A2 Phase 3: Fill omitted/'auto' zone window counts & bridge cut counts after schedule & netlist audit."""
+    arch = raw_entry["architecture"]
+    d_live_eff = int(sched_out["D_ticks"])
+    for z in arch.get("zones", []):
+        nb_z = int(z.get("n_blocks", 1))
+        for list_key in ("terms", "windows"):
+            for item in (z.get(list_key) or []):
+                if not isinstance(item, dict):
+                    continue
+                if item.get("count") in (None, "auto"):
+                    role_i = str(item.get("role", ""))
+                    if role_i in ("cnot", "cx", "active") and audit_nl is not None:
+                        item["count"] = max(1, int(audit_nl.get("nontrivial_lop_window_count", 1)))
+                    else:
+                        wt_i = item.get("window_ticks")
+                        if wt_i is None and item.get("registry_id"):
+                            try:
+                                info = oracle_sess.derive_zone_window(
+                                    str(item["registry_id"]),
+                                    registry_sha256=item.get("registry_sha256"),
+                                )
+                                wt_i = int(info.get("window_ticks", 0)) or None
+                            except Exception:
+                                wt_i = None
+                        if wt_i is None:
+                            if item.get("kind") == "surface_cw_partition":
+                                wt_i = 6 * int(item.get("num_rounds", z.get("distance") or 3))
+                            else:
+                                wt_i = 6 * int(item.get("rounds", item.get("distance") or z.get("distance") or 3))
+                        item["count"] = nb_z * max(1, ceil_div(d_live_eff, max(1, int(wt_i))))
+    for br in arch.get("bridges", []):
+        if br.get("count") is None:
+            if br.get("kind") == "placement_b_knill" and audit_nl is not None:
+                br["count"] = max(
+                    1,
+                    int(audit_nl.get("total_barrier_cuts", 0)),
+                    int(audit_nl.get("barrier_count", 0)),
+                )
+            else:
+                br["count"] = 1
+
+
 def eval_ftq_to_ir(
     source_text: str,
     *,
     entry_dir: Path | None = None,
     problem_override: dict[str, Any] | None = None,
     qasm_override: str | None = None,
+    registry_manifest: Path | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     """Evaluate `.ftq` source in the AST sandbox and compile into canonical `ftqc_cert_ir-1`."""
     from . import FTQL_VERSION, IR_SCHEMA
 
-    api = {
+    oracle_sess = OracleQuerySession(
+        entry_dir=entry_dir,
+        problem_override=problem_override,
+        registry_manifest=registry_manifest,
+    )
+
+    includes_recorded: list[dict[str, str]] = []
+    include_seen: dict[str, str] = {}
+    include_active_stack: list[str] = []
+
+    @contextmanager
+    def _include_resolver(inc_path: str, exp_sha: Any):
+        if not isinstance(exp_sha, str) or len(exp_sha) != 64 or not all(c in "0123456789abcdefABCDEF" for c in exp_sha):
+            raise ValueError(f"INCLUDE-UNPINNED: include_ftq({inc_path!r}) requires 64-hex sha256 pin")
+        want_sha = exp_sha.lower()
+        if inc_path.startswith("stdlib:"):
+            rel = inc_path[len("stdlib:"):]
+            if not rel or rel.startswith("/") or "\\" in rel:
+                raise ValueError(f"SANDBOX-FORBIDDEN: invalid stdlib include path {inc_path!r}")
+            root = STDLIB_FTQ_DIR.resolve()
+            target = root.joinpath(rel).resolve()
+            canon_key = f"stdlib:{rel}"
+        else:
+            if entry_dir is None:
+                raise ValueError(f"SANDBOX-FORBIDDEN: relative include_ftq({inc_path!r}) requires entry_dir")
+            root = entry_dir.resolve()
+            target = root.joinpath(inc_path).resolve()
+            canon_key = f"entry:{inc_path}"
+        try:
+            target.relative_to(root)
+        except ValueError:
+            raise ValueError(f"SANDBOX-FORBIDDEN: include_ftq path {inc_path!r} escapes sandbox root") from None
+        if canon_key in include_active_stack:
+            raise ValueError(f"INCLUDE-CYCLE: cyclic include_ftq involving {inc_path!r}")
+        if not target.is_file():
+            raise ValueError(f"MISSING-EXTERNAL-FILE: include_ftq file {inc_path!r} not found")
+        raw_bytes = target.read_bytes()
+        actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+        if actual_sha != want_sha:
+            raise ValueError(f"HASH-MISMATCH: include_ftq({inc_path!r}) sha256 {want_sha!r} != {actual_sha!r}")
+        if canon_key not in include_seen:
+            include_seen[canon_key] = actual_sha
+            includes_recorded.append({"path": inc_path, "sha256": actual_sha})
+        include_active_stack.append(canon_key)
+        try:
+            yield (inc_path, raw_bytes.decode("utf-8"))
+        finally:
+            include_active_stack.pop()
+
+    api: dict[str, Any] = {
         "problem_ref": problem_ref,
         "qasm_ref": qasm_ref,
         "zone": zone,
@@ -256,7 +606,10 @@ def eval_ftq_to_ir(
         "legacy_engine": legacy_engine,
         "entry": entry,
     }
-    raw_entry = eval_ftq_source(source_text, extra_api=api)
+    api.update(STDLIB_API)
+    api.update(oracle_sess.sandbox_api())
+
+    raw_entry = eval_ftq_source(source_text, extra_api=api, include_resolver=_include_resolver)
     # Track whether division label came from .ftq itself vs inherited sibling problem.json
     prob_explicit_div = raw_entry["problem"].get("division_name") is not None or raw_entry["problem"].get("division_id") is not None
     prob, qasm_text = _resolve_problem_and_qasm(
@@ -286,109 +639,155 @@ def eval_ftq_to_ir(
                 )
             legacy_flags.append(f"DIVISION-LABEL-MISMATCH:{div_lbl}")
 
-    lcfg_in = dict(raw_entry["lowering"]) if isinstance(raw_entry.get("lowering"), dict) else None
-    if lcfg_in is not None and isinstance(lcfg_in.get("placed_windows"), dict) and lcfg_in["placed_windows"].get("_ftql_kind") == "netlist_windows_auto":
-        if qasm_text is None:
-            raise ValueError("WINDOW-COVERAGE-GAP: windows_from_netlist requires pinned qasm3 circuit text")
-        wcfg = lcfg_in["placed_windows"]
-        mt_eff = wcfg.get("magic_templates") if wcfg.get("magic_templates") is not None else lcfg_in.get("magic_templates")
-        if lcfg_in.get("magic_templates") is None and mt_eff is not None:
-            lcfg_in["magic_templates"] = mt_eff
-        synth = windows_from_netlist(
-            qasm_text=qasm_text,
-            magic_templates=mt_eff,
-            max_support=int(wcfg["max_support"]),
-            window_ticks_map=wcfg.get("window_ticks_map"),
-            barrier_rounds=int(wcfg["barrier_rounds"]),
-            barrier_ancilla_qubits=int(wcfg["barrier_ancilla_qubits"]),
-            barrier_ticks=wcfg.get("barrier_ticks"),
-            reaction_latency_ticks=int(wcfg.get("reaction_latency_ticks", lcfg_in.get("reaction_latency_ticks", 0))),
-            reserved_barrier_qubits=(
-                wcfg["reserved_barrier_qubits"]
-                if wcfg.get("reserved_barrier_qubits") is not None
-                else lcfg_in.get("reserved_barrier_qubits")
-            ),
-            default_cert_kind=wcfg.get("default_cert_kind"),
-        )
-        lcfg_in["placed_windows"] = synth["placed_windows"]
-        if lcfg_in.get("reserved_barrier_qubits") is None:
-            lcfg_in["reserved_barrier_qubits"] = synth["reserved_barrier_qubits"]
+    reg_ctx = nullcontext()
+    if registry_manifest is not None:
+        from ftqc import registry as ftqc_reg
 
-    schema_ver = raw_entry.get("schema_version")
-    cert_schema = raw_entry.get("cert_schema")
-    strict_v4 = bool(schema_ver == 4 or cert_schema == "ftqc_algo_cert-4" or raw_entry["architecture"]["mode"] == "composed-zones")
-    strict_v3 = bool(strict_v4 or raw_entry.get("strict_competition", True) or schema_ver == 3 or cert_schema == "ftqc_algo_cert-3")
-    req_zw = bool(raw_entry["schedule"].get("require_zero_wait", False))
+        if not ftqc_reg.has_active_registry():
+            reg_ctx = ftqc_reg.registry_scope(registry_manifest)
 
-    sched_out, lmap_out = compile_and_verify_schedule_and_lowering(
-        sched_cfg=raw_entry["schedule"],
-        lowering_cfg=lcfg_in,
-        factories_decl=raw_entry["architecture"].get("factories", []),
-        problem_meta=prob,
-        qasm_text=qasm_text,
-        strict_v3=strict_v3,
-        strict_v4=strict_v4,
-        require_zero_wait=req_zw,
-    )
+    with reg_ctx:
+        _auto_fill_entry_A2(raw_entry, prob, oracle_sess)
 
-    arch_mode = raw_entry["architecture"]["mode"]
-    strict_nl = raw_entry.get("strict_netlist")
-    enforce_netlist = bool(strict_nl) or (
-        isinstance(lmap_out, dict) and lmap_out.get("placed_windows") is not None
-    ) or (arch_mode == "composed-zones" and strict_nl is not False and qasm_text is not None)
-
-    window_binding = "unbound-legacy"
-    if enforce_netlist:
-        if qasm_text is None:
-            raise ValueError("WINDOW-COVERAGE-GAP: strict_netlist requires pinned qasm3 netlist")
-        if lmap_out is None:
-            lmap_out = {"reaction_latency_ticks": 0, "omit_spectator_idles": False}
-        pw = lmap_out.get("placed_windows") if isinstance(lmap_out.get("placed_windows"), list) else []
-        act_boxes = [b for b in sched_out["boxes"] if b.get("kind") == "active"]
-        act_span = (
-            max(int(b["t_end"]) for b in act_boxes) - min(int(b["t_start"]) for b in act_boxes)
-            if act_boxes
-            else int(sched_out["D_ticks"])
-        )
-        bridges_nl = raw_entry["architecture"].get("bridges", [])
-        res_bar = lmap_out.get("reserved_barrier_qubits")
-        if res_bar is None:
-            res_bar = sum(
-                int(br.get("bridge_qubits", 0))
-                for br in bridges_nl
-                if br.get("kind") == "placement_b_knill"
-            )
-        res_br_q: int | None = None
+        oracle_min_wt: dict[str, int] = {}
+        z_dist_blk: dict[int, int] = {}
+        z_stride_blk: dict[int, int] = {}
         if arch_mode == "composed-zones":
-            fac_q_nl = sum(
-                int(b["q_end"]) - int(b["q_start"])
-                for b in sched_out.get("boxes", [])
-                if b.get("kind") == "factory"
+            oracle_min_wt, z_dist_blk, z_stride_blk = _derive_netlist_oracle_constraints(
+                raw_entry["architecture"].get("zones", [])
             )
-            zone_q_nl = sum(
-                int(z.get("n_blocks", 1)) * int(z.get("physical_qubits_per_block") or 0)
-                for z in raw_entry["architecture"].get("zones", [])
+
+        lcfg_in = dict(raw_entry["lowering"]) if isinstance(raw_entry.get("lowering"), dict) else None
+        synth_min_active: int | None = None
+        synth_audit: dict[str, Any] | None = None
+        if lcfg_in is not None and isinstance(lcfg_in.get("placed_windows"), dict) and lcfg_in["placed_windows"].get("_ftql_kind") == "netlist_windows_auto":
+            if qasm_text is None:
+                raise ValueError("WINDOW-COVERAGE-GAP: windows_from_netlist requires pinned qasm3 circuit text")
+            wcfg = lcfg_in["placed_windows"]
+            mt_eff = wcfg.get("magic_templates") if wcfg.get("magic_templates") is not None else lcfg_in.get("magic_templates")
+            if lcfg_in.get("magic_templates") is None and mt_eff is not None:
+                lcfg_in["magic_templates"] = mt_eff
+            b_dist_eff = wcfg.get("barrier_distance")
+            if b_dist_eff is None and wcfg.get("endpoint_closed"):
+                b_dist_eff = max([int(wcfg["barrier_rounds"])] + list(z_dist_blk.values()))
+            b_anc_eff = wcfg.get("barrier_ancilla_qubits")
+            if b_anc_eff is None:
+                d_ref = int(b_dist_eff or wcfg["barrier_rounds"])
+                b_anc_eff = max([2 * d_ref * d_ref, 2 * (2 * d_ref * d_ref - 1)] + [2 * int(st) for st in z_stride_blk.values()])
+            synth = windows_from_netlist(
+                qasm_text=qasm_text,
+                magic_templates=mt_eff,
+                max_support=int(wcfg["max_support"]),
+                window_ticks_map=wcfg.get("window_ticks_map"),
+                barrier_rounds=int(wcfg["barrier_rounds"]),
+                barrier_ancilla_qubits=int(b_anc_eff),
+                barrier_ticks=wcfg.get("barrier_ticks"),
+                reaction_latency_ticks=int(wcfg.get("reaction_latency_ticks", lcfg_in.get("reaction_latency_ticks", 0))),
+                reserved_barrier_qubits=(
+                    wcfg["reserved_barrier_qubits"]
+                    if wcfg.get("reserved_barrier_qubits") is not None
+                    else lcfg_in.get("reserved_barrier_qubits")
+                ),
+                default_cert_kind=wcfg.get("default_cert_kind"),
+                barrier_distance=b_dist_eff,
+                barrier_ancilla_per_block=bool(wcfg.get("barrier_ancilla_per_block", False)),
+                oracle_min_window_ticks=oracle_min_wt or None,
+                endpoint_closed=bool(wcfg.get("endpoint_closed", False)),
             )
-            res_br_q = max(0, int(sched_out["Q_peak"]) - fac_q_nl - zone_q_nl - int(res_bar))
-        oracle_min_wt, z_dist_blk, z_stride_blk = _derive_netlist_oracle_constraints(raw_entry["architecture"].get("zones", []))
-        audit_nl = verify_placed_netlist(
-            qasm_text=qasm_text,
-            placed_windows=pw,
-            magic_templates=lmap_out.get("magic_templates"),
-            reaction_latency_ticks=int(lmap_out.get("reaction_latency_ticks", 0)),
-            active_span_ticks=act_span,
-            reserved_barrier_qubits=int(res_bar),
-            bridges=bridges_nl,
-            min_aft_windows_declared=(lmap_out.get("extras") or {}).get("min_aft_windows"),
-            connectivity=prob.get("connectivity"),
-            division_name=div_lbl or None,
-            reserved_bridge_qubits=res_br_q,
-            oracle_min_window_ticks=oracle_min_wt or None,
-            zone_distance_by_block=z_dist_blk or None,
-            zone_stride_by_block=z_stride_blk or None,
+            lcfg_in["placed_windows"] = synth["placed_windows"]
+            if lcfg_in.get("reserved_barrier_qubits") is None:
+                lcfg_in["reserved_barrier_qubits"] = synth["reserved_barrier_qubits"]
+            synth_min_active = int(synth["min_active_ticks"])
+            synth_audit = synth["audit"]
+
+        _auto_fill_schedule_and_bridges_A2(
+            raw_entry,
+            prob,
+            lcfg_in,
+            oracle_sess,
+            z_dist_blk,
+            synth_min_active,
+            synth_audit,
         )
-        lmap_out["netlist_audit"] = audit_nl
-        window_binding = "strict-placed"
+
+        schema_ver = raw_entry.get("schema_version")
+        cert_schema = raw_entry.get("cert_schema")
+        strict_v4 = bool(schema_ver == 4 or cert_schema == "ftqc_algo_cert-4" or raw_entry["architecture"]["mode"] == "composed-zones")
+        strict_v3 = bool(strict_v4 or raw_entry.get("strict_competition", True) or schema_ver == 3 or cert_schema == "ftqc_algo_cert-3")
+        req_zw = bool(raw_entry["schedule"].get("require_zero_wait", False))
+
+        sched_out, lmap_out = compile_and_verify_schedule_and_lowering(
+            sched_cfg=raw_entry["schedule"],
+            lowering_cfg=lcfg_in,
+            factories_decl=raw_entry["architecture"].get("factories", []),
+            problem_meta=prob,
+            qasm_text=qasm_text,
+            strict_v3=strict_v3,
+            strict_v4=strict_v4,
+            require_zero_wait=req_zw,
+        )
+
+        enforce_netlist = bool(strict_nl) or (
+            isinstance(lmap_out, dict) and lmap_out.get("placed_windows") is not None
+        ) or (arch_mode == "composed-zones" and strict_nl is not False and qasm_text is not None)
+
+        window_binding = "unbound-legacy"
+        audit_nl: dict[str, Any] | None = None
+        if enforce_netlist:
+            if qasm_text is None:
+                raise ValueError("WINDOW-COVERAGE-GAP: strict_netlist requires pinned qasm3 netlist")
+            if lmap_out is None:
+                lmap_out = {"reaction_latency_ticks": 0, "omit_spectator_idles": False}
+            pw = lmap_out.get("placed_windows") if isinstance(lmap_out.get("placed_windows"), list) else []
+            act_boxes = [b for b in sched_out["boxes"] if b.get("kind") == "active"]
+            act_span = (
+                max(int(b["t_end"]) for b in act_boxes) - min(int(b["t_start"]) for b in act_boxes)
+                if act_boxes
+                else int(sched_out["D_ticks"])
+            )
+            bridges_nl = raw_entry["architecture"].get("bridges", [])
+            res_bar = lmap_out.get("reserved_barrier_qubits")
+            if res_bar is None:
+                res_bar = sum(
+                    int(br.get("bridge_qubits", 0))
+                    for br in bridges_nl
+                    if br.get("kind") == "placement_b_knill"
+                )
+            res_br_q: int | None = None
+            if arch_mode == "composed-zones":
+                fac_q_nl = sum(
+                    int(b["q_end"]) - int(b["q_start"])
+                    for b in sched_out.get("boxes", [])
+                    if b.get("kind") == "factory"
+                )
+                zone_q_nl = sum(
+                    int(z.get("n_blocks", 1)) * int(z.get("physical_qubits_per_block") or 0)
+                    for z in raw_entry["architecture"].get("zones", [])
+                )
+                res_br_q = max(0, int(sched_out["Q_peak"]) - fac_q_nl - zone_q_nl - int(res_bar))
+            if not oracle_min_wt and not z_dist_blk and not z_stride_blk:
+                oracle_min_wt, z_dist_blk, z_stride_blk = _derive_netlist_oracle_constraints(raw_entry["architecture"].get("zones", []))
+            audit_nl = verify_placed_netlist(
+                qasm_text=qasm_text,
+                placed_windows=pw,
+                magic_templates=lmap_out.get("magic_templates"),
+                reaction_latency_ticks=int(lmap_out.get("reaction_latency_ticks", 0)),
+                active_span_ticks=act_span,
+                reserved_barrier_qubits=int(res_bar),
+                bridges=bridges_nl,
+                min_aft_windows_declared=(lmap_out.get("extras") or {}).get("min_aft_windows"),
+                connectivity=prob.get("connectivity"),
+                division_name=div_lbl or None,
+                reserved_bridge_qubits=res_br_q,
+                oracle_min_window_ticks=oracle_min_wt or None,
+                zone_distance_by_block=z_dist_blk or None,
+                zone_stride_by_block=z_stride_blk or None,
+            )
+            lmap_out["netlist_audit"] = audit_nl
+            window_binding = "strict-placed"
+
+        if arch_mode == "composed-zones":
+            _auto_fill_post_schedule_A2(raw_entry, sched_out, audit_nl, oracle_sess)
 
     qasm_ir = None
     if raw_entry.get("qasm") is not None:
@@ -397,7 +796,7 @@ def eval_ftq_to_ir(
             qasm_ir["problem_spec"] = prob["problem_spec"]
 
     src_sha = hashlib.sha256(source_text.encode("utf-8")).hexdigest()
-    ir_core = {
+    ir_core: dict[str, Any] = {
         "schema": IR_SCHEMA,
         "ftql_version": FTQL_VERSION,
         "entry_source_sha256": src_sha,
@@ -439,6 +838,8 @@ def eval_ftq_to_ir(
         "lowering": normalize_exact(lmap_out, "ir.lowering") if lmap_out is not None else None,
         "schedule": normalize_exact(sched_out, "ir.schedule"),
     }
+    if includes_recorded:
+        ir_core["includes"] = normalize_exact(includes_recorded, "ir.includes")
     reject_floats(ir_core, "ir")
     ir_sha = sha256_obj(ir_core)
     ir_core["ir_sha256"] = ir_sha
@@ -451,6 +852,7 @@ def compile_ftq_source(
     entry_dir: Path | None = None,
     problem_override: dict[str, Any] | None = None,
     qasm_override: str | None = None,
+    registry_manifest: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Compile `.ftq` source text into `(ir_dict, algorithm_cert_spec_dict)`."""
     from .lower import lower_ir_to_spec
@@ -460,6 +862,7 @@ def compile_ftq_source(
         entry_dir=entry_dir,
         problem_override=problem_override,
         qasm_override=qasm_override,
+        registry_manifest=registry_manifest,
     )
     spec = lower_ir_to_spec(ir_doc, entry_dir=entry_dir, qasm_text=qasm_text)
     return ir_doc, spec
@@ -470,6 +873,7 @@ def compile_ftq_file(
     *,
     problem_override: dict[str, Any] | None = None,
     qasm_override: str | None = None,
+    registry_manifest: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Compile a `.ftq` file on disk into `(ir_dict, algorithm_cert_spec_dict)`."""
     ftq_p = Path(ftq_path).resolve()
@@ -479,6 +883,7 @@ def compile_ftq_file(
         entry_dir=ftq_p.parent,
         problem_override=problem_override,
         qasm_override=qasm_override,
+        registry_manifest=registry_manifest,
     )
 
 
@@ -499,7 +904,7 @@ def verify_ftq_ir_binding(ftq_path: Path, ir_doc: dict[str, Any], spec: dict[str
         raise ValueError(f"HASH-MISMATCH: ir.ir_sha256={ir_doc.get('ir_sha256')!r} != computed {calc_ir_sha!r}")
     re_ir, re_spec = compile_ftq_file(ftq_p)
     if re_ir.get("ir_sha256") != ir_doc.get("ir_sha256"):
-        raise ValueError("HASH-MISMATCH: recompiled IR digest disagrees with stored ir.json")
-    if spec is not None and canonical_json(re_spec) != canonical_json(spec):
-        raise ValueError("HASH-MISMATCH: compiled spec.json diverges from .ftq compilation output")
-    return {"entry_source_sha256": src_sha, "ir_sha256": calc_ir_sha, "spec_sha256": sha256_obj(re_spec)}
+        raise ValueError(f"HASH-MISMATCH: recompiled ir_sha256={re_ir.get('ir_sha256')!r} != {ir_doc.get('ir_sha256')!r}")
+    if spec is not None and canonical_json(spec) != canonical_json(re_spec):
+        raise ValueError("SPEC-FTQ-MISMATCH: spec.json differs canonically from recompiled .ftq")
+    return {"verified": True, "ir_sha256": calc_ir_sha, "spec_sha256": sha256_obj(lower_ir_to_spec(re_ir, entry_dir=ftq_p.parent))}
