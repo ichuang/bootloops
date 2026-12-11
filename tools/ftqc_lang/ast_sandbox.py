@@ -672,7 +672,22 @@ class _SandboxEvaluator:
         op_fn = _BIN_OPS.get(op_type)
         if op_fn is None:
             raise ValueError(f"SANDBOX-FORBIDDEN: binop {op_type.__name__} forbidden")
-        return op_fn(left, right)
+        if op_type in (ast.Add, ast.Sub, ast.Mult) and isinstance(left, int) and isinstance(right, int):
+            li = int(left)
+            ri = int(right)
+            check_int_bits(li, f"binop {op_type.__name__} lhs")
+            check_int_bits(ri, f"binop {op_type.__name__} rhs")
+            if op_type is ast.Mult:
+                precheck_int_mul(li, ri, label="int '*'")
+        res = op_fn(left, right)
+        if isinstance(res, int) and not isinstance(res, bool):
+            check_int_bits(res, f"binop {op_type.__name__} result")
+        elif isinstance(res, Rat):
+            check_int_bits(res.value.numerator, f"binop {op_type.__name__} num")
+            check_int_bits(res.value.denominator, f"binop {op_type.__name__} den")
+        elif isinstance(res, (Qubits, Ticks, Rounds)):
+            check_int_bits(res.value, f"binop {op_type.__name__} unit")
+        return res
 
     def _safe_sorted(self, seq: Any, *, reverse: bool = False) -> list[Any]:
         items = self._iter_items_tracked(seq, charge_alloc=True)
@@ -794,8 +809,13 @@ class _SandboxEvaluator:
                     raise ValueError("TYPE-ERROR: str.replace() requires str arguments")
                 self._tick(max(1, len(obj)))
                 cnt = obj.count(old_s) if old_s else (len(obj) + 1)
-                if len(pos_args) == 3 and type(pos_args[2]) is int:
-                    cnt = min(cnt, max(0, pos_args[2]))
+                if len(pos_args) == 3:
+                    c_arg = pos_args[2]
+                    if not isinstance(c_arg, int):
+                        raise ValueError("TYPE-ERROR: str.replace() count must be int")
+                    c_int = int(c_arg)
+                    if c_int >= 0:
+                        cnt = min(cnt, c_int)
                 out_len = len(obj) + cnt * (len(new_s) - len(old_s))
                 if out_len > MAX_STR_LEN:
                     raise ValueError(f"SANDBOX-LIMIT: str.replace() exceeds MAX_STR_LEN ({MAX_STR_LEN})")

@@ -240,6 +240,9 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tupl
                 rid = w.get("registry_id")
                 role = str(w.get("role", ""))
                 wt_w = w.get("window_ticks")
+                bsup_w = int(w.get("blocks", w.get("blocks_support", 1)) or 1)
+                ops_w = w.get("ops") or ()
+                has_cx_w = any(isinstance(op, (list, tuple)) and op and str(op[0]).upper() in ("CX", "CNOT", "CZ", "SWAP") for op in ops_w)
                 if rid and reg_lookup is not None and reg_lookup.has_active_registry():
                     try:
                         _ent_p, entry_p, _sha_p = reg_lookup._verify_entry_digest(str(rid), w.get("registry_sha256"))
@@ -252,9 +255,11 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tupl
                             d_z = max(d_z, int(res_p["distance"]))
                         if "physical_qubits_per_block" in res_p:
                             st_z = max(st_z, int(res_p["physical_qubits_per_block"]))
+                        if "active_support_size" in res_p:
+                            bsup_w = max(bsup_w, int(res_p["active_support_size"]))
                     except Exception:
                         pass
-                if wt_w is not None and role in ("cnot", "cx", "active"):
+                if wt_w is not None and (role in ("cnot", "cx", "active") or bsup_w >= 2 or has_cx_w):
                     cx_wt = max(cx_wt, int(wt_w))
             if cx_wt > 0:
                 oracle_min["role:cnot"] = max(oracle_min.get("role:cnot", 0), cx_wt)

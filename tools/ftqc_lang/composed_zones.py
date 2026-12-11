@@ -447,6 +447,11 @@ def _eval_zone(
                 cert_pb_w = int(vreg["physical_qubits_per_block"])
                 wt, pb = _checked_cert_bounds(ws, int(vreg["window_ticks"]), cert_pb_w, f"zone({zid}).windows[{widx}]")
                 cert_min_pb = max(cert_min_pb, cert_pb_w)
+                bsup_v = int(vreg.get("active_support_size", ws.get("blocks", 1)))
+                ops_v = ws.get("ops") or vreg.get("ops") or ()
+                has_cx_v = any(isinstance(op, (list, tuple)) and op and str(op[0]).upper() in ("CX", "CNOT", "CZ", "SWAP") for op in ops_v)
+                raw_role_v = ws.get("role")
+                eff_role_v = str(raw_role_v) if raw_role_v is not None else ("cnot" if (bsup_v >= 2 or has_cx_v) else "memory")
                 blk_item = {
                     "zone_id": zid,
                     "name": ws.get("name", vreg["registry_id"]),
@@ -455,10 +460,10 @@ def _eval_zone(
                     "registry_id": vreg["registry_id"],
                     "registry_sha256": vreg["sha256"],
                     "sector": str(ws.get("sector", vreg.get("sector", "XZ"))).upper(),
-                    "role": str(ws.get("role", "memory")),
+                    "role": eff_role_v,
                     "distance": d_circ,
                     "d_circ": d_circ,
-                    "blocks_support": int(vreg.get("active_support_size", ws.get("blocks", 1))),
+                    "blocks_support": bsup_v,
                     "window_ticks": wt,
                     "physical_qubits_per_block": pb,
                     "count": wcnt,
@@ -495,13 +500,17 @@ def _eval_zone(
                 cert_pb_w = int(cspec["stride"])
                 wt, pb = _checked_cert_bounds(ws, int(res["ticks"]), cert_pb_w, f"zone({zid}).windows[{widx}]")
                 cert_min_pb = max(cert_min_pb, cert_pb_w)
+                ops_w = ws.get("ops") or ()
+                has_cx_w = any(isinstance(op, (list, tuple)) and op and str(op[0]).upper() in ("CX", "CNOT", "CZ", "SWAP") for op in ops_w)
+                raw_role_w = ws.get("role")
+                eff_role_w = str(raw_role_w) if raw_role_w is not None else ("cnot" if (blocks_n >= 2 or has_cx_w) else "memory")
                 blk_item = {
                     "zone_id": zid,
                     "name": res["name"],
                     "kind": "surface_lop",
                     "source": "live_lop_projector",
                     "sector": str(ws.get("sector", "XZ")).upper(),
-                    "role": str(ws.get("role", "memory")),
+                    "role": eff_role_w,
                     "distance": d,
                     "d_circ": d_circ,
                     "blocks_support": blocks_n,
@@ -557,7 +566,10 @@ def _eval_zone(
             min_order = ord_h if min_order is None else min(min_order, ord_h)
             phys_per_blk = max(phys_per_blk, pb)
             win_summaries.append(blk_item)
-            if blk_item["role"] in ("", "spectator_idle", "data_window", "memory", "idle"):
+            if (
+                blk_item["role"] in ("", "spectator_idle", "data_window", "memory", "idle")
+                and int(blk_item.get("blocks_support", 1)) < 2
+            ):
                 mem_summaries.append(blk_item)
         aft_containment_mode = _check_unpaid_window_cut(zid, n_blocks, mem_summaries, d_live, has_knill_barrier, has_netlist_audit=has_netlist_audit)
 
@@ -885,7 +897,12 @@ def _eval_zone(
         zone_d_list.append(int(z["distance"]))
     zone_dist = max(zone_d_list) if zone_d_list else 3
     oracle_cnot_wt = max(
-        (int(w["window_ticks"]) for w in win_summaries if w.get("kind") == "surface_lop" and str(w.get("role", "")) in ("cnot", "cx", "active")),
+        (
+            int(w["window_ticks"])
+            for w in win_summaries
+            if w.get("kind") == "surface_lop"
+            and (str(w.get("role", "")) in ("cnot", "cx", "active") or int(w.get("blocks_support", 1)) >= 2)
+        ),
         default=0,
     )
     oracle_cluster_wt = max(

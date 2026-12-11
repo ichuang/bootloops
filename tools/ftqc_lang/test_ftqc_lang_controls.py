@@ -1094,6 +1094,54 @@ ENTRY = entry(
                 reserved_barrier_qubits=0,
             )
 
+        # C131 regression: 2-block aft_lop_cw window with role omitted/forged must still enforce role:cnot floor
+        from ftqc_lang.composed_zones import eval_composed_zones_ft_bound, validate_netlist_against_composed_zones
+        from ftqc_lang.ir import _derive_netlist_oracle_constraints
+
+        for role_kw in ({}, {"role": "memory"}):
+            om_min, _, _ = _derive_netlist_oracle_constraints([{
+                "zone_id": "aft_omit",
+                "kind": "aft_lop_cw",
+                "n_blocks": 2,
+                "k_block": 1,
+                "distance": 3,
+                "physical_qubits_per_block": 40,
+                "windows": [
+                    {"kind": "surface_lop", "distance": 3, "blocks": 2, "window_ticks": 18, **role_kw},
+                ],
+            }])
+            self.assertEqual(om_min.get("role:cnot"), 18)
+            self.assertEqual(om_min.get("surface_lop"), 18)
+
+        ft_omit = {
+            "engine": "composed-zones",
+            "live_duration_ticks": 36,
+            "zones": [{
+                "zone_id": "aft_omit",
+                "kind": "aft_lop_cw",
+                "n_blocks": 2,
+                "k_block": 1,
+                "distance": 3,
+                "physical_qubits_per_block": 40,
+                "windows": [
+                    {"kind": "surface_lop", "distance": 3, "blocks": 2, "ops": [("SE", 3)], "prep_bases": ["Z", "Z"], "meas_bases": ["Z", "Z"], "terminal_obs": [(0, "Z"), (1, "Z")], "sector": "XZ", "count": 1},
+                    {"kind": "surface_cw_partition", "role": "memory", "distance": 3, "num_rounds": 6, "buffer_rounds": 3, "commit_ends": [6], "sector": "X", "count": 2},
+                    {"kind": "surface_cw_partition", "role": "memory", "distance": 3, "num_rounds": 6, "buffer_rounds": 3, "commit_ends": [6], "sector": "Z", "count": 2},
+                ],
+            }],
+            "bridges": [{"bridge_id": "kb", "kind": "placement_b_knill", "source": "aft_omit", "target": "aft_omit", "distance": 3, "b_rounds": 3, "sector": "XZ", "bridge_qubits": 160, "latency_ticks": 18, "count": 2}],
+            "reserved_barrier_qubits": 160,
+        }
+        _, z_omit_info = eval_composed_zones_ft_bound(ft_omit, Fraction(1, 10000), "LS", {"Q_peak": 240, "D_ticks": 36, "active_span_ticks": 36, "clock_unit": "physical_ticks", "distance": 3}, True, strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"})
+        self.assertGreaterEqual(z_omit_info["zones"][0]["oracle_cnot_ticks"], 18)
+        with self.assertRaisesRegex(ValueError, "WINDOW-DURATION-BELOW-CERT"):
+            validate_netlist_against_composed_zones(
+                {"qasm_width": 2, "critical_path_ticks": 36, "barrier_count": 2, "min_active_window_ticks_by_role": {"cnot": 6}, "min_active_window_ticks_by_kind": {"surface_lop": 6}},
+                ft_omit,
+                z_omit_info,
+                {"D_ticks": 36},
+            )
+
     def test_C132_ast_sandbox_int_digits_and_ops(self) -> None:
         import subprocess
         import sys
@@ -1127,6 +1175,14 @@ ENTRY = entry(
         ):
             with self.assertRaises(ValueError):
                 eval_ftq_source(bad_src)
+        # C132 regressions: negative count str.replace DoS and bool+int bit-limit bypass
+        for bad_reg in (
+            'x = ("a" * 100).replace("a", "b" * 5000, -1)\nENTRY = x\n',
+            'x = ((2 ** 1024) ** 1023) * (2 ** 1023)\ny = x + (x - 1)\nENTRY = True + y\n',
+        ):
+            with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+                eval_ftq_source(bad_reg)
+
         # Valid 28731-digit decimal string parses cleanly without mutating global 4300 limit
         big_dec = "0." + ("0" * 28728) + "125"
         res_f = exact_fraction(big_dec, "big_dec")
@@ -1288,6 +1344,18 @@ ENTRY = entry(
             vdir.joinpath("dummy_pkg", "rogue.py").write_text("Y = 1\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "MANIFEST-INTEGRITY-FAIL"):
                 mod.verify_standalone_manifest(jdir, man_path)
+
+            # C134 regression: --registry override must match pinned registry_manifest_sha256
+            vdir.joinpath("dummy_pkg", "rogue.py").unlink()
+            reg_ok = jdir.joinpath("reg_ok.json")
+            reg_ok.write_text('{"entries": []}', encoding="utf-8")
+            reg_bad = jdir.joinpath("reg_bad.json")
+            reg_bad.write_text('{"entries": ["tampered"]}', encoding="utf-8")
+            man["registry_manifest_sha256"] = hashlib.sha256(reg_ok.read_bytes()).hexdigest()
+            man_path.write_text(json.dumps(man), encoding="utf-8")
+            mod.verify_standalone_manifest(jdir, man_path, registry_override=reg_ok)
+            with self.assertRaisesRegex(ValueError, "MANIFEST-INTEGRITY-FAIL"):
+                mod.verify_standalone_manifest(jdir, man_path, registry_override=reg_bad)
 
     def test_C135_surface_factory_unit_rounds_and_ticks(self) -> None:
         from ftqc_borrowed_id.surface_compile import certify_surface_sgj_factory
@@ -2456,6 +2524,9 @@ ENTRY = entry(
         self.assertTrue(res_pf["competition_eligible"])
         self.assertEqual(res_pf["ft_bound_summary"]["factories"]["ccz"]["kind"], "placed_factory")
 
+        from ftqc_borrowed_id.surface_compile import _cached_patch_expansion_ler
+        from ftqc_lang.scheduler import _synthesize_placed_factories_schedule
+
         with self.assertRaisesRegex(ValueError, "STAGE-ERROR-UNDERSTATED"):
             verify_placed_factory_netlist({
                 "stages": [
@@ -2464,6 +2535,36 @@ ENTRY = entry(
                 ],
                 "edges": [{"src": "s1", "dst": "s2", "k_in": 1, "d_buf": 5, "patches_per_input": 1}],
             }, physical_p=Fraction(1, 100000), noise_model="IID-Dep", require_certified_oracles=True)
+
+        # C145 regressions: patches_per_input scaling on eps_grow, scheduler placed_factory cross-check
+        r_s0 = certify_surface_sgj_factory({"scheme": "surface-sgj11-t", "physical_p": "1/100000", "noise": "depolarizing", "d0": 3, "d_fac": 3, "r_inj": 1})
+        u0_q, u0_t = r_s0["unit_qubits"], r_s0["unit_ticks"]
+        single_grow = _cached_patch_expansion_ler(3, 5, "1/100000", "depolarizing", None, None)
+        nl_grow_base = {
+            "stages": [
+                {"stage_id": "s1", "q_start": 0, "q_end": u0_q, "t_start": 0, "t_end": u0_t, "distance": 3, "mode": "parallel", "unit_qubits": u0_q, "unit_ticks": u0_t, "n_del": 1, "outputs_per_delivery": 1, "retry_cap": 1, "factory_spec": {"kind": "surface_factory", "scheme": "surface-sgj11-t", "d0": 3, "d_fac": 3, "r_inj": 1}},
+                {"stage_id": "s2", "q_start": 0, "q_end": u1_q, "t_start": u0_t + 18, "t_end": u0_t + 18 + u1_t, "distance": 5, "mode": "parallel", "unit_qubits": u1_q, "unit_ticks": u1_t, "n_del": 1, "outputs_per_delivery": 1, "retry_cap": 1, "factory_spec": {"kind": "surface_factory", "scheme": "surface-sgj11-t", "d0": 3, "d_fac": 5, "r_inj": 1}},
+            ],
+            "edges": [{"src": "s1", "dst": "s2", "k_in": 1, "d_buf": 3, "patches_per_input": 2, "eps_grow": str(single_grow)}],
+            "expand_boxes": [{"kind": "expand", "src": "s1", "dst": "s2", "q_start": 0, "q_end": max(100, u1_q), "t_start": u0_t, "t_end": u0_t + 18}],
+        }
+        with self.assertRaisesRegex(ValueError, "STAGE-ERROR-UNDERSTATED"):
+            verify_placed_factory_netlist(nl_grow_base, physical_p=Fraction(1, 100000), noise_model="IID-Dep", require_certified_oracles=True)
+        nl_grow_ok = json.loads(canonical_json(nl_grow_base))
+        nl_grow_ok["edges"][0]["eps_grow"] = str(2 * single_grow)
+        res_grow_ok = verify_placed_factory_netlist(nl_grow_ok, physical_p=Fraction(1, 100000), noise_model="IID-Dep", require_certified_oracles=True)
+        self.assertEqual(res_grow_ok["per_edge"][0]["eps_grow_exact"], str(2 * single_grow))
+
+        with self.assertRaisesRegex(ValueError, "PLACED-FACTORY-INVALID"):
+            _synthesize_placed_factories_schedule(
+                {"sched_kind": "placed-factories", "data_qubits": 10, "placed_factories": {"t": t1_nl}, "waves": [{"name": "w0", "active_ticks": 10, "consumes": {"t": 1}, "factories": [{"resource": "t", "deliveries": 1}]}]},
+                {"t": {"resource": "t", "kind": "surface_factory"}},
+            )
+        with self.assertRaisesRegex(ValueError, "FACTORY-FOOTPRINT-MISMATCH"):
+            _synthesize_placed_factories_schedule(
+                {"sched_kind": "placed-factories", "data_qubits": 10, "placed_factories": {"t": t1_nl}, "waves": [{"name": "w0", "active_ticks": 10, "consumes": {"t": 1}, "factories": [{"resource": "t", "deliveries": 1, "unit_qubits": 1, "unit_ticks": 366}]}]},
+                {"t": {"resource": "t", "kind": "placed_factory", "params": {"netlist": t1_nl}}},
+            )
 
     def test_C146_lean_e4_soundness_receipt_and_crosscheck(self) -> None:
         import re

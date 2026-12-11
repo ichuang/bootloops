@@ -450,11 +450,24 @@ def _synthesize_placed_factories_schedule(
     all_keys = set(placed_map.keys()) | {
         k for k, v in fac_lookup.items() if str(v.get("kind", "")) == "placed_factory"
     }
+    import json as _json
+
     for rkind in sorted(all_keys):
-        fdecl = dict(fac_lookup.get(rkind) or {})
-        raw_nl = placed_map.get(rkind)
-        if raw_nl is None and isinstance(fdecl.get("params"), dict):
-            raw_nl = fdecl["params"].get("netlist")
+        if rkind not in fac_lookup:
+            raise ValueError(f"PLACED-FACTORY-INVALID: resource {rkind!r} missing from architecture factories")
+        fdecl = dict(fac_lookup[rkind])
+        if str(fdecl.get("kind", "")) != "placed_factory":
+            raise ValueError(
+                f"PLACED-FACTORY-INVALID: resource {rkind!r} has factory kind {fdecl.get('kind')!r}, expected 'placed_factory'"
+            )
+        raw_pm = placed_map.get(rkind)
+        raw_fd = fdecl["params"].get("netlist") if isinstance(fdecl.get("params"), dict) else None
+        if isinstance(raw_pm, dict) and isinstance(raw_fd, dict):
+            if _json.dumps(raw_pm, sort_keys=True) != _json.dumps(raw_fd, sort_keys=True):
+                raise ValueError(
+                    f"PLACED-FACTORY-INVALID: placed_factories[{rkind!r}] netlist disagrees with architecture factory({rkind!r}).params.netlist"
+                )
+        raw_nl = raw_pm if raw_pm is not None else raw_fd
         if not isinstance(raw_nl, dict):
             raise ValueError(f"PLACED-FACTORY-INVALID: resource {rkind!r} lacks netlist dict")
         raw_fnr = fdecl.get("noise_rates")
@@ -500,11 +513,32 @@ def _synthesize_placed_factories_schedule(
             nfs = dict(fs)
             rk = str(nfs["resource"])
             if rk in verified_pf:
+                pf_q = int(verified_pf[rk]["Q_fac"])
+                pf_t = int(verified_pf[rk]["D_fac"])
+                if nfs.get("unit_qubits") not in (None, "auto") and int(nfs["unit_qubits"]) < pf_q:
+                    raise_refusal(
+                        "FACTORY-FOOTPRINT-MISMATCH",
+                        f"FACTORY-FOOTPRINT-MISMATCH: wave placed_factory {rk!r} unit_qubits={nfs['unit_qubits']} < Q_fac={pf_q}",
+                        explanation={"code": "FACTORY-FOOTPRINT-MISMATCH", "entity": rk, "actual": int(nfs["unit_qubits"]), "required": pf_q, "deficit": pf_q - int(nfs["unit_qubits"])},
+                    )
+                if nfs.get("unit_ticks") not in (None, "auto") and int(nfs["unit_ticks"]) < pf_t:
+                    raise_refusal(
+                        "FACTORY-FOOTPRINT-MISMATCH",
+                        f"FACTORY-FOOTPRINT-MISMATCH: wave placed_factory {rk!r} unit_ticks={nfs['unit_ticks']} < D_fac={pf_t}",
+                        explanation={"code": "FACTORY-FOOTPRINT-MISMATCH", "entity": rk, "actual": int(nfs["unit_ticks"]), "required": pf_t, "deficit": pf_t - int(nfs["unit_ticks"])},
+                    )
+                pf_opd = int(verified_pf[rk]["deliveries"]) * int(verified_pf[rk]["outputs_per_delivery"])
+                if nfs.get("outputs_per_delivery") not in (None, "auto") and int(nfs["outputs_per_delivery"]) > pf_opd:
+                    raise_refusal(
+                        "FACTORY-FOOTPRINT-MISMATCH",
+                        f"FACTORY-FOOTPRINT-MISMATCH: wave placed_factory {rk!r} outputs_per_delivery={nfs['outputs_per_delivery']} > {pf_opd}",
+                        explanation={"code": "FACTORY-FOOTPRINT-MISMATCH", "entity": rk, "actual": int(nfs["outputs_per_delivery"]), "required": pf_opd},
+                    )
                 nfs.setdefault("deliveries", 1)
                 nfs["retry_mode"] = "parallel"
                 nfs["retry_cap"] = 1
                 nfs["accept_prob_lower"] = "1"
-                dt_rk = int(verified_pf[rk]["D_fac"])
+                dt_rk = pf_t
                 max_dt_w = max(max_dt_w, dt_rk)
             nfacs.append(nfs)
         nw["factories"] = nfacs
@@ -544,6 +578,10 @@ def compile_and_verify_schedule_and_lowering(
         return {"mode": "native-study", "study": sched_cfg["study"]}, None
 
     fac_lookup = {str(f["resource"]): f for f in factories_decl}
+    if skind in ("waves", "pooled") and any(str(f.get("kind", "")) == "placed_factory" for f in fac_lookup.values()):
+        raise ValueError(
+            f"PLACED-FACTORY-INVALID: schedule kind {skind!r} cannot be used with factory(kind='placed_factory'); use schedule_placed_factories"
+        )
     if skind == "waves":
         sched = _synthesize_waves_schedule(sched_cfg, fac_lookup)
     elif skind == "pooled":

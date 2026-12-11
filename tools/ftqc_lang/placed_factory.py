@@ -697,7 +697,10 @@ def verify_placed_factory_netlist(
                 po_k = _canonical_peierls_tuple(netlist.get("peierls_options"))
                 p_str = rat_str(physical_p)
                 if dv > du:
-                    req_grow = _cached_patch_expansion_ler(du, dv, p_str, dec_noise, nr_k, po_k)
+                    req_grow = min(
+                        Fraction(1, 1),
+                        ed["patches_per_input"] * _cached_patch_expansion_ler(du, dv, p_str, dec_noise, nr_k, po_k),
+                    )
                     if ed["eps_grow"] < req_grow:
                         raise ValueError(
                             f"STAGE-ERROR-UNDERSTATED: edge ({u_id}->{v_id}) eps_grow={ed['eps_grow']} < oracle {req_grow}"
