@@ -786,7 +786,7 @@ def eval_aft_placed_ft_bound(
                     and qscheme == "surface-ccz"
                     and not isinstance(fspec.get("registry_id"), str)
                     and fspec.get("peierls_options") is None
-                    and int(fspec.get("d0", 3)) == 3
+                    and int(fspec.get("d0", 3)) in (3, 5, 7)
                 )
                 else None
             )

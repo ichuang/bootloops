@@ -15,6 +15,7 @@ Zero IEEE-754 floats and zero ast.Div operators.
 from __future__ import annotations
 
 from fractions import Fraction
+import math
 from typing import Any
 
 from ftqc_compose.tails import SIG, up
@@ -578,7 +579,12 @@ def _certify_surface_cw_single_sector(
         )
     else:
         cw_res = None
-        for s_cand in (Fraction(30, 1), Fraction(15, 1), Fraction(8, 1), Fraction(4, 1)):
+        s_opt = max(4, math.isqrt(p_frac.denominator // max(1, p_frac.numerator)))
+        _s_vals: list[int] = []
+        for _sv in (s_opt, max(4, (s_opt * 3) // 4), max(4, s_opt // 2), 30, 15, 8, 4):
+            if _sv not in _s_vals:
+                _s_vals.append(_sv)
+        for s_cand in tuple(Fraction(_sv, 1) for _sv in _s_vals):
             cand_res = certify_windowed_global_cw(
                 mg_full,
                 wspecs,

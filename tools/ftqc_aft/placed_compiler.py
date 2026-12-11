@@ -207,12 +207,16 @@ def stage4a_lookup_factory(fcfg: dict[str, Any]) -> dict[str, Any] | None:
     scheme = str(fcfg.get("scheme", ""))
     p_str = _stage4a_norm_p(str(fcfg.get("physical_p", "")))
     nm = str(fcfg.get("noise_model", "IID-Dep"))
+    cand_keys: list[str] = []
     if scheme == "surface-ccz":
-        if int(fcfg.get("d0", 3)) != 3:
+        d0 = int(fcfg.get("d0", 3))
+        if d0 not in (3, 5, 7):
             return None
         d1 = int(fcfg.get("d1", 15))
         d2 = int(fcfg.get("d2", 19))
-        tkey = f"surface-ccz|{d1}|{d2}|{p_str}|{nm}"
+        cand_keys.append(f"surface-ccz|{d0}|{d1}|{d2}|{p_str}|{nm}")
+        if d0 == 3:
+            cand_keys.append(f"surface-ccz|{d1}|{d2}|{p_str}|{nm}")
     else:
         r_se = int(fcfg.get("r_se", 1))
         if r_se != 1 or not bool(fcfg.get("dedicated_outputs", True)):
@@ -224,17 +228,27 @@ def stage4a_lookup_factory(fcfg: dict[str, Any]) -> dict[str, Any] | None:
         sm_s = "none" if sm is None else str(sm)
         if scheme in ("aft-8-to-ccz", "aft-15-to-1"):
             df = int(fcfg.get("d_fac", 5))
-            tkey = f"{scheme}|{df}|{r_se}|{p_str}|{pl}|{sm_s}|{nm}"
+            cand_keys.append(f"{scheme}|{df}|{r_se}|{p_str}|{pl}|{sm_s}|{nm}")
         elif scheme in ("aft-two-stage-ccz", "aft-two-stage-t", "aft-15-to-1-to-ccz", "aft-15-to-1->8-to-ccz", "aft-two-stage"):
             d1 = int(fcfg.get("d1", fcfg.get("d_fac", 5)))
             d2 = int(fcfg.get("d2", d1 + 2))
-            tkey = f"{scheme}|{d1}|{d2}|{r_se}|{p_str}|{pl}|{sm_s}|{nm}"
+            k_s1 = int(fcfg.get("stage1_retry_cap", 4))
+            cand_keys.append(f"{scheme}|{d1}|{d2}|{r_se}|{p_str}|{pl}|{sm_s}|k{k_s1}|{nm}")
+            if k_s1 == 4:
+                cand_keys.append(f"{scheme}|{d1}|{d2}|{r_se}|{p_str}|{pl}|{sm_s}|{nm}")
         else:
             return None
-    rec = st["tables"].get("factory", {}).get(tkey)
+    fac_tbl = st["tables"].get("factory", {})
+    tkey = cand_keys[0]
+    rec = None
+    for ck_f in cand_keys:
+        if ck_f in fac_tbl:
+            tkey = ck_f
+            rec = fac_tbl[ck_f]
+            break
     if rec is None:
         if st["fail_closed"]:
-            raise ValueError(f"AFT-STAGE4A-CACHE-MISS: factory {tkey!r}")
+            raise ValueError(f"AFT-STAGE4A-CACHE-MISS: factory {cand_keys[0]!r}")
         return None
     if not bool(rec.get("certified")):
         raise ValueError(str(rec.get("error") or f"Factory {tkey!r} failed certification"))
@@ -613,6 +627,7 @@ def compile_placed_aft_spec(
     b_rounds: int | None = None,
     factory_cfg: dict[str, Any] | None = None,
     knill_conc_cap: int = 4,
+    retry_cap: int | None = None,
     per_gate_barriers: bool = False,
     cert_cache: dict[tuple[Any, ...], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -713,7 +728,16 @@ def compile_placed_aft_spec(
 
     magic_need = max(1, magic_mult * nc_count)
     n_batches = _ceil_div(magic_need, out_per)
-    retry_cap = 4
+    if retry_cap is None:
+        tgt_f = Fraction(target_eps)
+        p_rej = Fraction(1, 1) - p_acc_fac
+        r_chosen = 4
+        if p_rej > 0:
+            while r_chosen < 24 and n_batches * (p_rej ** r_chosen) * 10 >= tgt_f:
+                r_chosen += 1
+        retry_cap = r_chosen
+    else:
+        retry_cap = max(1, int(retry_cap))
     # Keep <= 16 sequential waves of parallel factory banks so each wave satisfies q_span >= d_w * retry_cap * u_q
     n_fac_banks = max(1, min(n_batches, max(4, _ceil_div(n_batches, 16))))
     n_waves = _ceil_div(n_batches, n_fac_banks)
