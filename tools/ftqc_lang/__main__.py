@@ -8,9 +8,6 @@ import json
 from pathlib import Path
 import sys
 
-if hasattr(sys, "set_int_max_str_digits"):
-    sys.set_int_max_str_digits(0)
-
 from .ir import canonical_json, compile_ftq_file, eval_ftq_to_ir, sha256_obj, verify_ftq_ir_binding
 from .lift import lift_spec_to_ftq
 

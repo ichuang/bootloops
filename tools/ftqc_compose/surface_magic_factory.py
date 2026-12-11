@@ -695,7 +695,8 @@ def certify_surface_rm15_factory(spec: dict[str, Any]) -> dict[str, Any]:
         "accept_prob_lower": _round_down(p_acc),
         "accept_prob_lower_exact": f"{p_acc.numerator}/{p_acc.denominator}",
         "unit_qubits": unit_q,
-        "unit_ticks": unit_t,
+        "unit_rounds": unit_t,
+        "unit_ticks": 6 * unit_t,
         "outputs_per_delivery": 1,
         "output_patches_per_delivery": 1,
         "batch_correlated": False,
@@ -705,7 +706,8 @@ def certify_surface_rm15_factory(spec: dict[str, Any]) -> dict[str, Any]:
             "output_patches_per_delivery": 1,
             "accept_prob_lower": _round_down(p_acc),
             "unit_qubits": unit_q,
-            "unit_ticks": unit_t,
+            "unit_rounds": unit_t,
+            "unit_ticks": 6 * unit_t,
             "batch_correlated": False,
             "account_rejection": True,
         },
@@ -757,7 +759,8 @@ def certify_surface_ccz_factory(spec: dict[str, Any]) -> dict[str, Any]:
     s1_bank_q = s1["unit_qubits"]
     s2_core_q = _patch_grid_qubits(d2, 12)
     unit_q = max(s2_core_q + 2 * s1_bank_q, 4 * s1_bank_q)
-    unit_t = 4 * d2 + 2 * s1["unit_ticks"]
+    unit_r = 4 * d2 + 2 * int(s1.get("unit_rounds", s1["unit_ticks"]))
+    unit_t = 6 * unit_r
 
     return {
         "mode": "surface-ccz-factory",
@@ -776,6 +779,7 @@ def certify_surface_ccz_factory(spec: dict[str, Any]) -> dict[str, Any]:
         "accept_prob_lower": _round_down(p_acc),
         "accept_prob_lower_exact": f"{p_acc.numerator}/{p_acc.denominator}",
         "unit_qubits": unit_q,
+        "unit_rounds": unit_r,
         "unit_ticks": unit_t,
         "outputs_per_delivery": 1,
         "output_patches_per_delivery": 3,
@@ -786,6 +790,7 @@ def certify_surface_ccz_factory(spec: dict[str, Any]) -> dict[str, Any]:
             "output_patches_per_delivery": 3,
             "accept_prob_lower": _round_down(p_acc),
             "unit_qubits": unit_q,
+            "unit_rounds": unit_r,
             "unit_ticks": unit_t,
             "batch_correlated": False,
             "account_rejection": True,
@@ -1531,7 +1536,8 @@ def certify_surface_ppr_factory(spec: dict[str, Any]) -> dict[str, Any]:
         "accept_prob_lower": _round_down(p_acc),
         "accept_prob_lower_exact": f"{p_acc.numerator}/{p_acc.denominator}",
         "unit_qubits": unit_q,
-        "unit_ticks": t_unit,
+        "unit_rounds": t_unit,
+        "unit_ticks": 6 * t_unit,
         "outputs_per_delivery": k_out,
         "output_patches_per_delivery": n_patches,
         "batch_correlated": batch_corr,
@@ -1541,7 +1547,8 @@ def certify_surface_ppr_factory(spec: dict[str, Any]) -> dict[str, Any]:
             "output_patches_per_delivery": n_patches,
             "accept_prob_lower": _round_down(p_acc),
             "unit_qubits": unit_q,
-            "unit_ticks": t_unit,
+            "unit_rounds": t_unit,
+            "unit_ticks": 6 * t_unit,
             "batch_correlated": batch_corr,
             "account_rejection": True,
         },
@@ -1642,7 +1649,8 @@ def certify_surface_two_stage_ccz_factory(spec: dict[str, Any]) -> dict[str, Any
 
     s2_core_q = alg2["total_tiles"] * (2 * d2 * d2)
     unit_q = 8 * int(s1["unit_qubits"]) + k1 * s2_core_q
-    unit_t = int(s1["unit_ticks"]) + (d2 if d1 < d2 else 0) + t2_unit
+    unit_r = int(s1.get("unit_rounds", s1["unit_ticks"])) + (d2 if d1 < d2 else 0) + t2_unit
+    unit_t = 6 * unit_r
     batch_corr = k1 > 1
 
     return {
@@ -1664,6 +1672,7 @@ def certify_surface_two_stage_ccz_factory(spec: dict[str, Any]) -> dict[str, Any
         "accept_prob_lower": _round_down(p_acc_total),
         "accept_prob_lower_exact": f"{p_acc_total.numerator}/{p_acc_total.denominator}",
         "unit_qubits": unit_q,
+        "unit_rounds": unit_r,
         "unit_ticks": unit_t,
         "outputs_per_delivery": k1,
         "output_patches_per_delivery": 3 * k1,
@@ -1674,6 +1683,7 @@ def certify_surface_two_stage_ccz_factory(spec: dict[str, Any]) -> dict[str, Any
             "output_patches_per_delivery": 3 * k1,
             "accept_prob_lower": _round_down(p_acc_total),
             "unit_qubits": unit_q,
+            "unit_rounds": unit_r,
             "unit_ticks": unit_t,
             "batch_correlated": batch_corr,
             "account_rejection": True,
@@ -1693,6 +1703,7 @@ def audit_soft_cultivation_vs_surface_ppr(spec: dict[str, Any]) -> dict[str, Any
         "verified_surface_ppr": {
             "scheme": ppr["scheme"],
             "unit_qubits": ppr["unit_qubits"],
+            "unit_rounds": ppr["unit_rounds"],
             "unit_ticks": ppr["unit_ticks"],
             "accept_prob_lower": ppr["accept_prob_lower"],
             "output_error_upper": ppr["output_error_upper"],

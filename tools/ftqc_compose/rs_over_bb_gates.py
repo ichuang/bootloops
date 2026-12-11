@@ -1347,6 +1347,8 @@ def verify_path2_transversal_rs(
                     )
                     in_q = int(ires.get("unit_qubits", 0))
                     in_t = int(ires.get("unit_ticks", 0))
+                    if str(ires.get("mode", "")).startswith("surface-") and "unit_rounds" not in ires:
+                        in_t = 6 * in_t
                     if strict and (in_q <= 0 or in_t <= 0):
                         raise ValueError(
                             f"FACTORY-FOOTPRINT-MISMATCH: registry[{qf['inner_ccz_registry_id']}] missing positive unit_qubits/unit_ticks"

@@ -3,11 +3,7 @@
 from __future__ import annotations
 
 from fractions import Fraction
-import sys
 from typing import Any
-
-if hasattr(sys, "set_int_max_str_digits"):
-    sys.set_int_max_str_digits(0)
 
 from .units import ceil_div, exact_fraction, exact_nonneg_int, exact_pos_int
 
@@ -55,6 +51,10 @@ def _verify_factory_prod_spec(
     deliveries = exact_pos_int(prod.get("deliveries", 1), f"{label}.deliveries")
     retry_cap = exact_pos_int(prod.get("retry_cap", 1), f"{label}.retry_cap")
     out_per = exact_pos_int(prod.get("outputs_per_delivery", 1), f"{label}.outputs_per_delivery")
+    if out_per > 1 and not bool(prod.get("batch_correlated", False)):
+        raise ValueError(
+            f"BATCH-CORRELATED-REQUIRED: {label} outputs_per_delivery={out_per} > 1 requires batch_correlated=True"
+        )
     p_acc = exact_fraction(prod["accept_prob_lower"], f"{label}.accept_prob_lower")
     if not (0 < p_acc <= 1):
         raise ValueError(f"INVALID-FACTORY: {label}.accept_prob_lower must be in (0, 1]")

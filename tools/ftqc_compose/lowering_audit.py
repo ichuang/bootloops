@@ -646,6 +646,13 @@ def audit_lowering(
             )
             zone_q_nl = sum(int(z.get("total_physical_qubits", 0)) for z in ft_info.get("zones", []))
             res_br_nl = max(0, int(sched_info.get("Q_peak", 0)) - fac_q_nl - zone_q_nl - int(res_bar_nl or 0))
+        from ftqc_lang.ir import _derive_netlist_oracle_constraints
+
+        _o_min_wt, _z_d_blk, _z_st_blk = (
+            _derive_netlist_oracle_constraints(ftb.get("zones", []))
+            if ft_eng == "composed-zones" and isinstance(ftb, dict)
+            else ({}, {}, {})
+        )
         nl_audit = verify_placed_netlist(
             qasm_text=q_chk_nl["qasm3"],
             placed_windows=pw_lmap if isinstance(pw_lmap, list) else [],
@@ -658,6 +665,9 @@ def audit_lowering(
             connectivity=spec.get("connectivity"),
             division_name=div_lbl or None,
             reserved_bridge_qubits=res_br_nl,
+            oracle_min_window_ticks=_o_min_wt or None,
+            zone_distance_by_block=_z_d_blk or None,
+            zone_stride_by_block=_z_st_blk or None,
         )
         if strict and ft_eng == "composed-zones":
             validate_netlist_against_composed_zones(nl_audit, ftb, ft_info, sched_info)

@@ -8,9 +8,6 @@ from pathlib import Path
 import sys
 import unittest
 
-if hasattr(sys, "set_int_max_str_digits"):
-    sys.set_int_max_str_digits(0)
-
 
 def check_package_ast_purity() -> None:
     """Enforce zero IEEE-754 float literals, zero float() calls, and zero ast.Div across ftqc_lang."""

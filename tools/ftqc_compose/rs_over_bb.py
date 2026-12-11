@@ -145,8 +145,11 @@ def _verify_magic_factories_for_rsbb(
                         fac_call["peierls_options"] = po_fac
                     der = certify_surface_rm15_factory(fac_call)
                 m_unit = Fraction(der["output_error_exact"])
-                der_rounds = int(der["unit_ticks"])
-                req_unit_ticks = 6 * der_rounds if strict_v4 else der_rounds
+                der_rounds = int(der.get("unit_rounds", der["unit_ticks"]))
+                der_phys = int(der["unit_ticks"]) if "unit_rounds" in der else 6 * der_rounds
+                if "unit_rounds" in der and der_phys < 6 * der_rounds:
+                    raise ValueError(f"MIXED-CLOCK-FACTORY-UNIT: derived {rkind} unit_ticks={der['unit_ticks']} < 6*{der_rounds}")
+                req_unit_ticks = der_phys if strict_v4 else der_rounds
                 for fb in matching_boxes:
                     if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
                         raise ValueError(

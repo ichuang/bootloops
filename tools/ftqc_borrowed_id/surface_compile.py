@@ -53,13 +53,15 @@ def _quantize_rel_up(r_in: Fraction, sig_bits: int = 64) -> Fraction:
     """Keep exact Fraction unless denominator exceeds 128 bits, then ceil with >= sig_bits precision."""
     if r_in <= 0:
         return r_in
+    if r_in > Fraction(1, 2):
+        raise ValueError(f"QUANTIZE-PROB-OVERFLOW: r_in={r_in} > 1/2 cannot be safely quantized")
     p_bits = max(r_in.numerator.bit_length(), r_in.denominator.bit_length())
     if p_bits <= 128:
         return r_in
     shift = max(sig_bits, sig_bits + r_in.denominator.bit_length() - r_in.numerator.bit_length())
     den_q = 1 << shift
     num_q = (r_in.numerator * den_q + r_in.denominator - 1) // r_in.denominator
-    return min(Fraction(1, 2), Fraction(num_q, den_q))
+    return min(Fraction(1, 1), Fraction(num_q, den_q))
 
 
 _PATCHES_PER_OUTPUT_KIND: dict[str, int] = {
@@ -375,7 +377,8 @@ def certify_surface_sgj_factory(spec: dict[str, Any]) -> dict[str, Any]:
         "accept_prob_lower": round_down_str(p_acc),
         "accept_prob_lower_exact": f"{p_acc.numerator}/{p_acc.denominator}",
         "unit_qubits": unit_q,
-        "unit_ticks": t_unit,
+        "unit_rounds": t_unit,
+        "unit_ticks": 6 * t_unit,
         "outputs_per_delivery": k_out,
         "output_patches_per_delivery": n_patches,
         "batch_correlated": batch_corr,
@@ -385,7 +388,8 @@ def certify_surface_sgj_factory(spec: dict[str, Any]) -> dict[str, Any]:
             "output_patches_per_delivery": n_patches,
             "accept_prob_lower": round_down_str(p_acc),
             "unit_qubits": unit_q,
-            "unit_ticks": t_unit,
+            "unit_rounds": t_unit,
+            "unit_ticks": 6 * t_unit,
             "batch_correlated": batch_corr,
             "account_rejection": True,
         },
@@ -546,7 +550,8 @@ def certify_surface_sgj_two_stage_factory(spec: dict[str, Any]) -> dict[str, Any
 
     s2_core_q = alg2["total_tiles"] * (2 * d2 * d2)
     unit_q = n2 * int(s1["unit_qubits"]) + k1 * s2_core_q
-    unit_t = int(s1["unit_ticks"]) + (d2 if d1 < d2 else 0) + t2_unit
+    unit_r = int(s1.get("unit_rounds", s1["unit_ticks"])) + (d2 if d1 < d2 else 0) + t2_unit
+    unit_t = 6 * unit_r
     total_out = k1 * s2_k_out
     total_patches = k1 * _PATCHES_PER_OUTPUT_KIND.get(s2_kind, 3 * s2_k_out)
     batch_corr = total_out > 1
@@ -570,6 +575,7 @@ def certify_surface_sgj_two_stage_factory(spec: dict[str, Any]) -> dict[str, Any
         "accept_prob_lower": round_down_str(p_acc_total),
         "accept_prob_lower_exact": f"{p_acc_total.numerator}/{p_acc_total.denominator}",
         "unit_qubits": unit_q,
+        "unit_rounds": unit_r,
         "unit_ticks": unit_t,
         "outputs_per_delivery": total_out,
         "output_patches_per_delivery": total_patches,
@@ -580,6 +586,7 @@ def certify_surface_sgj_two_stage_factory(spec: dict[str, Any]) -> dict[str, Any
             "output_patches_per_delivery": total_patches,
             "accept_prob_lower": round_down_str(p_acc_total),
             "unit_qubits": unit_q,
+            "unit_rounds": unit_r,
             "unit_ticks": unit_t,
             "batch_correlated": batch_corr,
             "account_rejection": True,
@@ -732,7 +739,8 @@ def certify_malleable_parent_surface(spec: dict[str, Any]) -> dict[str, Any]:
             "target_label": lay["alg"]["target"].label,
             "target_monomials": {str(mask): val for mask, val in sorted(lay["alg"]["target"].non_clifford_monomials().items())},
             "unit_qubits": unit_q,
-            "unit_ticks": t_unit,
+            "unit_rounds": t_unit,
+            "unit_ticks": 6 * t_unit,
             "outputs_per_delivery": cfac.k,
             "batch_correlated": cfac.k > 1,
             "clifford_windows": {"surgery": n_surg, "memory": n_mem},

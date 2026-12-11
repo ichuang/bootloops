@@ -5,11 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-import sys
 from typing import Any
-
-if hasattr(sys, "set_int_max_str_digits"):
-    sys.set_int_max_str_digits(0)
 
 from .ast_sandbox import eval_ftq_source
 from .netlist_checker import verify_placed_netlist, windows_from_netlist
@@ -157,6 +153,81 @@ def _resolve_problem_and_qasm(
     return prob, qasm_text
 
 
+
+def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tuple[dict[str, int], dict[int, int], dict[int, int]]:
+    """Extract conservative oracle active window_ticks floors & per-block zone distance/stride."""
+    oracle_min: dict[str, int] = {}
+    dist_by_blk: dict[int, int] = {}
+    stride_by_blk: dict[int, int] = {}
+    reg_lookup = None
+    try:
+        from ftqc import registry as ftqc_reg
+        reg_lookup = ftqc_reg
+    except Exception:
+        reg_lookup = None
+    aft_zones = [z for z in zones_list if isinstance(z, dict) and z.get("kind") == "aft_lop_cw"]
+    blk_off = 0
+    for z in zones_list:
+        if not isinstance(z, dict):
+            continue
+        zk = str(z.get("kind", ""))
+        nb = int(z.get("n_blocks", 1) or 1)
+        zd = z.get("distance")
+        pb = z.get("physical_qubits_per_block")
+        wins = z.get("windows") or z.get("terms") or []
+        if zk == "surface_peierls" and not aft_zones and not any(
+            isinstance(zz, dict) and zz.get("kind") in ("cluster_cert", "percolation_cert", "symplectic_cluster_cert")
+            for zz in zones_list
+        ):
+            sp_min = 6 * int(zd or 3)
+            r_vals = [int(w.get("rounds", zd or 3)) for w in wins if isinstance(w, dict)]
+            if r_vals:
+                sp_min = 6 * min(r_vals)
+            oracle_min["surface_peierls"] = max(oracle_min.get("surface_peierls", 0), sp_min)
+            oracle_min["surface_lop"] = max(oracle_min.get("surface_lop", 0), sp_min)
+        elif zk == "surface_peierls":
+            sp_min = 6 * int(zd or 3)
+            r_vals = [int(w.get("rounds", zd or 3)) for w in wins if isinstance(w, dict)]
+            if r_vals:
+                sp_min = 6 * min(r_vals)
+            oracle_min["surface_peierls"] = max(oracle_min.get("surface_peierls", 0), sp_min)
+        elif zk == "aft_lop_cw":
+            cx_wt = 0
+            d_z = int(zd or 3)
+            st_z = int(pb or 0)
+            for w in wins:
+                if not isinstance(w, dict):
+                    continue
+                rid = w.get("registry_id")
+                role = str(w.get("role", ""))
+                wt_w = w.get("window_ticks")
+                if rid and reg_lookup is not None and reg_lookup.has_active_registry():
+                    try:
+                        _ent_p, entry_p, _sha_p = reg_lookup._verify_entry_digest(str(rid), w.get("registry_sha256"))
+                        res_p = entry_p.get("result", entry_p)
+                        if "window_ticks" in res_p:
+                            wt_w = int(res_p["window_ticks"])
+                        if "d_circ" in res_p:
+                            d_z = max(d_z, int(res_p["d_circ"]))
+                        elif "distance" in res_p:
+                            d_z = max(d_z, int(res_p["distance"]))
+                        if "physical_qubits_per_block" in res_p:
+                            st_z = max(st_z, int(res_p["physical_qubits_per_block"]))
+                    except Exception:
+                        pass
+                if wt_w is not None and role in ("cnot", "cx", "active"):
+                    cx_wt = max(cx_wt, int(wt_w))
+            if cx_wt > 0:
+                oracle_min["role:cnot"] = max(oracle_min.get("role:cnot", 0), cx_wt)
+                oracle_min["surface_lop"] = max(oracle_min.get("surface_lop", 0), cx_wt)
+            for bi in range(blk_off, blk_off + nb):
+                dist_by_blk[bi] = max(dist_by_blk.get(bi, 0), d_z)
+                if st_z > 0:
+                    stride_by_blk[bi] = max(stride_by_blk.get(bi, 0), st_z)
+            blk_off += nb
+    return oracle_min, dist_by_blk, stride_by_blk
+
+
 def eval_ftq_to_ir(
     source_text: str,
     *,
@@ -299,6 +370,7 @@ def eval_ftq_to_ir(
                 for z in raw_entry["architecture"].get("zones", [])
             )
             res_br_q = max(0, int(sched_out["Q_peak"]) - fac_q_nl - zone_q_nl - int(res_bar))
+        oracle_min_wt, z_dist_blk, z_stride_blk = _derive_netlist_oracle_constraints(raw_entry["architecture"].get("zones", []))
         audit_nl = verify_placed_netlist(
             qasm_text=qasm_text,
             placed_windows=pw,
@@ -311,6 +383,9 @@ def eval_ftq_to_ir(
             connectivity=prob.get("connectivity"),
             division_name=div_lbl or None,
             reserved_bridge_qubits=res_br_q,
+            oracle_min_window_ticks=oracle_min_wt or None,
+            zone_distance_by_block=z_dist_blk or None,
+            zone_stride_by_block=z_stride_blk or None,
         )
         lmap_out["netlist_audit"] = audit_nl
         window_binding = "strict-placed"

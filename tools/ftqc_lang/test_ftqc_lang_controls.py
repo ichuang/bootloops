@@ -10,9 +10,6 @@ import sys
 import tempfile
 import unittest
 
-if hasattr(sys, "set_int_max_str_digits"):
-    sys.set_int_max_str_digits(0)
-
 from ftqc_lang import (
     canonical_json,
     compile_ftq_file,
@@ -69,7 +66,7 @@ class FtqcLangControlsTests(unittest.TestCase):
     def test_00_package_ast_zero_float_zero_div(self):
         check_package_ast_purity()
 
-    def _valid_surface_hybrid_source(self, *, unit_ticks: int = 282, active_ticks: int = 120, bridge_qubits: int = 98, extra_bridge: bool = True, conn: str = "2D-Grid", cond_line: str = "") -> str:
+    def _valid_surface_hybrid_source(self, *, unit_ticks: int = 282, active_ticks: int = 640, bridge_qubits: int = 98, extra_bridge: bool = True, conn: str = "2D-Grid", cond_line: str = "") -> str:
         bridge_block = (
             f"""
     bridge(
@@ -215,7 +212,9 @@ LOWERING = lowering_spec(
     placed_windows=windows_from_netlist(
         magic_templates={{"default": "ccx_via_ccz"}},
         max_support=16,
+        window_ticks_map={{"surface_peierls": 42}},
         reaction_latency_ticks=ticks(1),
+        default_cert_kind="surface_peierls",
     ),
     {cond_line}
 )
@@ -968,6 +967,312 @@ ENTRY = entry(
                 barrier_rounds=7,
                 barrier_ancilla_qubits=100,
             )
+
+
+    def test_C131_window_duration_oracle_floor(self) -> None:
+        import copy
+        from ftqc_lang.netlist_checker import verify_placed_netlist
+
+        qasm = "OPENQASM 3.0;\nqubit[2] q;\nbit[2] c;\ncx q[0], q[1];\nc[0] = measure q[0];\n"
+        wins_bad = [
+            {"id": "w_cx", "blocks": [0, 1], "t_start": 0, "t_end": 10, "window_ticks": 10, "qasm_op_indices": [0], "cert": {"kind": "surface_lop", "d": 5}},
+            {"id": "w_m", "blocks": [0], "t_start": 10, "t_end": 11, "window_ticks": 1, "qasm_op_indices": [1], "cert": {"kind": "surface_lop", "d": 5}},
+        ]
+        with self.assertRaisesRegex(ValueError, "WINDOW-DURATION-BELOW-CERT"):
+            verify_placed_netlist(
+                qasm_text=qasm,
+                placed_windows=wins_bad,
+                magic_templates=None,
+                reaction_latency_ticks=0,
+                active_span_ticks=11,
+                reserved_barrier_qubits=0,
+                oracle_min_window_ticks={"surface_lop": 30, "role:cnot": 30},
+            )
+        wins_ok = [
+            {"id": "w_cx", "blocks": [0, 1], "t_start": 0, "t_end": 30, "window_ticks": 30, "qasm_op_indices": [0], "cert": {"kind": "surface_lop", "d": 5}},
+            {"id": "w_m", "blocks": [0], "t_start": 30, "t_end": 31, "window_ticks": 1, "qasm_op_indices": [1], "cert": {"kind": "surface_lop", "d": 5}},
+        ]
+        na = verify_placed_netlist(
+            qasm_text=qasm,
+            placed_windows=wins_ok,
+            magic_templates=None,
+            reaction_latency_ticks=0,
+            active_span_ticks=31,
+            reserved_barrier_qubits=0,
+            oracle_min_window_ticks={"surface_lop": 30, "role:cnot": 30},
+        )
+        self.assertEqual(na["min_active_window_ticks_by_kind"]["surface_lop"], 30)
+
+        wins_neg = copy.deepcopy(wins_ok)
+        wins_neg[0]["window_ticks"] = -5
+        with self.assertRaisesRegex(ValueError, "WINDOW-DURATION-BELOW-CERT"):
+            verify_placed_netlist(
+                qasm_text=qasm,
+                placed_windows=wins_neg,
+                magic_templates=None,
+                reaction_latency_ticks=0,
+                active_span_ticks=31,
+                reserved_barrier_qubits=0,
+            )
+
+    def test_C132_ast_sandbox_int_digits_and_ops(self) -> None:
+        import subprocess
+        import sys
+        from ftqc_lang.ast_sandbox import eval_ftq_source
+        from ftqc_lang.units import exact_fraction
+
+        tools_root = str(Path(__file__).resolve().parents[1])
+        out_lim = subprocess.check_output(
+            [
+                sys.executable,
+                "-c",
+                (
+                    "import sys, ftqc_lang, ftqc_lang.ast_sandbox, ftqc_lang.composed_zones, "
+                    "ftqc_lang.ir, ftqc_lang.lift, ftqc_lang.lower, ftqc_lang.netlist_checker, "
+                    "ftqc_lang.scheduler, ftqc_lang.types, ftqc_lang.units; "
+                    "print(sys.get_int_max_str_digits())"
+                ),
+            ],
+            cwd=tools_root,
+            text=True,
+        ).strip()
+        self.assertEqual(out_lim, "4300")
+        with self.assertRaisesRegex(ValueError, "SANDBOX|FLOAT|decimal|scientific|exponent"):
+            eval_ftq_source('x = rat("1e-4")\nENTRY = x\n')
+        for bad_src in (
+            'x = (-2) ** 2000000\nENTRY = x\n',
+            'x = rat(2) ** (-2000000)\nENTRY = x\n',
+            'x = [1, 2, 3][1:2]\nENTRY = x\n',
+            'v = 1\nx = f"{v!r}"\nENTRY = x\n',
+            'x = [1, 2][0:1]\nENTRY = x\n',
+        ):
+            with self.assertRaises(ValueError):
+                eval_ftq_source(bad_src)
+        # Valid 28731-digit decimal string parses cleanly without mutating global 4300 limit
+        big_dec = "0." + ("0" * 28728) + "125"
+        res_f = exact_fraction(big_dec, "big_dec")
+        self.assertGreater(res_f.denominator, 10 ** 1000)
+
+    def test_C133_knill_endpoint_closure_and_deficits(self) -> None:
+        import copy
+        from fractions import Fraction
+        from ftqc_compose.algorithm_cert import algorithm_cert_result
+        from ftqc_lang.composed_zones import eval_composed_zones_ft_bound
+        from ftqc_lang.netlist_checker import verify_placed_netlist
+
+        d_z = 3
+        st_z = 2 * d_z * d_z
+        bar_anc = 4 * 2 * st_z
+        bar_w = 6 * d_z + 6
+        qasm = (
+            "OPENQASM 3.0;\n"
+            "qubit[4] q;\n"
+            "bit[4] c;\n"
+            "reset q[0];\nreset q[1];\nreset q[2];\nreset q[3];\n"
+            "cx q[0], q[1];\ncx q[2], q[3];\n"
+            "c[0] = measure q[0];\nc[1] = measure q[1];\nc[2] = measure q[2];\nc[3] = measure q[3];\n"
+        )
+        wt_cx = 20
+        wins = (
+            [{"id": f"r{i}", "blocks": [i], "t_start": 0, "t_end": 1, "window_ticks": 1, "qasm_op_indices": [i], "cert": {"kind": "surface_lop", "d": d_z}} for i in range(4)]
+            + [
+                {"id": "cx0", "blocks": [0, 1], "t_start": 1, "t_end": 1 + wt_cx, "window_ticks": wt_cx, "qasm_op_indices": [4], "cert": {"kind": "surface_lop", "d": d_z}, "max_support_certified": 2},
+                {"id": "id0", "blocks": [2, 3], "t_start": 1, "t_end": 1 + wt_cx, "window_ticks": wt_cx, "is_idle": True, "cert": {"kind": "surface_lop", "d": d_z}},
+                {"id": "bar0", "blocks": [0, 1, 2, 3], "t_start": 1 + wt_cx, "t_end": 1 + wt_cx + bar_w, "is_barrier": True, "ancilla_qubits": bar_anc, "b_rounds": d_z, "cert": {"kind": "placement_b_knill", "d": d_z}},
+                {"id": "cx1", "blocks": [2, 3], "t_start": 1 + wt_cx + bar_w, "t_end": 1 + 2 * wt_cx + bar_w, "window_ticks": wt_cx, "qasm_op_indices": [5], "cert": {"kind": "surface_lop", "d": d_z}, "max_support_certified": 2},
+                {"id": "id1", "blocks": [0, 1], "t_start": 1 + wt_cx + bar_w, "t_end": 1 + 2 * wt_cx + bar_w, "window_ticks": wt_cx, "is_idle": True, "cert": {"kind": "surface_lop", "d": d_z}},
+            ]
+            + [{"id": f"m{i}", "blocks": [i], "t_start": 1 + 2 * wt_cx + bar_w, "t_end": 2 + 2 * wt_cx + bar_w, "window_ticks": 1, "qasm_op_indices": [6 + i], "cert": {"kind": "surface_lop", "d": d_z}} for i in range(4)]
+        )
+        span = 2 + 2 * wt_cx + bar_w
+        bridges = [{"bridge_id": "kb", "kind": "placement_b_knill", "source": "aft_z", "target": "aft_z", "distance": d_z, "b_rounds": d_z, "sector": "XZ", "bridge_qubits": bar_anc, "latency_ticks": bar_w, "count": 4}]
+        ft_spec = {
+            "engine": "composed-zones",
+            "live_duration_ticks": span,
+            "zones": [{
+                "zone_id": "aft_z",
+                "kind": "aft_lop_cw",
+                "n_blocks": 4,
+                "k_block": 1,
+                "distance": d_z,
+                "physical_qubits_per_block": st_z,
+                "windows": [
+                    {"kind": "surface_lop", "role": "cnot", "distance": d_z, "blocks": 2, "ops": [("SE", 3)], "prep_bases": ["Z", "Z"], "meas_bases": ["Z", "Z"], "terminal_obs": [(0, "Z"), (1, "Z")], "sector": "XZ", "count": 2},
+                    {"kind": "surface_lop", "role": "memory", "distance": d_z, "blocks": 1, "ops": [("SE", 3)], "prep_bases": ["Z"], "meas_bases": ["Z"], "terminal_obs": [(0, "Z")], "sector": "XZ", "count": 100},
+                ],
+            }],
+            "bridges": bridges,
+            "reserved_barrier_qubits": bar_anc,
+        }
+        na = verify_placed_netlist(
+            qasm_text=qasm, placed_windows=wins, magic_templates=None,
+            reaction_latency_ticks=0, active_span_ticks=span, reserved_barrier_qubits=bar_anc,
+            bridges=bridges, zone_distance_by_block={i: d_z for i in range(4)}, zone_stride_by_block={i: st_z for i in range(4)},
+        )
+        si = {"Q_peak": 4 * st_z + bar_anc, "D_ticks": span, "active_span_ticks": span, "clock_unit": "physical_ticks", "distance": d_z}
+        _err, finfo = eval_composed_zones_ft_bound(ft_spec, Fraction(1, 10000), "LS", si, True, strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na)
+        self.assertEqual(finfo["memory_containment_mode"], "knill_endpoint_closed")
+
+        # Span > w_cert_mem refused
+        ft_bad_mem = copy.deepcopy(ft_spec)
+        ft_bad_mem["zones"][0]["windows"][1]["ops"] = [("SE", 1)]
+        with self.assertRaisesRegex(ValueError, "MEMORY-CONTAINMENT-GAP"):
+            eval_composed_zones_ft_bound(ft_bad_mem, Fraction(1, 10000), "LS", si, True, strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na)
+
+        # Undercut barrier count refused
+        ft_bad_cut = copy.deepcopy(ft_spec)
+        ft_bad_cut["bridges"][0]["count"] = 2
+        with self.assertRaisesRegex(ValueError, "AFT-UNPAID-WINDOW-CUT|BARRIER-CONCURRENCY-UNPAID"):
+            eval_composed_zones_ft_bound(ft_bad_cut, Fraction(1, 10000), "LS", si, True, strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na)
+
+        # Conflicting b_rounds between barrier and cert refused
+        wins_conf = copy.deepcopy(wins)
+        next(w for w in wins_conf if w["id"] == "bar0")["cert"]["b_rounds"] = 2
+        with self.assertRaisesRegex(ValueError, "BARRIER-CONCURRENCY-UNPAID"):
+            verify_placed_netlist(
+                qasm_text=qasm, placed_windows=wins_conf, magic_templates=None,
+                reaction_latency_ticks=0, active_span_ticks=span, reserved_barrier_qubits=bar_anc,
+                bridges=bridges, zone_distance_by_block={i: d_z for i in range(4)}, zone_stride_by_block={i: st_z for i in range(4)},
+            )
+
+        ft_spec_nobridge = copy.deepcopy(ft_spec)
+        ft_spec_nobridge["bridges"] = []
+        ft_spec_nobridge["reserved_barrier_qubits"] = 0
+        # Deferred-audit bypass with logical_checks=[] refused cleanly (cannot skip _check_unpaid_window_cut)
+        spec_bypass = {
+            "kind": "algorithm-cert",
+            "schema_version": 4,
+            "strict_competition": True,
+            "algorithm": "bypass_probe",
+            "interface": "Type-I",
+            "calls": 1,
+            "closed_box": True,
+            "noise_model": "LS",
+            "p": "1/10000",
+            "hardware": "Clifford+T",
+            "connectivity": "All-to-All",
+            "intrinsic": {"mode": "exact-zero"},
+            "logical_checks": [],
+            "target_eps": "1/10",
+            "schedule": {"mode": "macro-boxes", "Q_peak": 4 * st_z, "D_ticks": span, "clock_unit": "physical_ticks", "live_intervals": [[0, 4 * st_z, 0, span, "d"]], "boxes": [{"kind": "active", "name": "a", "q_start": 0, "q_end": 4 * st_z, "t_start": 0, "t_end": span, "locations": 4 * st_z * span}]},
+            "ft_bound": ft_spec_nobridge,
+            "lowering_map": {
+                "placed_windows": wins,
+                "reaction_latency_ticks": 0,
+                "min_logical_depth_ticks": span,
+                "nonclifford_op_ticks": 1,
+                "block_packing": {"required_logical_qubits": 4, "k_block": 1, "n_blocks": 4},
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "AFT-UNPAID-WINDOW-CUT"):
+            algorithm_cert_result(spec_bypass)
+
+    def test_C134_standalone_judge_manifest_integrity(self) -> None:
+        import hashlib
+        import importlib.util
+        import json
+        import shutil
+        import tempfile
+
+        judge_src = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "judge", "ftqc_judge.py")
+        if not judge_src.is_file():
+            self.skipTest("FTQC_Certificates/judge/ftqc_judge.py not present")
+        spec = importlib.util.spec_from_file_location("ftqc_judge_s4_test", judge_src)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        with tempfile.TemporaryDirectory() as td:
+            jdir = Path(td)
+            jpy = jdir.joinpath("ftqc_judge.py")
+            shutil.copy2(judge_src, jpy)
+            vdir = jdir.joinpath("vendor_bootloops")
+            vdir.mkdir()
+            dummy = vdir.joinpath("dummy_pkg", "__init__.py")
+            dummy.parent.mkdir()
+            dummy.write_text("X = 1\n", encoding="utf-8")
+            man_path = jdir.joinpath("judge_manifest.json")
+            man = {
+                "schema": "ftqc_judge_manifest-1",
+                "ftqc_judge_sha256": hashlib.sha256(jpy.read_bytes()).hexdigest(),
+                "registry_manifest_sha256": None,
+                "vendor_files": {"dummy_pkg/__init__.py": hashlib.sha256(dummy.read_bytes()).hexdigest()},
+            }
+            man_path.write_text(json.dumps(man), encoding="utf-8")
+            sha_ok = mod.verify_standalone_manifest(jdir, man_path)
+            self.assertEqual(len(sha_ok), 64)
+
+            dummy.write_text("X = 2\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "MANIFEST-INTEGRITY-FAIL"):
+                mod.verify_standalone_manifest(jdir, man_path)
+
+            dummy.write_text("X = 1\n", encoding="utf-8")
+            vdir.joinpath("dummy_pkg", "rogue.py").write_text("Y = 1\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "MANIFEST-INTEGRITY-FAIL"):
+                mod.verify_standalone_manifest(jdir, man_path)
+
+    def test_C135_surface_factory_unit_rounds_and_ticks(self) -> None:
+        from ftqc_borrowed_id.surface_compile import certify_surface_sgj_factory
+        from ftqc_compose.surface_magic_factory import certify_surface_ccz_factory, certify_surface_rm15_factory
+
+        rm1 = certify_surface_rm15_factory({"physical_p": "1/10000", "noise": "depolarizing", "d0": 3, "d1": 5, "stages": 1})
+        ccz = certify_surface_ccz_factory({"physical_p": "1/10000", "noise": "depolarizing", "d0": 3, "d1": 5, "d2": 7})
+        sgj = certify_surface_sgj_factory({"scheme": "surface-sgj10-2t", "physical_p": "1/10000", "d0": 3, "d_fac": 5, "r_inj": 2})
+        for f in (rm1, ccz, sgj):
+            self.assertIn("unit_rounds", f)
+            self.assertEqual(f["unit_ticks"], 6 * f["unit_rounds"])
+            self.assertEqual(f["produces"]["unit_rounds"], f["unit_rounds"])
+            self.assertEqual(f["produces"]["unit_ticks"], 6 * f["unit_rounds"])
+
+    def test_C136_quantize_rel_up_and_batch_correlated(self) -> None:
+        from fractions import Fraction
+        from ftqc_borrowed_id.surface_compile import _quantize_rel_up
+        from ftqc_lang.scheduler import _verify_factory_prod_spec
+
+        self.assertEqual(_quantize_rel_up(Fraction(1, 3)), Fraction(1, 3))
+        with self.assertRaisesRegex(ValueError, "QUANTIZE-PROB-OVERFLOW"):
+            _quantize_rel_up(Fraction(3, 5))
+
+        bad_prod = {
+            "unit_qubits": 100,
+            "unit_ticks": 60,
+            "deliveries": 1,
+            "retry_cap": 1,
+            "outputs_per_delivery": 2,
+            "batch_correlated": False,
+            "accept_prob_lower": "9/10",
+            "retry_mode": "parallel",
+        }
+        with self.assertRaisesRegex(ValueError, "BATCH-CORRELATED-REQUIRED"):
+            _verify_factory_prod_spec(bad_prod, 100, 60, "test_fac", "physical_ticks")
+
+    def test_C137_archival_magic_factory_compat(self) -> None:
+        import json
+        arch_p = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "registry", "entries", "fac_ccz_d7_11_15_p1_10000_ls_leg.json")
+        if arch_p.is_file():
+            der = json.loads(arch_p.read_text())["result"]
+            self.assertNotIn("unit_rounds", der)
+            der_rounds = int(der.get("unit_rounds", der["unit_ticks"]))
+            der_phys = int(der["unit_ticks"]) if "unit_rounds" in der else 6 * der_rounds
+            self.assertEqual(der_rounds, 206)
+            self.assertEqual(der_phys, 1236)
+        else:
+            der = {"unit_ticks": 206}
+            der_rounds = int(der.get("unit_rounds", der["unit_ticks"]))
+            der_phys = int(der["unit_ticks"]) if "unit_rounds" in der else 6 * der_rounds
+            self.assertEqual((der_rounds, der_phys), (206, 1236))
+
+    def test_C138_ast_zero_float_and_div_audit(self) -> None:
+        import ast
+        lang_dir = Path(__file__).resolve().parent
+        for py in sorted(lang_dir.glob("*.py")):
+            if py.name.startswith("test_") or py.name == "selftest.py":
+                continue
+            tree = ast.parse(py.read_text(encoding="utf-8"), filename=py.name)
+            for node in ast.walk(tree):
+                self.assertFalse(isinstance(node, ast.Constant) and isinstance(node.value, float), f"{py.name}: float literal")
+                self.assertFalse(isinstance(node, ast.Div), f"{py.name}: ast.Div forbidden")
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                    self.assertNotEqual(node.func.id, "float", f"{py.name}: float() call forbidden")
 
 
 if __name__ == "__main__":

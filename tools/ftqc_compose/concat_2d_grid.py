@@ -490,7 +490,11 @@ def verify_concat_2d_grid_ft_bound(
         der = _certify_surface_factory(rkind, fspec, p_str, dec_noise, eff_rates if noise_rates is not None else None)
         if der.get("heuristic_used"):
             raise ValueError(f"surface_factories.{rkind}: heuristic factory bound forbidden")
-        req_unit_ticks = 6 * int(der["unit_ticks"])
+        der_rounds = int(der.get("unit_rounds", der["unit_ticks"]))
+        der_phys = int(der["unit_ticks"]) if "unit_rounds" in der else 6 * der_rounds
+        if "unit_rounds" in der and der_phys < 6 * der_rounds:
+            raise ValueError(f"MIXED-CLOCK-FACTORY-UNIT: derived {rkind} unit_ticks={der['unit_ticks']} < 6*{der_rounds}")
+        req_unit_ticks = der_phys
         req_unit_q = int(der["unit_qubits"])
         boxes = fac_boxes_by_res.get(rkind, [])
         if closed_box and int(consumed_res.get(rkind, 0)) > 0 and not boxes:
@@ -500,7 +504,7 @@ def verify_concat_2d_grid_ft_bound(
             if int(fb["unit_qubits"]) < req_unit_q or int(fb["unit_ticks"]) < req_unit_ticks:
                 raise ValueError(
                     f"C65-FACTORY-ROUND-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) "
-                    f"< physical-tick requirement ({req_unit_q}x{req_unit_ticks} = 6*{der['unit_ticks']} rounds)"
+                    f"< physical-tick requirement ({req_unit_q}x{req_unit_ticks} = 6*{der_rounds} rounds)"
                 )
             if fb.get("retry_mode") == "pooled":
                 cd = int(fb.get("corridor_distance", 0))
@@ -536,7 +540,7 @@ def verify_concat_2d_grid_ft_bound(
         acc_low_cmp = Fraction(1, 1) - up(Fraction(1, 1) - acc_raw, SIG)
         derived_facs[rkind] = {
             "unit_qubits": req_unit_q,
-            "unit_rounds": int(der["unit_ticks"]),
+            "unit_rounds": der_rounds,
             "unit_physical_ticks": req_unit_ticks,
             "output_error_exact": f"{out_err_up.numerator}/{out_err_up.denominator}",
             "accept_prob_lower_exact": f"{acc_low_cmp.numerator}/{acc_low_cmp.denominator}",

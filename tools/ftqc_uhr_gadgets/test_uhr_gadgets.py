@@ -1110,7 +1110,7 @@ class UhrGadgetsTests(unittest.TestCase):
             {"physical_p": p_str, "noise": "depolarizing", "d0": 3, "d1": 5, "d2": 7, "output_kind": "ccz"}
         )
         uq = int(fac_der["unit_qubits"])
-        ut = 6 * int(fac_der["unit_ticks"])
+        ut = int(fac_der["unit_ticks"]) if "unit_rounds" in fac_der else 6 * int(fac_der["unit_ticks"])
         p_acc_s = str(fac_der["accept_prob_lower"])
 
         # Balanced pooled strip parameters: deliv=7, k_out=3 -> 21 patches
@@ -1512,7 +1512,7 @@ class UhrGadgetsTests(unittest.TestCase):
                 self.assertIn("pool_corridor_error_upper", rec_p1_pool["result"]["ft_bound_summary"]["qldpc_factories"]["ccz_d2"])
 
                 p1_bad_mixed = json.loads(json.dumps(spec_p1_pool))
-                p1_bad_mixed["schedule"]["boxes"][1]["produces"]["unit_ticks"] = int(fac_der["unit_ticks"])
+                p1_bad_mixed["schedule"]["boxes"][1]["produces"]["unit_ticks"] = int(fac_der["unit_rounds"])
                 with self.assertRaisesRegex(ValueError, "MIXED-CLOCK-FACTORY-UNIT"):
                     algorithm_cert_result(p1_bad_mixed)
 

@@ -15,9 +15,10 @@ from ftqc_compose.test_algorithm_cert import _valid_grover2_macro_spec
 
 
 def _surface_pilot_spec():
-    fac = certify_surface_rm15_factory(
+    fac = dict(certify_surface_rm15_factory(
         {"physical_p": "1/10000", "noise": "depolarizing", "d0": 3, "d1": 5, "stages": 1}
-    )
+    ))
+    fac["unit_ticks"] = int(fac.get("unit_rounds", fac["unit_ticks"]))
     spec = {
         "kind": "algorithm-cert",
         "algorithm": "Grover-2-Surface-Pilot",
@@ -97,12 +98,14 @@ class TestSurfaceMagicFactory(unittest.TestCase):
         )
         self.assertFalse(rm1["heuristic_used"])
         self.assertLess(Fraction(rm1["output_error_exact"]), Fraction(1, 20))
+        self.assertEqual(rm1["unit_ticks"], 6 * rm1["unit_rounds"])
 
         ccz = certify_surface_ccz_factory(
             {"physical_p": "1/10000", "noise": "depolarizing", "d0": 3, "d1": 5, "d2": 7}
         )
         self.assertFalse(ccz["heuristic_used"])
         self.assertGreater(Fraction(ccz["accept_prob_lower_exact"]), Fraction(0))
+        self.assertEqual(ccz["unit_ticks"], 6 * ccz["unit_rounds"])
 
     def test_msc3_cultivation_honest_gap_audit(self):
         audit = audit_msc3_cultivation_gap()
@@ -466,7 +469,7 @@ class TestSurfaceMagicFactory(unittest.TestCase):
             {"scheme": "surface-bh49-t", "physical_p": "1/10000", "d0": 5, "d_fac": 9, "r_inj": 3}
         )
         uq = int(der_t["unit_qubits"])
-        ut = int(der_t["unit_ticks"])
+        ut = int(der_t.get("unit_rounds", der_t["unit_ticks"]))
         kmx_str = "\n".join([
             "REGISTER r0 \"in\"",
             "APPEND_TO_REGISTER q0 r0",
