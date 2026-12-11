@@ -228,6 +228,17 @@ class TestAftPlacedControls(unittest.TestCase):
         res_p0 = algorithm_cert_result(a1_p0)
         self.assertEqual(res_p0["eps_ft_upper"], "0")
 
+        # X and Z sector LOP canonical trees both preserve exact active_support == sup
+        from ftqc_aft.placed_compiler import _certify_lop_window_cached
+        lcache: dict = {}
+        for sup_t in (1, 2, 4):
+            for hh_t in (False, True):
+                for sec_t in ("Z", "X"):
+                    lt = _certify_lop_window_cached(
+                        lcache, d=3, support=sup_t, r_se=1, p_str="1/10000", noise_model="IID-Dep", sector=sec_t, has_h=hh_t
+                    )
+                    self.assertEqual(lt["max_active_support"], sup_t)
+
     def test_c123_window_coverage_gap_and_count_only(self) -> None:
         bad = copy.deepcopy(self.a1_clean)
         for w in bad["ft_bound"]["placed_windows"]:
@@ -341,42 +352,19 @@ class TestAftPlacedControls(unittest.TestCase):
         cold_cert = algorithm_cert_result(cold_spec)
 
         tables = {"bootloops_git_sha": "testsha", "lop": {}, "knill": {}, "cw": {}, "rule_pb": {}, "factory": {}}
-        # Populate LOP entries seen in a1 at d=3
+        from ftqc_aft.placed_compiler import _certify_lop_window_cached as _clw
+        # Populate LOP entries seen in a1 at d=3 using canonical helper
+        tmp_c: dict = {}
         for sup in (1, 2, 3, 4):
             for hh in (False, True):
                 for sec in ("Z", "X"):
-                    ax = sec
-                    if sup == 1:
-                        ops = [("H", 0), ("SE", 1)] if hh else [("SE", 1)]
-                        preps = ["Z" if (hh and ax == "X") else ("X" if hh else ax)]
-                        sp = build_aft_surface_circuit(d, 1, preps, ops, [ax], [(0, ax)], name=f"t_s1_{hh}_{ax}")
-                    elif sup == 2:
-                        ops = [("SE", 1), ("H", 0), ("SE", 1), ("CX", 0, 1), ("SE", 1)] if hh else [("SE", 1), ("CX", 0, 1), ("SE", 1)]
-                        preps = ["X" if (hh and ax == "Z") else ("Z" if hh else ax), ax]
-                        sp = build_aft_surface_circuit(d, 2, preps, ops, [ax, ax], [(1, ax)], name=f"t_s2_{hh}_{ax}")
-                    else:
-                        ops = [("SE", 1)] + ([("H", 0), ("SE", 1)] if hh else [])
-                        act = list(range(sup))
-                        while len(act) > 1:
-                            nxt = []
-                            for i in range(0, len(act) - 1, 2):
-                                ops.append(("CX", act[i], act[i + 1]))
-                                nxt.append(act[i + 1])
-                            if len(act) % 2 == 1:
-                                nxt.append(act[-1])
-                            ops.append(("SE", 1))
-                            act = nxt
-                        preps = [ax] * sup
-                        if hh:
-                            preps[0] = "X" if ax == "Z" else "Z"
-                        sp = build_aft_surface_circuit(d, sup, preps, ops, [ax] * sup, [(sup - 1, ax)], name=f"t_s{sup}_{hh}_{ax}")
-                    lr = extract_lop_matching_graph(sp, Fraction(p_str), noise_model="IID-Dep")
+                    lr = _clw(tmp_c, d=d, support=sup, r_se=1, p_str=p_str, noise_model="IID-Dep", sector=sec, has_h=hh)
                     tables["lop"][f"{d}|{sup}|1|{p_str}|IID-Dep|{sec}|{int(hh)}"] = {
                         "d_circ": int(lr["d_circ"]),
-                        "ler_exact": f"{Fraction(lr['ler_hi']).numerator}/{Fraction(lr['ler_hi']).denominator}",
-                        "window_ticks": int(lr["ticks"]),
-                        "physical_qubits_per_block": 2 * d * d - 1,
-                        "max_active_support": sup,
+                        "ler_exact": f"{lr['ler_exact'].numerator}/{lr['ler_exact'].denominator}",
+                        "window_ticks": int(lr["window_ticks"]),
+                        "physical_qubits_per_block": int(lr["physical_qubits_per_block"]),
+                        "max_active_support": int(lr["max_active_support"]),
                     }
         k_err = Fraction(0, 1)
         k_t = 0

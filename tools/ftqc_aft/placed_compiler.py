@@ -557,7 +557,8 @@ def _certify_lop_window_cached(
         preps = ["Z" if (has_h and ax == "X") else ("X" if has_h else ax)]
         sp = build_aft_surface_circuit(d, 1, preps, ops, [ax], [(0, ax)], name=f"placed_s1_d{d}_r{r_se}_{ax.lower()}")
     elif sup == 2:
-        ops = [("SE", r_se), ("H", 0), ("SE", r_se), ("CX", 0, 1), ("SE", r_se)] if has_h else [("SE", r_se), ("CX", 0, 1), ("SE", r_se)]
+        cx_pair = ("CX", 1, 0) if ax == "X" else ("CX", 0, 1)
+        ops = [("SE", r_se), ("H", 0), ("SE", r_se), cx_pair, ("SE", r_se)] if has_h else [("SE", r_se), cx_pair, ("SE", r_se)]
         preps = ["X" if (has_h and ax == "Z") else ("Z" if has_h else ax), ax]
         sp = build_aft_surface_circuit(d, 2, preps, ops, [ax, ax], [(1, ax)], name=f"placed_s2_d{d}_r{r_se}_{ax.lower()}")
     else:
@@ -568,7 +569,10 @@ def _certify_lop_window_cached(
         while len(active) > 1:
             nxt = []
             for i in range(0, len(active) - 1, 2):
-                ops.append(("CX", active[i], active[i + 1]))
+                if ax == "X":
+                    ops.append(("CX", active[i + 1], active[i]))
+                else:
+                    ops.append(("CX", active[i], active[i + 1]))
                 nxt.append(active[i + 1])
             if len(active) % 2 == 1:
                 nxt.append(active[-1])
@@ -580,12 +584,15 @@ def _certify_lop_window_cached(
         sp = build_aft_surface_circuit(d, sup, preps, ops, [ax] * sup, [(sup - 1, ax)], name=f"placed_s{sup}_d{d}_r{r_se}_{ax.lower()}")
 
     res = extract_lop_matching_graph(sp, p_frac, noise_model=noise_model)
+    max_sup = int(res["max_active_support"])
+    if max_sup != sup:
+        raise ValueError(f"AFT-LOP-SUPPORT-UNDERCOUNT: expected support {sup} on sector={ax}, got {max_sup}")
     out = {
         "d_circ": int(res["d_circ"]),
         "ler_exact": Fraction(res["ler_hi"]),
         "window_ticks": int(res["ticks"]),
         "physical_qubits_per_block": int(sp["stride"]),
-        "max_active_support": int(res["max_active_support"]),
+        "max_active_support": max_sup,
     }
     cache[ck] = out
     return out

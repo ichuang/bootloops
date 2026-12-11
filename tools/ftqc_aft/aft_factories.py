@@ -193,17 +193,21 @@ def _unbarriered_factory_pullback_support(n_blocks: int, edges: list[tuple[str, 
     return min(n_blocks, best)
 
 
-def _balanced_tree_ops(n_blk: int, r_se: int) -> list[tuple[Any, ...]]:
-    """Build a balanced fan-in CNOT tree over n_blk blocks onto block n_blk-1."""
+def _balanced_tree_ops(n_blk: int, r_se: int, sector: str = "Z") -> list[tuple[Any, ...]]:
+    """Build a balanced fan-in CNOT tree over n_blk blocks onto block n_blk-1 for sector Z or X."""
     if n_blk <= 1:
         return [("SE", r_se)]
+    sec_u = "X" if str(sector).upper() == "X" else "Z"
     ops: list[tuple[Any, ...]] = [("SE", r_se)]
     active = list(range(n_blk))
     while len(active) > 1:
         nxt: list[int] = []
         paired = False
         for i in range(0, len(active) - 1, 2):
-            ops.append(("CX", active[i], active[i + 1]))
+            if sec_u == "X":
+                ops.append(("CX", active[i + 1], active[i]))
+            else:
+                ops.append(("CX", active[i], active[i + 1]))
             nxt.append(active[i + 1])
             paired = True
         if len(active) % 2 == 1:
@@ -296,15 +300,20 @@ def _certify_surface_lop_single_stage(
         if factory_barrier_s_max is None:
             # Route 1: Unbarriered single-window full-factory LOP support
             s_fac = _unbarriered_factory_pullback_support(n_blocks, fac_edges)
-            ops_tree = _balanced_tree_ops(s_fac, r_se)
+            ops_tree_z = _balanced_tree_ops(s_fac, r_se, sector="Z")
+            ops_tree_x = _balanced_tree_ops(s_fac, r_se, sector="X")
             tree_z = build_aft_surface_circuit(
-                d_fac, s_fac, ["Z"] * s_fac, ops_tree, ["Z"] * s_fac, [(s_fac - 1, "Z")], name=f"aft_fac_unb_z_s{s_fac}_d{d_fac}"
+                d_fac, s_fac, ["Z"] * s_fac, ops_tree_z, ["Z"] * s_fac, [(s_fac - 1, "Z")], name=f"aft_fac_unb_z_s{s_fac}_d{d_fac}"
             )
             tree_x = build_aft_surface_circuit(
-                d_fac, s_fac, ["X"] * s_fac, ops_tree, ["X"] * s_fac, [(0, "X")], name=f"aft_fac_unb_x_s{s_fac}_d{d_fac}"
+                d_fac, s_fac, ["X"] * s_fac, ops_tree_x, ["X"] * s_fac, [(s_fac - 1, "X")], name=f"aft_fac_unb_x_s{s_fac}_d{d_fac}"
             )
             rz = extract_lop_matching_graph(tree_z, p_frac, noise_model=noise_model, noise_rates=noise_rates)
             rx = extract_lop_matching_graph(tree_x, p_frac, noise_model=noise_model, noise_rates=noise_rates)
+            if int(rz["max_active_support"]) != s_fac or int(rx["max_active_support"]) != s_fac:
+                raise ValueError(
+                    f"AFT-LOP-SUPPORT-UNDERCOUNT: unbarriered factory tree expected {s_fac}, got Z={rz['max_active_support']} X={rx['max_active_support']}"
+                )
             cliff_core = (fac.r + fac.k) * (rz["ler_hi"] + rx["ler_hi"])
             internal_support_certified = s_fac
             n_internal_barriers = 0
@@ -361,15 +370,20 @@ def _certify_surface_lop_single_stage(
 
             cliff_core = Fraction(0, 1)
             for seg_sz, cnt in sorted(seg_counts.items()):
-                ops_seg = _balanced_tree_ops(seg_sz, r_se)
+                ops_seg_z = _balanced_tree_ops(seg_sz, r_se, sector="Z")
+                ops_seg_x = _balanced_tree_ops(seg_sz, r_se, sector="X")
                 sz_c = build_aft_surface_circuit(
-                    d_fac, seg_sz, ["Z"] * seg_sz, ops_seg, ["Z"] * seg_sz, [(seg_sz - 1, "Z")], name=f"aft_fac_seg_z_s{seg_sz}_d{d_fac}"
+                    d_fac, seg_sz, ["Z"] * seg_sz, ops_seg_z, ["Z"] * seg_sz, [(seg_sz - 1, "Z")], name=f"aft_fac_seg_z_s{seg_sz}_d{d_fac}"
                 )
                 sx_c = build_aft_surface_circuit(
-                    d_fac, seg_sz, ["X"] * seg_sz, ops_seg, ["X"] * seg_sz, [(0, "X")], name=f"aft_fac_seg_x_s{seg_sz}_d{d_fac}"
+                    d_fac, seg_sz, ["X"] * seg_sz, ops_seg_x, ["X"] * seg_sz, [(seg_sz - 1, "X")], name=f"aft_fac_seg_x_s{seg_sz}_d{d_fac}"
                 )
                 rz = extract_lop_matching_graph(sz_c, p_frac, noise_model=noise_model, noise_rates=noise_rates)
                 rx = extract_lop_matching_graph(sx_c, p_frac, noise_model=noise_model, noise_rates=noise_rates)
+                if int(rz["max_active_support"]) != seg_sz or int(rx["max_active_support"]) != seg_sz:
+                    raise ValueError(
+                        f"AFT-LOP-SUPPORT-UNDERCOUNT: factory segment tree expected {seg_sz}, got Z={rz['max_active_support']} X={rx['max_active_support']}"
+                    )
                 cliff_core += cnt * (rz["ler_hi"] + rx["ler_hi"])
             cliff_core += barriers_seq * knill_unit_err
             internal_support_certified = min(s_cap, max(seg_counts.keys(), default=2))
