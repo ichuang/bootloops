@@ -45,7 +45,13 @@ def _frac_div(num: Fraction, den: Fraction) -> Fraction:
 
 
 def exact_binomial_tail_lt(n_trials: int, k_need: int, p_acc: Fraction) -> Fraction:
-    """Exact Pr[Bin(n_trials, p_acc) < k_need] using Fraction & math.comb (zero floats)."""
+    """Exact Pr[Bin(n_trials, p_acc) < k_need] using integer arithmetic (zero floats, zero ast.Div).
+
+    For large n_trials with high-precision oracle decimals (n_trials * den.bit_length() > 4096),
+    conservatively floors p_acc to 64 binary fractional bits below (monotonic: smaller p_acc yields
+    strictly larger failure-tail upper bound) and ceil-quantizes outputs whose denominator exceeds
+    256 bits so serialization never trips Python's 4300-digit int-to-str limit.
+    """
     if k_need <= 0:
         return Fraction(0, 1)
     if k_need > n_trials:
@@ -54,11 +60,43 @@ def exact_binomial_tail_lt(n_trials: int, k_need: int, p_acc: Fraction) -> Fract
         return Fraction(1, 1)
     if p_acc >= 1:
         return Fraction(0, 1)
-    p_rej = Fraction(1, 1) - p_acc
-    total = Fraction(0, 1)
-    for j in range(k_need):
-        total += Fraction(math.comb(n_trials, j), 1) * (p_acc ** j) * (p_rej ** (n_trials - j))
-    return min(Fraction(1, 1), max(Fraction(0, 1), total))
+
+    p_use = p_acc
+    quantized = False
+    if n_trials * p_use.denominator.bit_length() > 4096:
+        scale_bits = 64
+        num_lo = (p_use.numerator << scale_bits) // p_use.denominator
+        if num_lo <= 0:
+            return Fraction(1, 1)
+        p_use = Fraction(num_lo, 1 << scale_bits)
+        quantized = True
+
+    a = p_use.numerator
+    d = p_use.denominator
+    b = d - a
+    d_pow = d ** n_trials
+    if k_need <= n_trials // 2:
+        num_sum = 0
+        for j in range(k_need):
+            num_sum += math.comb(n_trials, j) * (a ** j) * (b ** (n_trials - j))
+    else:
+        comp_sum = 0
+        for j in range(k_need, n_trials + 1):
+            comp_sum += math.comb(n_trials, j) * (a ** j) * (b ** (n_trials - j))
+        num_sum = d_pow - comp_sum
+
+    if num_sum <= 0:
+        return Fraction(0, 1)
+    if num_sum >= d_pow:
+        return Fraction(1, 1)
+
+    if quantized and d_pow.bit_length() > 256:
+        # Conservatively ceil-quantize upward to >= 128 significant bits (res >= num_sum / d_pow)
+        shift = max(128, (d_pow.bit_length() - num_sum.bit_length()) + 128)
+        scaled_up = ((num_sum << shift) + d_pow - 1) // d_pow
+        return min(Fraction(1, 1), Fraction(scaled_up, 1 << shift))
+
+    return min(Fraction(1, 1), max(Fraction(0, 1), Fraction(num_sum, d_pow)))
 
 
 def _boxes_overlap(a: dict[str, Any], b: dict[str, Any]) -> bool:

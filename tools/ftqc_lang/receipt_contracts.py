@@ -260,11 +260,13 @@ def _extract_receipt_distance(
         res.get("distance"),
         claim.get("d_lb"),
         res.get("d_fac"),
+        res.get("d2"),
         dists.get("d_fac"),
         dists.get("d2"),
         diag.get("d_lb_input"),
         smeta.get("d_lb_input"),
         spec_d.get("d_fac"),
+        spec_d.get("d2"),
         spec_d.get("d"),
     ):
         if type(cand) is int and cand >= 1:

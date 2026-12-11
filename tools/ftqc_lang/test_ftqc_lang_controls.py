@@ -2184,6 +2184,52 @@ ENTRY = entry(
         with self.assertRaisesRegex(ValueError, "RECEIPT-OP-MISMATCH"):
             verify_receipt_contract({**rc_good, "expected_op": "ccz"}, expected_role="factory", problem_p=Fraction(1, 100000), problem_noise_model="IID-Dep", problem_noise_rates=base_rates, problem_connectivity="All-to-All")
 
+        # Regression (d2 extraction): aft-two-stage-ccz exposes top-level result.d2 / spec.d2
+        ccz_spec = {
+            "physical_p": "1/100000",
+            "noise_model": "IID-Dep",
+            "noise_rates": {k: "1/100000" for k in NOISE_RATE_KEYS},
+            "code_family": "surface_lop",
+            "scheme": "aft-two-stage-ccz",
+            "d0": 3,
+            "d1": 7,
+            "d2": 11,
+            "r_se": 1,
+            "n_s1_banks": 2,
+            "stage1_retry_cap": 5,
+            "batch_correlated": True,
+        }
+        ccz_rec = certify_aft_factory(ccz_spec)
+        ccz_ref = {
+            "_ftql_kind": "receipt_ref",
+            "schema": ccz_rec["schema"],
+            "sha256": ftqc_digest(ccz_rec),
+            "spec_sha256": ftqc_digest(ccz_spec),
+            "role": "factory",
+            "target_d": 11,
+            "exhibition": False,
+            "receipt": ccz_rec,
+            "spec": ccz_spec,
+        }
+        ccz_ok = verify_receipt_contract(
+            ccz_ref,
+            expected_role="factory",
+            problem_p=Fraction(1, 100000),
+            problem_noise_model="IID-Dep",
+            problem_noise_rates=base_rates,
+            problem_connectivity="All-to-All",
+        )
+        self.assertEqual(ccz_ok["d_eff"], 11)
+        with self.assertRaisesRegex(ValueError, "RECEIPT-DISTANCE-BELOW-TARGET"):
+            verify_receipt_contract(
+                {**ccz_ref, "target_d": 13},
+                expected_role="factory",
+                problem_p=Fraction(1, 100000),
+                problem_noise_model="IID-Dep",
+                problem_noise_rates=base_rates,
+                problem_connectivity="All-to-All",
+            )
+
         stat_rec = certify_code_percolation("five_qubit_5_1_3", d_lb=3, t_core=1, prior_p=Fraction(1, 100000), noise_model="local-stochastic", model_scope="static", trust_d_lb=True)
         stat_ref = {
             "_ftql_kind": "receipt_ref",
@@ -2604,6 +2650,18 @@ ENTRY = entry(
                 {"sched_kind": "placed-factories", "data_qubits": 10, "placed_factories": {"t": t1_nl}, "waves": [{"name": "w0", "active_ticks": 10, "consumes": {"t": 1}, "factories": [{"resource": "t", "deliveries": 1, "unit_qubits": 1, "unit_ticks": 366}]}]},
                 {"t": {"resource": "t", "kind": "placed_factory", "params": {"netlist": t1_nl}}},
             )
+
+        # Regression: large-n high-precision oracle exact_binomial_tail_lt stays fast, exact-format, and conservative
+        from ftqc_lang.units import rat_str
+        tail_176 = exact_binomial_tail_lt(
+            176,
+            168,
+            Fraction(99872768139088216247282237116420540140684513955541, 10**50),
+        )
+        self.assertGreater(tail_176, Fraction(0, 1))
+        self.assertLess(tail_176, Fraction(1, 10**8))
+        self.assertTrue(rat_str(tail_176))
+        self.assertGreaterEqual(tail_176, exact_binomial_tail_lt(176, 168, Fraction(999, 1000)))
 
     def test_C146_lean_e4_soundness_receipt_and_crosscheck(self) -> None:
         import re
