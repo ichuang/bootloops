@@ -883,11 +883,14 @@ def certify_rule_pb_cluster(
                         prev_r = cur_r
                     dets.append([prev_r] + [fin_map[(b, q)] for q in cells.values()])
                 else:
-                    prev_x = se_map[(sls[0], b, p_idx, "X")]
-                    for li in sls[1:]:
-                        cur_x = se_map[(li, b, p_idx, "X")]
-                        dets.append([prev_x, cur_x])
-                        prev_x = cur_x
+                    # Keep X difference detectors strictly inside pre-CZ and post-CZ epochs (CZ maps X_0 -> X_0 Z_1)
+                    if r_se >= 2:
+                        for epoch in (sls[:r_se], sls[r_se:]):
+                            prev_x = se_map[(epoch[0], b, p_idx, "X")]
+                            for li in epoch[1:]:
+                                cur_x = se_map[(li, b, p_idx, "X")]
+                                dets.append([prev_x, cur_x])
+                                prev_x = cur_x
         circ = Circuit(cspec["layers"], detectors=dets, observables=[list(cspec["obs_recs"])], outputs=[], name=cspec["name"])
         nticks = len(circ.ticks)
         phys_per_blk = int(cspec["stride"])
