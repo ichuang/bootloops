@@ -263,8 +263,7 @@ The [CRT coset proof](CRT_COSET.md) bounds whole-word addition for every classic
 
 ## License
 
-MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
-code written by Claude (Anthropic) under his supervision. Documentation is
+MIT License. Copyright (c) 2026 MIT. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
 

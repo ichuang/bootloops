@@ -391,5 +391,5 @@ and checked by `ftqc_codes.lrat`.
 
 ## License
 
-MIT License. Copyright (c) 2026 Anthropic, PBC. Documentation is licensed
+MIT License. Copyright (c) 2026 MIT. Documentation is licensed
 CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository root.
