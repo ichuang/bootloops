@@ -576,12 +576,18 @@ def verify_placed_spec(
     # A starting observable at (op_idx_exclusive, wire, axis) walks backward through lowered ops `j < op_idx_exclusive`:
     #   - If a wire `q` in `state` has a placed barrier strictly between `w_j.t_end` and the last-seen time on `q`,
     #     that barrier CUTS `q` out of `state`!
+    import bisect
+
+    bar_ends_by_wire: dict[int, list[int]] = {
+        wb: sorted(b_te for _bts, b_te, _ in lst) for wb, lst in barriers_on_wire.items()
+    }
+
     def _latest_barrier_end(wire: int, t_late_start: int) -> int:
-        best_te = 0
-        for _b_ts, b_te, _ in barriers_on_wire.get(wire, ()):
-            if b_te <= t_late_start and b_te > best_te:
-                best_te = b_te
-        return best_te
+        ends = bar_ends_by_wire.get(wire)
+        if not ends:
+            return 0
+        idx = bisect.bisect_right(ends, t_late_start) - 1
+        return ends[idx] if idx >= 0 else 0
 
     # Collect starting observables: every destructive measure (`Z` basis) + every terminal output (`Z` on `0..width-1`)
     last_t_end = max((int(w["t_end"]) for w in active_windows + barrier_windows), default=0)
@@ -602,8 +608,6 @@ def verify_placed_spec(
     # Track condition bits per connected barrier-free segment (via op index)
     max_pullback_seen = 1
     win_required_support: dict[str, int] = {str(w["id"]): 1 for w in active_windows}
-
-    import bisect
 
     def _trace_obs(start_idx: int, start_wire: int, start_ax: str, start_t: int) -> None:
         nonlocal max_pullback_seen

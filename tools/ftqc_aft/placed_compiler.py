@@ -25,7 +25,7 @@ from typing import Any
 
 from ftqc.provenance import parse_strict_json, reject_floats
 
-from ftqc_compose.qasm_dag import analyze_qasm3_dag, parse_qasm3_dag_ops
+from ftqc_compose.qasm_dag import parse_qasm3_dag_ops
 
 from .aft_factories import certify_aft_factory
 from .circuits import build_aft_surface_circuit, build_placement_b_knill_circuit
@@ -256,11 +256,19 @@ def stage4a_lookup_factory(fcfg: dict[str, Any]) -> dict[str, Any] | None:
 
 
 
+_LOWER_CACHE: dict[tuple[str, str], tuple[int, int, list[dict[str, Any]], dict[int, list[int]], int]] = {}
+_BARRIER_CACHE: dict[tuple[str, str, int, bool], tuple[dict[int, set[int]], set[int]]] = {}
+
+
 def _lower_qasm3(
     qasm3: str,
     template_name: str,
 ) -> tuple[int, int, list[dict[str, Any]], dict[int, list[int]], int]:
     """Lower QASM3 ops into explicit Clifford + measurement + conditional fix-up sequence."""
+    ck = (hashlib.sha256(qasm3.encode("utf-8")).hexdigest(), template_name)
+    cached = _LOWER_CACHE.get(ck)
+    if cached is not None:
+        return cached
     parsed = parse_qasm3_dag_ops(qasm3)
     width = int(parsed["width"])
     qops = parsed["ops"]
@@ -310,7 +318,11 @@ def _lower_qasm3(
                 "is_magic_state_wire": tuple(False for _ in qs),
             })
 
-    return width, next_patch, lowered, parent_to_lowered, nc_count
+    res = (width, next_patch, lowered, parent_to_lowered, nc_count)
+    if len(_LOWER_CACHE) >= 64:
+        _LOWER_CACHE.pop(next(iter(_LOWER_CACHE)))
+    _LOWER_CACHE[ck] = res
+    return res
 
 
 def _conj_back(state: dict[int, str], kind: str, qs: tuple[int, ...]) -> tuple[dict[int, str], bool, bool]:
@@ -666,8 +678,17 @@ def compile_placed_aft_spec(
     else:
         raise ValueError(f"Unknown placed track {track!r}")
 
+    qasm_sha = hashlib.sha256(qasm3.encode("utf-8")).hexdigest()
     width, total_wires, lowered, parent_to_lowered, nc_count = _lower_qasm3(qasm3, tmpl_name)
-    barriers_after, rule_pb_ops = _find_barrier_cuts(width, lowered, s_max, per_gate_barriers=per_gate_barriers)
+    bck = (qasm_sha, tmpl_name, int(s_max), bool(per_gate_barriers))
+    b_cached = _BARRIER_CACHE.get(bck)
+    if b_cached is not None:
+        barriers_after, rule_pb_ops = b_cached
+    else:
+        barriers_after, rule_pb_ops = _find_barrier_cuts(width, lowered, s_max, per_gate_barriers=per_gate_barriers)
+        if len(_BARRIER_CACHE) >= 64:
+            _BARRIER_CACHE.pop(next(iter(_BARRIER_CACHE)))
+        _BARRIER_CACHE[bck] = (barriers_after, rule_pb_ops)
 
     cache = {} if cert_cache is None else cert_cache
     blk_phys = 2 * d * d - 1
@@ -755,21 +776,22 @@ def compile_placed_aft_spec(
     wire_avail: dict[int, int] = {w: t_warmup for w in range(total_wires)}
     meas_done_t: dict[str, int] = {}
     placed_windows: list[dict[str, Any]] = []
-    barrier_slots: list[tuple[int, int]] = []  # (t_start, t_end) of placed barriers
+    bar_starts: list[int] = []
+    bar_ends: list[int] = []
     knill_anc_res = max(1, knill_conc_cap) * 2 * blk_phys
 
     def _schedule_barrier(wire: int, earliest_t: int, b_id: str) -> int:
-        # Respect barrier concurrency cap `knill_conc_cap`
+        # Respect barrier concurrency cap `knill_conc_cap` (exact O(log B) via fixed knill_ticks)
         t_cand = max(earliest_t, wire_avail.get(wire, t_warmup))
         while True:
-            conc = sum(1 for ts, te in barrier_slots if ts < t_cand + knill_ticks and t_cand < te)
+            idx_e = bisect.bisect_right(bar_ends, t_cand)
+            conc = bisect.bisect_left(bar_starts, t_cand + knill_ticks) - idx_e
             if conc < knill_conc_cap:
                 break
-            # Advance to earliest ending barrier overlapping t_cand
-            ends = sorted(te for ts, te in barrier_slots if ts < t_cand + knill_ticks and t_cand < te)
-            t_cand = ends[0]
+            t_cand = bar_ends[idx_e]
         t_end = t_cand + knill_ticks
-        barrier_slots.append((t_cand, t_end))
+        bisect.insort(bar_starts, t_cand)
+        bisect.insort(bar_ends, t_end)
         wire_avail[wire] = t_end
         placed_windows.append({
             "id": b_id,
@@ -935,15 +957,16 @@ def compile_placed_aft_spec(
         else:
             for oi in w["op_indices"]:
                 op_win_c[oi] = w
-    for bw in bars_on_w:
-        bars_on_w[bw].sort()
+    bars_end_on_w: dict[int, list[int]] = {
+        bw: sorted(bte for _, bte in lst) for bw, lst in bars_on_w.items()
+    }
 
     def _ep_start(wire: int, t_late: int) -> int:
-        res = 0
-        for _bts, bte in bars_on_w.get(wire, ()):
-            if bte <= t_late and bte > res:
-                res = bte
-        return res
+        ends = bars_end_on_w.get(wire)
+        if not ends:
+            return 0
+        idx = bisect.bisect_right(ends, t_late) - 1
+        return ends[idx] if idx >= 0 else 0
 
     act_end_init = max((int(w["t_end"]) for w in placed_windows), default=t_warmup)
     starts_c: list[tuple[int, int, str, int]] = [(len(lowered), q, "Z", act_end_init + 1) for q in range(width)]
@@ -1094,8 +1117,7 @@ def compile_placed_aft_spec(
     q_non_fac = data_q + knill_anc_res + peak_buf_q
     q_peak = q_non_fac + fac_q
 
-    qasm_sha = hashlib.sha256(qasm3.encode("utf-8")).hexdigest()
-    dag = analyze_qasm3_dag(qasm3)
+
     div_name = f"Algorithmic FTQC (All-to-All, {track}, p={p_str}, Delta_lat={delta_lat}, tau_op={tau_op})"
 
     return {
