@@ -1451,6 +1451,32 @@ ENTRY = entry(
         self.assertEqual(sess.cover_count(100, 15), 7)
         self.assertGreaterEqual(sess.retry_cap_for_budget(sgj, 8, Fraction(1, 100000000)), 1)
         self.assertEqual(sess.knill_barrier_min_qubits(11), 482)
+        # Regressions: p=None metadata fallback for cluster_cert, percolation_cert, surface_peierls + magic_factory registry fast-path
+        zw_bb = sess.derive_zone_window("bb144_static_x_w6")
+        self.assertEqual(zw_bb["window_ticks"], 1)
+        self.assertEqual(zw_bb["physical_qubits_per_block"], 288)
+        zw_gb = sess.derive_zone_window("gb62_glp_r2_x_w3")
+        self.assertEqual(zw_gb["window_ticks"], 20)
+        self.assertEqual(zw_gb["physical_qubits_per_block"], 124)
+        zw_pc = sess.derive_zone_window("perc_apm1152_steane_t5")
+        self.assertEqual(zw_pc["window_ticks"], 4)
+        self.assertEqual(zw_pc["physical_qubits_per_block"], 3456)
+        zw_sp = sess.derive_zone_window("surf_mem_d11_r11_p1_10000_dep_bern")
+        self.assertEqual(zw_sp["distance"], 11)
+        self.assertEqual(zw_sp["window_ticks"], 66)
+        self.assertEqual(zw_sp["physical_qubits_per_block"], 242)
+        fac_reg = sess.derive_factory(
+            "surface_factory",
+            "surface-ccz",
+            p=Fraction(1, 10000),
+            params={"d0": 9, "d1": 13, "d2": 17, "registry_id": "fac_ccz_d9_13_17_p1_10000_dep_bern"},
+            peierls_options={"mgf_mode": "bernoulli"},
+        )
+        self.assertEqual(fac_reg["unit_qubits"], 35492)
+        self.assertEqual(fac_reg["unit_ticks"], 1452)
+        self.assertEqual(fac_reg["output_patches_per_delivery"], 3)
+        self.assertLessEqual(fac_reg["accept_prob_lower"].value.denominator.bit_length(), 256)
+
         reject_floats({"pm": str(pm["p"]), "sgj": sgj["unit_qubits"], "zw": zw["window_ticks"]}, "c139")
 
         # Exceeding 64 unique oracle queries raises ORACLE-QUERY-LIMIT

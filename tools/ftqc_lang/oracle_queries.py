@@ -346,7 +346,42 @@ class OracleQuerySession:
                 if nr_strs is not None:
                     base_spec["noise_rates"] = nr_strs
 
-                if sch == "surface-rm15":
+                from ftqc.registry import has_active_registry, verify_registry_bound
+
+                use_reg = (
+                    fac_p > 0
+                    and sch in ("surface-ccz", "surface-rm15")
+                    and isinstance(fparams.get("registry_id"), str)
+                    and bool(fparams.get("registry_id"))
+                    and (self.registry_manifest is not None or has_active_registry())
+                    and (not nr_frac or all(v <= fac_p for v in nr_frac.values()))
+                )
+                if use_reg:
+                    req_d0 = exact_pos_int(fparams.get("d0", 9), "d0")
+                    req_d1 = exact_pos_int(fparams.get("d1", 13 if sch == "surface-rm15" else 15), "d1")
+                    req_d2 = exact_pos_int(fparams.get("d2", 17 if sch == "surface-rm15" else 19), "d2")
+                    _fe, fpay, _fsha = self._with_registry(
+                        lambda: verify_registry_bound(
+                            kind="magic_factory",
+                            reg_id=str(fparams["registry_id"]),
+                            expected_sha256=fparams.get("registry_sha256"),
+                        )
+                    )
+                    fpar = _fe.get("parameters", {})
+                    if str(fpar.get("scheme", "")) != sch:
+                        raise ValueError(f"FACTORY-REGISTRY-MISMATCH: scheme {fpar.get('scheme')!r} != {sch!r}")
+                    if int(fpar.get("d0", 0)) != req_d0 or int(fpar.get("d1", 0)) != req_d1 or int(fpar.get("d2", 0)) != req_d2:
+                        raise ValueError(f"FACTORY-REGISTRY-MISMATCH: distances mismatch for {res_name!r}")
+                    if sch == "surface-rm15" and int(fpar.get("stages", 0)) != exact_pos_int(fparams.get("stages", 2), "stages"):
+                        raise ValueError(f"FACTORY-REGISTRY-MISMATCH: stages mismatch for {res_name!r}")
+                    if str(fpar.get("noise", "")) != dec_noise or exact_fraction(fpar.get("physical_p", "0"), "registry.physical_p") < fac_p:
+                        raise ValueError(f"FACTORY-REGISTRY-MISMATCH: noise/p < {dec_noise}/{fac_p}")
+                    req_mgf = str((fpo or {}).get("mgf_mode", "legacy")).lower() if isinstance(fpo, dict) else "legacy"
+                    par_mgf = str(fpar.get("mgf_mode", "legacy")).lower()
+                    if fpo is not None and par_mgf != req_mgf:
+                        raise ValueError(f"FACTORY-REGISTRY-MISMATCH: mgf_mode {par_mgf!r} != {req_mgf!r}")
+                    der = dict(fpay.get("result", fpay))
+                elif sch == "surface-rm15":
                     der = certify_surface_rm15_factory({
                         **base_spec,
                         "d0": exact_pos_int(fparams.get("d0", 9), "d0"),
@@ -396,7 +431,8 @@ class OracleQuerySession:
                 u_rounds = int(der.get("unit_rounds", der["unit_ticks"]))
                 u_ticks = int(der["unit_ticks"]) if "unit_rounds" in der else 6 * u_rounds
                 out_per = int(der.get("outputs_per_delivery", 1))
-                out_patches = int(der.get("output_patches_per_delivery", out_per))
+                default_patches = 3 * out_per if (res_name == "ccz" or "ccz" in sch) else out_per
+                out_patches = int(der.get("output_patches_per_delivery") or default_patches)
                 acc_raw = der.get("accept_prob_lower_exact", der.get("accept_prob_lower", "1"))
                 err_raw = der.get("output_error_exact", der.get("output_error_upper", "0"))
                 b_corr = bool(der.get("batch_correlated", out_per > 1))
@@ -502,6 +538,18 @@ class OracleQuerySession:
             else:
                 raise_refusal("UNKNOWN-FACTORY-KIND", f"UNKNOWN-FACTORY-KIND: {fkind!r}")
 
+            p_acc_exact = exact_fraction(acc_raw, "derive_factory.accept_prob_lower")
+            if p_acc_exact.denominator.bit_length() > 256:
+                scale_10 = 10 ** 30
+                q_num = (p_acc_exact.numerator * scale_10) // p_acc_exact.denominator
+                if q_num > 0:
+                    p_acc_ret = Fraction(q_num, scale_10)
+                else:
+                    shift = max(0, p_acc_exact.denominator.bit_length() - p_acc_exact.numerator.bit_length()) + 128
+                    p_acc_ret = Fraction((p_acc_exact.numerator << shift) // p_acc_exact.denominator, 1 << shift)
+            else:
+                p_acc_ret = p_acc_exact
+
             return {
                 "kind": fkind,
                 "scheme": sch_out,
@@ -510,7 +558,7 @@ class OracleQuerySession:
                 "unit_ticks": u_ticks,
                 "outputs_per_delivery": out_per,
                 "output_patches_per_delivery": out_patches,
-                "accept_prob_lower": Rat(exact_fraction(acc_raw, "derive_factory.accept_prob_lower")),
+                "accept_prob_lower": Rat(p_acc_ret),
                 "output_error_upper": Rat(exact_fraction(err_raw, "derive_factory.output_error_upper")),
                 "batch_correlated": b_corr,
             }
@@ -631,6 +679,7 @@ class OracleQuerySession:
                     or res.get("w_max")
                     or entry.get("distance")
                     or eparams.get("d")
+                    or eparams.get("distance")
                     or 0
                 )
                 win_t = int(
@@ -645,6 +694,42 @@ class OracleQuerySession:
                     or (2 * d_val * d_val if ekind == "surface_peierls" and d_val > 0 else 0)
                 )
                 k_blk = int(res.get("k") or res.get("block_k") or entry.get("k") or 1)
+                if ekind == "cluster_cert" and (win_t <= 0 or pb <= 0) and isinstance(entry.get("qldpc_study"), dict):
+                    qs = entry["qldpc_study"]
+                    prior_q = str(res.get("physical_p", qs.get("physical_p", "1/10000")))
+                    _prob_q, q_wt, q_pb = ftqc_reg._cached_qldpc_problem_with_meta(
+                        str(qs["code"]),
+                        str(qs.get("model_scope", "static")),
+                        str(qs.get("sector", qs.get("basis", "Z"))),
+                        int(qs.get("rounds", 2)),
+                        str(qs.get("schedule", qs.get("layout", "flagged"))),
+                        prior_q,
+                        str(qs.get("circuit_kind", "memory")),
+                        str(qs.get("direction", "A_to_B")),
+                    )
+                    if win_t <= 0 and int(q_wt) > 0:
+                        win_t = int(q_wt)
+                    if pb <= 0 and int(q_pb) > 0:
+                        pb = int(q_pb)
+                elif ekind == "percolation_cert" and (win_t <= 0 or pb <= 0):
+                    diag_p = payload.get("diagnostics")
+                    if isinstance(diag_p, dict) and isinstance(diag_p.get("scope_meta"), dict):
+                        smeta_p = diag_p["scope_meta"]
+                        p_meta = entry.get("percolation_study") if isinstance(entry.get("percolation_study"), dict) else {}
+                        prior_p = str(p_meta.get("physical_p") or entry.get("physical_p") or res.get("physical_p") or "1/10000")
+                        code_p, _mod_p, d_eff_p, sched_meta_p = ftqc_reg.reconstruct_non_css_model(
+                            str(diag_p["code"]),
+                            str(smeta_p["scope"]),
+                            prior_p,
+                            int(smeta_p["d_lb_input"]),
+                        )
+                        if win_t <= 0 and int(sched_meta_p.get("circuit_ticks", 0)) > 0:
+                            win_t = int(sched_meta_p["circuit_ticks"])
+                        if pb <= 0 and int(sched_meta_p.get("physical_qubits_per_block", 0)) > 0:
+                            pb = int(sched_meta_p["physical_qubits_per_block"])
+                        if d_val <= 0 and int(d_eff_p) > 0:
+                            d_val = int(d_eff_p)
+                        k_blk = int(code_p.k)
                 ler_raw = res.get("ler_hi_exact") or res.get("ler_exact") or res.get("fail_sum_hi")
                 ler_rat = Rat(exact_fraction(ler_raw, "derive_zone_window.ler_upper")) if ler_raw is not None else None
                 return {
