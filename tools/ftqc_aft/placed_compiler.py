@@ -442,17 +442,23 @@ def compile_placed_aft_spec(
     # Certify Knill barrier unit (Z + X)
     from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_circuit
 
-    knill_err = Fraction(0, 1)
-    knill_ticks = 0
     dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
     mgf = "bernoulli" if noise_model == "IID-Dep" else "legacy"
-    for sk in ("Z", "X"):
-        kc, km = build_placement_b_knill_circuit(d, sector=sk, b_rounds=br, split_detectors=True, with_spectator_idles=True)
-        knill_ticks = max(knill_ticks, int(km["ticks"]))
-        if p_frac > 0:
-            mgk = extract_matching_graph_from_circuit(kc, p_str, sector=sk, noise=dec_noise)
-            mpk = certify_matching_peierls(mgk, mgf_mode=mgf)
-            knill_err += Fraction(mpk["ler_hi_exact"])
+    knill_ck = ("knill_barrier", d, br, p_str, noise_model)
+    if knill_ck in cache:
+        knill_err = Fraction(cache[knill_ck]["knill_err"])
+        knill_ticks = int(cache[knill_ck]["knill_ticks"])
+    else:
+        knill_err = Fraction(0, 1)
+        knill_ticks = 0
+        for sk in ("Z", "X"):
+            kc, km = build_placement_b_knill_circuit(d, sector=sk, b_rounds=br, split_detectors=True, with_spectator_idles=True)
+            knill_ticks = max(knill_ticks, int(km["ticks"]))
+            if p_frac > 0:
+                mgk = extract_matching_graph_from_circuit(kc, p_str, sector=sk, noise=dec_noise)
+                mpk = certify_matching_peierls(mgk, mgf_mode=mgf)
+                knill_err += Fraction(mpk["ler_hi_exact"])
+        cache[knill_ck] = {"knill_err": knill_err, "knill_ticks": knill_ticks}
 
     # Factory certification
     fcfg = dict(fac_default if factory_cfg is None else factory_cfg)
@@ -462,7 +468,10 @@ def compile_placed_aft_spec(
     if is_surf_fac:
         from ftqc_compose.surface_magic_factory import certify_surface_ccz_factory
 
-        sres = certify_surface_ccz_factory({**fcfg, "physical_p": p_str, "noise": dec_noise})
+        fac_ck = ("surface_factory", tuple(sorted((k, repr(v)) for k, v in fcfg.items())), dec_noise)
+        if fac_ck not in cache:
+            cache[fac_ck] = certify_surface_ccz_factory({**fcfg, "physical_p": p_str, "noise": dec_noise})
+        sres = cache[fac_ck]
         u_q = int(sres["unit_qubits"])
         u_rounds = int(sres["unit_ticks"])
         u_t = 6 * u_rounds
@@ -471,7 +480,10 @@ def compile_placed_aft_spec(
         batch_corr = False
     else:
         fcfg["placed_internal_support"] = True
-        frec = certify_aft_factory(fcfg)["result"]
+        fac_ck = ("aft_factory", tuple(sorted((k, repr(v)) for k, v in fcfg.items())))
+        if fac_ck not in cache:
+            cache[fac_ck] = certify_aft_factory(fcfg)
+        frec = cache[fac_ck]["result"]
         u_q = int(frec["unit_qubits"])
         u_t = int(frec["unit_ticks"])
         out_per = int(frec["outputs_per_batch"])
