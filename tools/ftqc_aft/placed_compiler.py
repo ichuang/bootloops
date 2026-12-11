@@ -416,7 +416,7 @@ def _find_barrier_cuts(
         if lop["kind"] == "measure":
             starts.append((i, int(lop["qubits"][0]), "Z"))
 
-    for _pass in range(12):
+    for _pass in range(64):
         changed = False
         # Precompute last barrier op index on each wire <= idx
         # Map wire -> sorted list of barrier_after_op indices
@@ -480,24 +480,27 @@ def _find_barrier_cuts(
                     # S/SDG cannot be pure CSS on X; wrap in Rule P-B and barrier before/after
                     rule_pb_ops.add(nxt_idx)
                     q0 = int(qs[0])
-                    if q0 < width:
+                    if q0 < width and q0 not in barriers_after.get(nxt_idx, ()):
                         barriers_after.setdefault(nxt_idx, set()).add(q0)
+                        bar_list.setdefault(q0, [])
+                        bisect.insort(bar_list[q0], nxt_idx)
                         changed = True
                     continue
 
                 cb = lop["cond_bit"]
                 if cb is not None and cb not in cmap and len(cmap) >= MAX_COND_BITS_PER_WINDOW:
-                    cut_ws = {q for q in qs if q < width}
+                    cut_ws = {q for q in new_st if q < width}
                     if not cut_ws:
-                        cut_ws = {q for q in new_st if q < width}
-                    if cut_ws:
-                        barriers_after.setdefault(nxt_idx, set()).update(cut_ws)
-                        bar_list_upd = True
-                        changed = True
-                        for cw in cut_ws:
+                        cut_ws = {q for q in qs if q < width}
+                    existing_cuts = barriers_after.get(nxt_idx, ())
+                    new_cuts = {cw for cw in cut_ws if cw not in existing_cuts}
+                    if new_cuts:
+                        barriers_after.setdefault(nxt_idx, set()).update(new_cuts)
+                        for cw in new_cuts:
                             bar_list.setdefault(cw, [])
                             bisect.insort(bar_list[cw], nxt_idx)
-                        continue
+                        changed = True
+                    continue
 
                 # Evaluate pullback across op nxt_idx
                 branches = [False, True] if (cb is not None and cb not in cmap) else (
@@ -522,21 +525,24 @@ def _find_barrier_cuts(
                     stack.append((nxt_idx, aft_st, nlt, ncmap))
 
                 if need_cut:
-                    # Cut the incoming wire(s) on op `nxt_idx` so support drops or sector conflict breaks
+                    # Cut active data wire(s) at `nxt_idx` so support drops or sector conflict breaks
                     cut_ws = {q for q in qs if q in new_st and q < width}
                     if not cut_ws:
-                        cut_ws = {q for q in qs if q < width}
-                    if not cut_ws:
                         cut_ws = {q for q in new_st if q < width}
-                    if cut_ws:
-                        # Prefer cutting just after `nxt_idx` if `new_st` itself was okay, else cut after the later op on one wire
-                        barriers_after.setdefault(nxt_idx, set()).update(cut_ws)
-                        for cw in cut_ws:
+                    if not cut_ws:
+                        cut_ws = {q for q in qs if q < width}
+                    existing_cuts = barriers_after.get(nxt_idx, ())
+                    new_cuts = {cw for cw in cut_ws if cw not in existing_cuts}
+                    if new_cuts:
+                        barriers_after.setdefault(nxt_idx, set()).update(new_cuts)
+                        for cw in new_cuts:
                             bar_list.setdefault(cw, [])
                             bisect.insort(bar_list[cw], nxt_idx)
                         changed = True
         if not changed:
             break
+    else:
+        raise RuntimeError(f"AFT-BARRIER-CONVERGENCE: _find_barrier_cuts failed to converge in 64 passes (s_max={s_max})")
 
     return barriers_after, rule_pb_ops
 
@@ -788,7 +794,18 @@ def compile_placed_aft_spec(
     # `tau_op` floor across the NC gadget!
     nc_first_t: dict[int, int] = {}
     nc_last_t: dict[int, int] = {}
-    cond_deps: list[dict[str, int]] = []
+    parent_data_qubits: dict[int, set[int]] = {
+        pq: {
+            int(q)
+            for idx in idxs
+            for q in lowered[idx]["qubits"]
+            if int(q) < width
+        }
+        for pq, idxs in parent_to_lowered.items()
+        if idxs and lowered[idxs[0]]["is_nc_part"]
+    }
+    qasm_meas_order: list[str] = []
+    qasm_cond_fix: dict[str, int] = {}
     magic_buffers: list[dict[str, Any]] = []
     # Magic patches delivered at `t_warmup` (if magic_need > 0); buffer interval = [t_warmup, t_use)
     patch_first_use: dict[int, int] = {}
@@ -801,14 +818,27 @@ def compile_placed_aft_spec(
         k = lop["kind"]
         qs = [int(q) for q in lop["qubits"]]
         t0 = max((wire_avail.get(q, t_warmup) for q in qs), default=t_warmup)
+        if lop["is_nc_part"]:
+            pq = int(lop["parent_qasm_idx"])
+            if i == parent_to_lowered[pq][0]:
+                pdqs = parent_data_qubits.get(pq, ())
+                nc_start = max([t0] + [wire_avail.get(q, t_warmup) for q in pdqs])
+                t0 = nc_start
+                nc_first_t[pq] = nc_start
+                for dq in pdqs:
+                    if wire_avail.get(dq, t_warmup) < nc_start:
+                        wire_avail[dq] = nc_start
         cb = lop["cond_bit"]
         if cb is not None and str(cb) in meas_done_t:
-            tm = meas_done_t[str(cb)]
+            cb_s = str(cb)
+            tm = meas_done_t[cb_s]
             tf_min = tm + 1 + delta_lat
             if tf_min > t0:
                 t0 = tf_min
             if not lop["is_nc_part"]:
-                cond_deps.append({"t_meas": tm, "t_fix": max(t0, tf_min)})
+                t_fix_val = max(t0, tf_min)
+                if cb_s not in qasm_cond_fix or t_fix_val < qasm_cond_fix[cb_s]:
+                    qasm_cond_fix[cb_s] = t_fix_val
 
         if k in ("x", "y", "z", "id", "reset"):
             wtk = 1
@@ -831,16 +861,15 @@ def compile_placed_aft_spec(
             wkind = "surface_lop"
             has_h = False
 
-        # Ensure NC gadget spans at least tau_op across its lowered ops
+        # Ensure NC gadget spans at least tau_op across all its data wires
         if lop["is_nc_part"]:
             pq = int(lop["parent_qasm_idx"])
             if pq not in nc_first_t:
                 nc_first_t[pq] = t0
-            # On last sub-op of NC gadget, enforce span >= tau_op
             if i == parent_to_lowered[pq][-1]:
-                min_end = nc_first_t[pq] + tau_op
-                if t0 + wtk < min_end:
-                    wtk = min_end - t0
+                pdqs = parent_data_qubits.get(pq, ())
+                nc_end = max([t0 + wtk, nc_first_t[pq] + tau_op] + [wire_avail.get(q, t_warmup) for q in pdqs])
+                wtk = nc_end - t0
 
         t1 = t0 + wtk
         for q in qs:
@@ -848,10 +877,17 @@ def compile_placed_aft_spec(
             if q >= width and q not in patch_first_use:
                 patch_first_use[q] = t0
         if k == "measure" and lop["meas_bit"] is not None:
-            meas_done_t[str(lop["meas_bit"])] = t1
+            mb_s = str(lop["meas_bit"])
+            meas_done_t[mb_s] = t1
+            if not lop["is_nc_part"] and mb_s not in qasm_meas_order:
+                qasm_meas_order.append(mb_s)
         if lop["is_nc_part"]:
             pq = int(lop["parent_qasm_idx"])
             nc_last_t[pq] = t1
+            if i == parent_to_lowered[pq][-1]:
+                for dq in parent_data_qubits.get(pq, ()):
+                    if wire_avail.get(dq, t_warmup) < t1:
+                        wire_avail[dq] = t1
 
         placed_windows.append({
             "id": f"w_{win_seq}",
@@ -878,6 +914,12 @@ def compile_placed_aft_spec(
     # Compute exact pullback support per window via independent trace (or direct segment evaluation)
     # Wait: assign each active window's `max_support_certified` to the exact required support + certify it!
     from . import placed_verify as _pv_ref  # only for exact per-window support assignment helper? NO! Keep compiler self-contained!
+
+    cond_deps: list[dict[str, int]] = [
+        {"t_meas": meas_done_t[b], "t_fix": qasm_cond_fix[b]}
+        for b in qasm_meas_order
+        if b in meas_done_t and b in qasm_cond_fix
+    ]
 
     # Self-contained exact pullback to determine required `max_support_certified` per window
     wire_ops_c: dict[int, list[int]] = {}
@@ -950,6 +992,10 @@ def compile_placed_aft_spec(
                     stack_c.append((nxt_idx, new_st, new_lt_w, cmap))
                 continue
             cb = lop["cond_bit"]
+            if cb is not None and cb not in cmap:
+                assert len(cmap) < MAX_COND_BITS_PER_WINDOW, (
+                    f"AFT-BARRIER-CONVERGENCE: > {MAX_COND_BITS_PER_WINDOW} unbarriered conditional bits in compiler trace"
+                )
             branches = [False, True] if (cb is not None and cb not in cmap) else (
                 [(cmap[cb] == 0) if lop["cond_neg"] else (cmap[cb] == 1)] if cb is not None else [True]
             )

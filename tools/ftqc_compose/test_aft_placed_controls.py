@@ -421,5 +421,62 @@ class TestAftPlacedControls(unittest.TestCase):
                     )
 
 
+    def test_p8_barrier_convergence_smax2_jones4t(self) -> None:
+        """Regression (Bug A): _find_barrier_cuts converges cleanly with s_max=2 on jones_4t and <=4 cond bits."""
+        spec = compile_placed_aft_spec(
+            _b1_bench(),
+            track="aft_placed_jones_4t",
+            d=5,
+            r_se=1,
+            s_max=2,
+            p_str="1/200000",
+            delta_lat=60,
+            knill_conc_cap=4,
+            target_eps="9/10",
+            factory_cfg={
+                "scheme": "aft-15-to-1",
+                "d_fac": 5,
+                "r_se": 1,
+                "placed_internal_support": True,
+                "factory_barrier_s_max": 2,
+            },
+        )
+        active_sups = [
+            int(w["max_support_certified"])
+            for w in spec["ft_bound"]["placed_windows"]
+            if not w.get("is_barrier") and not w.get("is_idle")
+        ]
+        self.assertTrue(active_sups)
+        self.assertLessEqual(max(active_sups), 2)
+        pv = verify_placed_spec(spec, strict=True)
+        self.assertTrue(pv["verified"])
+        self.assertLessEqual(pv["max_pullback_support"], 2)
+
+    def test_p8_nc_data_qubit_sync_and_cond_dep_prefix_order(self) -> None:
+        """Regression (Bug B): NC data-wire sync and QASM measurement-ordered conditional_dependencies pass v4 audit."""
+        spec = compile_placed_aft_spec(
+            _b1_bench(),
+            track="aft_placed_jones_4t",
+            d=7,
+            r_se=1,
+            s_max=4,
+            p_str="1/200000",
+            delta_lat=10,
+            tau_op=7,
+            knill_conc_cap=16,
+            target_eps="9/10",
+            factory_cfg={
+                "scheme": "aft-15-to-1",
+                "d_fac": 7,
+                "r_se": 1,
+                "placed_internal_support": True,
+                "factory_barrier_s_max": 4,
+            },
+        )
+        res = algorithm_cert_result(spec)
+        self.assertEqual(res["status"], "certified")
+        self.assertEqual(len(spec["lowering_map"]["conditional_dependencies"]), 7)
+
+
 if __name__ == "__main__":
     unittest.main()
