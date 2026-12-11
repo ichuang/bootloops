@@ -13,6 +13,8 @@ from fractions import Fraction
 from functools import lru_cache
 from typing import Any
 
+from .placed_factory import verify_placed_factory_netlist
+from .receipt_contracts import verify_receipt_contract
 from .units import ceil_div, exact_fraction, exact_nonneg_int, exact_pos_int, raise_refusal, rat_str
 
 ALL_TO_ALL_ONLY_ZONES = frozenset({
@@ -56,6 +58,13 @@ def _zone_code_family(z: dict[str, Any]) -> str:
     zkind = str(z["kind"])
     if zkind in ("surface_peierls", "aft_lop_cw"):
         return "surface"
+    if zkind == "receipt_contract":
+        rec_c = z.get("receipt") if isinstance(z.get("receipt"), dict) else {}
+        if z.get("connectivity") == "2D-Grid" or rec_c.get("connectivity") == "2D-Grid":
+            return "surface"
+        return "receipt_contract"
+    if False:
+        return "surface"
     if zkind == "concat_2d_grid":
         return str(z.get("cold_family", "concat_2d_grid")).lower()
     if z.get("extras", {}).get("code_family"):
@@ -71,7 +80,13 @@ def _factory_code_family(f: dict[str, Any]) -> str:
     if f.get("code_family"):
         return str(f["code_family"]).lower()
     fkind = str(f["kind"])
-    if fkind in ("surface_factory", "aft_factory"):
+    if fkind == "receipt_contract":
+        rec_c = f.get("receipt") if isinstance(f.get("receipt"), dict) else {}
+        rc_obj = rec_c.get("receipt") if isinstance(rec_c.get("receipt"), dict) else {}
+        if rec_c.get("connectivity") == "2D-Grid" or "surface" in str(rc_obj.get("kind", "")):
+            return "surface"
+        return "receipt_contract"
+    if fkind in ("surface_factory", "aft_factory", "borrowed_id_factory", "placed_factory"):
         return "surface"
     if f.get("params", {}).get("code"):
         return str(f["params"]["code"]).lower()
@@ -256,6 +271,7 @@ def _eval_zone(
     sched_info: dict[str, Any],
     has_knill_barrier: bool = False,
     has_netlist_audit: bool = False,
+    exhibition: bool = False,
 ) -> tuple[Fraction, int, int, list[dict[str, Any]], dict[str, Any]]:
     from ftqc.registry import (
         verify_registry_aft_lop_term,
@@ -813,6 +829,48 @@ def _eval_zone(
         cert_min_pb = max(cert_min_pb, req_cold_pb)
         phys_per_blk = max(phys_per_blk, req_cold_pb)
 
+    elif zkind == "receipt_contract":
+        rc_ref = z.get("receipt")
+        if not isinstance(rc_ref, dict):
+            raise ValueError(f"RECEIPT-UNVERIFIED: zone {zid!r} (receipt_contract) requires receipt=receipt_ref(...)")
+        rc_info = verify_receipt_contract(
+            rc_ref,
+            expected_role="memory",
+            problem_p=p,
+            problem_noise_model=noise_model,
+            problem_noise_rates=z_rates,
+            problem_connectivity=connectivity,
+            exhibition=exhibition,
+        )
+        req_pb = int(rc_info["qubits"])
+        wt_rc = int(rc_info["ticks"])
+        cert_min_pb = max(cert_min_pb, req_pb)
+        phys_per_blk = max(phys_per_blk, req_pb)
+        cnt_wall = n_blocks * ceil_div(d_live, wt_rc)
+        unit_ler = rc_info["error_upper"]
+        z_err += cnt_wall * unit_ler
+        ord_h = max(2, (int(rc_info["d_eff"]) + 1) // 2)
+        min_order = ord_h if min_order is None else min(min_order, ord_h)
+        blk_item = {
+            "zone_id": zid,
+            "name": f"{zid}_receipt_{rc_info['schema']}",
+            "kind": "receipt_contract",
+            "source": "receipt_contract",
+            "receipt_sha256": rc_info["sha256"],
+            "receipt_canonical_sha256": rc_info["canonical_sha256"],
+            "receipt_schema": rc_info["schema"],
+            "sector": "XZ",
+            "role": "memory",
+            "model_scope": rc_info["model_scope"],
+            "distance": int(rc_info["d_eff"]),
+            "window_ticks": wt_rc,
+            "physical_qubits_per_block": phys_per_blk,
+            "count": cnt_wall,
+            "unit_upper": _rat_up_str(unit_ler),
+        }
+        win_summaries.append(blk_item)
+        mem_summaries.append(blk_item)
+
     else:
         raise ValueError(f"UNKNOWN-ZONE-KIND: {zkind!r}")
 
@@ -893,6 +951,7 @@ def _eval_bridge(
     noise_model: str,
     eff_rates: dict[str, Fraction],
     connectivity: str,
+    exhibition: bool = False,
 ) -> tuple[Fraction, int, int, dict[str, Any]]:
     from ftqc.registry import verify_registry_aft_lop_term, verify_registry_cluster_term
     from ftqc_aft.aft_compose import _rat_up_str
@@ -984,10 +1043,41 @@ def _eval_bridge(
         if bq < req_bq:
             raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: bridge {bid!r} bridge_qubits={bq} < certified {req_bq}")
         b_err = cnt * unit_ler
+    elif bkind == "receipt_contract":
+        rc_ref = br.get("receipt")
+        if not isinstance(rc_ref, dict):
+            raise ValueError(f"RECEIPT-UNVERIFIED: bridge {bid!r} (receipt_contract) requires receipt=receipt_ref(...)")
+        role_br = str(rc_ref.get("role") or "surgery")
+        if role_br not in ("surgery", "extractor"):
+            raise_refusal(
+                "RECEIPT-ROLE-MISMATCH",
+                f"RECEIPT-ROLE-MISMATCH: bridge {bid!r} role {role_br!r} must be 'surgery' or 'extractor'",
+            )
+        rc_info = verify_receipt_contract(
+            rc_ref,
+            expected_role=role_br,
+            problem_p=p,
+            problem_noise_model=noise_model,
+            problem_noise_rates=b_rates,
+            problem_connectivity=connectivity,
+            exhibition=exhibition,
+        )
+        req_bq = int(rc_info["qubits"])
+        if bq < req_bq:
+            raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: bridge {bid!r} bridge_qubits={bq} < certified {req_bq}")
+        b_err = cnt * rc_info["error_upper"]
+        ord_h = max(2, (int(rc_info["d_eff"]) + 1) // 2)
+        extra_br_meta = {
+            "model_scope": rc_info["model_scope"],
+            "receipt_sha256": rc_info["sha256"],
+            "receipt_schema": rc_info["schema"],
+            "receipt_role": role_br,
+            "distance": int(rc_info["d_eff"]),
+        }
     else:
         raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: unknown bridge kind {bkind!r}")
 
-    return b_err, bq, ord_h, {
+    out_br_sum = {
         "bridge_id": bid,
         "kind": bkind,
         "source": br["source"],
@@ -998,6 +1088,9 @@ def _eval_bridge(
         "error_upper": _rat_up_str(b_err),
         "effective_fault_order": ord_h,
     }
+    if bkind == "receipt_contract":
+        out_br_sum.update(extra_br_meta)
+    return b_err, bq, ord_h, out_br_sum
 
 
 def validate_netlist_against_composed_zones(
@@ -1283,6 +1376,7 @@ def eval_composed_zones_ft_bound(
             f"CLOCK-UNIT-MISSING: composed-zones requires clock_unit='physical_ticks', got {raw_schedule.get('clock_unit')!r}"
         )
 
+    exhibition = bool(ft_spec.get("exhibition", False))
     eff_rates = _validate_pinned_rates(p, noise_rates, ft_spec.get("noise_rates"), "ft_bound")
     retry_tail = exact_fraction(sched_info.get("retry_exhaustion_upper", 0), "sched.retry_exhaustion_upper")
     d_ticks = int(sched_info.get("D_ticks", 1))
@@ -1310,7 +1404,8 @@ def eval_composed_zones_ft_bound(
         t_node = str(br["target"])
         bridge_edges.add((s_node, t_node))
         bridge_edges.add((t_node, s_node))
-        if str(br.get("kind", "")) in _addr_kinds:
+        br_rc_role = (br.get("receipt") or {}).get("role") if isinstance(br.get("receipt"), dict) else None
+        if str(br.get("kind", "")) in _addr_kinds or (br.get("kind") == "receipt_contract" and br_rc_role in ("surgery", "extractor")):
             addr_bridged_zones.add(t_node)
             addr_bridged_zones.add(s_node)
 
@@ -1382,6 +1477,7 @@ def eval_composed_zones_ft_bound(
             sched_info=sched_info,
             has_knill_barrier=zone_has_knill,
             has_netlist_audit=(netlist_audit is not None or deferred_netlist_audit),
+            exhibition=exhibition,
         )
         zone_err += ze
         total_zone_q += zq
@@ -1400,6 +1496,7 @@ def eval_composed_zones_ft_bound(
             noise_model=noise_model,
             eff_rates=eff_rates,
             connectivity=conn,
+            exhibition=exhibition,
         )
         bridge_err += be
         total_bridge_q += bq
@@ -1492,6 +1589,73 @@ def eval_composed_zones_ft_bound(
             )
             magic_err += add_e
             derived_factories[rkind] = {"kind": fkind, **sinfo}
+        elif fkind == "borrowed_id_factory":
+            from ftqc_borrowed_id.surface_compile import certify_surface_borrowed_id_factory
+
+            bf_spec = dict(fdecl.get("params", {}))
+            bf_spec["physical_p"] = rat_str(max([p] + list(fac_rates.values()))) if fac_rates else p_str
+            bf_spec["noise"] = dec_noise
+            bf_spec["noise_rates"] = fac_rates_str
+            if fdecl.get("peierls_options") is not None:
+                bf_spec["peierls_options"] = fdecl["peierls_options"]
+            if fscheme:
+                bf_spec.setdefault("scheme", fscheme)
+            if fdecl.get("outputs_per_delivery") is not None:
+                bf_spec["outputs_per_delivery"] = int(fdecl["outputs_per_delivery"])
+            der = certify_surface_borrowed_id_factory(bf_spec)
+            out_per = int(der["outputs_per_delivery"])
+            out_patches = int(der["output_patches_per_delivery"])
+            req_qubits = int(der["unit_qubits"])
+            req_rounds = int(der["unit_rounds"])
+            req_ticks = int(der["unit_ticks"])
+            p_acc_min = exact_fraction(der["accept_prob_lower_exact"], "der.accept_prob_lower_exact")
+            m_unit = exact_fraction(der["output_error_exact"], "der.output_error_exact")
+            if fdecl.get("unit_ticks") is not None and fdecl.get("unit_rounds") is not None:
+                if int(fdecl["unit_ticks"]) < 6 * int(fdecl["unit_rounds"]):
+                    raise_refusal(
+                        "MIXED-CLOCK-FACTORY-UNIT",
+                        f"MIXED-CLOCK-FACTORY-UNIT: factory {rkind!r} unit_ticks < 6 * unit_rounds",
+                        explanation={"code": "MIXED-CLOCK-FACTORY-UNIT", "entity": rkind, "actual": int(fdecl["unit_ticks"]), "required": 6 * int(fdecl["unit_rounds"])},
+                    )
+            n_batches = 0
+            for fb in matching_boxes:
+                if exact_fraction(fb["accept_prob_lower"], "fb.accept_prob_lower") > p_acc_min:
+                    raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {p_acc_min}")
+                if int(fb["unit_qubits"]) < req_qubits or int(fb["unit_ticks"]) < req_ticks or int(fb["unit_ticks"]) < 6 * req_rounds:
+                    raise ValueError(
+                        f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) < ({req_qubits}x{req_ticks})"
+                    )
+                if fb.get("unit_rounds") is not None and int(fb["unit_rounds"]) < req_rounds:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} unit_rounds < {req_rounds}")
+                if int(fb.get("outputs_per_delivery", 1)) != out_per:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} outputs_per_delivery != {out_per}")
+                if fb.get("output_patches_per_delivery") is not None and int(fb["output_patches_per_delivery"]) < out_patches:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} output_patches_per_delivery < {out_patches}")
+                if out_per > 1 and not bool(fb.get("batch_correlated", False)):
+                    raise_refusal(
+                        "BATCH-CORRELATED-REQUIRED",
+                        f"BATCH-CORRELATED-REQUIRED: {fb['name']!r} multi-output batch requires batch_correlated=True",
+                        explanation={"code": "BATCH-CORRELATED-REQUIRED", "entity": fb["name"], "outputs_per_delivery": out_per},
+                    )
+                n_batches += int(fb["deliveries"])
+            if n_batches == 0:
+                n_batches = ceil_div(ncnt, out_per)
+            magic_err += n_batches * m_unit
+            derived_factories[rkind] = {
+                "kind": fkind,
+                "scheme": der.get("scheme", fscheme),
+                "distance": int(der["distance"]),
+                "lrat_verified": bool(der.get("lrat_verified", False)),
+                "lrat_info": der.get("lrat_info"),
+                "unit_qubits": req_qubits,
+                "unit_rounds": req_rounds,
+                "unit_ticks": req_ticks,
+                "outputs_per_delivery": out_per,
+                "output_patches_per_delivery": out_patches,
+                "batch_correlated": bool(der.get("batch_correlated", out_per > 1)),
+                "output_error_upper": _rat_up_str(m_unit),
+                "accept_prob_lower_exact": der["accept_prob_lower_exact"],
+            }
         elif fkind == "qldpc_factory":
             qf = dict(fdecl.get("params", {}))
             qf["scheme"] = fscheme
@@ -1514,6 +1678,108 @@ def eval_composed_zones_ft_bound(
             )
             magic_err += add_e
             derived_factories[rkind] = {"kind": fkind, **qinfo}
+        elif fkind == "receipt_contract":
+            rc_ref = fdecl.get("receipt")
+            if not isinstance(rc_ref, dict):
+                raise ValueError(f"RECEIPT-UNVERIFIED: factory {rkind!r} (receipt_contract) requires receipt=receipt_ref(...)")
+            rc_info = verify_receipt_contract(
+                rc_ref,
+                expected_role="factory",
+                problem_p=p,
+                problem_noise_model=noise_model,
+                problem_noise_rates=fac_rates,
+                problem_connectivity=conn,
+                exhibition=exhibition,
+            )
+            out_per = int(rc_info["outputs_per_delivery"])
+            out_patches = int(rc_info["output_patches_per_delivery"])
+            req_qubits = int(rc_info["qubits"])
+            req_ticks = int(rc_info["ticks"])
+            p_acc_min = rc_info["accept_prob_lower"]
+            m_unit = rc_info["error_upper"]
+            n_batches = 0
+            for fb in matching_boxes:
+                if exact_fraction(fb["accept_prob_lower"], "fb.accept_prob_lower") > p_acc_min:
+                    raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {p_acc_min}")
+                if int(fb["unit_qubits"]) < req_qubits or int(fb["unit_ticks"]) < req_ticks:
+                    raise ValueError(
+                        f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) < ({req_qubits}x{req_ticks})"
+                    )
+                if int(fb.get("outputs_per_delivery", 1)) != out_per:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} outputs_per_delivery != {out_per}")
+                if fb.get("output_patches_per_delivery") is not None and int(fb["output_patches_per_delivery"]) < out_patches:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} output_patches_per_delivery < {out_patches}")
+                if out_per > 1 and not bool(fb.get("batch_correlated", False)):
+                    raise_refusal(
+                        "BATCH-CORRELATED-REQUIRED",
+                        f"BATCH-CORRELATED-REQUIRED: {fb['name']!r} multi-output batch requires batch_correlated=True",
+                        explanation={"code": "BATCH-CORRELATED-REQUIRED", "entity": fb["name"], "outputs_per_delivery": out_per},
+                    )
+                n_batches += int(fb["deliveries"])
+            if n_batches == 0:
+                n_batches = ceil_div(ncnt, out_per)
+            magic_err += n_batches * m_unit
+            derived_factories[rkind] = {
+                "kind": fkind,
+                "schema": rc_info["schema"],
+                "receipt_sha256": rc_info["sha256"],
+                "model_scope": rc_info["model_scope"],
+                "distance": int(rc_info["d_eff"]),
+                "unit_qubits": req_qubits,
+                "unit_ticks": req_ticks,
+                "outputs_per_delivery": out_per,
+                "output_patches_per_delivery": out_patches,
+                "batch_correlated": bool(rc_info["batch_correlated"]),
+                "output_error_upper": _rat_up_str(m_unit),
+                "accept_prob_lower_exact": rc_info["accept_prob_lower_exact"],
+            }
+        elif fkind == "placed_factory":
+            raw_nl = fdecl.get("params", {}).get("netlist")
+            if not isinstance(raw_nl, dict):
+                raise ValueError(f"PLACED-FACTORY-INVALID: factory {rkind!r} lacks params.netlist")
+            pf_eff_p = max([p] + list(fac_rates.values())) if fac_rates else p
+            pf_res = verify_placed_factory_netlist(
+                raw_nl,
+                physical_p=pf_eff_p,
+                noise_model=noise_model,
+                noise_rates=fac_rates,
+                connectivity=conn,
+                require_certified_oracles=True,
+            )
+            req_q = int(pf_res["Q_fac"])
+            req_t = int(pf_res["D_fac"])
+            deliv_per_run = int(pf_res["deliveries"])
+            k_out_per = int(pf_res["outputs_per_delivery"])
+            out_per_run = deliv_per_run * k_out_per
+            m_unit = exact_fraction(pf_res["output_error_exact"], "pf_res.output_error_exact")
+            exh_unit = exact_fraction(pf_res["retry_exhaustion_exact"], "pf_res.retry_exhaustion_exact")
+            for fb in matching_boxes:
+                if int(fb["q_span"]) < req_q or int(fb["t_span"]) < req_t:
+                    raise ValueError(
+                        f"FACTORY-FOOTPRINT-MISMATCH: placed factory {fb['name']!r} ({fb['q_span']}x{fb['t_span']}) < ({req_q}x{req_t})"
+                    )
+                if int(fb.get("total_outputs", 0)) > out_per_run * int(fb.get("deliveries", 1)):
+                    raise ValueError(
+                        f"FACTORY-FOOTPRINT-MISMATCH: placed factory {fb['name']!r} total_outputs > {out_per_run}"
+                    )
+            n_runs = sum(int(fb["deliveries"]) for fb in matching_boxes)
+            if n_runs == 0:
+                n_runs = ceil_div(ncnt, out_per_run)
+            magic_err += n_runs * deliv_per_run * m_unit
+            retry_tail += n_runs * exh_unit
+            derived_factories[rkind] = {
+                "kind": fkind,
+                "scheme": fscheme,
+                "Q_fac": req_q,
+                "D_fac": req_t,
+                "deliveries_per_run": deliv_per_run,
+                "outputs_per_delivery": k_out_per,
+                "output_error_exact": pf_res["output_error_exact"],
+                "output_error_upper": _rat_up_str(m_unit),
+                "retry_exhaustion_exact": pf_res["retry_exhaustion_exact"],
+                "per_stage": pf_res["per_stage"],
+                "per_edge": pf_res["per_edge"],
+            }
         else:
             raise ValueError(f"UNKNOWN-FACTORY-KIND: {fkind!r}")
 
@@ -1572,6 +1838,20 @@ def eval_composed_zones_ft_bound(
         "bridge_error_upper": _rat_up_str(bridge_err),
         "magic_error_upper": _rat_up_str(magic_err),
         "retry_exhaustion_upper": _rat_up_str(retry_tail),
+        "receipt_contracts": [
+            *[
+                {"entity": f"block:{b['name']}", "role": b.get("role"), "schema": b.get("receipt_schema"), "sha256": b.get("receipt_sha256"), "model_scope": b.get("model_scope")}
+                for b in all_blocks if b.get("kind") == "receipt_contract"
+            ],
+            *[
+                {"entity": f"bridge:{b['bridge_id']}", "role": b.get("receipt_role"), "schema": b.get("receipt_schema"), "sha256": b.get("receipt_sha256"), "model_scope": b.get("model_scope")}
+                for b in bridge_summaries if b.get("kind") == "receipt_contract"
+            ],
+            *[
+                {"entity": f"factory:{rk}", "role": "factory", "schema": fv.get("schema"), "sha256": fv.get("receipt_sha256"), "model_scope": fv.get("model_scope")}
+                for rk, fv in sorted(derived_factories.items()) if fv.get("kind") == "receipt_contract"
+            ],
+        ],
         "effective_fault_order": eff_order,
     }
     if netlist_audit is not None:

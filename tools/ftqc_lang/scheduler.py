@@ -5,6 +5,7 @@ from __future__ import annotations
 from fractions import Fraction
 from typing import Any
 
+from .placed_factory import verify_placed_factory_netlist
 from .units import ceil_div, exact_fraction, exact_nonneg_int, exact_pos_int, raise_refusal
 
 
@@ -116,7 +117,7 @@ def _verify_factory_prod_spec(
         is_surf_corr = (
             bool(prod.get("_scale_drain_6x", False))
             or bool(prod.get("surface_round_corridor", False))
-            or (fdecl is not None and str(fdecl.get("kind", "")) == "surface_factory")
+            or (fdecl is not None and str(fdecl.get("kind", "")) in ("surface_factory", "borrowed_id_factory"))
         )
         kappa_mult = 6 if (clock_unit == "physical_ticks" and is_surf_corr) else 1
         min_drain = kappa_mult * ceil_div(deliveries * k_out, corr_w) * corr_d
@@ -427,6 +428,96 @@ def _synthesize_pooled_schedule(
     return out
 
 
+
+def _synthesize_placed_factories_schedule(
+    sched_cfg: dict[str, Any],
+    fac_lookup: dict[str, dict[str, Any]],
+    problem_meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    placed_map = dict(sched_cfg.get("placed_factories") or {})
+    verified_pf: dict[str, dict[str, Any]] = {}
+    eff_fac_lookup = dict(fac_lookup)
+
+    pf_p = exact_fraction(problem_meta["p"], "problem.p") if (problem_meta and problem_meta.get("p") is not None) else None
+    pf_nm = str(problem_meta["noise_model"]) if (problem_meta and problem_meta.get("noise_model")) else None
+    prob_nr = (
+        {k: exact_fraction(v, f"problem.noise_rates.{k}") for k, v in problem_meta["noise_rates"].items()}
+        if (problem_meta and isinstance(problem_meta.get("noise_rates"), dict))
+        else None
+    )
+
+    # Verify all netlists referenced via placed_factories or factory(kind='placed_factory')
+    all_keys = set(placed_map.keys()) | {
+        k for k, v in fac_lookup.items() if str(v.get("kind", "")) == "placed_factory"
+    }
+    for rkind in sorted(all_keys):
+        fdecl = dict(fac_lookup.get(rkind) or {})
+        raw_nl = placed_map.get(rkind)
+        if raw_nl is None and isinstance(fdecl.get("params"), dict):
+            raw_nl = fdecl["params"].get("netlist")
+        if not isinstance(raw_nl, dict):
+            raise ValueError(f"PLACED-FACTORY-INVALID: resource {rkind!r} lacks netlist dict")
+        raw_fnr = fdecl.get("noise_rates")
+        f_nr = (
+            {k: exact_fraction(v, f"factory({rkind}).noise_rates.{k}") for k, v in raw_fnr.items()}
+            if isinstance(raw_fnr, dict)
+            else prob_nr
+        )
+        eff_p = max([pf_p] + list(f_nr.values())) if (pf_p is not None and f_nr) else pf_p
+        pf_conn = str((problem_meta or {}).get("connectivity") or fdecl.get("connectivity") or "2D-Grid")
+        pf_audit = verify_placed_factory_netlist(
+            raw_nl,
+            physical_p=eff_p,
+            noise_model=pf_nm,
+            noise_rates=f_nr,
+            connectivity=pf_conn,
+            require_certified_oracles=False,
+        )
+        verified_pf[rkind] = pf_audit
+        n_del_out = int(pf_audit["deliveries"])
+        k_out = int(pf_audit["outputs_per_delivery"])
+        eff_fac_lookup[rkind] = {
+            **fdecl,
+            "resource": rkind,
+            "unit_qubits": int(pf_audit["Q_fac"]),
+            "unit_ticks": int(pf_audit["D_fac"]),
+            "outputs_per_delivery": n_del_out * k_out,
+            "output_patches_per_delivery": n_del_out * k_out,
+            "accept_prob_lower": "1",
+            "batch_correlated": (n_del_out * k_out > 1),
+            "retry_mode": "parallel",
+            "retry_cap": 1,
+        }
+
+    # Shallow-clone waves normalizing placed factory slots to outer bounding macro-box (1 delivery of n_del_out*k_out)
+    cfg_waves = dict(sched_cfg)
+    new_waves = []
+    for w in sched_cfg.get("waves", []):
+        nw = dict(w)
+        nfacs = []
+        max_dt_w = 0
+        for fs in w.get("factories", []):
+            nfs = dict(fs)
+            rk = str(nfs["resource"])
+            if rk in verified_pf:
+                nfs.setdefault("deliveries", 1)
+                nfs["retry_mode"] = "parallel"
+                nfs["retry_cap"] = 1
+                nfs["accept_prob_lower"] = "1"
+                dt_rk = int(verified_pf[rk]["D_fac"])
+                max_dt_w = max(max_dt_w, dt_rk)
+            nfacs.append(nfs)
+        nw["factories"] = nfacs
+        if nw.get("factory_lead_ticks") is None:
+            nw["factory_lead_ticks"] = max_dt_w
+        new_waves.append(nw)
+    cfg_waves["waves"] = new_waves
+
+    sched = _synthesize_waves_schedule(cfg_waves, eff_fac_lookup)
+    sched["placed_factories"] = verified_pf
+    return sched
+
+
 def compile_and_verify_schedule_and_lowering(
     *,
     sched_cfg: dict[str, Any],
@@ -457,6 +548,8 @@ def compile_and_verify_schedule_and_lowering(
         sched = _synthesize_waves_schedule(sched_cfg, fac_lookup)
     elif skind == "pooled":
         sched = _synthesize_pooled_schedule(sched_cfg, fac_lookup)
+    elif skind == "placed-factories":
+        sched = _synthesize_placed_factories_schedule(sched_cfg, fac_lookup, problem_meta=problem_meta)
     elif skind == "macro-boxes":
         sched = {
             "mode": "macro-boxes",
@@ -511,8 +604,9 @@ def compile_and_verify_schedule_and_lowering(
             fdecl = fac_lookup.get(rkind)
             if strict_v4 and clock_unit == "physical_ticks":
                 sch = str((fdecl or {}).get("scheme", prod.get("scheme", "")) or "")
+                fk_decl = str((fdecl or {}).get("kind", "") or prod.get("factory_kind", ""))
                 ur = (fdecl or {}).get("unit_rounds", prod.get("unit_rounds"))
-                if sch in SURFACE_ROUND_FACTORY_SCHEMES and ur is not None and int(prod["unit_ticks"]) < 6 * int(ur):
+                if (sch in SURFACE_ROUND_FACTORY_SCHEMES or fk_decl == "borrowed_id_factory") and ur is not None and int(prod["unit_ticks"]) < 6 * int(ur):
                     raise_refusal(
                         "MIXED-CLOCK-FACTORY-UNIT",
                         f"MIXED-CLOCK-FACTORY-UNIT: factory {b.get('name', rkind)!r} unit_ticks={prod['unit_ticks']} < 6 * {ur} = {6 * int(ur)}",

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from fractions import Fraction
+import base64
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -414,6 +416,52 @@ class OracleQuerySession:
                 u_ticks = int(der["unit_ticks"])
                 u_rounds = int(der.get("unit_rounds", u_ticks))
                 out_per = int(der.get("outputs_per_batch", der.get("outputs_per_delivery", 1)))
+                out_patches = int(der.get("output_patches_per_delivery", out_per))
+                acc_raw = der.get("accept_prob_lower_exact", der.get("accept_prob_lower", "1"))
+                err_raw = der.get("output_error_exact", der.get("output_error_upper", "0"))
+                b_corr = bool(der.get("batch_correlated", out_per > 1))
+                sch_out = str(der.get("scheme", fscheme))
+
+            elif fkind == "borrowed_id_factory":
+                from ftqc_borrowed_id.surface_compile import certify_surface_borrowed_id_factory
+
+                bf_spec = dict(fparams)
+                bf_spec["physical_p"] = p_str
+                bf_spec["noise"] = dec_noise
+                if fscheme:
+                    bf_spec.setdefault("scheme", fscheme)
+                if fpo is not None:
+                    bf_spec["peierls_options"] = fpo
+                if nr_strs is not None:
+                    bf_spec["noise_rates"] = nr_strs
+                lp = bf_spec.get("lrat_proof")
+                if isinstance(lp, dict) and "path" in lp and "b64gz" not in lp and "text" not in lp:
+                    if self.entry_dir is None:
+                        raise_refusal("SANDBOX-FORBIDDEN", "SANDBOX-FORBIDDEN: relative lrat_proof path requires entry_dir")
+                    root_dir = self.entry_dir.resolve()
+                    target_lp = root_dir.joinpath(str(lp["path"])).resolve()
+                    try:
+                        target_lp.relative_to(root_dir)
+                    except ValueError:
+                        raise_refusal("SANDBOX-FORBIDDEN", f"SANDBOX-FORBIDDEN: lrat_proof path {lp['path']!r} escapes entry directory")
+                    if not target_lp.is_file():
+                        raise_refusal("MISSING-EXTERNAL-FILE", f"MISSING-EXTERNAL-FILE: lrat_proof {lp['path']!r} not found")
+                    fbytes = target_lp.read_bytes()
+                    exp_s = lp.get("sha256")
+                    if not isinstance(exp_s, str) or len(exp_s) != 64:
+                        raise_refusal("LRAT-DIGEST-MISMATCH", "LRAT-DIGEST-MISMATCH: file reference requires 64-hex sha256")
+                    if hashlib.sha256(fbytes).hexdigest() != exp_s.lower():
+                        raise_refusal("LRAT-DIGEST-MISMATCH", f"LRAT-DIGEST-MISMATCH: sha256 mismatch for {lp['path']!r}")
+                    raw_p = gzip.decompress(fbytes) if fbytes[:2] == b"\x1f\x8b" else fbytes
+                    gz_b = fbytes if fbytes[:2] == b"\x1f\x8b" else gzip.compress(raw_p, mtime=0)
+                    bf_spec["lrat_proof"] = {
+                        "b64gz": base64.b64encode(gz_b).decode("ascii"),
+                        "sha256": hashlib.sha256(raw_p).hexdigest(),
+                    }
+                der = certify_surface_borrowed_id_factory(bf_spec)
+                u_rounds = int(der["unit_rounds"])
+                u_ticks = int(der["unit_ticks"])
+                out_per = int(der.get("outputs_per_delivery", 1))
                 out_patches = int(der.get("output_patches_per_delivery", out_per))
                 acc_raw = der.get("accept_prob_lower_exact", der.get("accept_prob_lower", "1"))
                 err_raw = der.get("output_error_exact", der.get("output_error_upper", "0"))

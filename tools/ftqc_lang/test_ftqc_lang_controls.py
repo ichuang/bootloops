@@ -62,6 +62,85 @@ def _qasm_sha(txt: str) -> str:
     return hashlib.sha256(txt.encode("utf-8")).hexdigest()
 
 
+
+def _build_lrat_unsat_text(formula) -> str:
+    """Pure-Python DPLL+LRAT witness generator for small UNSAT CNF formulas (zero floats, zero ast.Div)."""
+    clauses: dict[int, tuple[int, ...]] = {
+        idx + 1: tuple(cl) for idx, cl in enumerate(formula.clauses)
+    }
+    next_cid = [len(formula.clauses) + 1]
+    lines: list[str] = []
+
+    def _prove(assump: dict[int, bool]) -> int:
+        local_a = dict(assump)
+        props: list[tuple[int, int]] = []
+        conflict_cid: int | None = None
+        while True:
+            progressed = False
+            for cid, cl in list(clauses.items()):
+                unset: list[int] = []
+                sat = False
+                for lit in cl:
+                    v = abs(lit)
+                    if v in local_a:
+                        if local_a[v] == (lit > 0):
+                            sat = True
+                            break
+                    else:
+                        unset.append(lit)
+                if sat:
+                    continue
+                if not unset:
+                    conflict_cid = cid
+                    break
+                if len(unset) == 1:
+                    ul = unset[0]
+                    local_a[abs(ul)] = ul > 0
+                    props.append((ul, cid))
+                    progressed = True
+            if conflict_cid is not None or not progressed:
+                break
+
+        blk_lits = tuple((-v if val else v) for v, val in sorted(assump.items()))
+        if conflict_cid is not None:
+            hints = [rcid for _, rcid in props] + [conflict_cid]
+            nid = next_cid[0]
+            next_cid[0] += 1
+            clauses[nid] = blk_lits
+            lits_s = " ".join(str(x) for x in blk_lits)
+            hints_s = " ".join(str(h) for h in hints)
+            lines.append(f"{nid} " + (f"{lits_s} " if lits_s else "") + f"0 {hints_s} 0")
+            return nid
+
+        pick_v = None
+        for cl in clauses.values():
+            if any((abs(lit) in local_a and local_a[abs(lit)] == (lit > 0)) for lit in cl):
+                continue
+            for lit in cl:
+                if abs(lit) not in local_a:
+                    pick_v = abs(lit)
+                    break
+            if pick_v is not None:
+                break
+        if pick_v is None:
+            raise AssertionError("Satisfiable formula in test fixture")
+
+        c_true = _prove({**local_a, pick_v: True})
+        c_false = _prove({**local_a, pick_v: False})
+        hints = [rcid for _, rcid in props] + [c_true, c_false]
+        nid = next_cid[0]
+        next_cid[0] += 1
+        clauses[nid] = blk_lits
+        lits_s = " ".join(str(x) for x in blk_lits)
+        hints_s = " ".join(str(h) for h in hints)
+        lines.append(f"{nid} " + (f"{lits_s} " if lits_s else "") + f"0 {hints_s} 0")
+        return nid
+
+    empty_cid = _prove({})
+    assert clauses[empty_cid] == ()
+    return "\n".join(lines) + "\n"
+
+
 class FtqcLangControlsTests(unittest.TestCase):
     def test_00_package_ast_zero_float_zero_div(self):
         check_package_ast_purity()
@@ -1521,6 +1600,924 @@ ENTRY = entry(problem=prob, qasm=circ, zones=[z_0, z_1], factories=[fac_ccz], br
             )
             with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
                 compile_ftq_source(heavy_main, entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
+
+
+    def test_C143_borrowed_id_factory_and_lrat_gate(self) -> None:
+        from ftqc_borrowed_id.borrowed_id import BorrowedIdRefusalError, BorrowedIdentityFactory, get_sgj_catalog_factory
+        from ftqc_borrowed_id.surface_compile import certify_surface_borrowed_id_factory
+        from ftqc_codes import cnf as codes_cnf
+        from ftqc_compose.algorithm_cert import algorithm_cert_result
+        from ftqc_lang.scheduler import _verify_factory_prod_spec
+
+        # 1. Positive d=2 BYO (sgj_12_3_2_cs2_ccz) both direct and end-to-end .ftq
+        cat12 = get_sgj_catalog_factory("sgj_12_3_2_cs2_ccz")
+        r2 = certify_surface_borrowed_id_factory({
+            "k": cat12.k,
+            "r": cat12.r,
+            "l": cat12.l,
+            "columns": list(cat12.columns),
+            "coeffs": list(cat12.coeffs),
+            "physical_p": "1/100000",
+            "noise": "depolarizing",
+            "d0": 3,
+            "d_fac": 5,
+            "r_inj": 1,
+        })
+        self.assertEqual(r2["mode"], "surface-borrowed-id-factory")
+        self.assertEqual(r2["distances"]["d_fac"], 5)
+        self.assertEqual(r2["unit_ticks"], 6 * r2["unit_rounds"])
+
+        qsha = _qasm_sha(SAMPLE_QASM_ADD2)
+        src_d2 = f"""
+PROBLEM = problem_ref(
+    "problem.json",
+    algorithm="HYB-E1-d2",
+    interface="Track-II-S",
+    calls=1,
+    hardware="Clifford+T",
+    connectivity="All-to-All",
+    noise_model="IID-Dep",
+    p=rat(1, 100000),
+    target_eps=rat(1, 2),
+    strict_less=True,
+    latency_ticks=ticks(1),
+    problem_spec={{"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True}},
+)
+QASM = qasm_ref("circuit.qasm", sha256={json.dumps(qsha)}, problem_spec={{"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True}})
+ZONES = [
+    zone(
+        "surf_data",
+        "surface_peierls",
+        n_blocks=6,
+        k_block=1,
+        physical_qubits_per_block=qubits(50),
+        connectivity="All-to-All",
+        distance=5,
+        buffer_rounds=5,
+        windows=[
+            {{"kind": "surface_memory", "distance": 5, "rounds": 5, "count": 6 * ceil_div({r2["unit_ticks"] + 500}, 30), "sector": "XZ"}},
+            {{"kind": "patch_pair", "distance": 5, "rounds": 5, "count": 4, "sector": "XZ"}},
+        ],
+        peierls_options={{"mgf_mode": "bernoulli"}},
+    )
+]
+FACTORIES = [
+    borrowed_id_factory(
+        "ccz",
+        k={cat12.k},
+        r={cat12.r},
+        l={cat12.l},
+        columns={list(cat12.columns)},
+        coeffs={list(cat12.coeffs)},
+        d0=3,
+        d_fac=5,
+        r_inj=1,
+        target_zone="surf_data",
+        connectivity="All-to-All",
+    )
+]
+SCHEDULE = schedule_waves(
+    data_qubits=qubits(300),
+    clock_unit="physical_ticks",
+    reaction_latency=ticks(1),
+    waves=[
+        {{
+            "name": "w0",
+            "active_ticks": ticks(500),
+            "consumes": {{"ccz": 2}},
+            "factories": [{{"resource": "ccz", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 2, "unit_qubits": {r2["unit_qubits"]}, "unit_ticks": {r2["unit_ticks"]}, "accept_prob_lower": {json.dumps(r2["accept_prob_lower_exact"])}}}],
+        }}
+    ],
+)
+LOWERING = lowering_spec(
+    reaction_latency=ticks(1),
+    nonclifford_op_ticks=ticks(5),
+    pipeline_depth=1,
+    block_packing={{"required_logical_qubits": 6, "k_block": 1, "n_blocks": 6}},
+    resource_to_magic_units={{"ccz": 1}},
+    magic_templates={{"default": "ccx_via_ccz"}},
+    placed_windows=windows_from_netlist(
+        magic_templates={{"default": "ccx_via_ccz"}},
+        max_support=16,
+        window_ticks_map={{"surface_peierls": 30}},
+        reaction_latency_ticks=ticks(1),
+        default_cert_kind="surface_peierls",
+    ),
+)
+ENTRY = entry(
+    problem=PROBLEM,
+    qasm=QASM,
+    zones=ZONES,
+    factories=FACTORIES,
+    bridges=[],
+    consumed_resources={{"ccz": 2}},
+    schedule=SCHEDULE,
+    lowering=LOWERING,
+)
+"""
+        _ir2, sp2 = compile_ftq_source(src_d2, qasm_override=SAMPLE_QASM_ADD2)
+        res2 = algorithm_cert_result(sp2)
+        self.assertEqual(res2["status"], "certified")
+        self.assertTrue(res2["competition_eligible"])
+        self.assertEqual(res2["ft_bound_summary"]["factories"]["ccz"]["kind"], "borrowed_id_factory")
+
+        # 2. d=3 SGJ 15-1-3 T factory: LRAT-PROOF-REQUIRED without proof, passes with pure-Python LRAT proof
+        cat15 = get_sgj_catalog_factory("sgj_15_1_3_t")
+        with self.assertRaisesRegex(ValueError, "LRAT-PROOF-REQUIRED"):
+            certify_surface_borrowed_id_factory({
+                "k": cat15.k,
+                "r": cat15.r,
+                "l": cat15.l,
+                "columns": list(cat15.columns),
+                "coeffs": list(cat15.coeffs),
+                "physical_p": "1/100000",
+                "noise": "depolarizing",
+                "d0": 3,
+                "d_fac": 5,
+                "r_inj": 1,
+            })
+
+        chk_rows = [0] * cat15.r
+        out_rows = [0] * cat15.k
+        for idx_col, col in enumerate(cat15.columns):
+            pm = col & ((1 << cat15.k) - 1)
+            sm = col >> cat15.k
+            for a in range(cat15.k):
+                if (pm >> a) & 1:
+                    out_rows[a] |= 1 << idx_col
+            for b in range(cat15.r):
+                if (sm >> b) & 1:
+                    chk_rows[b] |= 1 << idx_col
+        formula15 = codes_cnf.Formula(len(cat15.columns), chk_rows, out_rows, 2)
+        proof_txt = _build_lrat_unsat_text(formula15)
+        proof_sha = hashlib.sha256(proof_txt.encode("utf-8")).hexdigest()
+
+        r3 = certify_surface_borrowed_id_factory({
+            "k": cat15.k,
+            "r": cat15.r,
+            "l": cat15.l,
+            "columns": list(cat15.columns),
+            "coeffs": list(cat15.coeffs),
+            "physical_p": "1/100000",
+            "noise": "depolarizing",
+            "d0": 3,
+            "d_fac": 5,
+            "r_inj": 1,
+            "lrat_proof": {"text": proof_txt, "sha256": proof_sha},
+        })
+        self.assertEqual(r3["mode"], "surface-borrowed-id-factory")
+        self.assertIsNotNone(r3.get("lrat_info"))
+
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            tdir.joinpath("proof15.lrat").write_text(proof_txt, encoding="utf-8")
+            src_d3 = f"""
+PROBLEM = problem_ref(
+    "problem.json",
+    algorithm="HYB-E1-d3",
+    interface="Track-II-S",
+    calls=1,
+    hardware="Clifford+T",
+    connectivity="All-to-All",
+    noise_model="IID-Dep",
+    p=rat(1, 100000),
+    target_eps=rat(1, 2),
+    strict_less=True,
+    latency_ticks=ticks(1),
+    problem_spec={{"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True}},
+)
+QASM = qasm_ref("circuit.qasm", sha256={json.dumps(qsha)}, problem_spec={{"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True}})
+ZONES = [
+    zone(
+        "surf_data",
+        "surface_peierls",
+        n_blocks=6,
+        k_block=1,
+        physical_qubits_per_block=qubits(50),
+        connectivity="All-to-All",
+        distance=5,
+        buffer_rounds=5,
+        windows=[
+            {{"kind": "surface_memory", "distance": 5, "rounds": 5, "count": 6 * ceil_div({r3["unit_ticks"] + 500}, 30), "sector": "XZ"}},
+            {{"kind": "patch_pair", "distance": 5, "rounds": 5, "count": 4, "sector": "XZ"}},
+        ],
+        peierls_options={{"mgf_mode": "bernoulli"}},
+    )
+]
+FACTORIES = [
+    borrowed_id_factory(
+        "ccz",
+        k={cat15.k},
+        r={cat15.r},
+        l={cat15.l},
+        columns={list(cat15.columns)},
+        coeffs={list(cat15.coeffs)},
+        d0=3,
+        d_fac=5,
+        r_inj=1,
+        outputs_per_delivery=1,
+        target_zone="surf_data",
+        connectivity="All-to-All",
+        lrat_proof={{"path": "proof15.lrat", "sha256": {json.dumps(proof_sha)}}},
+    )
+]
+SCHEDULE = schedule_waves(
+    data_qubits=qubits(300),
+    clock_unit="physical_ticks",
+    reaction_latency=ticks(1),
+    waves=[
+        {{
+            "name": "w0",
+            "active_ticks": ticks(500),
+            "consumes": {{"ccz": 2}},
+            "factories": [{{"resource": "ccz", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 2, "unit_qubits": {r3["unit_qubits"]}, "unit_ticks": {r3["unit_ticks"]}, "accept_prob_lower": {json.dumps(r3["accept_prob_lower_exact"])}}}],
+        }}
+    ],
+)
+LOWERING = lowering_spec(
+    reaction_latency=ticks(1),
+    nonclifford_op_ticks=ticks(5),
+    pipeline_depth=1,
+    block_packing={{"required_logical_qubits": 6, "k_block": 1, "n_blocks": 6}},
+    resource_to_magic_units={{"ccz": 1}},
+    magic_templates={{"default": "ccx_via_ccz"}},
+    placed_windows=windows_from_netlist(
+        magic_templates={{"default": "ccx_via_ccz"}},
+        max_support=16,
+        window_ticks_map={{"surface_peierls": 30}},
+        reaction_latency_ticks=ticks(1),
+        default_cert_kind="surface_peierls",
+    ),
+)
+ENTRY = entry(
+    problem=PROBLEM,
+    qasm=QASM,
+    zones=ZONES,
+    factories=FACTORIES,
+    bridges=[],
+    consumed_resources={{"ccz": 2}},
+    schedule=SCHEDULE,
+    lowering=LOWERING,
+)
+"""
+            _ir3, sp3 = compile_ftq_source(src_d3, entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
+            res3 = algorithm_cert_result(sp3)
+            self.assertEqual(res3["status"], "certified")
+            self.assertTrue(res3["competition_eligible"])
+
+            with self.assertRaisesRegex(ValueError, "LRAT-DIGEST-MISMATCH"):
+                compile_ftq_source(src_d3.replace(proof_sha, "0" * 64), entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
+
+        with self.assertRaisesRegex(ValueError, "LRAT-PROOF-INVALID"):
+            bad_proof = "1 0 1 0\n"
+            certify_surface_borrowed_id_factory({
+                "k": cat15.k, "r": cat15.r, "l": cat15.l,
+                "columns": list(cat15.columns), "coeffs": list(cat15.coeffs),
+                "physical_p": "1/100000", "noise": "depolarizing", "d0": 3, "d_fac": 5, "r_inj": 1,
+                "lrat_proof": {"text": bad_proof, "sha256": hashlib.sha256(bad_proof.encode("utf-8")).hexdigest()},
+            })
+
+        with self.assertRaisesRegex(ValueError, "DISTANCE-1-UNCHECKED-INPUT"):
+            certify_surface_borrowed_id_factory({
+                "k": 1, "r": 1, "l": 3, "columns": [1], "coeffs": [1],
+                "physical_p": "1/100000", "noise": "depolarizing", "d0": 3, "d_fac": 5, "r_inj": 1,
+            })
+
+        with self.assertRaises(BorrowedIdRefusalError) as ctx_leak:
+            BorrowedIdentityFactory(k=1, r=2, l=3, columns=(7,), coeffs=(1,), name="leaky_test").verify_algebraic_structure()
+        self.assertEqual(ctx_leak.exception.code, "NON-CLIFFORD-CHECK-LEAK")
+
+        with self.assertRaisesRegex(ValueError, "BATCH-CORRELATED-REQUIRED"):
+            _verify_factory_prod_spec(
+                {"kind": "ccz", "deliveries": 1, "retry_cap": 1, "outputs_per_delivery": 2, "batch_correlated": False, "accept_prob_lower": "99/100", "unit_qubits": 200, "unit_ticks": 60},
+                200, 60, "e1_batch", "physical_ticks",
+            )
+
+    def test_C144_receipt_contracts_and_L9_static_guard(self) -> None:
+        from ftqc.provenance import digest as ftqc_digest
+        from ftqc_aft.aft_factories import certify_aft_factory
+        from ftqc_compose.algorithm_cert import algorithm_cert_result
+        from ftqc_lang.receipt_contracts import verify_receipt_contract
+        from ftqc_lang.units import NOISE_RATE_KEYS
+        from ftqc_non_css.certify import certify_code_percolation
+
+        aft_spec = {
+            "physical_p": "1/100000",
+            "noise_model": "IID-Dep",
+            "noise_rates": {k: "1/100000" for k in NOISE_RATE_KEYS},
+            "code_family": "surface_lop",
+            "scheme": "aft-15-to-1",
+            "d_fac": 5,
+            "r_se": 1,
+            "batch_correlated": True,
+        }
+        aft_rec = certify_aft_factory(aft_spec)
+        aft_sha = ftqc_digest(aft_rec)
+        spec_sha = ftqc_digest(aft_spec)
+        res_d = aft_rec["result"]
+        base_rates = {k: Fraction(1, 100000) for k in NOISE_RATE_KEYS}
+
+        qsha = _qasm_sha(SAMPLE_QASM_ADD2)
+        with tempfile.TemporaryDirectory() as td:
+            tdir = Path(td)
+            tdir.joinpath("aft_fac.json").write_text(canonical_json(aft_rec), encoding="utf-8")
+            tdir.joinpath("aft_spec.json").write_text(canonical_json(aft_spec), encoding="utf-8")
+            src_rc = f"""
+PROBLEM = problem_ref(
+    "problem.json",
+    algorithm="HYB-E2-RC",
+    interface="Track-II-S",
+    calls=1,
+    hardware="Clifford+T",
+    connectivity="All-to-All",
+    noise_model="IID-Dep",
+    p=rat(1, 100000),
+    noise_rates={json.dumps({k: "1/100000" for k in NOISE_RATE_KEYS})},
+    target_eps=rat(1, 2),
+    strict_less=True,
+    latency_ticks=ticks(1),
+    problem_spec={{"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True}},
+)
+QASM = qasm_ref("circuit.qasm", sha256={json.dumps(qsha)}, problem_spec={{"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True}})
+ZONES = [
+    zone(
+        "surf_data",
+        "surface_peierls",
+        n_blocks=6,
+        k_block=1,
+        physical_qubits_per_block=qubits(50),
+        connectivity="All-to-All",
+        distance=5,
+        buffer_rounds=5,
+        windows=[
+            {{"kind": "surface_memory", "distance": 5, "rounds": 5, "count": 6 * ceil_div({int(res_d["unit_ticks"]) + 500}, 30), "sector": "XZ"}},
+            {{"kind": "patch_pair", "distance": 5, "rounds": 5, "count": 4, "sector": "XZ"}},
+        ],
+        peierls_options={{"mgf_mode": "bernoulli"}},
+    )
+]
+FACTORIES = [
+    factory(
+        "ccz",
+        "receipt_contract",
+        "aft-15-to-1",
+        target_zone="surf_data",
+        connectivity="All-to-All",
+        receipt=receipt_ref(
+            "factory",
+            path="aft_fac.json",
+            sha256={json.dumps(aft_sha)},
+            expected_op="t",
+            spec_path="aft_spec.json",
+            spec_sha256={json.dumps(spec_sha)},
+        ),
+    )
+]
+BRIDGES = [
+    bridge(
+        "br_rc",
+        "lattice_surgery_bus",
+        source="factory:ccz",
+        target="surf_data",
+        bridge_qubits=qubits(50),
+        latency=ticks(6),
+        connectivity="All-to-All",
+        count=2,
+        distance=5,
+        b_rounds=5,
+    )
+]
+SCHEDULE = schedule_waves(
+    data_qubits=qubits(300),
+    bridge_qubits=qubits(50),
+    clock_unit="physical_ticks",
+    reaction_latency=ticks(1),
+    waves=[
+        {{
+            "name": "w0",
+            "active_ticks": ticks(500),
+            "consumes": {{"ccz": 2}},
+            "factories": [{{"resource": "ccz", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 2, "unit_qubits": {int(res_d["unit_qubits"])}, "unit_ticks": {int(res_d["unit_ticks"])}, "accept_prob_lower": {json.dumps(res_d["accept_prob_lower_exact"])}}}],
+        }}
+    ],
+)
+LOWERING = lowering_spec(
+    reaction_latency=ticks(1),
+    nonclifford_op_ticks=ticks(5),
+    pipeline_depth=1,
+    block_packing={{"required_logical_qubits": 6, "k_block": 1, "n_blocks": 6}},
+    resource_to_magic_units={{"ccz": 1}},
+    magic_templates={{"default": "ccx_via_ccz"}},
+    placed_windows=windows_from_netlist(
+        magic_templates={{"default": "ccx_via_ccz"}},
+        max_support=16,
+        window_ticks_map={{"surface_peierls": 30}},
+        reaction_latency_ticks=ticks(1),
+        default_cert_kind="surface_peierls",
+    ),
+)
+ENTRY = entry(
+    problem=PROBLEM,
+    qasm=QASM,
+    zones=ZONES,
+    factories=FACTORIES,
+    bridges=BRIDGES,
+    consumed_resources={{"ccz": 2}},
+    schedule=SCHEDULE,
+    lowering=LOWERING,
+)
+"""
+            _ir_rc, sp_rc = compile_ftq_source(src_rc, entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
+            res_rc = algorithm_cert_result(sp_rc)
+            self.assertEqual(res_rc["status"], "certified")
+            self.assertTrue(res_rc["competition_eligible"])
+            self.assertTrue(res_rc["ft_bound_summary"]["receipt_contracts"])
+
+        rc_good = {
+            "_ftql_kind": "receipt_ref",
+            "schema": "ftqc_aft-factory-1",
+            "sha256": aft_sha,
+            "spec_sha256": spec_sha,
+            "role": "factory",
+            "expected_op": "t",
+            "exhibition": False,
+            "receipt": aft_rec,
+            "spec": aft_spec,
+        }
+
+        with self.assertRaisesRegex(ValueError, "RECEIPT-DIGEST-MISMATCH"):
+            bad = dict(rc_good)
+            bad["sha256"] = "0" * 64
+            verify_receipt_contract(bad, expected_role="factory", problem_p=Fraction(1, 100000), problem_noise_model="IID-Dep", problem_noise_rates=base_rates, problem_connectivity="All-to-All")
+
+        with self.assertRaisesRegex(ValueError, "RECEIPT-UNVERIFIED"):
+            tampered_rec = json.loads(canonical_json(aft_rec))
+            tampered_rec["result"]["unit_ticks"] = int(tampered_rec["result"]["unit_ticks"]) + 10
+            tamp = {**rc_good, "sha256": ftqc_digest(tampered_rec), "receipt": tampered_rec}
+            verify_receipt_contract(tamp, expected_role="factory", problem_p=Fraction(1, 100000), problem_noise_model="IID-Dep", problem_noise_rates=base_rates, problem_connectivity="All-to-All")
+
+        for ch in NOISE_RATE_KEYS:
+            weaker = dict(base_rates)
+            weaker[ch] = Fraction(1, 50000)
+            with self.assertRaisesRegex(ValueError, "RECEIPT-NOISE-RATE-WEAKER"):
+                verify_receipt_contract(rc_good, expected_role="factory", problem_p=Fraction(1, 100000), problem_noise_model="IID-Dep", problem_noise_rates=weaker, problem_connectivity="All-to-All")
+
+        with self.assertRaisesRegex(ValueError, "RECEIPT-NOISE-MODEL-MISMATCH"):
+            verify_receipt_contract(rc_good, expected_role="factory", problem_p=Fraction(1, 100000), problem_noise_model="LS", problem_noise_rates=base_rates, problem_connectivity="All-to-All")
+
+        with self.assertRaisesRegex(ValueError, "RECEIPT-CONNECTIVITY-VIOLATION"):
+            verify_receipt_contract(rc_good, expected_role="factory", problem_p=Fraction(1, 100000), problem_noise_model="IID-Dep", problem_noise_rates=base_rates, problem_connectivity="2D-Grid")
+
+        with self.assertRaisesRegex(ValueError, "RECEIPT-DISTANCE-BELOW-TARGET"):
+            verify_receipt_contract({**rc_good, "target_d": 7}, expected_role="factory", problem_p=Fraction(1, 100000), problem_noise_model="IID-Dep", problem_noise_rates=base_rates, problem_connectivity="All-to-All")
+
+        with self.assertRaisesRegex(ValueError, "RECEIPT-ROLE-MISMATCH"):
+            verify_receipt_contract(rc_good, expected_role="memory", problem_p=Fraction(1, 100000), problem_noise_model="IID-Dep", problem_noise_rates=base_rates, problem_connectivity="All-to-All")
+
+        with self.assertRaisesRegex(ValueError, "RECEIPT-OP-MISMATCH"):
+            verify_receipt_contract({**rc_good, "expected_op": "ccz"}, expected_role="factory", problem_p=Fraction(1, 100000), problem_noise_model="IID-Dep", problem_noise_rates=base_rates, problem_connectivity="All-to-All")
+
+        stat_rec = certify_code_percolation("five_qubit_5_1_3", d_lb=3, t_core=1, prior_p=Fraction(1, 100000), noise_model="local-stochastic", model_scope="static", trust_d_lb=True)
+        stat_ref = {
+            "_ftql_kind": "receipt_ref",
+            "schema": stat_rec["schema"],
+            "sha256": ftqc_digest(stat_rec),
+            "role": "memory",
+            "exhibition": False,
+            "receipt": stat_rec,
+        }
+        with self.assertRaisesRegex(ValueError, "RECEIPT-STATIC-SCOPE-FORBIDDEN"):
+            verify_receipt_contract(stat_ref, expected_role="memory", problem_p=Fraction(1, 100000), problem_noise_model="LS", problem_noise_rates=base_rates, problem_connectivity="All-to-All")
+        ok_exh = verify_receipt_contract({**stat_ref, "exhibition": True}, expected_role="memory", problem_p=Fraction(1, 100000), problem_noise_model="LS", problem_noise_rates=base_rates, problem_connectivity="All-to-All")
+        self.assertEqual(ok_exh["model_scope"], "static")
+
+        judge_py = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "judge", "ftqc_judge.py")
+        if judge_py.is_file():
+            import importlib.util
+            jspec = importlib.util.spec_from_file_location("_test_ftqc_judge_mod", str(judge_py))
+            jmod = importlib.util.module_from_spec(jspec)
+            assert jspec.loader is not None
+            jspec.loader.exec_module(jmod)
+            aft_ls_spec = {**aft_spec, "noise_model": "LS"}
+            aft_ls_rec = certify_aft_factory(aft_ls_spec)
+            aft_ls_sha = ftqc_digest(aft_ls_rec)
+            aft_ls_spec_sha = ftqc_digest(aft_ls_spec)
+            stat_sha = ftqc_digest(stat_rec)
+            ls_res_d = aft_ls_rec["result"]
+            with tempfile.TemporaryDirectory() as td_l9:
+                tdir9 = Path(td_l9)
+                tdir9.joinpath("aft_ls.json").write_text(canonical_json(aft_ls_rec), encoding="utf-8")
+                tdir9.joinpath("aft_ls_spec.json").write_text(canonical_json(aft_ls_spec), encoding="utf-8")
+                tdir9.joinpath("stat_mem.json").write_text(canonical_json(stat_rec), encoding="utf-8")
+                src_l9 = f"""
+PROBLEM = problem_ref(
+    "problem.json",
+    algorithm="HYB-E2-L9",
+    interface="Track-II-S",
+    calls=1,
+    hardware="Clifford+T",
+    connectivity="All-to-All",
+    noise_model="LS",
+    p=rat(1, 100000),
+    noise_rates={json.dumps({k: "1/100000" for k in NOISE_RATE_KEYS})},
+    target_eps=rat(1, 2),
+    strict_less=True,
+    latency_ticks=ticks(1),
+    division_id="Track-II-S-AllToAll",
+    problem_spec={{"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True}},
+)
+QASM = qasm_ref("circuit.qasm", sha256={json.dumps(qsha)}, problem_spec={{"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True}})
+ZONES = [
+    zone(
+        "static_mem",
+        "receipt_contract",
+        n_blocks=1,
+        k_block=1,
+        physical_qubits_per_block=qubits(5),
+        connectivity="All-to-All",
+        distance=3,
+        buffer_rounds=3,
+        receipt=receipt_ref("memory", path="stat_mem.json", sha256={json.dumps(stat_sha)}, exhibition=True),
+    ),
+    zone(
+        "surf_data",
+        "surface_peierls",
+        n_blocks=6,
+        k_block=1,
+        physical_qubits_per_block=qubits(50),
+        connectivity="All-to-All",
+        distance=5,
+        buffer_rounds=5,
+        windows=[
+            {{"kind": "surface_memory", "distance": 5, "rounds": 5, "count": 6 * ceil_div({int(ls_res_d["unit_ticks"]) + 500}, 30), "sector": "XZ"}},
+            {{"kind": "patch_pair", "distance": 5, "rounds": 5, "count": 4, "sector": "XZ"}},
+        ],
+        peierls_options=None,
+    ),
+]
+FACTORIES = [
+    factory(
+        "ccz",
+        "receipt_contract",
+        "aft-15-to-1",
+        target_zone="surf_data",
+        connectivity="All-to-All",
+        receipt=receipt_ref(
+            "factory",
+            path="aft_ls.json",
+            sha256={json.dumps(aft_ls_sha)},
+            expected_op="t",
+            spec_path="aft_ls_spec.json",
+            spec_sha256={json.dumps(aft_ls_spec_sha)},
+        ),
+    )
+]
+BRIDGES = [
+    bridge(
+        "br_rc",
+        "lattice_surgery_bus",
+        source="factory:ccz",
+        target="surf_data",
+        bridge_qubits=qubits(50),
+        latency=ticks(6),
+        connectivity="All-to-All",
+        count=2,
+        distance=5,
+        b_rounds=5,
+    ),
+    bridge(
+        "br_s",
+        "lattice_surgery_bus",
+        source="static_mem",
+        target="surf_data",
+        bridge_qubits=qubits(50),
+        latency=ticks(6),
+        connectivity="All-to-All",
+        count=1,
+        distance=5,
+        b_rounds=5,
+    ),
+]
+SCHEDULE = schedule_waves(
+    data_qubits=qubits(310),
+    bridge_qubits=qubits(100),
+    clock_unit="physical_ticks",
+    reaction_latency=ticks(1),
+    waves=[
+        {{
+            "name": "w0",
+            "active_ticks": ticks(500),
+            "consumes": {{"ccz": 2}},
+            "factories": [{{"resource": "ccz", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 2, "unit_qubits": {int(ls_res_d["unit_qubits"])}, "unit_ticks": {int(ls_res_d["unit_ticks"])}, "accept_prob_lower": {json.dumps(ls_res_d["accept_prob_lower_exact"])}}}],
+        }}
+    ],
+)
+LOWERING = lowering_spec(
+    reaction_latency=ticks(1),
+    nonclifford_op_ticks=ticks(5),
+    pipeline_depth=1,
+    block_packing={{"required_logical_qubits": 6, "k_block": 1, "n_blocks": 6}},
+    resource_to_magic_units={{"ccz": 1}},
+    magic_templates={{"default": "ccx_via_ccz"}},
+    placed_windows=windows_from_netlist(
+        magic_templates={{"default": "ccx_via_ccz"}},
+        max_support=16,
+        window_ticks_map={{"surface_peierls": 30}},
+        reaction_latency_ticks=ticks(1),
+        default_cert_kind="surface_peierls",
+    ),
+)
+ENTRY = entry(
+    problem=PROBLEM,
+    qasm=QASM,
+    zones=ZONES,
+    factories=FACTORIES,
+    bridges=BRIDGES,
+    consumed_resources={{"ccz": 2}},
+    schedule=SCHEDULE,
+    lowering=LOWERING,
+)
+"""
+                ir_l9, sp_l9 = compile_ftq_source(src_l9, entry_dir=tdir9, qasm_override=SAMPLE_QASM_ADD2)
+                prob_l9 = dict(ir_l9["problem"])
+                prob_l9["exhibition"] = False
+                prob_l9["division_id"] = "Track-II-S-AllToAll"
+                reg_man = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "registry", "registry_manifest.json")
+                with self.assertRaisesRegex(ValueError, "Anti-Loophole L9 violation"):
+                    jmod.judge_submission(prob_l9, sp_l9, registry_manifest=reg_man if reg_man.is_file() else None)
+
+    def test_C145_placed_factory_netlist_and_T1_exact(self) -> None:
+        from ftqc_borrowed_id.borrowed_id import get_sgj_catalog_factory
+        from ftqc_borrowed_id.surface_compile import certify_surface_borrowed_id_factory, certify_surface_sgj_factory
+        from ftqc_compose.algorithm_cert import algorithm_cert_result
+        from ftqc_lang.placed_factory import exact_binomial_tail_lt, verify_placed_factory_netlist
+
+        t1_nl = {
+            "stages": [
+                {
+                    "stage_id": "s1",
+                    "q_start": 0, "q_end": 9600, "t_start": 0, "t_end": 120,
+                    "distance": 9, "mode": "parallel",
+                    "unit_qubits": 400, "unit_ticks": 120,
+                    "n_del": 8, "outputs_per_delivery": 1, "retry_cap": 3,
+                    "error_mode": "conditional", "eps_cond": "1/10000", "p_acc_eff": "9/10",
+                },
+                {
+                    "stage_id": "s2",
+                    "q_start": 0, "q_end": 3600, "t_start": 186, "t_end": 366,
+                    "distance": 15, "mode": "parallel",
+                    "unit_qubits": 900, "unit_ticks": 180,
+                    "n_del": 1, "outputs_per_delivery": 1, "retry_cap": 4,
+                    "error_mode": "conditional", "eps_dist": "1/100000", "eps_cliff": "1/10000", "p_acc": "1/2",
+                },
+            ],
+            "edges": [{"src": "s1", "dst": "s2", "k_in": 2, "d_buf": 9, "patches_per_input": 1, "eps_grow": "1/200000", "eps_buf": "1/50000", "retry_disjoint": True}],
+            "expand_boxes": [{"kind": "expand", "src": "s1", "dst": "s2", "q_start": 0, "q_end": 3600, "t_start": 120, "t_end": 174}],
+            "idle_boxes": [{"kind": "idle", "src": "s1", "dst": "s2", "q_start": 0, "q_end": 3600, "t_start": 174, "t_end": 186}],
+        }
+        r_t1 = verify_placed_factory_netlist(t1_nl)
+        self.assertEqual(r_t1["Q_fac"], 9600)
+        self.assertEqual(r_t1["D_fac"], 366)
+        self.assertEqual(r_t1["per_stage"]["s2"]["eps_pre_exact"], "1/4000")
+        self.assertEqual(r_t1["output_error_exact"], "2839786001/4001399900000")
+        self.assertEqual(r_t1["per_stage"]["s1"]["retry_exhaustion_exact"], "1/125")
+        self.assertEqual(r_t1["per_stage"]["s2"]["p_acc_eff_exact"], "39986001/80000000")
+        self.assertEqual(
+            r_t1["per_stage"]["s2"]["retry_exhaustion_exact"],
+            "2563585625770193931745015944001/40960000000000000000000000000000",
+        )
+
+        self.assertEqual(exact_binomial_tail_lt(4, 2, Fraction(3, 4)), Fraction(13, 256))
+        pooled_uncond = {
+            "stages": [{
+                "stage_id": "p0",
+                "q_start": 0, "q_end": 410, "t_start": 0, "t_end": 110,
+                "distance": 5, "mode": "pooled",
+                "unit_qubits": 100, "unit_ticks": 50,
+                "n_del": 2, "outputs_per_delivery": 1, "pool_size": 4, "t_batches": 2, "mux_qubits": 10, "drain_ticks": 5,
+                "error_mode": "unconditional", "eps_uncond": "1/100", "eps_cliff": "1/100", "p_acc": "9/10",
+            }],
+        }
+        r_pool = verify_placed_factory_netlist(pooled_uncond)
+        self.assertEqual(Fraction(r_pool["per_stage"]["p0"]["p_acc_eff_exact"]), Fraction(99, 100) * Fraction(9, 10) - Fraction(1, 100))
+
+        def _mut_t1():
+            return json.loads(canonical_json(t1_nl))
+
+        with self.assertRaisesRegex(ValueError, "BOX-OVERLAP"):
+            bad = _mut_t1()
+            bad["idle_boxes"][0]["t_start"] = 170
+            verify_placed_factory_netlist(bad)
+
+        with self.assertRaisesRegex(ValueError, "STAGE-DISTANCE-DECREASE"):
+            bad = _mut_t1()
+            bad["stages"][1]["distance"] = 7
+            verify_placed_factory_netlist(bad)
+
+        with self.assertRaisesRegex(ValueError, "BUFFER-DISTANCE-DEFICIT"):
+            bad = _mut_t1()
+            bad["edges"][0]["d_buf"] = 7
+            verify_placed_factory_netlist(bad)
+
+        with self.assertRaisesRegex(ValueError, "CAUSAL-HANDOFF-VIOLATION"):
+            bad = _mut_t1()
+            bad["idle_boxes"] = []
+            bad["expand_boxes"] = []
+            bad["stages"][1]["t_start"] = 150
+            verify_placed_factory_netlist(bad)
+
+        with self.assertRaisesRegex(ValueError, "DELIVERY-CONSERVATION-VIOLATION"):
+            bad = _mut_t1()
+            bad["stages"][0]["n_del"] = 7
+            verify_placed_factory_netlist(bad)
+
+        with self.assertRaisesRegex(ValueError, "EXPAND-FOOTPRINT-DEFICIT"):
+            bad = _mut_t1()
+            bad["expand_boxes"][0]["q_end"] = 3599
+            verify_placed_factory_netlist(bad)
+
+        with self.assertRaisesRegex(ValueError, "STAGE-FOOTPRINT-DEFICIT"):
+            bad = _mut_t1()
+            bad["stages"][0]["q_end"] = 9599
+            verify_placed_factory_netlist(bad)
+
+        with self.assertRaisesRegex(ValueError, "MISSING-LIVE-IDLE"):
+            seq_gap = {
+                "stages": [
+                    {"stage_id": "s1", "q_start": 0, "q_end": 400, "t_start": 0, "t_end": 240, "distance": 5, "mode": "sequential", "unit_qubits": 400, "unit_ticks": 120, "n_del": 1, "retry_cap": 2, "eps_cond": "1/10000", "p_acc_eff": "9/10"},
+                    {"stage_id": "s2", "q_start": 0, "q_end": 400, "t_start": 240, "t_end": 360, "distance": 5, "mode": "parallel", "unit_qubits": 400, "unit_ticks": 120, "n_del": 1, "retry_cap": 1, "eps_dist": "0", "eps_cliff": "0", "p_acc": "1"},
+                ],
+                "edges": [{"src": "s1", "dst": "s2", "k_in": 1, "d_buf": 5, "patches_per_input": 1}],
+            }
+            verify_placed_factory_netlist(seq_gap)
+
+        cat12 = get_sgj_catalog_factory("sgj_12_3_2_cs2_ccz")
+        byo_base = {"k": cat12.k, "r": cat12.r, "l": cat12.l, "columns": list(cat12.columns), "coeffs": list(cat12.coeffs), "d0": 3, "d_fac": 5, "r_inj": 1}
+        r_s1 = certify_surface_sgj_factory({"scheme": "surface-sgj11-t", "physical_p": "1/100000", "noise": "depolarizing", "d0": 3, "d_fac": 5, "r_inj": 1})
+        r_s2 = certify_surface_borrowed_id_factory({**byo_base, "physical_p": "1/100000", "noise": "depolarizing"})
+        u1_q, u1_t = r_s1["unit_qubits"], r_s1["unit_ticks"]
+        u2_q, u2_t = r_s2["unit_qubits"], r_s2["unit_ticks"]
+        Q_FAC = max(24 * 2 * u1_q, 2 * u2_q)
+        D_FAC = u1_t + u2_t
+        qsha = _qasm_sha(SAMPLE_QASM_ADD2)
+
+        ftq_pf = f"""
+PROBLEM = problem_ref(
+    "problem.json",
+    algorithm="HYB-E3-PF",
+    interface="Track-II-S",
+    calls=1,
+    hardware="Clifford+T",
+    connectivity="All-to-All",
+    noise_model="IID-Dep",
+    p=rat(1, 100000),
+    target_eps=rat(1, 2),
+    strict_less=True,
+    latency_ticks=ticks(1),
+    problem_spec={{"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True}},
+)
+QASM = qasm_ref("circuit.qasm", sha256={json.dumps(qsha)}, problem_spec={{"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True}})
+ZONES = [
+    zone(
+        "surf_data",
+        "surface_peierls",
+        n_blocks=6,
+        k_block=1,
+        physical_qubits_per_block=qubits(50),
+        connectivity="All-to-All",
+        distance=5,
+        buffer_rounds=5,
+        windows=[
+            {{"kind": "surface_memory", "distance": 5, "rounds": 5, "count": 6 * ceil_div({D_FAC + 500}, 30), "sector": "XZ"}},
+            {{"kind": "patch_pair", "distance": 5, "rounds": 5, "count": 4, "sector": "XZ"}},
+        ],
+        peierls_options={{"mgf_mode": "bernoulli"}},
+    )
+]
+FACTORIES = [
+    placed_factory(
+        "ccz",
+        target_zone="surf_data",
+        connectivity="All-to-All",
+        Q_fac=qubits({Q_FAC}),
+        D_fac=ticks({D_FAC}),
+        stages=[
+            placed_factory_stage(
+                "s1",
+                q_start=0, q_end={24 * 2 * u1_q},
+                t_start=ticks(0), t_end=ticks({u1_t}),
+                distance=5, mode="parallel",
+                unit_qubits=qubits({u1_q}), unit_ticks=ticks({u1_t}),
+                n_del=24, outputs_per_delivery=1, retry_cap=2,
+                factory_spec={{"kind": "surface_factory", "scheme": "surface-sgj11-t", "d0": 3, "d_fac": 5, "r_inj": 1}},
+            ),
+            placed_factory_stage(
+                "s2",
+                q_start=0, q_end={2 * u2_q},
+                t_start=ticks({u1_t}), t_end=ticks({D_FAC}),
+                distance=5, mode="parallel",
+                unit_qubits=qubits({u2_q}), unit_ticks=ticks({u2_t}),
+                n_del=1, outputs_per_delivery=1, retry_cap=2,
+                factory_spec={json.dumps({"kind": "borrowed_id_factory", **byo_base})},
+            ),
+        ],
+        edges=[placed_factory_edge("s1", "s2", k_in=12, d_buf=5, patches_per_input=1, eps_grow=0, eps_buf=0, retry_disjoint=True)],
+    )
+]
+SCHEDULE = schedule_placed_factories(
+    data_qubits=qubits(300),
+    clock_unit="physical_ticks",
+    reaction_latency=ticks(1),
+    waves=[{{"name": "w0", "active_ticks": ticks(500), "consumes": {{"ccz": 2}}, "factories": [{{"resource": "ccz", "deliveries": 2, "unit_qubits": {Q_FAC}, "unit_ticks": {D_FAC}}}]}}],
+)
+LOWERING = lowering_spec(
+    reaction_latency=ticks(1),
+    nonclifford_op_ticks=ticks(5),
+    pipeline_depth=1,
+    block_packing={{"required_logical_qubits": 6, "k_block": 1, "n_blocks": 6}},
+    resource_to_magic_units={{"ccz": 1}},
+    magic_templates={{"default": "ccx_via_ccz"}},
+    placed_windows=windows_from_netlist(
+        magic_templates={{"default": "ccx_via_ccz"}},
+        max_support=16,
+        window_ticks_map={{"surface_peierls": 30}},
+        reaction_latency_ticks=ticks(1),
+        default_cert_kind="surface_peierls",
+    ),
+)
+ENTRY = entry(
+    problem=PROBLEM, qasm=QASM, zones=ZONES, factories=FACTORIES,
+    bridges=[], consumed_resources={{"ccz": 2}}, schedule=SCHEDULE, lowering=LOWERING,
+)
+"""
+        _ir_pf, sp_pf = compile_ftq_source(ftq_pf, qasm_override=SAMPLE_QASM_ADD2)
+        res_pf = algorithm_cert_result(sp_pf)
+        self.assertEqual(res_pf["status"], "certified")
+        self.assertTrue(res_pf["competition_eligible"])
+        self.assertEqual(res_pf["ft_bound_summary"]["factories"]["ccz"]["kind"], "placed_factory")
+
+        with self.assertRaisesRegex(ValueError, "STAGE-ERROR-UNDERSTATED"):
+            verify_placed_factory_netlist({
+                "stages": [
+                    {"stage_id": "s1", "q_start": 0, "q_end": u1_q, "t_start": 0, "t_end": u1_t, "distance": 5, "mode": "parallel", "unit_qubits": u1_q, "unit_ticks": u1_t, "n_del": 1, "outputs_per_delivery": 1, "retry_cap": 1, "factory_spec": {"kind": "surface_factory", "scheme": "surface-sgj11-t", "d0": 3, "d_fac": 5, "r_inj": 1}},
+                    {"stage_id": "s2", "q_start": 0, "q_end": u1_q, "t_start": u1_t, "t_end": 2 * u1_t, "distance": 5, "mode": "parallel", "unit_qubits": u1_q, "unit_ticks": u1_t, "n_del": 1, "outputs_per_delivery": 1, "retry_cap": 1, "eps_dist": "0", "factory_spec": {"kind": "surface_factory", "scheme": "surface-sgj11-t", "d0": 3, "d_fac": 5, "r_inj": 1}},
+                ],
+                "edges": [{"src": "s1", "dst": "s2", "k_in": 1, "d_buf": 5, "patches_per_input": 1}],
+            }, physical_p=Fraction(1, 100000), noise_model="IID-Dep", require_certified_oracles=True)
+
+    def test_C146_lean_e4_soundness_receipt_and_crosscheck(self) -> None:
+        import re
+        from ftqc_lang.placed_factory import verify_placed_factory_netlist
+
+        t1_nl = {
+            "stages": [
+                {"stage_id": "s1", "q_start": 0, "q_end": 9600, "t_start": 0, "t_end": 120, "distance": 9, "mode": "parallel", "unit_qubits": 400, "unit_ticks": 120, "n_del": 8, "outputs_per_delivery": 1, "retry_cap": 3, "error_mode": "conditional", "eps_cond": "1/10000", "p_acc_eff": "9/10"},
+                {"stage_id": "s2", "q_start": 0, "q_end": 3600, "t_start": 186, "t_end": 366, "distance": 15, "mode": "parallel", "unit_qubits": 900, "unit_ticks": 180, "n_del": 1, "outputs_per_delivery": 1, "retry_cap": 4, "error_mode": "conditional", "eps_dist": "1/100000", "eps_cliff": "1/10000", "p_acc": "1/2"},
+            ],
+            "edges": [{"src": "s1", "dst": "s2", "k_in": 2, "d_buf": 9, "patches_per_input": 1, "eps_grow": "1/200000", "eps_buf": "1/50000", "retry_disjoint": True}],
+            "expand_boxes": [{"kind": "expand", "src": "s1", "dst": "s2", "q_start": 0, "q_end": 3600, "t_start": 120, "t_end": 174}],
+            "idle_boxes": [{"kind": "idle", "src": "s1", "dst": "s2", "q_start": 0, "q_end": 3600, "t_start": 174, "t_end": 186}],
+        }
+        r_t1 = verify_placed_factory_netlist(t1_nl)
+        self.assertEqual(Fraction(r_t1["per_stage"]["s2"]["eps_pre_exact"]), Fraction(1, 4000))
+        self.assertEqual(Fraction(r_t1["output_error_exact"]), Fraction(2839786001, 4001399900000))
+        self.assertEqual(Fraction(r_t1["per_stage"]["s1"]["retry_exhaustion_exact"]), Fraction(1, 125))
+        self.assertEqual(Fraction(r_t1["per_stage"]["s2"]["p_acc_eff_exact"]), Fraction(39986001, 80000000))
+        self.assertEqual(
+            Fraction(r_t1["per_stage"]["s2"]["retry_exhaustion_exact"]),
+            Fraction(2563585625770193931745015944001, 40960000000000000000000000000000),
+        )
+
+        root_dir = Path(__file__).resolve().parents[3]
+        rec_p = root_dir.joinpath("data", "lean_e4_receipt.json")
+        lean_repo = root_dir.joinpath("Lean-FTQC")
+        if lean_repo.is_dir():
+            self.assertTrue(rec_p.is_file(), f"Missing E4 Lean receipt at {rec_p}")
+            rec = json.loads(rec_p.read_text(encoding="utf-8"))
+            self.assertEqual(rec["build_exit_code"], 0)
+            self.assertEqual(rec["sorry_count"], 0)
+            self.assertEqual(rec["admit_count"], 0)
+            self.assertEqual(rec["custom_axiom_count"], 0)
+            allowed = {"propext", "Classical.choice", "Quot.sound"}
+            expected_thms = {
+                "FTQC.JudgeSoundness.composed_zones_union_soundness",
+                "FTQC.JudgeSoundness.composed_zones_union_soundness_clamped",
+                "FTQC.JudgeSoundness.knill_endpoint_closed_partition_soundness",
+                "FTQC.JudgeSoundness.placed_factory_retry_exhaustion_soundness",
+                "FTQC.JudgeSoundness.window_floor_monotonicity",
+                "FTQC.JudgeSoundness.placed_factory_stage2_bayes_soundness",
+                "FTQC.JudgeSoundness.placed_factory_T1_exact",
+            }
+            self.assertEqual(set(rec["theorems"].keys()), expected_thms)
+            for thm, axs in rec["theorems"].items():
+                self.assertTrue(set(axs) <= allowed, (thm, axs))
+            for rel_f, want_sha in rec["files"].items():
+                fp = lean_repo.joinpath(rel_f)
+                self.assertTrue(fp.is_file(), fp)
+                self.assertEqual(hashlib.sha256(fp.read_bytes()).hexdigest(), want_sha)
+                code_stripped = re.sub(r"--[^\n]*", "", re.sub(r"/-.*?-/", "", fp.read_text(encoding="utf-8"), flags=re.DOTALL))
+                self.assertEqual(len(re.findall(r"\bsorry\b|\badmit\b", code_stripped)), 0)
+                self.assertEqual(len(re.findall(r"^\s*axiom\s+", code_stripped, flags=re.MULTILINE)), 0)
 
 if __name__ == "__main__":
     unittest.main()

@@ -146,6 +146,8 @@ def lower_ir_to_spec(
             spec["ft_bound"]["division_name"] = meta["division_name"]
         if meta.get("division_id") is not None:
             spec["ft_bound"]["division_id"] = meta["division_id"]
+        if bool(meta.get("exhibition", False)):
+            spec["ft_bound"]["exhibition"] = True
     else:
         raise ValueError(f"UNKNOWN-ARCH-MODE: {arch['mode']!r}")
 

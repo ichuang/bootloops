@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 from contextlib import contextmanager, nullcontext
 from fractions import Fraction
+import gzip
 import hashlib
 import json
 from pathlib import Path
@@ -12,10 +14,12 @@ from typing import Any
 from .ast_sandbox import eval_ftq_source
 from .netlist_checker import verify_placed_netlist, windows_from_netlist
 from .oracle_queries import OracleQuerySession
+from .receipt_contracts import verify_receipt_contract
 from .scheduler import compile_and_verify_schedule_and_lowering
 from .stdlib import STDLIB_API, STDLIB_FTQ_DIR
 from .types import (
     barrier,
+    borrowed_id_factory,
     bridge,
     entry,
     factory,
@@ -23,17 +27,23 @@ from .types import (
     lowering_spec,
     magic_template,
     normalize_exact,
+    placed_factory,
+    placed_factory_box,
+    placed_factory_edge,
+    placed_factory_stage,
     placed_window,
     problem_ref,
     qasm_ref,
+    receipt_ref,
     schedule_boxes,
+    schedule_placed_factories,
     schedule_native,
     schedule_pooled,
     schedule_waves,
     windows_from_netlist_spec,
     zone,
 )
-from .units import ceil_div, exact_fraction, rat_str, reject_floats
+from .units import NOISE_RATE_KEYS, ceil_div, exact_fraction, rat_str, reject_floats
 
 
 def _no_float(tok: str):
@@ -257,6 +267,138 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tupl
     return oracle_min, dist_by_blk, stride_by_blk
 
 
+
+def _resolve_single_receipt_ref(ref: Any, *, entry_dir: Path | None) -> None:
+    if not isinstance(ref, dict) or ref.get("_ftql_kind") != "receipt_ref":
+        return
+    exp_sha = ref.get("sha256")
+    if not isinstance(exp_sha, str) or len(exp_sha) != 64 or any(c not in "0123456789abcdefABCDEF" for c in exp_sha):
+        raise ValueError("RECEIPT-DIGEST-MISMATCH: receipt_ref requires 64-hex sha256")
+    if "path" in ref and ref["path"] is not None:
+        rel_p = str(ref["path"])
+        target = _resolve_entry_file(entry_dir, rel_p)
+        raw_bytes = target.read_bytes()
+        act_sha = hashlib.sha256(raw_bytes).hexdigest()
+        if act_sha != exp_sha.lower():
+            raise ValueError(f"RECEIPT-DIGEST-MISMATCH: receipt {rel_p!r} sha256 {act_sha} != {exp_sha.lower()}")
+        obj = json.loads(raw_bytes.decode("utf-8"), parse_float=_no_float)
+        if not isinstance(obj, dict):
+            raise ValueError(f"RECEIPT-UNVERIFIED: receipt {rel_p!r} must be JSON object")
+        reject_floats(obj, f"receipt_ref({rel_p})")
+        ref["receipt"] = obj
+        ref["canonical_sha256"] = sha256_obj(obj)
+        ref.pop("path", None)
+    elif isinstance(ref.get("receipt"), dict):
+        canon = sha256_obj(ref["receipt"])
+        if canon != exp_sha.lower():
+            raise ValueError(f"RECEIPT-DIGEST-MISMATCH: inline receipt sha256 {canon} != {exp_sha.lower()}")
+        ref["canonical_sha256"] = canon
+
+    if "spec_path" in ref and ref["spec_path"] is not None:
+        rel_s = str(ref["spec_path"])
+        starget = _resolve_entry_file(entry_dir, rel_s)
+        sbytes = starget.read_bytes()
+        s_sha = hashlib.sha256(sbytes).hexdigest()
+        if ref.get("spec_sha256") and s_sha != str(ref["spec_sha256"]).lower():
+            raise ValueError(f"RECEIPT-DIGEST-MISMATCH: spec {rel_s!r} sha256 {s_sha} != {ref['spec_sha256']}")
+        sobj = json.loads(sbytes.decode("utf-8"), parse_float=_no_float)
+        if not isinstance(sobj, dict):
+            raise ValueError(f"RECEIPT-UNVERIFIED: spec {rel_s!r} must be JSON object")
+        reject_floats(sobj, f"receipt_ref.spec({rel_s})")
+        ref["spec"] = sobj
+        ref["spec_canonical_sha256"] = sha256_obj(sobj)
+        ref.pop("spec_path", None)
+    elif isinstance(ref.get("spec"), dict):
+        sc = sha256_obj(ref["spec"])
+        if ref.get("spec_sha256") and sc != str(ref["spec_sha256"]).lower():
+            raise ValueError(f"RECEIPT-DIGEST-MISMATCH: inline spec sha256 {sc} != {ref['spec_sha256']}")
+        ref["spec_canonical_sha256"] = sc
+
+    if ref.get("dep_dir") is not None:
+        if entry_dir is None:
+            raise ValueError("SANDBOX-FORBIDDEN: relative dep_dir in receipt_ref requires entry_dir")
+        droot = entry_dir.resolve()
+        dtarget = droot.joinpath(str(ref["dep_dir"])).resolve()
+        try:
+            dtarget.relative_to(droot)
+        except ValueError:
+            raise ValueError(f"SANDBOX-FORBIDDEN: receipt_ref dep_dir {ref['dep_dir']!r} escapes entry_dir") from None
+        ref["dep_dir"] = str(dtarget)
+
+
+def _walk_resolve_receipt_refs(obj: Any, *, entry_dir: Path | None) -> None:
+    if isinstance(obj, dict):
+        if obj.get("_ftql_kind") == "receipt_ref":
+            _resolve_single_receipt_ref(obj, entry_dir=entry_dir)
+            return
+        for v in obj.values():
+            _walk_resolve_receipt_refs(v, entry_dir=entry_dir)
+    elif isinstance(obj, list):
+        for v in obj:
+            _walk_resolve_receipt_refs(v, entry_dir=entry_dir)
+
+
+def _resolve_external_entry_refs(raw_entry: dict[str, Any], *, entry_dir: Path | None) -> None:
+    """Resolve external relative file refs (E1 lrat_proof) inside entry_dir and pin digests canonically."""
+    arch = raw_entry.get("architecture") or {}
+    sched_raw = raw_entry.get("schedule") or {}
+    _walk_resolve_receipt_refs(arch, entry_dir=entry_dir)
+    _walk_resolve_receipt_refs(sched_raw, entry_dir=entry_dir)
+    # Also resolve placed_factories netlist inside fdecl or schedule
+    pf_map = sched_raw.get("placed_factories") if isinstance(sched_raw, dict) else None
+    if isinstance(pf_map, dict):
+        for fdecl in arch.get("factories", []) or []:
+            rk = str(fdecl.get("resource", ""))
+            if fdecl.get("kind") == "placed_factory" and rk in pf_map and not (fdecl.get("params") or {}).get("netlist"):
+                fdecl.setdefault("params", {})["netlist"] = pf_map[rk]
+    for fdecl in arch.get("factories", []) or []:
+        fp = fdecl.get("params") if isinstance(fdecl, dict) else None
+        if isinstance(fp, dict) and isinstance(fp.get("netlist"), dict):
+            for st in fp["netlist"].get("stages", []) or []:
+                fspec = st.get("factory_spec") if isinstance(st, dict) else None
+                if isinstance(fspec, dict) and isinstance(fspec.get("lrat_proof"), dict):
+                    lp = fspec["lrat_proof"]
+                    if "path" in lp and "b64gz" not in lp and "text" not in lp:
+                        rel_p = str(lp["path"])
+                        exp_s = lp.get("sha256")
+                        if not isinstance(exp_s, str) or len(exp_s) != 64:
+                            raise ValueError(f"LRAT-DIGEST-MISMATCH: stage lrat_proof({rel_p!r}) requires 64-hex sha256")
+                        target = _resolve_entry_file(entry_dir, rel_p)
+                        fbytes = target.read_bytes()
+                        act_s = hashlib.sha256(fbytes).hexdigest()
+                        if act_s != exp_s.lower():
+                            raise ValueError(f"LRAT-DIGEST-MISMATCH: stage lrat_proof({rel_p!r}) sha256 {exp_s!r} != {act_s!r}")
+                        raw_p = gzip.decompress(fbytes) if fbytes[:2] == b"\x1f\x8b" else fbytes
+                        gz_b = fbytes if fbytes[:2] == b"\x1f\x8b" else gzip.compress(raw_p, mtime=0)
+                        fspec["lrat_proof"] = {
+                            "b64gz": base64.b64encode(gz_b).decode("ascii"),
+                            "sha256": hashlib.sha256(raw_p).hexdigest(),
+                            "file_sha256": act_s,
+                        }
+    for fdecl in arch.get("factories", []) or []:
+        fparams = fdecl.get("params") if isinstance(fdecl, dict) else None
+        if not isinstance(fparams, dict):
+            continue
+        lp = fparams.get("lrat_proof")
+        if isinstance(lp, dict) and "path" in lp and "b64gz" not in lp and "text" not in lp:
+            rel_p = str(lp["path"])
+            exp_s = lp.get("sha256")
+            if not isinstance(exp_s, str) or len(exp_s) != 64 or any(c not in "0123456789abcdefABCDEF" for c in exp_s):
+                raise ValueError(f"LRAT-DIGEST-MISMATCH: lrat_proof({rel_p!r}) requires 64-hex sha256")
+            target = _resolve_entry_file(entry_dir, rel_p)
+            fbytes = target.read_bytes()
+            actual_fsha = hashlib.sha256(fbytes).hexdigest()
+            if actual_fsha != exp_s.lower():
+                raise ValueError(f"LRAT-DIGEST-MISMATCH: lrat_proof({rel_p!r}) sha256 {exp_s!r} != {actual_fsha!r}")
+            raw_p = gzip.decompress(fbytes) if fbytes[:2] == b"\x1f\x8b" else fbytes
+            gz_b = fbytes if fbytes[:2] == b"\x1f\x8b" else gzip.compress(raw_p, mtime=0)
+            fparams["lrat_proof"] = {
+                "b64gz": base64.b64encode(gz_b).decode("ascii"),
+                "sha256": hashlib.sha256(raw_p).hexdigest(),
+                "file_sha256": actual_fsha,
+            }
+
+
 def _auto_fill_entry_A2(
     raw_entry: dict[str, Any],
     prob: dict[str, Any],
@@ -276,7 +418,7 @@ def _auto_fill_entry_A2(
         wants_oracle = any(
             fdecl.get(k) is None for k in ("unit_qubits", "unit_ticks", "accept_prob_lower")
         )
-        if wants_oracle and prob_p is not None and fdecl.get("kind") in ("surface_factory", "aft_factory", "qldpc_factory"):
+        if wants_oracle and prob_p is not None and fdecl.get("kind") in ("surface_factory", "aft_factory", "qldpc_factory", "borrowed_id_factory"):
             der = oracle_sess.derive_factory(
                 fdecl,
                 p=prob_p,
@@ -297,10 +439,52 @@ def _auto_fill_entry_A2(
                 fdecl["accept_prob_lower"] = rat_str(der["accept_prob_lower"])
             if fdecl.get("batch_correlated") is None:
                 fdecl["batch_correlated"] = bool(der["batch_correlated"])
-        elif fdecl.get("outputs_per_delivery") is None:
+        elif fdecl.get("kind") == "receipt_contract" and isinstance(fdecl.get("receipt"), dict) and prob_p is not None:
+            p_frac = exact_fraction(prob_p, "problem.p")
+            nr_frac = {rk: exact_fraction(prob_nr[rk], f"problem.noise_rates.{rk}") for rk in NOISE_RATE_KEYS} if isinstance(prob_nr, dict) else {rk: p_frac for rk in NOISE_RATE_KEYS}
+            rc_info = verify_receipt_contract(
+                fdecl["receipt"],
+                expected_role="factory",
+                problem_p=p_frac,
+                problem_noise_model=prob_nm,
+                problem_noise_rates=nr_frac,
+                problem_connectivity=str(prob.get("connectivity") or "All-to-All"),
+                exhibition=bool(prob.get("exhibition", False)),
+            )
+            if fdecl.get("unit_qubits") is None:
+                fdecl["unit_qubits"] = int(rc_info["qubits"])
+            if fdecl.get("unit_ticks") is None:
+                fdecl["unit_ticks"] = int(rc_info["ticks"])
+            if fdecl.get("outputs_per_delivery") is None:
+                fdecl["outputs_per_delivery"] = int(rc_info["outputs_per_delivery"])
+            if fdecl.get("output_patches_per_delivery") is None:
+                fdecl["output_patches_per_delivery"] = int(rc_info["output_patches_per_delivery"])
+            if fdecl.get("accept_prob_lower") is None:
+                fdecl["accept_prob_lower"] = rc_info["accept_prob_lower_exact"]
+            if fdecl.get("batch_correlated") is None:
+                fdecl["batch_correlated"] = bool(rc_info["batch_correlated"])
+            if fdecl.get("connectivity") is None:
+                fdecl["connectivity"] = rc_info["connectivity"]
+        elif fdecl.get("outputs_per_delivery") is None and fdecl.get("kind") != "placed_factory":
             fdecl["outputs_per_delivery"] = 1
 
     for z in arch.get("zones", []):
+        if z.get("kind") == "receipt_contract" and isinstance(z.get("receipt"), dict) and prob_p is not None:
+            p_frac = exact_fraction(prob_p, "problem.p")
+            nr_frac = {rk: exact_fraction(prob_nr[rk], f"problem.noise_rates.{rk}") for rk in NOISE_RATE_KEYS} if isinstance(prob_nr, dict) else {rk: p_frac for rk in NOISE_RATE_KEYS}
+            rc_info = verify_receipt_contract(
+                z["receipt"],
+                expected_role="memory",
+                problem_p=p_frac,
+                problem_noise_model=prob_nm,
+                problem_noise_rates=nr_frac,
+                problem_connectivity=str(prob.get("connectivity") or "All-to-All"),
+                exhibition=bool(prob.get("exhibition", False)),
+            )
+            if z.get("physical_qubits_per_block") is None:
+                z["physical_qubits_per_block"] = int(rc_info["qubits"])
+            if z.get("distance") is None:
+                z["distance"] = int(rc_info["d_eff"])
         if z.get("physical_qubits_per_block") is None:
             if z.get("kind") == "surface_peierls" and z.get("distance") is not None:
                 zd_p = int(z["distance"])
@@ -355,6 +539,26 @@ def _auto_fill_schedule_and_bridges_A2(
             if br.get("bridge_qubits") is None and br.get("distance") is not None:
                 d_br = int(br["distance"])
                 br["bridge_qubits"] = 2 * (2 * d_br * d_br - 1)
+        elif br.get("kind") == "receipt_contract" and isinstance(br.get("receipt"), dict) and prob.get("p") is not None:
+            p_frac = exact_fraction(prob["p"], "problem.p")
+            pnr = prob.get("noise_rates")
+            nr_frac = {rk: exact_fraction(pnr[rk], f"problem.noise_rates.{rk}") for rk in NOISE_RATE_KEYS} if isinstance(pnr, dict) else {rk: p_frac for rk in NOISE_RATE_KEYS}
+            role_br = str(br["receipt"].get("role") or "surgery")
+            rc_info = verify_receipt_contract(
+                br["receipt"],
+                expected_role=role_br,
+                problem_p=p_frac,
+                problem_noise_model=str(prob.get("noise_model") or "IID-Dep"),
+                problem_noise_rates=nr_frac,
+                problem_connectivity=str(prob.get("connectivity") or "All-to-All"),
+                exhibition=bool(prob.get("exhibition", False)),
+            )
+            if br.get("bridge_qubits") is None:
+                br["bridge_qubits"] = int(rc_info["qubits"])
+            if not br.get("latency_ticks"):
+                br["latency_ticks"] = int(rc_info["ticks"])
+            if br.get("count") is None:
+                br["count"] = 1
         else:
             if br.get("bridge_qubits") is None and br.get("registry_id"):
                 zinfo = oracle_sess.derive_zone_window(
@@ -370,7 +574,7 @@ def _auto_fill_schedule_and_bridges_A2(
 
     sched_cfg = raw_entry["schedule"]
     skind = sched_cfg.get("sched_kind")
-    if skind in ("waves", "pooled"):
+    if skind in ("waves", "pooled", "placed-factories"):
         if sched_cfg.get("data_qubits") is None and zones_list:
             sched_cfg["data_qubits"] = sum(
                 int(z.get("n_blocks", 1)) * int(z.get("physical_qubits_per_block") or 0)
@@ -388,7 +592,7 @@ def _auto_fill_schedule_and_bridges_A2(
         fac_map = {str(f["resource"]): f for f in raw_facs}
         derived_rcaps: dict[str, int] = {}
 
-        if skind == "waves":
+        if skind in ("waves", "placed-factories"):
             waves_list = sched_cfg.get("waves", [])
             n_w = max(1, len(waves_list))
             for w in waves_list:
@@ -444,7 +648,7 @@ def _auto_fill_schedule_and_bridges_A2(
                     else:
                         dt_fb = ut_fb
                     max_box_dt = max(max_box_dt, dt_fb)
-                if w.get("factory_lead_ticks") in (None, "auto"):
+                if w.get("factory_lead_ticks") in (None, "auto") and max_box_dt > 0:
                     w["factory_lead_ticks"] = max_box_dt
         elif skind == "pooled":
             if sched_cfg.get("active_ticks") is None and synth_min_active is not None:
@@ -591,8 +795,10 @@ def eval_ftq_to_ir(
     api: dict[str, Any] = {
         "problem_ref": problem_ref,
         "qasm_ref": qasm_ref,
+        "receipt_ref": receipt_ref,
         "zone": zone,
         "factory": factory,
+        "borrowed_id_factory": borrowed_id_factory,
         "bridge": bridge,
         "placed_window": placed_window,
         "barrier": barrier,
@@ -600,6 +806,11 @@ def eval_ftq_to_ir(
         "windows_from_netlist": windows_from_netlist_spec,
         "schedule_waves": schedule_waves,
         "schedule_pooled": schedule_pooled,
+        "placed_factory": placed_factory,
+        "placed_factory_stage": placed_factory_stage,
+        "placed_factory_edge": placed_factory_edge,
+        "placed_factory_box": placed_factory_box,
+        "schedule_placed_factories": schedule_placed_factories,
         "schedule_boxes": schedule_boxes,
         "schedule_native": schedule_native,
         "lowering_spec": lowering_spec,
@@ -645,6 +856,8 @@ def eval_ftq_to_ir(
 
         if not ftqc_reg.has_active_registry():
             reg_ctx = ftqc_reg.registry_scope(registry_manifest)
+
+    _resolve_external_entry_refs(raw_entry, entry_dir=entry_dir)
 
     with reg_ctx:
         _auto_fill_entry_A2(raw_entry, prob, oracle_sess)
@@ -823,6 +1036,7 @@ def eval_ftq_to_ir(
             "division_id": prob.get("division_id"),
             "emit_division_in_spec": bool(prob_explicit_div or window_binding == "strict-placed"),
             "emit_empty_contracts": bool(raw_entry.get("emit_empty_contracts", False)),
+            **({"exhibition": True} if bool(prob.get("exhibition", False)) else {}),
             "closed_box": raw_entry.get("closed_box", True),
             "provenance": raw_entry.get("provenance"),
             "premises": raw_entry.get("premises"),

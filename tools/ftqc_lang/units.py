@@ -10,6 +10,7 @@ from typing import Any, NoReturn
 MAX_INT_BITS = 1 << 20        # B = 1,048,576 bits (post-reduction scalar cap)
 MAX_STR_LEN = 200_000         # L_str = 200,000 chars
 MAX_RAT_STR_LEN = 350_000     # L_rat = 350,000 chars
+NOISE_RATE_KEYS = ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")
 _CHUNK_DIGITS = 9
 _CHUNK_BASE = 1_000_000_000
 _TEN_POW_CACHE: dict[int, int] = {0: 1, 9: _CHUNK_BASE}
