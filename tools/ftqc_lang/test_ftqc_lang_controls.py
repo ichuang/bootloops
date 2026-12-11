@@ -1461,6 +1461,19 @@ ENTRY = entry(
         zw_pc = sess.derive_zone_window("perc_apm1152_steane_t5")
         self.assertEqual(zw_pc["window_ticks"], 4)
         self.assertEqual(zw_pc["physical_qubits_per_block"], 3456)
+        from ftqc_lang.ir import _derive_netlist_oracle_constraints
+        om_c, _, sb_c = _derive_netlist_oracle_constraints(
+            [{"kind": "cluster_cert", "n_blocks": 1, "distance": 11, "terms": [{"registry_id": "gb62_glp_r2_x_w3"}]}],
+            oracle_sess=sess,
+        )
+        self.assertEqual(om_c["cluster_cert"], 20)
+        self.assertEqual(sb_c[0], 124)
+        om_p, _, sb_p = _derive_netlist_oracle_constraints(
+            [{"kind": "percolation_cert", "n_blocks": 1, "distance": 5, "terms": [{"registry_id": "perc_apm1152_steane_t5"}]}],
+            oracle_sess=sess,
+        )
+        self.assertEqual(om_p["percolation_cert"], 4)
+        self.assertEqual(sb_p[0], 3456)
         zw_sp = sess.derive_zone_window("surf_mem_d11_r11_p1_10000_dep_bern")
         self.assertEqual(zw_sp["distance"], 11)
         self.assertEqual(zw_sp["window_ticks"], 66)

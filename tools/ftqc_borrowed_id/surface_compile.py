@@ -1015,7 +1015,7 @@ def certify_surface_borrowed_id_factory(spec: dict[str, Any]) -> dict[str, Any]:
     inj_exh_unit = Fraction(inj_growth["inj_exhaustion_per_t_exact"])
     t_ps = int(inj_growth["t_ps_rounds"])
 
-    r_eval = _quantize_rel_up(r_in) if (fac.r + fac.k) > 10 else r_in
+    r_eval = _quantize_rel_up(r_in) if ((fac.r + fac.k) > 10 or fac.n_inputs > 15) else r_in
     fres = fac.evaluate_at_p(r_eval, distance_cert=dcert)
     p_acc_dist = Fraction(fres["acceptance_lower_exact"])
     eps_dist = Fraction(fres["conditional_infidelity_upper_exact"])

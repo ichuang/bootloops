@@ -162,7 +162,7 @@ def _resolve_problem_and_qasm(
     return prob, qasm_text
 
 
-def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tuple[dict[str, int], dict[int, int], dict[int, int]]:
+def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]], oracle_sess: Any | None = None) -> tuple[dict[str, int], dict[int, int], dict[int, int]]:
     """Extract conservative oracle active window_ticks floors & per-block zone distance/stride."""
     oracle_min: dict[str, int] = {}
     dist_by_blk: dict[int, int] = {}
@@ -200,7 +200,7 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tupl
             if r_vals:
                 sp_min = 6 * min(r_vals)
             oracle_min["surface_peierls"] = max(oracle_min.get("surface_peierls", 0), sp_min)
-        elif zk == "cluster_cert":
+        elif zk in ("cluster_cert", "percolation_cert", "symplectic_cluster_cert"):
             cl_wt = 0
             d_z = int(zd or 3)
             st_z = int(pb or 0)
@@ -209,7 +209,18 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tupl
                     continue
                 rid = w.get("registry_id")
                 wt_w = w.get("window_ticks")
-                if rid and reg_lookup is not None and reg_lookup.has_active_registry():
+                if rid and oracle_sess is not None:
+                    try:
+                        info = oracle_sess.derive_zone_window(str(rid), p=None)
+                        wt_cand = info.get("window_ticks")
+                        if wt_cand is not None and int(wt_cand) > 0:
+                            wt_w = int(wt_cand)
+                        pb_cand = info.get("physical_qubits_per_block")
+                        if pb_cand is not None and int(pb_cand) > 0:
+                            st_z = max(st_z, int(pb_cand))
+                    except Exception:
+                        pass
+                elif rid and reg_lookup is not None and reg_lookup.has_active_registry():
                     try:
                         _ent_p, entry_p, _sha_p = reg_lookup._verify_entry_digest(str(rid), w.get("registry_sha256"))
                         res_p = entry_p.get("result", entry_p)
@@ -224,6 +235,7 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]]) -> tupl
                 if wt_w is not None:
                     cl_wt = max(cl_wt, int(wt_w))
             if cl_wt > 0:
+                oracle_min[zk] = max(oracle_min.get(zk, 0), cl_wt)
                 oracle_min["cluster_cert"] = max(oracle_min.get("cluster_cert", 0), cl_wt)
             for bi in range(blk_off, blk_off + nb):
                 dist_by_blk[bi] = max(dist_by_blk.get(bi, 0), d_z)
@@ -872,7 +884,8 @@ def eval_ftq_to_ir(
         z_stride_blk: dict[int, int] = {}
         if arch_mode == "composed-zones":
             oracle_min_wt, z_dist_blk, z_stride_blk = _derive_netlist_oracle_constraints(
-                raw_entry["architecture"].get("zones", [])
+                raw_entry["architecture"].get("zones", []),
+                oracle_sess=oracle_sess,
             )
 
         lcfg_in = dict(raw_entry["lowering"]) if isinstance(raw_entry.get("lowering"), dict) else None
@@ -984,7 +997,7 @@ def eval_ftq_to_ir(
                 )
                 res_br_q = max(0, int(sched_out["Q_peak"]) - fac_q_nl - zone_q_nl - int(res_bar))
             if not oracle_min_wt and not z_dist_blk and not z_stride_blk:
-                oracle_min_wt, z_dist_blk, z_stride_blk = _derive_netlist_oracle_constraints(raw_entry["architecture"].get("zones", []))
+                oracle_min_wt, z_dist_blk, z_stride_blk = _derive_netlist_oracle_constraints(raw_entry["architecture"].get("zones", []), oracle_sess=oracle_sess)
             audit_nl = verify_placed_netlist(
                 qasm_text=qasm_text,
                 placed_windows=pw,

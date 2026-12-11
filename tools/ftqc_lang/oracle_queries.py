@@ -550,6 +550,15 @@ class OracleQuerySession:
             else:
                 p_acc_ret = p_acc_exact
 
+            err_exact = exact_fraction(err_raw, "derive_factory.output_error_upper")
+            if err_exact > 0 and err_exact.denominator.bit_length() > 256:
+                shift_e = max(64, 64 + err_exact.denominator.bit_length() - err_exact.numerator.bit_length())
+                den_e = 1 << shift_e
+                num_e = (err_exact.numerator * den_e + err_exact.denominator - 1) // err_exact.denominator
+                err_ret = min(Fraction(1, 1), Fraction(num_e, den_e))
+            else:
+                err_ret = err_exact
+
             return {
                 "kind": fkind,
                 "scheme": sch_out,
@@ -559,7 +568,7 @@ class OracleQuerySession:
                 "outputs_per_delivery": out_per,
                 "output_patches_per_delivery": out_patches,
                 "accept_prob_lower": Rat(p_acc_ret),
-                "output_error_upper": Rat(exact_fraction(err_raw, "derive_factory.output_error_upper")),
+                "output_error_upper": Rat(err_ret),
                 "batch_correlated": b_corr,
             }
 
