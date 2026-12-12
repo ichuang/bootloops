@@ -24,9 +24,12 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import copy
 import hashlib
 import json
 import sys
+
+_QASM3_ARITH_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 from fractions import Fraction
 from math import comb
 from pathlib import Path
@@ -422,18 +425,36 @@ def _run_logical_checks(checks: list, ft_program: dict | None = None, *, strict_
             pspec = chk.get("problem_spec")
             if not isinstance(pspec, dict):
                 raise ValueError(f"logical_checks[{idx}] qasm3-arith requires dict 'problem_spec'")
-            ares = verify_arithmetic_qasm3(
-                qasm_text,
-                pspec,
-                solver=chk.get("solver"),
-                timeout=int(chk.get("timeout", 600)),
-                max_monomials=int(chk.get("max_monomials", 8192)),
-                include_dag_summary=strict_v4,
+            q_solver = chk.get("solver")
+            q_timeout = int(chk.get("timeout", 600))
+            q_maxm = int(chk.get("max_monomials", 8192))
+            q_ck = (
+                hashlib.sha256(qasm_text.encode("utf-8")).hexdigest(),
+                json.dumps(pspec, sort_keys=True, separators=(",", ":")),
+                None if q_solver is None else str(q_solver),
+                q_timeout,
+                q_maxm,
+                bool(strict_v4),
             )
-            if not ares.get("valid", False):
-                raise ValueError(
-                    f"logical_checks[{idx}] qasm3-arith failed verification: {ares.get('findings')}"
+            cached_ares = _QASM3_ARITH_CACHE.get(q_ck)
+            if cached_ares is not None:
+                ares = copy.deepcopy(cached_ares)
+            else:
+                ares = verify_arithmetic_qasm3(
+                    qasm_text,
+                    pspec,
+                    solver=q_solver,
+                    timeout=q_timeout,
+                    max_monomials=q_maxm,
+                    include_dag_summary=strict_v4,
                 )
+                if not ares.get("valid", False):
+                    raise ValueError(
+                        f"logical_checks[{idx}] qasm3-arith failed verification: {ares.get('findings')}"
+                    )
+                if len(_QASM3_ARITH_CACHE) >= 16:
+                    _QASM3_ARITH_CACHE.pop(next(iter(_QASM3_ARITH_CACHE)))
+                _QASM3_ARITH_CACHE[q_ck] = copy.deepcopy(ares)
             q_entry = {
                 "kind": "qasm3-arith",
                 "name": chk.get("name", f"qasm3_{idx}"),

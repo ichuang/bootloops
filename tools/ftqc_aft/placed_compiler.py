@@ -258,6 +258,7 @@ def stage4a_lookup_factory(fcfg: dict[str, Any]) -> dict[str, Any] | None:
 
 _LOWER_CACHE: dict[tuple[str, str], tuple[int, int, list[dict[str, Any]], dict[int, list[int]], int]] = {}
 _BARRIER_CACHE: dict[tuple[str, str, int, bool], tuple[dict[int, set[int]], set[int]]] = {}
+_REQ_SUP_CACHE: dict[tuple[Any, ...], dict[str, int]] = {}
 
 
 def _lower_qasm3(
@@ -326,9 +327,16 @@ def _lower_qasm3(
 
 
 def _conj_back(state: dict[int, str], kind: str, qs: tuple[int, ...]) -> tuple[dict[int, str], bool, bool]:
+    n_qs = len(qs)
+    if n_qs == 1:
+        if qs[0] not in state:
+            return dict(state), False, False
+    elif n_qs == 2:
+        if qs[0] not in state and qs[1] not in state:
+            return dict(state), False, False
+    elif not any(q in state for q in qs):
+        return dict(state), False, False
     st = dict(state)
-    if not any(q in st for q in qs):
-        return st, False, False
 
     def _xor(w: int, ax: str) -> None:
         cur = st.get(w)
@@ -341,7 +349,7 @@ def _conj_back(state: dict[int, str], kind: str, qs: tuple[int, ...]) -> tuple[d
         else:
             st[w] = "Y"
 
-    non_css = any(v == "Y" for v in st.values())
+    non_css = "Y" in st.values()
     mixed_cx = False
     if kind in ("x", "z", "y", "id"):
         return st, non_css, False
@@ -475,7 +483,16 @@ def _find_barrier_cuts(
 
                 lop = lowered[nxt_idx]
                 qs = lop["qubits"]
-                if not any(q in new_st for q in qs):
+                n_qs = len(qs)
+                if n_qs == 1:
+                    if qs[0] not in new_st:
+                        stack.append((nxt_idx, new_st, new_lt, cmap))
+                        continue
+                elif n_qs == 2:
+                    if qs[0] not in new_st and qs[1] not in new_st:
+                        stack.append((nxt_idx, new_st, new_lt, cmap))
+                        continue
+                elif not any(q in new_st for q in qs):
                     stack.append((nxt_idx, new_st, new_lt, cmap))
                     continue
 
@@ -944,98 +961,131 @@ def compile_placed_aft_spec(
     ]
 
     # Self-contained exact pullback to determine required `max_support_certified` per window
-    wire_ops_c: dict[int, list[int]] = {}
-    for i, lop in enumerate(lowered):
-        for q in lop["qubits"]:
-            wire_ops_c.setdefault(int(q), []).append(i)
-    op_win_c = [None] * len(lowered)
-    bars_on_w: dict[int, list[tuple[int, int]]] = {}
-    for w in placed_windows:
-        if w.get("is_barrier"):
-            for bw in w["blocks"]:
-                bars_on_w.setdefault(int(bw), []).append((int(w["t_start"]), int(w["t_end"])))
-        else:
-            for oi in w["op_indices"]:
-                op_win_c[oi] = w
-    bars_end_on_w: dict[int, list[int]] = {
-        bw: sorted(bte for _, bte in lst) for bw, lst in bars_on_w.items()
-    }
+    req_ck = (
+        qasm_sha,
+        tmpl_name,
+        int(s_max),
+        bool(per_gate_barriers),
+        int(r_se),
+        int(knill_ticks),
+        int(delta_lat),
+        int(tau_op),
+        int(knill_conc_cap),
+    )
+    req_cached = _REQ_SUP_CACHE.get(req_ck)
+    if req_cached is not None:
+        req_sup_by_id = req_cached
+    else:
+        wire_ops_c: dict[int, list[int]] = {}
+        for i, lop in enumerate(lowered):
+            for q in lop["qubits"]:
+                wire_ops_c.setdefault(int(q), []).append(i)
+        op_win_c = [None] * len(lowered)
+        bars_on_w: dict[int, list[tuple[int, int]]] = {}
+        for w in placed_windows:
+            if w.get("is_barrier"):
+                for bw in w["blocks"]:
+                    bars_on_w.setdefault(int(bw), []).append((int(w["t_start"]), int(w["t_end"])))
+            else:
+                for oi in w["op_indices"]:
+                    op_win_c[oi] = w
+        bars_end_on_w: dict[int, list[int]] = {
+            bw: sorted(bte for _, bte in lst) for bw, lst in bars_on_w.items()
+        }
 
-    def _ep_start(wire: int, t_late: int) -> int:
-        ends = bars_end_on_w.get(wire)
-        if not ends:
-            return 0
-        idx = bisect.bisect_right(ends, t_late) - 1
-        return ends[idx] if idx >= 0 else 0
+        act_end_init = max((int(w["t_end"]) for w in placed_windows), default=t_warmup)
+        starts_c: list[tuple[int, int, str, int]] = [(len(lowered), q, "Z", act_end_init + 1) for q in range(width)]
+        for i, lop in enumerate(lowered):
+            if lop["kind"] == "measure":
+                starts_c.append((i, int(lop["qubits"][0]), "Z", int(op_win_c[i]["t_start"])))
 
-    act_end_init = max((int(w["t_end"]) for w in placed_windows), default=t_warmup)
-    starts_c: list[tuple[int, int, str, int]] = [(len(lowered), q, "Z", act_end_init + 1) for q in range(width)]
-    for i, lop in enumerate(lowered):
-        if lop["kind"] == "measure":
-            starts_c.append((i, int(lop["qubits"][0]), "Z", int(op_win_c[i]["t_start"])))
-
-    req_sup_by_id: dict[str, int] = {str(w["id"]): 1 for w in placed_windows if not w.get("is_barrier")}
-    for st_idx, st_w, st_ax, st_t in starts_c:
-        stack_c: list[tuple[int, dict[int, str], dict[int, int], dict[str, int]]] = [
-            (st_idx, {st_w: st_ax}, {st_w: st_t}, {})
-        ]
-        while stack_c:
-            cur_idx, st, wt, cmap = stack_c.pop()
-            if not st:
-                continue
-            nxt_idx = -1
-            for qw in st:
-                lst = wire_ops_c.get(qw)
-                if not lst:
+        req_sup_by_id = {str(w["id"]): 1 for w in placed_windows if not w.get("is_barrier")}
+        bisect_left = bisect.bisect_left
+        bisect_right = bisect.bisect_right
+        for st_idx, st_w, st_ax, st_t in starts_c:
+            stack_c: list[tuple[int, dict[int, str], dict[int, int], dict[str, int]]] = [
+                (st_idx, {st_w: st_ax}, {st_w: st_t}, {})
+            ]
+            while stack_c:
+                cur_idx, st, wt, cmap = stack_c.pop()
+                if not st:
                     continue
-                pos = bisect.bisect_left(lst, cur_idx) - 1
-                if pos >= 0 and lst[pos] > nxt_idx:
-                    nxt_idx = lst[pos]
-            if nxt_idx < 0:
-                continue
-            w_nxt = op_win_c[nxt_idx]
-            wid = str(w_nxt["id"])
-            w_ts, w_te = int(w_nxt["t_start"]), int(w_nxt["t_end"])
-            new_st = {qw: axw for qw, axw in st.items() if w_te > _ep_start(qw, wt[qw])}
-            new_wt = {qw: wt[qw] for qw in new_st}
-            if not new_st:
-                continue
-            lop = lowered[nxt_idx]
-            qs = lop["qubits"]
-            if not any(q in new_st for q in qs):
-                stack_c.append((nxt_idx, new_st, new_wt, cmap))
-                continue
-            req_sup_by_id[wid] = max(req_sup_by_id[wid], len(new_st))
-            k = lop["kind"]
-            if k in ("measure", "reset"):
-                q0 = int(qs[0])
-                new_st.pop(q0, None)
-                new_lt_w = {qw: new_wt[qw] for qw in new_st}
-                if new_st:
-                    stack_c.append((nxt_idx, new_st, new_lt_w, cmap))
-                continue
-            cb = lop["cond_bit"]
-            if cb is not None and cb not in cmap:
-                assert len(cmap) < MAX_COND_BITS_PER_WINDOW, (
-                    f"AFT-BARRIER-CONVERGENCE: > {MAX_COND_BITS_PER_WINDOW} unbarriered conditional bits in compiler trace"
+                nxt_idx = -1
+                for qw in st:
+                    lst = wire_ops_c.get(qw)
+                    if not lst:
+                        continue
+                    pos = bisect_left(lst, cur_idx) - 1
+                    if pos >= 0 and lst[pos] > nxt_idx:
+                        nxt_idx = lst[pos]
+                if nxt_idx < 0:
+                    continue
+                w_nxt = op_win_c[nxt_idx]
+                wid = str(w_nxt["id"])
+                w_ts, w_te = int(w_nxt["t_start"]), int(w_nxt["t_end"])
+                new_st: dict[int, str] = {}
+                new_wt: dict[int, int] = {}
+                for qw, axw in st.items():
+                    ends = bars_end_on_w.get(qw)
+                    if ends:
+                        ep_idx = bisect_right(ends, wt[qw]) - 1
+                        if ep_idx >= 0 and w_te <= ends[ep_idx]:
+                            continue
+                    new_st[qw] = axw
+                    new_wt[qw] = wt[qw]
+                if not new_st:
+                    continue
+                lop = lowered[nxt_idx]
+                qs = lop["qubits"]
+                n_qs = len(qs)
+                if n_qs == 1:
+                    if qs[0] not in new_st:
+                        stack_c.append((nxt_idx, new_st, new_wt, cmap))
+                        continue
+                elif n_qs == 2:
+                    if qs[0] not in new_st and qs[1] not in new_st:
+                        stack_c.append((nxt_idx, new_st, new_wt, cmap))
+                        continue
+                elif not any(q in new_st for q in qs):
+                    stack_c.append((nxt_idx, new_st, new_wt, cmap))
+                    continue
+                cur_len = len(new_st)
+                if cur_len > req_sup_by_id[wid]:
+                    req_sup_by_id[wid] = cur_len
+                k = lop["kind"]
+                if k in ("measure", "reset"):
+                    q0 = int(qs[0])
+                    new_st.pop(q0, None)
+                    new_wt.pop(q0, None)
+                    if new_st:
+                        stack_c.append((nxt_idx, new_st, new_wt, cmap))
+                    continue
+                cb = lop["cond_bit"]
+                if cb is not None and cb not in cmap:
+                    assert len(cmap) < MAX_COND_BITS_PER_WINDOW, (
+                        f"AFT-BARRIER-CONVERGENCE: > {MAX_COND_BITS_PER_WINDOW} unbarriered conditional bits in compiler trace"
+                    )
+                branches = [False, True] if (cb is not None and cb not in cmap) else (
+                    [(cmap[cb] == 0) if lop["cond_neg"] else (cmap[cb] == 1)] if cb is not None else [True]
                 )
-            branches = [False, True] if (cb is not None and cb not in cmap) else (
-                [(cmap[cb] == 0) if lop["cond_neg"] else (cmap[cb] == 1)] if cb is not None else [True]
-            )
-            for bval in branches:
-                ncmap = dict(cmap)
-                if cb is not None and cb not in ncmap:
-                    ncmap[cb] = (0 if bval else 1) if lop["cond_neg"] else (1 if bval else 0)
-                if not bval:
-                    stack_c.append((nxt_idx, dict(new_st), dict(new_wt), ncmap))
-                    continue
-                aft_st, _ny, _mcx = _conj_back(new_st, k, qs)
-                nwt = dict(new_wt)
-                for qw in aft_st:
-                    if qw not in nwt or qw in qs:
-                        nwt[qw] = w_ts
-                req_sup_by_id[wid] = max(req_sup_by_id[wid], len(aft_st))
-                stack_c.append((nxt_idx, aft_st, nwt, ncmap))
+                for bval in branches:
+                    ncmap = dict(cmap)
+                    if cb is not None and cb not in ncmap:
+                        ncmap[cb] = (0 if bval else 1) if lop["cond_neg"] else (1 if bval else 0)
+                    if not bval:
+                        stack_c.append((nxt_idx, dict(new_st), dict(new_wt), ncmap))
+                        continue
+                    aft_st, _ny, _mcx = _conj_back(new_st, k, qs)
+                    nwt = dict(new_wt)
+                    for qw in aft_st:
+                        if qw not in nwt or qw in qs:
+                            nwt[qw] = w_ts
+                    if len(aft_st) > req_sup_by_id[wid]:
+                        req_sup_by_id[wid] = len(aft_st)
+                    stack_c.append((nxt_idx, aft_st, nwt, ncmap))
+        if len(_REQ_SUP_CACHE) >= 64:
+            _REQ_SUP_CACHE.pop(next(iter(_REQ_SUP_CACHE)))
+        _REQ_SUP_CACHE[req_ck] = req_sup_by_id
 
     # Certify each active window at its exact computed support (Z + X)
     for w in placed_windows:
