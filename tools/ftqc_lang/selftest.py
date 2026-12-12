@@ -2,10 +2,27 @@
 
 from __future__ import annotations
 
+import os
+import sys
+
+_PKG_DIR = os.path.dirname(os.path.abspath(__file__))
+_TOOLS_DIR = os.path.dirname(_PKG_DIR)
+sys.path[:] = [p for p in sys.path if os.path.abspath(p or os.curdir) != _PKG_DIR]
+if _TOOLS_DIR not in sys.path:
+    sys.path.insert(0, _TOOLS_DIR)
+_pypath_env = os.environ.get("PYTHONPATH", "")
+if _pypath_env:
+    _clean_pypath = [
+        p for p in _pypath_env.split(os.pathsep)
+        if p and os.path.abspath(p) != _PKG_DIR
+    ]
+    if _TOOLS_DIR not in _clean_pypath:
+        _clean_pypath.insert(0, _TOOLS_DIR)
+    os.environ["PYTHONPATH"] = os.pathsep.join(_clean_pypath)
+
 import ast
 import json
 from pathlib import Path
-import sys
 import unittest
 
 
