@@ -11,13 +11,11 @@ from __future__ import annotations
 
 from fractions import Fraction
 from functools import lru_cache
-import sys
 from typing import Any
 
-if hasattr(sys, "set_int_max_str_digits"):
-    sys.set_int_max_str_digits(0)
-
-from .units import ceil_div, exact_fraction, exact_nonneg_int, exact_pos_int, rat_str
+from .placed_factory import verify_placed_factory_netlist
+from .receipt_contracts import verify_receipt_contract
+from .units import ceil_div, exact_fraction, exact_nonneg_int, exact_pos_int, raise_refusal, rat_str
 
 ALL_TO_ALL_ONLY_ZONES = frozenset({
     "cluster_cert",
@@ -60,6 +58,13 @@ def _zone_code_family(z: dict[str, Any]) -> str:
     zkind = str(z["kind"])
     if zkind in ("surface_peierls", "aft_lop_cw"):
         return "surface"
+    if zkind == "receipt_contract":
+        rec_c = z.get("receipt") if isinstance(z.get("receipt"), dict) else {}
+        if z.get("connectivity") == "2D-Grid" or rec_c.get("connectivity") == "2D-Grid":
+            return "surface"
+        return "receipt_contract"
+    if False:
+        return "surface"
     if zkind == "concat_2d_grid":
         return str(z.get("cold_family", "concat_2d_grid")).lower()
     if z.get("extras", {}).get("code_family"):
@@ -75,7 +80,13 @@ def _factory_code_family(f: dict[str, Any]) -> str:
     if f.get("code_family"):
         return str(f["code_family"]).lower()
     fkind = str(f["kind"])
-    if fkind in ("surface_factory", "aft_factory"):
+    if fkind == "receipt_contract":
+        rec_c = f.get("receipt") if isinstance(f.get("receipt"), dict) else {}
+        rc_obj = rec_c.get("receipt") if isinstance(rec_c.get("receipt"), dict) else {}
+        if rec_c.get("connectivity") == "2D-Grid" or "surface" in str(rc_obj.get("kind", "")):
+            return "surface"
+        return "receipt_contract"
+    if fkind in ("surface_factory", "aft_factory", "borrowed_id_factory", "placed_factory"):
         return "surface"
     if f.get("params", {}).get("code"):
         return str(f["params"]["code"]).lower()
@@ -163,16 +174,18 @@ def _check_unpaid_window_cut(
     mem_summaries: list[dict[str, Any]],
     d_live: int,
     has_knill_barrier: bool,
-) -> None:
-    """Enforce CW partition or placed Knill barriers when long-lived memory uses short AFT/cluster windows."""
+    *,
+    has_netlist_audit: bool = False,
+) -> str:
+    """Enforce dual-sector CW containment OR netlist-verified per-block Knill endpoint closure (`S3`)."""
     if not mem_summaries:
-        return
+        return "cw_dual_sector"
     has_short_mem = any(
         m.get("kind") != "surface_cw_partition" and int(m.get("window_ticks", 0)) < d_live
         for m in mem_summaries
     )
-    if not has_short_mem or has_knill_barrier:
-        return
+    if not has_short_mem:
+        return "cw_dual_sector"
     cw_x_cov = sum(
         int(m.get("count", 1)) * min(int(m.get("window_ticks", 0)), d_live)
         for m in mem_summaries
@@ -185,11 +198,23 @@ def _check_unpaid_window_cut(
         if str(m.get("sector", "XZ")).upper() in ("Z", "XZ")
         and (m.get("kind") == "surface_cw_partition" or int(m.get("window_ticks", 0)) >= d_live)
     )
-    if cw_x_cov < n_blocks * d_live or cw_z_cov < n_blocks * d_live:
-        raise ValueError(
-            f"AFT-UNPAID-WINDOW-CUT: zone {zid!r} long-lived memory (d_live={d_live}) requires full CW coverage "
-            f"(X_cov={cw_x_cov}, Z_cov={cw_z_cov} < {n_blocks * d_live}) or placed Knill barriers"
+    if cw_x_cov >= n_blocks * d_live and cw_z_cov >= n_blocks * d_live:
+        return "cw_dual_sector"
+    if not has_knill_barrier or not has_netlist_audit:
+        raise_refusal(
+            "AFT-UNPAID-WINDOW-CUT",
+            f"AFT-UNPAID-WINDOW-CUT: zone {zid!r} long-lived memory (d_live={d_live}) requires dual-sector CW coverage "
+            f"(X_cov={cw_x_cov}, Z_cov={cw_z_cov} vs {n_blocks * d_live}) or netlist-verified Knill endpoint closure",
+            explanation={
+                "code": "AFT-UNPAID-WINDOW-CUT",
+                "entity": zid,
+                "d_live": d_live,
+                "required": n_blocks * d_live,
+                "actual_x_cov": cw_x_cov,
+                "actual_z_cov": cw_z_cov,
+            },
         )
+    return "knill_endpoint_closed"
 
 
 def _check_zone_window_wall(
@@ -245,6 +270,8 @@ def _eval_zone(
     d_ticks: int,
     sched_info: dict[str, Any],
     has_knill_barrier: bool = False,
+    has_netlist_audit: bool = False,
+    exhibition: bool = False,
 ) -> tuple[Fraction, int, int, list[dict[str, Any]], dict[str, Any]]:
     from ftqc.registry import (
         verify_registry_aft_lop_term,
@@ -297,6 +324,7 @@ def _eval_zone(
     phys_per_blk = claimed_phys_blk
     cert_min_pb = 0
     extra_zone_alu_q = 0
+    aft_containment_mode = "cw_dual_sector"
     win_summaries: list[dict[str, Any]] = []
     mem_summaries: list[dict[str, Any]] = []
 
@@ -351,7 +379,7 @@ def _eval_zone(
                     decoder_cfg=dec_cfg,
                     noise_rates={k: rat_str(v) for k, v in t_rates.items()},
                 )
-                unit_ler = Fraction(pb_res["ler_hi_exact"])
+                unit_ler = exact_fraction(pb_res["ler_hi_exact"], "pb_res.ler_hi_exact")
                 t_cl = int(pb_res["r_cert"])
                 cert_pb_tm = int(pb_res["physical_qubits_per_block"])
                 wt, pb = _checked_cert_bounds(tm, int(pb_res["window_ticks"]), cert_pb_tm, f"zone({zid}).terms[{tidx}]")
@@ -377,7 +405,7 @@ def _eval_zone(
             win_summaries.append(blk_item)
             if blk_item["role"] in ("", "spectator_idle", "data_window", "memory", "idle"):
                 mem_summaries.append(blk_item)
-        _check_unpaid_window_cut(zid, n_blocks, mem_summaries, d_live, has_knill_barrier)
+        aft_containment_mode = _check_unpaid_window_cut(zid, n_blocks, mem_summaries, d_live, has_knill_barrier, has_netlist_audit=has_netlist_audit)
         if z.get("hot_alu_windows"):
             alu_e, alu_q, alu_ord = _eval_hot_alu_windows(
                 z, zid,
@@ -419,6 +447,11 @@ def _eval_zone(
                 cert_pb_w = int(vreg["physical_qubits_per_block"])
                 wt, pb = _checked_cert_bounds(ws, int(vreg["window_ticks"]), cert_pb_w, f"zone({zid}).windows[{widx}]")
                 cert_min_pb = max(cert_min_pb, cert_pb_w)
+                bsup_v = int(vreg.get("active_support_size", ws.get("blocks", 1)))
+                ops_v = ws.get("ops") or vreg.get("ops") or ()
+                has_cx_v = any(isinstance(op, (list, tuple)) and op and str(op[0]).upper() in ("CX", "CNOT", "CZ", "SWAP") for op in ops_v)
+                raw_role_v = ws.get("role")
+                eff_role_v = str(raw_role_v) if raw_role_v is not None else ("cnot" if (bsup_v >= 2 or has_cx_v) else "memory")
                 blk_item = {
                     "zone_id": zid,
                     "name": ws.get("name", vreg["registry_id"]),
@@ -427,10 +460,10 @@ def _eval_zone(
                     "registry_id": vreg["registry_id"],
                     "registry_sha256": vreg["sha256"],
                     "sector": str(ws.get("sector", vreg.get("sector", "XZ"))).upper(),
-                    "role": str(ws.get("role", "memory")),
+                    "role": eff_role_v,
                     "distance": d_circ,
                     "d_circ": d_circ,
-                    "blocks_support": int(vreg.get("active_support_size", ws.get("blocks", 1))),
+                    "blocks_support": bsup_v,
                     "window_ticks": wt,
                     "physical_qubits_per_block": pb,
                     "count": wcnt,
@@ -467,13 +500,17 @@ def _eval_zone(
                 cert_pb_w = int(cspec["stride"])
                 wt, pb = _checked_cert_bounds(ws, int(res["ticks"]), cert_pb_w, f"zone({zid}).windows[{widx}]")
                 cert_min_pb = max(cert_min_pb, cert_pb_w)
+                ops_w = ws.get("ops") or ()
+                has_cx_w = any(isinstance(op, (list, tuple)) and op and str(op[0]).upper() in ("CX", "CNOT", "CZ", "SWAP") for op in ops_w)
+                raw_role_w = ws.get("role")
+                eff_role_w = str(raw_role_w) if raw_role_w is not None else ("cnot" if (blocks_n >= 2 or has_cx_w) else "memory")
                 blk_item = {
                     "zone_id": zid,
                     "name": res["name"],
                     "kind": "surface_lop",
                     "source": "live_lop_projector",
                     "sector": str(ws.get("sector", "XZ")).upper(),
-                    "role": str(ws.get("role", "memory")),
+                    "role": eff_role_w,
                     "distance": d,
                     "d_circ": d_circ,
                     "blocks_support": blocks_n,
@@ -504,7 +541,7 @@ def _eval_zone(
                 )
                 if not cw_res["certified"]:
                     raise ValueError(f"AFT-RESOLVENT-UNVERIFIED: zone {zid!r} CW partition did not certify")
-                unit_ler = (2 if cw_sec == "XZ" else 1) * Fraction(cw_res["bound"])
+                unit_ler = (2 if cw_sec == "XZ" else 1) * exact_fraction(cw_res["bound"], "cw_res.bound")
                 d_circ = d
                 cert_pb_w = int(cw_res["physical_qubits_per_block"])
                 wt, pb = _checked_cert_bounds(ws, int(cw_res["window_ticks"]), cert_pb_w, f"zone({zid}).windows[{widx}]")
@@ -529,9 +566,12 @@ def _eval_zone(
             min_order = ord_h if min_order is None else min(min_order, ord_h)
             phys_per_blk = max(phys_per_blk, pb)
             win_summaries.append(blk_item)
-            if blk_item["role"] in ("", "spectator_idle", "data_window", "memory", "idle"):
+            if (
+                blk_item["role"] in ("", "spectator_idle", "data_window", "memory", "idle")
+                and int(blk_item.get("blocks_support", 1)) < 2
+            ):
                 mem_summaries.append(blk_item)
-        _check_unpaid_window_cut(zid, n_blocks, mem_summaries, d_live, has_knill_barrier)
+        aft_containment_mode = _check_unpaid_window_cut(zid, n_blocks, mem_summaries, d_live, has_knill_barrier, has_netlist_audit=has_netlist_audit)
 
     elif zkind == "surface_peierls":
         d = exact_pos_int(z.get("distance") or 3, f"zone({zid}).distance")
@@ -761,7 +801,7 @@ def _eval_zone(
                 raise ValueError(f"C68-SINGLE-EPOCH-BLOWUP: {bid!r} covers {m_ep * ep_ticks} < D_ticks={d_ticks}")
             blk_q = int(rb["block_physical_qubits"])
             cold_phys_q += blk_q
-            blk_err = Fraction(rb["ler_hi_exact"])
+            blk_err = exact_fraction(rb["ler_hi_exact"], "rb.ler_hi_exact")
             z_err += blk_err
             min_order = ord_h if min_order is None else min(min_order, ord_h)
             rb_copy = dict(rb)
@@ -801,6 +841,48 @@ def _eval_zone(
         cert_min_pb = max(cert_min_pb, req_cold_pb)
         phys_per_blk = max(phys_per_blk, req_cold_pb)
 
+    elif zkind == "receipt_contract":
+        rc_ref = z.get("receipt")
+        if not isinstance(rc_ref, dict):
+            raise ValueError(f"RECEIPT-UNVERIFIED: zone {zid!r} (receipt_contract) requires receipt=receipt_ref(...)")
+        rc_info = verify_receipt_contract(
+            rc_ref,
+            expected_role="memory",
+            problem_p=p,
+            problem_noise_model=noise_model,
+            problem_noise_rates=z_rates,
+            problem_connectivity=connectivity,
+            exhibition=exhibition,
+        )
+        req_pb = int(rc_info["qubits"])
+        wt_rc = int(rc_info["ticks"])
+        cert_min_pb = max(cert_min_pb, req_pb)
+        phys_per_blk = max(phys_per_blk, req_pb)
+        cnt_wall = n_blocks * ceil_div(d_live, wt_rc)
+        unit_ler = rc_info["error_upper"]
+        z_err += cnt_wall * unit_ler
+        ord_h = max(2, (int(rc_info["d_eff"]) + 1) // 2)
+        min_order = ord_h if min_order is None else min(min_order, ord_h)
+        blk_item = {
+            "zone_id": zid,
+            "name": f"{zid}_receipt_{rc_info['schema']}",
+            "kind": "receipt_contract",
+            "source": "receipt_contract",
+            "receipt_sha256": rc_info["sha256"],
+            "receipt_canonical_sha256": rc_info["canonical_sha256"],
+            "receipt_schema": rc_info["schema"],
+            "sector": "XZ",
+            "role": "memory",
+            "model_scope": rc_info["model_scope"],
+            "distance": int(rc_info["d_eff"]),
+            "window_ticks": wt_rc,
+            "physical_qubits_per_block": phys_per_blk,
+            "count": cnt_wall,
+            "unit_upper": _rat_up_str(unit_ler),
+        }
+        win_summaries.append(blk_item)
+        mem_summaries.append(blk_item)
+
     else:
         raise ValueError(f"UNKNOWN-ZONE-KIND: {zkind!r}")
 
@@ -810,14 +892,41 @@ def _eval_zone(
         )
     _check_zone_window_wall(zid, n_blocks, mem_summaries, d_live)
     total_zone_phys = n_blocks * phys_per_blk + extra_zone_alu_q
+    zone_d_list = [int(w.get("distance", 0)) for w in win_summaries if int(w.get("distance", 0)) > 0]
+    if z.get("distance") is not None:
+        zone_d_list.append(int(z["distance"]))
+    zone_dist = max(zone_d_list) if zone_d_list else 3
+    oracle_cnot_wt = max(
+        (
+            int(w["window_ticks"])
+            for w in win_summaries
+            if w.get("kind") == "surface_lop"
+            and (str(w.get("role", "")) in ("cnot", "cx", "active") or int(w.get("blocks_support", 1)) >= 2)
+        ),
+        default=0,
+    )
+    oracle_cluster_wt = max(
+        (int(w["window_ticks"]) for w in win_summaries if w.get("kind") in ("cluster_cert", "percolation_cert", "symplectic_cluster_cert")),
+        default=0,
+    )
+    sp_wts = [int(w["window_ticks"]) for w in win_summaries if w.get("kind") in ("surface_memory", "memory", "spectator_memory", "patch_pair", "surgery")]
+    oracle_sp_wt = min(sp_wts) if sp_wts else (6 * zone_dist if zkind == "surface_peierls" else 0)
+    mem_wts = [int(w["window_ticks"]) for w in mem_summaries if w.get("kind") != "surface_cw_partition" and int(w.get("window_ticks", 0)) > 0]
+    w_cert_mem = min(mem_wts) if mem_wts else 0
     zone_summary = {
         "zone_id": zid,
         "kind": zkind,
         "n_blocks": n_blocks,
         "k_block": k_blk,
+        "distance": zone_dist,
         "physical_qubits_per_block": phys_per_blk,
         "hot_alu_qubits": extra_zone_alu_q,
         "total_physical_qubits": total_zone_phys,
+        "oracle_cnot_ticks": oracle_cnot_wt,
+        "oracle_cluster_ticks": oracle_cluster_wt,
+        "oracle_surface_peierls_ticks": oracle_sp_wt,
+        "w_cert_mem": w_cert_mem,
+        "memory_containment_mode": aft_containment_mode if zkind in ("aft_lop_cw", "cluster_cert") else "zone_window_wall",
         "error_upper": _rat_up_str(z_err),
         "effective_fault_order": min_order if min_order is not None else 2,
     }
@@ -848,7 +957,7 @@ def _cached_placement_b_knill_ler(
         mp = certify_matching_peierls(mg, mgf_mode=mgf)
         if int(mp["d_circ"] or 0) < d:
             raise ValueError(f"AFT-DISTANCE-COLLAPSE: placement_b_knill {sk} d_circ={mp['d_circ']} < {d}")
-        unit_ler += Fraction(mp["ler_hi_exact"])
+        unit_ler += exact_fraction(mp["ler_hi_exact"], "mp.ler_hi_exact")
     return unit_ler, min_req_q
 
 
@@ -859,6 +968,7 @@ def _eval_bridge(
     noise_model: str,
     eff_rates: dict[str, Fraction],
     connectivity: str,
+    exhibition: bool = False,
 ) -> tuple[Fraction, int, int, dict[str, Any]]:
     from ftqc.registry import verify_registry_aft_lop_term, verify_registry_cluster_term
     from ftqc_aft.aft_compose import _rat_up_str
@@ -888,7 +998,11 @@ def _eval_bridge(
         d = exact_pos_int(br["distance"], f"bridge({bid}).distance")
         b_r = exact_nonneg_int(br.get("b_rounds", d), f"bridge({bid}).b_rounds")
         if b_r < d:
-            raise ValueError(f"AFT-UNPAID-WINDOW-CUT: bridge {bid!r} b_rounds={b_r} < distance={d}")
+            raise_refusal(
+                "AFT-UNPAID-WINDOW-CUT",
+                f"AFT-UNPAID-WINDOW-CUT: bridge {bid!r} b_rounds={b_r} < distance={d}",
+                explanation={"code": "AFT-UNPAID-WINDOW-CUT", "entity": bid, "actual": b_r, "required": d, "deficit": d - b_r},
+            )
         sec_mode = str(br.get("sector", "XZ")).upper()
         unit_ler, min_req_q = _cached_placement_b_knill_ler(
             d,
@@ -946,10 +1060,41 @@ def _eval_bridge(
         if bq < req_bq:
             raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: bridge {bid!r} bridge_qubits={bq} < certified {req_bq}")
         b_err = cnt * unit_ler
+    elif bkind == "receipt_contract":
+        rc_ref = br.get("receipt")
+        if not isinstance(rc_ref, dict):
+            raise ValueError(f"RECEIPT-UNVERIFIED: bridge {bid!r} (receipt_contract) requires receipt=receipt_ref(...)")
+        role_br = str(rc_ref.get("role") or "surgery")
+        if role_br not in ("surgery", "extractor"):
+            raise_refusal(
+                "RECEIPT-ROLE-MISMATCH",
+                f"RECEIPT-ROLE-MISMATCH: bridge {bid!r} role {role_br!r} must be 'surgery' or 'extractor'",
+            )
+        rc_info = verify_receipt_contract(
+            rc_ref,
+            expected_role=role_br,
+            problem_p=p,
+            problem_noise_model=noise_model,
+            problem_noise_rates=b_rates,
+            problem_connectivity=connectivity,
+            exhibition=exhibition,
+        )
+        req_bq = int(rc_info["qubits"])
+        if bq < req_bq:
+            raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: bridge {bid!r} bridge_qubits={bq} < certified {req_bq}")
+        b_err = cnt * rc_info["error_upper"]
+        ord_h = max(2, (int(rc_info["d_eff"]) + 1) // 2)
+        extra_br_meta = {
+            "model_scope": rc_info["model_scope"],
+            "receipt_sha256": rc_info["sha256"],
+            "receipt_schema": rc_info["schema"],
+            "receipt_role": role_br,
+            "distance": int(rc_info["d_eff"]),
+        }
     else:
         raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: unknown bridge kind {bkind!r}")
 
-    return b_err, bq, ord_h, {
+    out_br_sum = {
         "bridge_id": bid,
         "kind": bkind,
         "source": br["source"],
@@ -960,6 +1105,9 @@ def _eval_bridge(
         "error_upper": _rat_up_str(b_err),
         "effective_fault_order": ord_h,
     }
+    if bkind == "receipt_contract":
+        out_br_sum.update(extra_br_meta)
+    return b_err, bq, ord_h, out_br_sum
 
 
 def validate_netlist_against_composed_zones(
@@ -988,26 +1136,186 @@ def validate_netlist_against_composed_zones(
     n_bar = int(netlist_audit.get("barrier_count", 0))
     bridges = list(ft_spec.get("bridges") or [])
     knill_bars = [br for br in bridges if br.get("kind") == "placement_b_knill"]
+    zsum_by_id = {str(zs["zone_id"]): zs for zs in zones_sum}
+
+    # S1: Cross-check placed active window durations against certified zone oracle window durations
+    min_act_kind = netlist_audit.get("min_active_window_ticks_by_kind") or {}
+    min_act_role = netlist_audit.get("min_active_window_ticks_by_role") or {}
+    has_aft_zone = any(zs.get("kind") == "aft_lop_cw" for zs in zones_sum)
+    has_clus_zone = any(zs.get("kind") in ("cluster_cert", "percolation_cert", "symplectic_cluster_cert") for zs in zones_sum)
+    for zs in zones_sum:
+        zk = zs.get("kind")
+        zid_v = zs.get("zone_id")
+        if zk == "aft_lop_cw":
+            req_cx = int(zs.get("oracle_cnot_ticks", 0))
+            if req_cx > 0:
+                if "cnot" in min_act_role and int(min_act_role["cnot"]) < req_cx:
+                    raise_refusal(
+                        "WINDOW-DURATION-BELOW-CERT",
+                        f"WINDOW-DURATION-BELOW-CERT: zone {zid_v!r} active cnot window_ticks={min_act_role['cnot']} < certified {req_cx}",
+                        explanation={"code": "WINDOW-DURATION-BELOW-CERT", "entity": str(zid_v), "actual": int(min_act_role["cnot"]), "required": req_cx, "deficit": req_cx - int(min_act_role["cnot"])},
+                    )
+                if "surface_lop" in min_act_kind and int(min_act_kind["surface_lop"]) < req_cx:
+                    raise_refusal(
+                        "WINDOW-DURATION-BELOW-CERT",
+                        f"WINDOW-DURATION-BELOW-CERT: zone {zid_v!r} active surface_lop window_ticks={min_act_kind['surface_lop']} < certified {req_cx}",
+                        explanation={"code": "WINDOW-DURATION-BELOW-CERT", "entity": str(zid_v), "actual": int(min_act_kind["surface_lop"]), "required": req_cx, "deficit": req_cx - int(min_act_kind["surface_lop"])},
+                    )
+        if zk in ("cluster_cert", "percolation_cert", "symplectic_cluster_cert"):
+            req_cl = int(zs.get("oracle_cluster_ticks", 0))
+            if req_cl > 0:
+                for ck_cand in ("cluster_cert", "symplectic_cluster_cert", "percolation_cert"):
+                    if ck_cand in min_act_kind and int(min_act_kind[ck_cand]) < req_cl:
+                        raise ValueError(
+                            f"WINDOW-DURATION-BELOW-CERT: zone {zid_v!r} {ck_cand} window_ticks={min_act_kind[ck_cand]} < certified {req_cl}"
+                        )
+        if zk == "surface_peierls":
+            req_sp = int(zs.get("oracle_surface_peierls_ticks", 6 * int(zs.get("distance", 3))))
+            if "surface_peierls" in min_act_kind and int(min_act_kind["surface_peierls"]) < req_sp:
+                raise ValueError(
+                    f"WINDOW-DURATION-BELOW-CERT: zone {zid_v!r} surface_peierls window_ticks={min_act_kind['surface_peierls']} < certified {req_sp}"
+                )
+            if (not has_aft_zone) and (not has_clus_zone) and "surface_lop" in min_act_kind and int(min_act_kind["surface_lop"]) < req_sp:
+                raise ValueError(
+                    f"WINDOW-DURATION-BELOW-CERT: zone {zid_v!r} surface_peierls cannot use surface_lop window_ticks={min_act_kind['surface_lop']} < {req_sp}"
+                )
+
+    total_bar_cuts = int(netlist_audit.get("total_barrier_cuts", n_bar))
+    req_knill_cuts = max(n_bar, total_bar_cuts)
     if n_bar > 0:
         total_knill_cnt = sum(int(br.get("count", 1)) for br in knill_bars)
-        if total_knill_cnt < n_bar:
-            raise ValueError(
-                f"BARRIER-CONCURRENCY-UNPAID: placement_b_knill count {total_knill_cnt} < placed barriers {n_bar}"
+        if total_knill_cnt < req_knill_cuts:
+            raise_refusal(
+                "BARRIER-CONCURRENCY-UNPAID",
+                f"BARRIER-CONCURRENCY-UNPAID: placement_b_knill count {total_knill_cnt} < required placed barrier cuts {req_knill_cuts}",
+                explanation={"code": "BARRIER-CONCURRENCY-UNPAID", "entity": "placement_b_knill", "actual": total_knill_cnt, "required": req_knill_cuts, "deficit": req_knill_cuts - total_knill_cnt},
             )
         min_b_r = int(netlist_audit.get("min_barrier_rounds", 1))
         for br in knill_bars:
             b_r = int(br.get("b_rounds", br["distance"]))
+            b_dist = int(br["distance"])
             if b_r < min_b_r:
                 raise ValueError(
                     f"BARRIER-CONCURRENCY-UNPAID: placement_b_knill b_rounds={b_r} < placed barrier min_rounds={min_b_r}"
                 )
+            for node_id in (str(br.get("source", "")), str(br.get("target", ""))):
+                nz = zsum_by_id.get(node_id)
+                if nz is not None and nz.get("kind") == "aft_lop_cw":
+                    zd_req = int(nz.get("distance", 3))
+                    if b_dist < zd_req or b_r < zd_req:
+                        raise ValueError(
+                            f"AFT-UNPAID-WINDOW-CUT: bridge {br.get('bridge_id')!r} (d={b_dist}, b_rounds={b_r}) < zone {node_id!r} distance {zd_req}"
+                        )
         knill_q = sum(int(br.get("bridge_qubits", 0)) for br in knill_bars)
         res_bar_q = exact_nonneg_int(ft_spec.get("reserved_barrier_qubits", 0), "ft_bound.reserved_barrier_qubits")
         peak_bar_q = int(netlist_audit.get("peak_concurrent_barrier_qubits", 0))
         if max(knill_q, res_bar_q) < peak_bar_q:
-            raise ValueError(
-                f"BARRIER-CONCURRENCY-UNPAID: Knill/reserved budget {max(knill_q, res_bar_q)} < peak barrier {peak_bar_q}"
+            raise_refusal(
+                "BARRIER-CONCURRENCY-UNPAID",
+                f"BARRIER-CONCURRENCY-UNPAID: Knill/reserved budget {max(knill_q, res_bar_q)} < peak barrier {peak_bar_q}",
+                explanation={"code": "BARRIER-CONCURRENCY-UNPAID", "entity": "barrier_budget", "actual": max(knill_q, res_bar_q), "required": peak_bar_q, "deficit": peak_bar_q - max(knill_q, res_bar_q)},
             )
+
+    # S3: Enforce per-block endpoint-closed epoch containment & per-barrier zone stride/distance
+    non_cw_aft_zones = [
+        zs for zs in zones_sum
+        if zs.get("kind") in ("aft_lop_cw", "cluster_cert") and zs.get("memory_containment_mode") != "cw_dual_sector"
+    ]
+    if non_cw_aft_zones:
+        # Map netlist block indices onto non-CW aft_lop_cw / cluster_cert zones cleanly
+        aft_only = [zs for zs in zones_sum if zs.get("kind") in ("aft_lop_cw", "cluster_cert")]
+        block_zone_map: dict[int, dict[str, Any]] = {}
+        if len(aft_only) == 1:
+            z0_m = aft_only[0]
+            for b_i in range(max(int(z0_m["n_blocks"]), q_width)):
+                block_zone_map[b_i] = z0_m
+        else:
+            off_b = 0
+            for zs_m in aft_only:
+                nb_m = int(zs_m["n_blocks"])
+                for b_i in range(off_b, off_b + nb_m):
+                    block_zone_map[b_i] = zs_m
+                off_b += nb_m
+
+        # Per-zone placed barrier checks (width, b_rounds, stride ancillas, and per-zone cuts)
+        cuts_per_zone: dict[str, int] = {}
+        for bi_d in netlist_audit.get("barrier_intervals_detail", []) or []:
+            b_list = [int(x) for x in bi_d.get("blocks", [])]
+            b_req_d = int(bi_d.get("d", 3))
+            b_req_anc = 0
+            touched_z_ids: list[str] = []
+            for b_x in b_list:
+                bz = block_zone_map.get(b_x)
+                if bz is not None:
+                    bz_id = str(bz["zone_id"])
+                    touched_z_ids.append(bz_id)
+                    cuts_per_zone[bz_id] = cuts_per_zone.get(bz_id, 0) + 1
+                    b_req_d = max(b_req_d, int(bz.get("distance", 3)))
+                    b_req_anc += 2 * int(bz.get("physical_qubits_per_block", 0))
+            if int(bi_d.get("b_rounds", 0)) < b_req_d:
+                raise_refusal(
+                    "BARRIER-CONCURRENCY-UNPAID",
+                    f"BARRIER-CONCURRENCY-UNPAID: KNILL-WIDTH-DEFICIT: barrier {bi_d.get('id')!r} b_rounds={bi_d.get('b_rounds')} < zone distance {b_req_d}",
+                    explanation={"code": "BARRIER-CONCURRENCY-UNPAID", "subcode": "KNILL-WIDTH-DEFICIT", "entity": str(bi_d.get("id")), "actual": int(bi_d.get("b_rounds", 0)), "required": b_req_d, "deficit": b_req_d - int(bi_d.get("b_rounds", 0))},
+                )
+            if int(bi_d.get("t_end", 0)) - int(bi_d.get("t_start", 0)) < 6 * int(bi_d.get("b_rounds", 0)) + 6:
+                act_w = int(bi_d.get("t_end", 0)) - int(bi_d.get("t_start", 0))
+                req_w = 6 * int(bi_d.get("b_rounds", 0)) + 6
+                raise_refusal(
+                    "BARRIER-CONCURRENCY-UNPAID",
+                    f"BARRIER-CONCURRENCY-UNPAID: barrier {bi_d.get('id')!r} physical width < 6*b_rounds+6",
+                    explanation={"code": "BARRIER-CONCURRENCY-UNPAID", "entity": str(bi_d.get("id")), "actual": act_w, "required": req_w, "deficit": req_w - act_w},
+                )
+            if b_req_anc > 0 and int(bi_d.get("ancilla_qubits", 0)) < b_req_anc:
+                raise_refusal(
+                    "BARRIER-CONCURRENCY-UNPAID",
+                    f"BARRIER-CONCURRENCY-UNPAID: barrier {bi_d.get('id')!r} ancilla_qubits={bi_d.get('ancilla_qubits')} < 2*sum(stride)={b_req_anc}",
+                    explanation={"code": "BARRIER-CONCURRENCY-UNPAID", "entity": str(bi_d.get("id")), "actual": int(bi_d.get("ancilla_qubits", 0)), "required": b_req_anc, "deficit": b_req_anc - int(bi_d.get("ancilla_qubits", 0))},
+                )
+
+        for ncz in non_cw_aft_zones:
+            nz_id = str(ncz["zone_id"])
+            nz_d = int(ncz.get("distance", 3))
+            nz_cuts_needed = cuts_per_zone.get(nz_id, 0)
+            nz_knill_paid = sum(
+                int(br.get("count", 1))
+                for br in knill_bars
+                if (str(br.get("source")) == nz_id or str(br.get("target")) == nz_id)
+                and int(br.get("distance", 0)) >= nz_d
+                and int(br.get("b_rounds", br.get("distance", 0))) >= nz_d
+            )
+            if nz_cuts_needed > nz_knill_paid:
+                raise_refusal(
+                    "AFT-UNPAID-WINDOW-CUT",
+                    f"AFT-UNPAID-WINDOW-CUT: zone {nz_id!r} placed Knill cuts {nz_cuts_needed} > paid cuts {nz_knill_paid} at d>={nz_d}",
+                    explanation={"code": "AFT-UNPAID-WINDOW-CUT", "entity": nz_id, "required": nz_cuts_needed, "actual": nz_knill_paid, "deficit": nz_cuts_needed - nz_knill_paid},
+                )
+
+        per_blk = netlist_audit.get("per_block_audit") or {}
+        for b_key, b_res in per_blk.items():
+            bi = int(b_key)
+            bz = block_zone_map.get(bi)
+            if bz is None or bz.get("memory_containment_mode") == "cw_dual_sector":
+                continue
+            w_mem_lim = int(bz.get("w_cert_mem", 0))
+            if b_res.get("multi_block_desync"):
+                raise_refusal(
+                    "MEMORY-CONTAINMENT-GAP",
+                    f"MEMORY-CONTAINMENT-GAP: block {bi} multi-block window {b_res['multi_block_desync']!r} violates barrier lockstep",
+                    explanation={"code": "MEMORY-CONTAINMENT-GAP", "entity": str(bz["zone_id"]), "block": bi, "window": str(b_res["multi_block_desync"])},
+                )
+            if b_res.get("has_multi_window_straddle") or b_res.get("has_active_mem_gap"):
+                raise_refusal(
+                    "MEMORY-CONTAINMENT-GAP",
+                    f"MEMORY-CONTAINMENT-GAP: AFT-UNPAID-WINDOW-CUT: block {bi} in non-CW zone {bz['zone_id']!r} straddles active/memory windows without intervening Knill barrier",
+                    explanation={"code": "MEMORY-CONTAINMENT-GAP", "entity": str(bz["zone_id"]), "block": bi},
+                )
+            if w_mem_lim > 0 and int(b_res.get("max_mem_seg_ticks", 0)) > w_mem_lim:
+                raise_refusal(
+                    "MEMORY-CONTAINMENT-GAP",
+                    f"MEMORY-CONTAINMENT-GAP: AFT-UNPAID-WINDOW-CUT: block {bi} in non-CW zone {bz['zone_id']!r} unbarriered span {b_res['max_mem_seg_ticks']} > w_cert_mem={w_mem_lim}",
+                    explanation={"code": "MEMORY-CONTAINMENT-GAP", "entity": str(bz["zone_id"]), "block": bi, "actual": int(b_res.get("max_mem_seg_ticks", 0)), "required": w_mem_lim},
+                )
 
     ft_zones = list(ft_spec.get("zones") or [])
     if any(z.get("kind") == "aft_lop_cw" for z in ft_zones):
@@ -1049,6 +1357,7 @@ def eval_composed_zones_ft_bound(
     raw_schedule: dict[str, Any] | None = None,
     connectivity: str | None = None,
     netlist_audit: dict[str, Any] | None = None,
+    deferred_netlist_audit: bool = False,
 ) -> tuple[Fraction, dict[str, Any]]:
     """Evaluate `ft_bound.engine == 'composed-zones'` inside `algorithm_cert`."""
     from ftqc_aft.aft_compose import _rat_up_str
@@ -1084,8 +1393,9 @@ def eval_composed_zones_ft_bound(
             f"CLOCK-UNIT-MISSING: composed-zones requires clock_unit='physical_ticks', got {raw_schedule.get('clock_unit')!r}"
         )
 
+    exhibition = bool(ft_spec.get("exhibition", False))
     eff_rates = _validate_pinned_rates(p, noise_rates, ft_spec.get("noise_rates"), "ft_bound")
-    retry_tail = Fraction(sched_info.get("retry_exhaustion_upper", 0))
+    retry_tail = exact_fraction(sched_info.get("retry_exhaustion_upper", 0), "sched.retry_exhaustion_upper")
     d_ticks = int(sched_info.get("D_ticks", 1))
     d_live = exact_pos_int(ft_spec.get("live_duration_ticks", d_ticks), "ft_bound.live_duration_ticks")
     if d_live < d_ticks:
@@ -1111,7 +1421,8 @@ def eval_composed_zones_ft_bound(
         t_node = str(br["target"])
         bridge_edges.add((s_node, t_node))
         bridge_edges.add((t_node, s_node))
-        if str(br.get("kind", "")) in _addr_kinds:
+        br_rc_role = (br.get("receipt") or {}).get("role") if isinstance(br.get("receipt"), dict) else None
+        if str(br.get("kind", "")) in _addr_kinds or (br.get("kind") == "receipt_contract" and br_rc_role in ("surgery", "extractor")):
             addr_bridged_zones.add(t_node)
             addr_bridged_zones.add(s_node)
 
@@ -1182,6 +1493,8 @@ def eval_composed_zones_ft_bound(
             d_ticks=d_ticks,
             sched_info=sched_info,
             has_knill_barrier=zone_has_knill,
+            has_netlist_audit=(netlist_audit is not None or deferred_netlist_audit),
+            exhibition=exhibition,
         )
         zone_err += ze
         total_zone_q += zq
@@ -1200,6 +1513,7 @@ def eval_composed_zones_ft_bound(
             noise_model=noise_model,
             eff_rates=eff_rates,
             connectivity=conn,
+            exhibition=exhibition,
         )
         bridge_err += be
         total_bridge_q += bq
@@ -1242,13 +1556,13 @@ def eval_composed_zones_ft_bound(
             fac_rec = certify_aft_factory(fspec)
             der = fac_rec["result"]
             out_per = int(der["outputs_per_batch"])
-            m_unit = Fraction(der["output_error_exact"])
+            m_unit = exact_fraction(der["output_error_exact"], "der.output_error_exact")
             req_ticks = int(der["unit_ticks"])
             req_qubits = int(der["unit_qubits"])
-            p_acc_min = Fraction(der["accept_prob_lower_exact"])
+            p_acc_min = exact_fraction(der["accept_prob_lower_exact"], "der.accept_prob_lower_exact")
             n_batches = 0
             for fb in matching_boxes:
-                if Fraction(fb["accept_prob_lower"]) > p_acc_min:
+                if exact_fraction(fb["accept_prob_lower"], "fb.accept_prob_lower") > p_acc_min:
                     raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {p_acc_min}")
                 if int(fb["unit_qubits"]) < req_qubits or int(fb["unit_ticks"]) < req_ticks:
                     raise ValueError(
@@ -1292,6 +1606,73 @@ def eval_composed_zones_ft_bound(
             )
             magic_err += add_e
             derived_factories[rkind] = {"kind": fkind, **sinfo}
+        elif fkind == "borrowed_id_factory":
+            from ftqc_borrowed_id.surface_compile import certify_surface_borrowed_id_factory
+
+            bf_spec = dict(fdecl.get("params", {}))
+            bf_spec["physical_p"] = rat_str(max([p] + list(fac_rates.values()))) if fac_rates else p_str
+            bf_spec["noise"] = dec_noise
+            bf_spec["noise_rates"] = fac_rates_str
+            if fdecl.get("peierls_options") is not None:
+                bf_spec["peierls_options"] = fdecl["peierls_options"]
+            if fscheme:
+                bf_spec.setdefault("scheme", fscheme)
+            if fdecl.get("outputs_per_delivery") is not None:
+                bf_spec["outputs_per_delivery"] = int(fdecl["outputs_per_delivery"])
+            der = certify_surface_borrowed_id_factory(bf_spec)
+            out_per = int(der["outputs_per_delivery"])
+            out_patches = int(der["output_patches_per_delivery"])
+            req_qubits = int(der["unit_qubits"])
+            req_rounds = int(der["unit_rounds"])
+            req_ticks = int(der["unit_ticks"])
+            p_acc_min = exact_fraction(der["accept_prob_lower_exact"], "der.accept_prob_lower_exact")
+            m_unit = exact_fraction(der["output_error_exact"], "der.output_error_exact")
+            if fdecl.get("unit_ticks") is not None and fdecl.get("unit_rounds") is not None:
+                if int(fdecl["unit_ticks"]) < 6 * int(fdecl["unit_rounds"]):
+                    raise_refusal(
+                        "MIXED-CLOCK-FACTORY-UNIT",
+                        f"MIXED-CLOCK-FACTORY-UNIT: factory {rkind!r} unit_ticks < 6 * unit_rounds",
+                        explanation={"code": "MIXED-CLOCK-FACTORY-UNIT", "entity": rkind, "actual": int(fdecl["unit_ticks"]), "required": 6 * int(fdecl["unit_rounds"])},
+                    )
+            n_batches = 0
+            for fb in matching_boxes:
+                if exact_fraction(fb["accept_prob_lower"], "fb.accept_prob_lower") > p_acc_min:
+                    raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {p_acc_min}")
+                if int(fb["unit_qubits"]) < req_qubits or int(fb["unit_ticks"]) < req_ticks or int(fb["unit_ticks"]) < 6 * req_rounds:
+                    raise ValueError(
+                        f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) < ({req_qubits}x{req_ticks})"
+                    )
+                if fb.get("unit_rounds") is not None and int(fb["unit_rounds"]) < req_rounds:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} unit_rounds < {req_rounds}")
+                if int(fb.get("outputs_per_delivery", 1)) != out_per:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} outputs_per_delivery != {out_per}")
+                if fb.get("output_patches_per_delivery") is not None and int(fb["output_patches_per_delivery"]) < out_patches:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} output_patches_per_delivery < {out_patches}")
+                if out_per > 1 and not bool(fb.get("batch_correlated", False)):
+                    raise_refusal(
+                        "BATCH-CORRELATED-REQUIRED",
+                        f"BATCH-CORRELATED-REQUIRED: {fb['name']!r} multi-output batch requires batch_correlated=True",
+                        explanation={"code": "BATCH-CORRELATED-REQUIRED", "entity": fb["name"], "outputs_per_delivery": out_per},
+                    )
+                n_batches += int(fb["deliveries"])
+            if n_batches == 0:
+                n_batches = ceil_div(ncnt, out_per)
+            magic_err += n_batches * m_unit
+            derived_factories[rkind] = {
+                "kind": fkind,
+                "scheme": der.get("scheme", fscheme),
+                "distance": int(der["distance"]),
+                "lrat_verified": bool(der.get("lrat_verified", False)),
+                "lrat_info": der.get("lrat_info"),
+                "unit_qubits": req_qubits,
+                "unit_rounds": req_rounds,
+                "unit_ticks": req_ticks,
+                "outputs_per_delivery": out_per,
+                "output_patches_per_delivery": out_patches,
+                "batch_correlated": bool(der.get("batch_correlated", out_per > 1)),
+                "output_error_upper": _rat_up_str(m_unit),
+                "accept_prob_lower_exact": der["accept_prob_lower_exact"],
+            }
         elif fkind == "qldpc_factory":
             qf = dict(fdecl.get("params", {}))
             qf["scheme"] = fscheme
@@ -1314,6 +1695,108 @@ def eval_composed_zones_ft_bound(
             )
             magic_err += add_e
             derived_factories[rkind] = {"kind": fkind, **qinfo}
+        elif fkind == "receipt_contract":
+            rc_ref = fdecl.get("receipt")
+            if not isinstance(rc_ref, dict):
+                raise ValueError(f"RECEIPT-UNVERIFIED: factory {rkind!r} (receipt_contract) requires receipt=receipt_ref(...)")
+            rc_info = verify_receipt_contract(
+                rc_ref,
+                expected_role="factory",
+                problem_p=p,
+                problem_noise_model=noise_model,
+                problem_noise_rates=fac_rates,
+                problem_connectivity=conn,
+                exhibition=exhibition,
+            )
+            out_per = int(rc_info["outputs_per_delivery"])
+            out_patches = int(rc_info["output_patches_per_delivery"])
+            req_qubits = int(rc_info["qubits"])
+            req_ticks = int(rc_info["ticks"])
+            p_acc_min = rc_info["accept_prob_lower"]
+            m_unit = rc_info["error_upper"]
+            n_batches = 0
+            for fb in matching_boxes:
+                if exact_fraction(fb["accept_prob_lower"], "fb.accept_prob_lower") > p_acc_min:
+                    raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {p_acc_min}")
+                if int(fb["unit_qubits"]) < req_qubits or int(fb["unit_ticks"]) < req_ticks:
+                    raise ValueError(
+                        f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) < ({req_qubits}x{req_ticks})"
+                    )
+                if int(fb.get("outputs_per_delivery", 1)) != out_per:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} outputs_per_delivery != {out_per}")
+                if fb.get("output_patches_per_delivery") is not None and int(fb["output_patches_per_delivery"]) < out_patches:
+                    raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} output_patches_per_delivery < {out_patches}")
+                if out_per > 1 and not bool(fb.get("batch_correlated", False)):
+                    raise_refusal(
+                        "BATCH-CORRELATED-REQUIRED",
+                        f"BATCH-CORRELATED-REQUIRED: {fb['name']!r} multi-output batch requires batch_correlated=True",
+                        explanation={"code": "BATCH-CORRELATED-REQUIRED", "entity": fb["name"], "outputs_per_delivery": out_per},
+                    )
+                n_batches += int(fb["deliveries"])
+            if n_batches == 0:
+                n_batches = ceil_div(ncnt, out_per)
+            magic_err += n_batches * m_unit
+            derived_factories[rkind] = {
+                "kind": fkind,
+                "schema": rc_info["schema"],
+                "receipt_sha256": rc_info["sha256"],
+                "model_scope": rc_info["model_scope"],
+                "distance": int(rc_info["d_eff"]),
+                "unit_qubits": req_qubits,
+                "unit_ticks": req_ticks,
+                "outputs_per_delivery": out_per,
+                "output_patches_per_delivery": out_patches,
+                "batch_correlated": bool(rc_info["batch_correlated"]),
+                "output_error_upper": _rat_up_str(m_unit),
+                "accept_prob_lower_exact": rc_info["accept_prob_lower_exact"],
+            }
+        elif fkind == "placed_factory":
+            raw_nl = fdecl.get("params", {}).get("netlist")
+            if not isinstance(raw_nl, dict):
+                raise ValueError(f"PLACED-FACTORY-INVALID: factory {rkind!r} lacks params.netlist")
+            pf_eff_p = max([p] + list(fac_rates.values())) if fac_rates else p
+            pf_res = verify_placed_factory_netlist(
+                raw_nl,
+                physical_p=pf_eff_p,
+                noise_model=noise_model,
+                noise_rates=fac_rates,
+                connectivity=conn,
+                require_certified_oracles=True,
+            )
+            req_q = int(pf_res["Q_fac"])
+            req_t = int(pf_res["D_fac"])
+            deliv_per_run = int(pf_res["deliveries"])
+            k_out_per = int(pf_res["outputs_per_delivery"])
+            out_per_run = deliv_per_run * k_out_per
+            m_unit = exact_fraction(pf_res["output_error_exact"], "pf_res.output_error_exact")
+            exh_unit = exact_fraction(pf_res["retry_exhaustion_exact"], "pf_res.retry_exhaustion_exact")
+            for fb in matching_boxes:
+                if int(fb["q_span"]) < req_q or int(fb["t_span"]) < req_t:
+                    raise ValueError(
+                        f"FACTORY-FOOTPRINT-MISMATCH: placed factory {fb['name']!r} ({fb['q_span']}x{fb['t_span']}) < ({req_q}x{req_t})"
+                    )
+                if int(fb.get("total_outputs", 0)) > out_per_run * int(fb.get("deliveries", 1)):
+                    raise ValueError(
+                        f"FACTORY-FOOTPRINT-MISMATCH: placed factory {fb['name']!r} total_outputs > {out_per_run}"
+                    )
+            n_runs = sum(int(fb["deliveries"]) for fb in matching_boxes)
+            if n_runs == 0:
+                n_runs = ceil_div(ncnt, out_per_run)
+            magic_err += n_runs * deliv_per_run * m_unit
+            retry_tail += n_runs * exh_unit
+            derived_factories[rkind] = {
+                "kind": fkind,
+                "scheme": fscheme,
+                "Q_fac": req_q,
+                "D_fac": req_t,
+                "deliveries_per_run": deliv_per_run,
+                "outputs_per_delivery": k_out_per,
+                "output_error_exact": pf_res["output_error_exact"],
+                "output_error_upper": _rat_up_str(m_unit),
+                "retry_exhaustion_exact": pf_res["retry_exhaustion_exact"],
+                "per_stage": pf_res["per_stage"],
+                "per_edge": pf_res["per_edge"],
+            }
         else:
             raise ValueError(f"UNKNOWN-FACTORY-KIND: {fkind!r}")
 
@@ -1328,9 +1811,12 @@ def eval_composed_zones_ft_bound(
     non_knill_bridge_q = sum(int(bs["bridge_qubits"]) for bs in bridge_summaries if bs.get("kind") != "placement_b_knill")
     non_fac_q = q_peak - fac_q
     req_aux_q = non_knill_bridge_q + max(knill_bridge_q, res_bar_q)
-    if non_fac_q < total_zone_q + req_aux_q + pipe_buf_q:
-        raise ValueError(
-            f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < zones({total_zone_q}) + non_knill({non_knill_bridge_q}) + max(knill={knill_bridge_q}, res_bar={res_bar_q}) + pipe({pipe_buf_q})"
+    req_non_fac = total_zone_q + req_aux_q + pipe_buf_q
+    if non_fac_q < req_non_fac:
+        raise_refusal(
+            "UNCOSTED-ANCILLA-RETRY",
+            f"UNCOSTED-ANCILLA-RETRY: non-factory qubits {non_fac_q} < zones({total_zone_q}) + non_knill({non_knill_bridge_q}) + max(knill={knill_bridge_q}, res_bar={res_bar_q}) + pipe({pipe_buf_q})",
+            explanation={"code": "UNCOSTED-ANCILLA-RETRY", "entity": "Q_peak", "actual": non_fac_q, "required": req_non_fac, "deficit": req_non_fac - non_fac_q},
         )
 
     total_ft = min(Fraction(1, 1), zone_err + bridge_err + magic_err + retry_tail)
@@ -1338,9 +1824,19 @@ def eval_composed_zones_ft_bound(
     if eff_order < 2:
         raise ValueError(f"composed-zones effective_fault_order={eff_order} < 2")
 
+    aft_modes = {zs.get("memory_containment_mode") for zs in zone_summaries if zs.get("kind") in ("aft_lop_cw", "cluster_cert")}
+    if not aft_modes:
+        overall_mem_mode = "zone_window_wall"
+    elif aft_modes == {"cw_dual_sector"}:
+        overall_mem_mode = "cw_dual_sector"
+    elif aft_modes == {"knill_endpoint_closed"}:
+        overall_mem_mode = "knill_endpoint_closed"
+    else:
+        overall_mem_mode = "mixed"
     ft_info = {
         "engine": "composed-zones",
         "ft_engine_version": "composed-zones-1",
+        "memory_containment_mode": overall_mem_mode,
         "connectivity": conn,
         "blocks": all_blocks,
         "zones": zone_summaries,
@@ -1359,6 +1855,20 @@ def eval_composed_zones_ft_bound(
         "bridge_error_upper": _rat_up_str(bridge_err),
         "magic_error_upper": _rat_up_str(magic_err),
         "retry_exhaustion_upper": _rat_up_str(retry_tail),
+        "receipt_contracts": [
+            *[
+                {"entity": f"block:{b['name']}", "role": b.get("role"), "schema": b.get("receipt_schema"), "sha256": b.get("receipt_sha256"), "model_scope": b.get("model_scope")}
+                for b in all_blocks if b.get("kind") == "receipt_contract"
+            ],
+            *[
+                {"entity": f"bridge:{b['bridge_id']}", "role": b.get("receipt_role"), "schema": b.get("receipt_schema"), "sha256": b.get("receipt_sha256"), "model_scope": b.get("model_scope")}
+                for b in bridge_summaries if b.get("kind") == "receipt_contract"
+            ],
+            *[
+                {"entity": f"factory:{rk}", "role": "factory", "schema": fv.get("schema"), "sha256": fv.get("receipt_sha256"), "model_scope": fv.get("model_scope")}
+                for rk, fv in sorted(derived_factories.items()) if fv.get("kind") == "receipt_contract"
+            ],
+        ],
         "effective_fault_order": eff_order,
     }
     if netlist_audit is not None:

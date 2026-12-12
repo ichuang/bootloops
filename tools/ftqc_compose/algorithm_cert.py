@@ -1311,8 +1311,13 @@ def _certify_surface_in_qldpc_slot(
     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
 
-    der_rounds = int(der["unit_ticks"])
-    req_phys_ticks = 6 * der_rounds if strict_v4 else der_rounds
+    der_rounds = int(der.get("unit_rounds", der["unit_ticks"]))
+    der_phys = int(der["unit_ticks"]) if "unit_rounds" in der else 6 * der_rounds
+    if "unit_rounds" in der and int(der["unit_ticks"]) < 6 * der_rounds:
+        raise ValueError(
+            f"MIXED-CLOCK-FACTORY-UNIT: derived {rkind} unit_ticks={der['unit_ticks']} < 6*{der_rounds}"
+        )
+    req_phys_ticks = der_phys if strict_v4 else der_rounds
     der_out = int(der.get("outputs_per_delivery", 1))
     der_corr = bool(der.get("batch_correlated", False))
 
@@ -1642,6 +1647,8 @@ def _certify_v4_qldpc_factory_slot(
             p_in_ccz = _nonneg_rat(ires.get("output_error_exact", ires.get("output_error_upper", "1")), f"{rkind}.inner_ccz_registry.output_error")
             in_q = int(ires.get("unit_qubits", 0))
             in_t = int(ires.get("unit_ticks", 0))
+            if str(ires.get("mode", "")).startswith("surface-") and "unit_rounds" not in ires:
+                in_t = 6 * in_t
             if in_q <= 0 or in_t <= 0:
                 raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: registry[{qf['inner_ccz_registry_id']}] missing positive unit_qubits/unit_ticks")
             spec_in["inner_factory_unit_qubits"] = max(int(qf.get("inner_factory_unit_qubits", 0)), in_q)
@@ -1847,6 +1854,7 @@ def _eval_ft_bound(
     noise_rates: dict[str, Fraction] | None = None,
     raw_schedule: dict | None = None,
     connectivity: str | None = None,
+    deferred_netlist_audit: bool = False,
 ) -> tuple[Fraction, dict]:
     if not isinstance(ft_spec, dict) or "engine" not in ft_spec:
         raise ValueError("ft_bound must be a dict with an engine")
@@ -2400,12 +2408,21 @@ def _eval_ft_bound(
                 der = certify_surface_sgj_factory(sgj_spec)
             else:
                 raise ValueError(f"unknown surface_factories scheme {scheme!r} for {rkind!r}")
+            der_rounds = int(der.get("unit_rounds", der["unit_ticks"]))
+            der_phys = int(der["unit_ticks"]) if "unit_rounds" in der else 6 * der_rounds
+            if "unit_rounds" in der and der_phys < 6 * der_rounds:
+                raise ValueError(
+                    f"MIXED-CLOCK-FACTORY-UNIT: derived {rkind} unit_ticks={der['unit_ticks']} < 6*{der_rounds}"
+                )
+            _wmp_is_phys = bool(strict_v4 and isinstance(raw_schedule, dict) and raw_schedule.get("clock_unit") == "physical_ticks")
+            _req_ticks = der_phys if _wmp_is_phys else der_rounds
             derived_factories[rkind] = {
                 "scheme": scheme,
                 "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
                 "accept_prob_lower": _rat_down_str(der.get("accept_prob_lower_exact", der["accept_prob_lower"])),
                 "unit_qubits": der["unit_qubits"],
-                "unit_ticks": der["unit_ticks"],
+                "unit_rounds": der_rounds,
+                "unit_ticks": _req_ticks,
             }
             matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
             if closed_box and not matching_boxes:
@@ -2445,12 +2462,10 @@ def _eval_ft_bound(
                         cd, cd, str(p), dec_noise, fac_nr_k, fac_po_k
                     )
                 if strict:
-                    _wmp_scale = 6 if (strict_v4 and isinstance(raw_schedule, dict) and raw_schedule.get("clock_unit") == "physical_ticks") else 1
-                    _req_ticks = _wmp_scale * int(der["unit_ticks"])
                     if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < _req_ticks:
-                        if strict_v4 and _wmp_scale == 6 and int(fb["unit_ticks"]) < _req_ticks:
+                        if _wmp_is_phys and int(fb["unit_ticks"]) < _req_ticks:
                             raise ValueError(
-                                f"MIXED-CLOCK-FACTORY-UNIT: factory {fb['name']!r} unit_ticks={fb['unit_ticks']} < 6*{der['unit_ticks']}={_req_ticks}"
+                                f"MIXED-CLOCK-FACTORY-UNIT: factory {fb['name']!r} unit_ticks={fb['unit_ticks']} < 6*{der_rounds}={_req_ticks}"
                             )
                         raise ValueError(
                             f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} ({fb['unit_qubits']}x{fb['unit_ticks']}) "
@@ -3623,20 +3638,31 @@ def _eval_ft_bound(
                         "output_kind": rkind,
                     })
                     m_unit = Fraction(der["output_error_exact"])
+                    der_rounds = int(der.get("unit_rounds", der["unit_ticks"]))
+                    der_phys = int(der["unit_ticks"]) if "unit_rounds" in der else 6 * der_rounds
+                    if "unit_rounds" in der and der_phys < 6 * der_rounds:
+                        raise ValueError(f"MIXED-CLOCK-FACTORY-UNIT: derived {rkind} unit_ticks={der['unit_ticks']} < 6*{der_rounds}")
+                    _clus_is_phys = bool(strict_v4 and isinstance(raw_schedule, dict) and raw_schedule.get("clock_unit") == "physical_ticks")
+                    _req_ticks = der_phys if _clus_is_phys else der_rounds
                     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
                     for fb in matching_boxes:
                         if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
                             raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
-                        if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
+                        if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < _req_ticks:
+                            if _clus_is_phys and int(fb["unit_ticks"]) < _req_ticks:
+                                raise ValueError(
+                                    f"MIXED-CLOCK-FACTORY-UNIT: factory {fb['name']!r} unit_ticks={fb['unit_ticks']} < 6*{der_rounds}={_req_ticks}"
+                                )
                             raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} < derived")
                     derived_qldpc_facs[rkind] = {
                         "scheme": qscheme,
                         "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
                         "accept_prob_lower": _rat_down_str(der.get("accept_prob_lower_exact", der["accept_prob_lower"])),
                         "unit_qubits": der["unit_qubits"],
-                        "unit_ticks": der["unit_ticks"],
+                        "unit_rounds": der_rounds,
+                        "unit_ticks": _req_ticks,
                     }
                     magic_err += ncnt * m_unit
                 elif qscheme in ("surface-ccz", "surface-rm15"):
@@ -3663,13 +3689,23 @@ def _eval_ft_bound(
                     m_unit = Fraction(der["output_error_exact"])
                     from .surface_magic_factory import verify_and_price_pooled_surface_boxes
 
+                    der_rounds = int(der.get("unit_rounds", der["unit_ticks"]))
+                    der_phys = int(der["unit_ticks"]) if "unit_rounds" in der else 6 * der_rounds
+                    if "unit_rounds" in der and der_phys < 6 * der_rounds:
+                        raise ValueError(f"MIXED-CLOCK-FACTORY-UNIT: derived {rkind} unit_ticks={der['unit_ticks']} < 6*{der_rounds}")
+                    _clus_is_phys = bool(strict_v4 and isinstance(raw_schedule, dict) and raw_schedule.get("clock_unit") == "physical_ticks")
+                    _req_ticks = der_phys if _clus_is_phys else der_rounds
                     matching_boxes = [fb for fb in sched_info.get("factories", []) if fb["resource"] == rkind]
                     if closed_box and sum(int(fb["total_outputs"]) for fb in matching_boxes) < ncnt:
                         raise ValueError(f"closed-box violation: insufficient scheduled boxes for {rkind!r}")
                     for fb in matching_boxes:
                         if Fraction(fb["accept_prob_lower"]) > Fraction(der["accept_prob_lower_exact"]):
                             raise ValueError(f"factory {fb['name']!r} overstates accept_prob_lower > {der['accept_prob_lower']}")
-                        if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < int(der["unit_ticks"]):
+                        if int(fb["unit_qubits"]) < int(der["unit_qubits"]) or int(fb["unit_ticks"]) < _req_ticks:
+                            if _clus_is_phys and int(fb["unit_ticks"]) < _req_ticks:
+                                raise ValueError(
+                                    f"MIXED-CLOCK-FACTORY-UNIT: factory {fb['name']!r} unit_ticks={fb['unit_ticks']} < 6*{der_rounds}={_req_ticks}"
+                                )
                             raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: factory {fb['name']!r} < derived")
                     pool_corr_err = verify_and_price_pooled_surface_boxes(
                         matching_boxes,
@@ -3688,7 +3724,8 @@ def _eval_ft_bound(
                         "output_error_upper": _rat_up_str(der.get("output_error_exact", der["output_error_upper"])),
                         "accept_prob_lower": _rat_down_str(der.get("accept_prob_lower_exact", der["accept_prob_lower"])),
                         "unit_qubits": der["unit_qubits"],
-                        "unit_ticks": der["unit_ticks"],
+                        "unit_rounds": der_rounds,
+                        "unit_ticks": _req_ticks,
                     }
                     if pool_corr_err > 0:
                         derived_qldpc_facs[rkind]["pool_corridor_error_upper"] = _rat_up_str(pool_corr_err)
@@ -3958,6 +3995,7 @@ def _eval_ft_bound(
             noise_rates=eff_rates,
             raw_schedule=raw_schedule,
             connectivity=connectivity,
+            deferred_netlist_audit=deferred_netlist_audit,
         )
 
     raise ValueError(f"unknown ft_bound engine {eng!r}")
@@ -4175,6 +4213,19 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
         else:
             raise ValueError(f"unknown schedule mode {smode!r}")
         eff_noise_rates = _resolve_effective_noise_rates(spec, p)
+        _lmap_ac = spec.get("lowering_map")
+        _has_deferred_nl = (
+            bool(strict)
+            and isinstance(spec.get("ft_bound"), dict)
+            and spec["ft_bound"].get("engine") == "composed-zones"
+            and isinstance(_lmap_ac, dict)
+            and isinstance(_lmap_ac.get("placed_windows"), list)
+            and bool(_lmap_ac.get("placed_windows"))
+            and any(
+                isinstance(chk_nl, dict) and isinstance(chk_nl.get("qasm3"), str)
+                for chk_nl in spec.get("logical_checks", [])
+            )
+        )
         eps_ft, ft_info = _eval_ft_bound(
             spec["ft_bound"],
             p,
@@ -4186,6 +4237,7 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
             noise_rates=eff_noise_rates,
             raw_schedule=sched,
             connectivity=connectivity,
+            deferred_netlist_audit=_has_deferred_nl,
         )
         from .lowering_audit import audit_lowering
 
@@ -4213,9 +4265,40 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
     passed = (eps_total < target_eps) if strict_less else (eps_total <= target_eps)
     if not passed:
         cmp_sym = "<" if strict_less else "<="
-        raise ValueError(
+        z_err_f = Fraction(str(ft_info.get("zone_error_upper", "0")))
+        b_err_f = Fraction(str(ft_info.get("bridge_error_upper", "0")))
+        m_err_f = Fraction(str(ft_info.get("magic_error_upper", "0")))
+        r_err_f = Fraction(str(ft_info.get("retry_exhaustion_upper", sched_info.get("retry_exhaustion_upper", "0"))))
+        comp_map: dict[str, Fraction] = {
+            "eps_alg": eps_alg,
+            "zones": z_err_f,
+            "bridges": b_err_f,
+            "factories": m_err_f,
+            "retry_exhaustion": r_err_f,
+        }
+        if z_err_f == 0 and b_err_f == 0 and m_err_f == 0 and r_err_f == 0 and eps_ft > 0:
+            comp_map["ft_bound"] = eps_ft
+        dom_key = max(sorted(comp_map.keys()), key=lambda k: comp_map[k])
+        overshoot_f = eps_total - target_eps
+        exc_eb = ValueError(
             f"error budget exceeded: eps_total={sci(eps_total, 8)} not {cmp_sym} target={sci(target_eps, 8)}"
         )
+        setattr(exc_eb, "refusal_code", "ERROR-BUDGET-EXCEEDED")
+        setattr(exc_eb, "explanation", {
+            "code": "ERROR-BUDGET-EXCEEDED",
+            "eps_alg": f"{eps_alg.numerator}/{eps_alg.denominator}",
+            "eps_ft": f"{eps_ft.numerator}/{eps_ft.denominator}",
+            "eps_total": f"{eps_total.numerator}/{eps_total.denominator}",
+            "target_eps": f"{target_eps.numerator}/{target_eps.denominator}",
+            "strict_less": strict_less,
+            "overshoot": f"{overshoot_f.numerator}/{overshoot_f.denominator}",
+            "dominant_term": dom_key,
+            "breakdown": {
+                k: f"{v.numerator}/{v.denominator}"
+                for k, v in comp_map.items()
+            },
+        })
+        raise exc_eb
 
     if "ft_engine_version" not in ft_info:
         eng_name = ft_info.get("engine", "")

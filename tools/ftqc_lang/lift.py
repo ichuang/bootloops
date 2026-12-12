@@ -16,9 +16,6 @@ from pathlib import Path
 import sys
 from typing import Any
 
-if hasattr(sys, "set_int_max_str_digits"):
-    sys.set_int_max_str_digits(0)
-
 from .units import exact_fraction, rat_str
 
 

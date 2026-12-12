@@ -10,11 +10,9 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 import re
-import sys
 from typing import Any
 
-if hasattr(sys, "set_int_max_str_digits"):
-    sys.set_int_max_str_digits(0)
+from .units import ceil_div, raise_refusal
 
 STD_CLIFFORD_OPS = frozenset({"id", "x", "y", "z", "h", "s", "sdg", "sx", "sxdg", "cx", "cz", "swap", "reset", "measure"})
 NON_CLIFFORD_OPS = frozenset({"ccx", "ccz", "cswap", "and", "t", "tdg"})
@@ -459,6 +457,9 @@ def verify_placed_netlist(
     connectivity: str | None = None,
     division_name: str | None = None,
     reserved_bridge_qubits: int | None = None,
+    oracle_min_window_ticks: dict[str, int] | None = None,
+    zone_distance_by_block: dict[int, int] | None = None,
+    zone_stride_by_block: dict[int, int] | None = None,
 ) -> dict[str, Any]:
     """Independent R1-R7 audit of placed windows, Clifford pullback |S|, critical path, and barriers."""
     # R7 metadata consistency (C121)
@@ -491,6 +492,9 @@ def verify_placed_netlist(
     min_b_rounds: int | None = None
     max_b_rounds: int | None = None
     min_b_anc: int | None = None
+    barrier_intervals_detail: list[dict[str, Any]] = []
+    total_barrier_cuts = 0
+    window_meta_by_id: dict[str, dict[str, Any]] = {}
 
     for w_idx, w in enumerate(placed_windows):
         wid = str(w.get("id", f"w_{w_idx}"))
@@ -511,22 +515,78 @@ def verify_placed_netlist(
             if valid_interval:
                 anc_q = int(w.get("ancilla_qubits", 0))
                 b_cert = w.get("cert", {}) if isinstance(w.get("cert"), dict) else {}
-                b_rounds = int(b_cert.get("b_rounds", 1))
-                d_bar = int(b_cert.get("d", 3))
+                if "b_rounds" in b_cert and "b_rounds" in w and int(b_cert["b_rounds"]) != int(w["b_rounds"]):
+                    raise ValueError(
+                        f"BARRIER-CONCURRENCY-UNPAID: conflicting b_rounds/d between barrier and cert on {wid!r}"
+                    )
+                if "d" in b_cert and "d" in w and int(b_cert["d"]) != int(w["d"]):
+                    raise ValueError(
+                        f"BARRIER-CONCURRENCY-UNPAID: conflicting b_rounds/d between barrier and cert on {wid!r}"
+                    )
+                b_rounds = int(b_cert.get("b_rounds", w.get("b_rounds", 1)))
+                d_bar = int(b_cert.get("d", w.get("d", 3)))
                 if b_rounds <= 0 or d_bar < 3:
                     raise ValueError(f"BARRIER-CONCURRENCY-UNPAID: placed barrier {wid!r} invalid b_rounds={b_rounds}, d={d_bar}")
+                req_d_bar = 0
+                if zone_distance_by_block:
+                    for b in blocks:
+                        bi = int(b)
+                        if bi in zone_distance_by_block:
+                            req_d_bar = max(req_d_bar, int(zone_distance_by_block[bi]))
+                if req_d_bar > 0 and b_rounds < req_d_bar:
+                    raise_refusal(
+                        "BARRIER-CONCURRENCY-UNPAID",
+                        f"BARRIER-CONCURRENCY-UNPAID: KNILL-WIDTH-DEFICIT: placed barrier {wid!r} b_rounds={b_rounds} < required zone distance {req_d_bar}",
+                        explanation={
+                            "code": "BARRIER-CONCURRENCY-UNPAID",
+                            "subcode": "KNILL-WIDTH-DEFICIT",
+                            "entity": wid,
+                            "actual": b_rounds,
+                            "required": req_d_bar,
+                            "deficit": req_d_bar - b_rounds,
+                        },
+                    )
                 wt_bar = int(w.get("window_ticks", te - ts))
                 min_b_dur = max(wt_bar, 6 * b_rounds + 6)
-                if te - ts < min_b_dur:
-                    raise ValueError(
-                        f"BARRIER-CONCURRENCY-UNPAID: placed barrier {wid!r} duration {te - ts} < min {min_b_dur} (6*b_rounds+6)"
+                if wt_bar < 6 * b_rounds + 6 or te - ts < min_b_dur:
+                    raise_refusal(
+                        "BARRIER-CONCURRENCY-UNPAID",
+                        f"BARRIER-CONCURRENCY-UNPAID: placed barrier {wid!r} duration {te - ts} / window_ticks {wt_bar} < min {min_b_dur} (6*b_rounds+6)",
+                        explanation={
+                            "code": "BARRIER-CONCURRENCY-UNPAID",
+                            "entity": wid,
+                            "actual": min(wt_bar, te - ts),
+                            "required": min_b_dur,
+                            "deficit": min_b_dur - min(wt_bar, te - ts),
+                        },
                     )
-                min_anc = max(18, 2 * d_bar * d_bar)
+                min_anc = len(blocks) * max(18, 2 * d_bar * d_bar)
+                if zone_stride_by_block:
+                    stride_req = sum(max(18, 2 * int(zone_stride_by_block.get(int(b), d_bar * d_bar))) for b in blocks)
+                    min_anc = max(min_anc, stride_req)
                 if anc_q < min_anc:
-                    raise ValueError(
-                        f"BARRIER-CONCURRENCY-UNPAID: placed barrier {wid!r} has ancilla_qubits={anc_q} < min {min_anc}"
+                    raise_refusal(
+                        "BARRIER-CONCURRENCY-UNPAID",
+                        f"BARRIER-CONCURRENCY-UNPAID: placed barrier {wid!r} has ancilla_qubits={anc_q} < min {min_anc}",
+                        explanation={
+                            "code": "BARRIER-CONCURRENCY-UNPAID",
+                            "entity": wid,
+                            "actual": anc_q,
+                            "required": min_anc,
+                            "deficit": min_anc - anc_q,
+                        },
                     )
                 barrier_intervals.append((int(ts), int(te), anc_q, wid))
+                total_barrier_cuts += len(blocks)
+                barrier_intervals_detail.append({
+                    "id": wid,
+                    "t_start": int(ts),
+                    "t_end": int(te),
+                    "blocks": [int(b) for b in blocks],
+                    "ancilla_qubits": anc_q,
+                    "b_rounds": b_rounds,
+                    "d": d_bar,
+                })
                 min_b_rounds = b_rounds if min_b_rounds is None else min(min_b_rounds, b_rounds)
                 max_b_rounds = b_rounds if max_b_rounds is None else max(max_b_rounds, b_rounds)
                 min_b_anc = anc_q if min_b_anc is None else min(min_b_anc, anc_q)
@@ -540,6 +600,19 @@ def verify_placed_netlist(
             if not valid_interval:
                 raise ValueError(f"WINDOW-COVERAGE-GAP: idle window {wid!r} lacks explicit blocks and [t_start, t_end)")
             idle_win_count += 1
+            window_meta_by_id[wid] = {
+                "id": wid,
+                "t_start": int(ts),
+                "t_end": int(te),
+                "blocks": [int(b) for b in blocks],
+                "is_idle": True,
+                "is_pauli": False,
+                "is_reset": False,
+                "is_meas": False,
+                "has_2q": False,
+                "cert_kind": str((w.get("cert") or {}).get("kind", "surface_memory")) if isinstance(w.get("cert"), dict) else "surface_memory",
+                "window_ticks": int(w.get("window_ticks", te - ts)),
+            }
             for b in blocks:
                 nonbarrier_by_wire.setdefault(int(b), []).append((int(ts), int(te), wid))
                 all_win_blocks.add(int(b))
@@ -548,8 +621,12 @@ def verify_placed_netlist(
         if not valid_interval:
             raise ValueError(f"WINDOW-COVERAGE-GAP: window {wid!r} lacks explicit blocks or valid [t_start, t_end)")
         wt = int(w.get("window_ticks", te - ts))
-        if te - ts < wt:
-            raise ValueError(f"DEPTH-BELOW-WINDOW-PATH: window {wid!r} span {te - ts} < window_ticks {wt}")
+        if wt < 0:
+            raise ValueError(
+                f"WINDOW-DURATION-BELOW-CERT (DEPTH-BELOW-WINDOW-PATH): window {wid!r} negative window_ticks={wt}"
+            )
+        if te - ts < max(1, wt):
+            raise ValueError(f"DEPTH-BELOW-WINDOW-PATH: window {wid!r} span {te - ts} < max(1, window_ticks={wt})")
 
         covered_here = list(w.get("op_ids", []))
         for q_i in w.get("qasm_op_indices", []):
@@ -573,18 +650,82 @@ def verify_placed_netlist(
             if not set(op_obj["qubits"]).issubset(block_set):
                 raise ValueError(f"WINDOW-COVERAGE-GAP: window {wid!r} blocks {blocks} omit op {oid} qubits {op_obj['qubits']}")
             op_to_window[oid] = w
+        w_cert = w.get("cert", {}) if isinstance(w.get("cert"), dict) else {}
+        ckind_w = str(w_cert.get("kind", "surface_lop"))
+        all_pauli_or_reset = False
+        all_reset = False
+        all_meas = False
+        has_2q = False
         if covered_here:
             all_pauli_or_reset = all(
                 op_by_id[oid][1]["kind"] in ("x", "y", "z", "reset") and not op_by_id[oid][1]["conds"]
                 for oid in covered_here
             )
+            all_reset = all(
+                op_by_id[oid][1]["kind"] == "reset" and not op_by_id[oid][1]["conds"]
+                for oid in covered_here
+            )
             all_meas = all(op_by_id[oid][1]["kind"] == "measure" for oid in covered_here)
+            has_2q = any(op_by_id[oid][1]["kind"] in ("cx", "cz", "swap", "cnot") for oid in covered_here)
             if not all_pauli_or_reset:
-                min_wt = 1 if all_meas else 6
+                base_min = 1 if all_meas else 6
+                oracle_lb = 0
+                if oracle_min_window_ticks:
+                    if all_meas:
+                        oracle_lb = int(oracle_min_window_ticks.get("measure", 0))
+                    else:
+                        oracle_lb = max(
+                            int(oracle_min_window_ticks.get(ckind_w, 0)),
+                            int(oracle_min_window_ticks.get("non_pauli", 0)),
+                        )
+                        if has_2q:
+                            oracle_lb = max(oracle_lb, int(oracle_min_window_ticks.get("role:cnot", 0)))
+                min_wt = max(base_min, oracle_lb)
                 if wt < min_wt or (te - ts) < min_wt:
-                    raise ValueError(
-                        f"DEPTH-BELOW-WINDOW-PATH: non-Pauli Clifford window {wid!r} window_ticks={wt}, span={te - ts} < min {min_wt}"
+                    raise_refusal(
+                        "WINDOW-DURATION-BELOW-CERT",
+                        f"WINDOW-DURATION-BELOW-CERT (DEPTH-BELOW-WINDOW-PATH): non-Pauli Clifford window {wid!r} ({ckind_w}) window_ticks={wt}, span={te - ts} < min {min_wt}",
+                        explanation={
+                            "code": "WINDOW-DURATION-BELOW-CERT",
+                            "entity": wid,
+                            "cert_kind": ckind_w,
+                            "actual": min(wt, te - ts),
+                            "required": min_wt,
+                            "deficit": min_wt - min(wt, te - ts),
+                        },
                     )
+        else:
+            if oracle_min_window_ticks:
+                oracle_lb = max(
+                    int(oracle_min_window_ticks.get(ckind_w, 0)),
+                    int(oracle_min_window_ticks.get("non_pauli", 0)),
+                )
+                if wt < oracle_lb or (te - ts) < oracle_lb:
+                    raise_refusal(
+                        "WINDOW-DURATION-BELOW-CERT",
+                        f"WINDOW-DURATION-BELOW-CERT (DEPTH-BELOW-WINDOW-PATH): window {wid!r} ({ckind_w}) window_ticks={wt} < certified {oracle_lb}",
+                        explanation={
+                            "code": "WINDOW-DURATION-BELOW-CERT",
+                            "entity": wid,
+                            "cert_kind": ckind_w,
+                            "actual": min(wt, te - ts),
+                            "required": oracle_lb,
+                            "deficit": oracle_lb - min(wt, te - ts),
+                        },
+                    )
+        window_meta_by_id[wid] = {
+            "id": wid,
+            "t_start": int(ts),
+            "t_end": int(te),
+            "blocks": [int(b) for b in blocks],
+            "is_idle": False,
+            "is_pauli": all_pauli_or_reset,
+            "is_reset": all_reset,
+            "is_meas": all_meas,
+            "has_2q": has_2q,
+            "cert_kind": ckind_w,
+            "window_ticks": wt,
+        }
         ops_per_window[wid] = len(covered_here)
 
     # Active/idle windows cannot overlap each other on shared blocks (O(W log W))
@@ -701,12 +842,30 @@ def verify_placed_netlist(
     else:
         res_br_cap = int(reserved_bridge_qubits)
         if peak_conc > res_bar_cap or unplaced_knill_bridge_q > res_bar_cap:
-            raise ValueError(
-                f"BARRIER-CONCURRENCY-UNPAID: peak concurrent barrier/Knill qubits {max(peak_conc, unplaced_knill_bridge_q)} > reserved barrier {res_bar_cap}"
+            act_b = max(peak_conc, unplaced_knill_bridge_q)
+            raise_refusal(
+                "BARRIER-CONCURRENCY-UNPAID",
+                f"BARRIER-CONCURRENCY-UNPAID: peak concurrent barrier/Knill qubits {act_b} > reserved barrier {res_bar_cap}",
+                explanation={
+                    "code": "BARRIER-CONCURRENCY-UNPAID",
+                    "entity": "barrier_pool",
+                    "actual": act_b,
+                    "required": res_bar_cap,
+                    "deficit": act_b - res_bar_cap,
+                },
             )
         if peak_br_conc + static_unplaced_bridge_q > res_br_cap:
-            raise ValueError(
-                f"BARRIER-CONCURRENCY-UNPAID: bridge qubits {peak_br_conc + static_unplaced_bridge_q} > available bridge budget {res_br_cap}"
+            act_br = peak_br_conc + static_unplaced_bridge_q
+            raise_refusal(
+                "BARRIER-CONCURRENCY-UNPAID",
+                f"BARRIER-CONCURRENCY-UNPAID: bridge qubits {act_br} > available bridge budget {res_br_cap}",
+                explanation={
+                    "code": "BARRIER-CONCURRENCY-UNPAID",
+                    "entity": "bridge_pool",
+                    "actual": act_br,
+                    "required": res_br_cap,
+                    "deficit": act_br - res_br_cap,
+                },
             )
 
     # Precompute physical execution order for R3 and R2
@@ -815,6 +974,15 @@ def verify_placed_netlist(
             w_dur = int(w.get("window_ticks", 0))
         else:
             min_gate = 1 if kind == "measure" else 6
+            if oracle_min_window_ticks and kind != "measure":
+                w_cert_cp = w.get("cert", {}) if isinstance(w.get("cert"), dict) else {}
+                ck_cp = str(w_cert_cp.get("kind", "surface_lop"))
+                min_gate = max(
+                    min_gate,
+                    int(oracle_min_window_ticks.get(ck_cp, 0)),
+                    int(oracle_min_window_ticks.get("non_pauli", 0)),
+                    int(oracle_min_window_ticks.get("role:cnot", 0)) if kind in ("cx", "cz", "swap", "cnot") else 0,
+                )
             w_dur = int(w.get("window_ticks", op.get("default_ticks", min_gate)))
             if ops_per_window.get(wid, 1) == 1:
                 step_dur = max(min_gate, w_dur)
@@ -899,6 +1067,8 @@ def verify_placed_netlist(
         while obs and cur_r > 0:
             next_r = -1
             for q in obs:
+                if q < 0 or q >= len(ops_on_wire_ranks):
+                    continue
                 lst = ops_on_wire_ranks[q]
                 if not lst:
                     continue
@@ -998,6 +1168,8 @@ def verify_placed_netlist(
     # Enforce certified support bound >= pullback |S| and collect stats for composed_zones cross-check
     win_counts_by_kind: dict[str, int] = {}
     min_wt_by_kind: dict[str, int] = {}
+    min_active_wt_by_kind: dict[str, int] = {}
+    min_active_wt_by_role: dict[str, int] = {}
     max_sup_by_kind: dict[str, int] = {}
     min_d_by_kind: dict[str, int] = {}
     nontrivial_lop_count = 0
@@ -1023,8 +1195,18 @@ def verify_placed_netlist(
                     )
         win_counts_by_kind[ckind] = win_counts_by_kind.get(ckind, 0) + 1
         wt_cur = int(w.get("window_ticks", int(w["t_end"]) - int(w["t_start"])))
+        wm_info = window_meta_by_id.get(wid, {})
+        is_pauli_w = bool(wm_info.get("is_pauli", False))
+        is_meas_w = bool(wm_info.get("is_meas", False))
         if wt_cur > 0:
             min_wt_by_kind[ckind] = wt_cur if ckind not in min_wt_by_kind else min(min_wt_by_kind[ckind], wt_cur)
+            if (not is_pauli_w) and (not is_meas_w):
+                min_active_wt_by_kind[ckind] = wt_cur if ckind not in min_active_wt_by_kind else min(min_active_wt_by_kind[ckind], wt_cur)
+                min_active_wt_by_role["active"] = wt_cur if "active" not in min_active_wt_by_role else min(min_active_wt_by_role["active"], wt_cur)
+                if wm_info.get("has_2q"):
+                    min_active_wt_by_role["cnot"] = wt_cur if "cnot" not in min_active_wt_by_role else min(min_active_wt_by_role["cnot"], wt_cur)
+            elif is_meas_w:
+                min_active_wt_by_role["measure"] = wt_cur if "measure" not in min_active_wt_by_role else min(min_active_wt_by_role["measure"], wt_cur)
             if ckind == "surface_lop":
                 nontrivial_lop_count += 1
             elif ckind in ("cluster_cert", "surface_peierls", "symplectic_cluster_cert"):
@@ -1039,6 +1221,111 @@ def verify_placed_netlist(
             f"BARRIER-CONCURRENCY-UNPAID: unplaced barrier(s) {unplaced_barriers[:3]} lack [t_start, t_end) and blocks"
         )
 
+    # Per-block endpoint-closed epoch audit (S3 / P-FTQL-3)
+    per_block_audit: dict[int, dict[str, Any]] = {}
+    win_seg_by_block: dict[str, dict[int, tuple[int, int]]] = {}
+    all_audit_blocks = sorted(all_win_blocks | set(placed_barriers_by_wire.keys()) | set(range(int(parsed["width"]))))
+    horizon_span = max(int(active_span_ticks), placed_span)
+    for b in all_audit_blocks:
+        bars_b = sorted(placed_barriers_by_wire.get(b, []), key=lambda x: (x[0], x[1]))
+        bf_spans: list[tuple[int, int]] = []
+        cur_s = 0
+        for bts, bte, _bid in bars_b:
+            if cur_s < bts:
+                bf_spans.append((cur_s, bts))
+            cur_s = max(cur_s, bte)
+        if cur_s < horizon_span:
+            bf_spans.append((cur_s, horizon_span))
+
+        nwins_b = sorted(
+            (window_meta_by_id[wid] for _ts, _te, wid in nonbarrier_by_wire.get(b, []) if wid in window_meta_by_id),
+            key=lambda x: (x["t_start"], x["t_end"]),
+        )
+        max_mem_seg_b = 0
+        has_straddle_b = False
+        has_act_mem_gap_b = False
+
+        for seg_a, seg_b in bf_spans:
+            seg_wins = [w for w in nwins_b if w["t_start"] >= seg_a and w["t_end"] <= seg_b]
+            # Split at projective reset prep and post-destructive-measure+reset boundaries
+            sub_epochs: list[tuple[int, int, list[dict[str, Any]]]] = []
+            ep_a = seg_a
+            ep_wins: list[dict[str, Any]] = []
+            saw_meas = False
+            for idx_sw, sw in enumerate(seg_wins):
+                if sw["is_reset"]:
+                    if saw_meas and ep_wins:
+                        # Previous epoch closed cleanly at destructive measure
+                        sub_epochs.append((ep_a, ep_wins[-1]["t_end"], ep_wins))
+                        ep_wins = []
+                    elif not ep_wins and sw["t_start"] > ep_a:
+                        sub_epochs.append((ep_a, sw["t_start"], []))
+                    elif ep_wins:
+                        # Unbarriered non-meas window followed by reset splits cleanly only if prep initializes from |0>
+                        sub_epochs.append((ep_a, sw["t_start"], ep_wins))
+                        ep_wins = []
+                    ep_a = sw["t_end"]
+                    saw_meas = False
+                    continue
+                if saw_meas and not sw["is_pauli"]:
+                    # Non-reset active/idle directly after measurement without reset -> same epoch or unclosed unless terminal
+                    saw_meas = False
+                ep_wins.append(sw)
+                if sw["is_meas"]:
+                    saw_meas = True
+                else:
+                    saw_meas = False
+            if ep_wins or ep_a < seg_b:
+                # Exclude trailing terminal destructive measure from extending an active window
+                if saw_meas and ep_wins and ep_wins[-1]["is_meas"]:
+                    end_pt = ep_wins[-1]["t_start"]
+                    trimmed = ep_wins[:-1]
+                    if trimmed or ep_a < end_pt:
+                        sub_epochs.append((ep_a, end_pt, trimmed))
+                else:
+                    sub_epochs.append((ep_a, seg_b, ep_wins))
+
+            for e_a, e_b, e_wins in sub_epochs:
+                if e_b <= e_a:
+                    continue
+                non_virt = [w for w in e_wins if not w["is_pauli"] and not w["is_meas"]]
+                if not non_virt:
+                    max_mem_seg_b = max(max_mem_seg_b, e_b - e_a)
+                elif len(non_virt) == 1:
+                    w0 = non_virt[0]
+                    if w0["is_idle"]:
+                        max_mem_seg_b = max(max_mem_seg_b, e_b - e_a)
+                    else:
+                        if w0["t_start"] > e_a:
+                            max_mem_seg_b = max(max_mem_seg_b, w0["t_start"] - e_a)
+                            has_act_mem_gap_b = True
+                        if e_b > w0["t_end"]:
+                            max_mem_seg_b = max(max_mem_seg_b, e_b - w0["t_end"])
+                            has_act_mem_gap_b = True
+                        win_seg_by_block.setdefault(w0["id"], {})[b] = (e_a, e_b)
+                else:
+                    has_straddle_b = True
+                    max_mem_seg_b = max(max_mem_seg_b, e_b - e_a)
+                    for w0 in non_virt:
+                        if not w0["is_idle"]:
+                            win_seg_by_block.setdefault(w0["id"], {})[b] = (e_a, e_b)
+
+        per_block_audit[b] = {
+            "max_mem_seg_ticks": max_mem_seg_b,
+            "has_multi_window_straddle": has_straddle_b,
+            "has_active_mem_gap": has_act_mem_gap_b,
+            "barrier_cuts": len(bars_b),
+            "multi_block_desync": None,
+        }
+
+    for wid, seg_map in win_seg_by_block.items():
+        wm = window_meta_by_id.get(wid)
+        if wm and len(wm["blocks"]) > 1 and len(seg_map) >= 2:
+            distinct_segs = set(seg_map.values())
+            if len(distinct_segs) > 1:
+                for b in seg_map:
+                    per_block_audit[b]["multi_block_desync"] = wid
+
     return {
         "verified": True,
         "qasm_width": int(parsed["width"]),
@@ -1048,6 +1335,8 @@ def verify_placed_netlist(
         "active_window_count": active_win_count,
         "idle_window_count": idle_win_count,
         "barrier_count": len(barrier_intervals),
+        "total_barrier_cuts": total_barrier_cuts,
+        "barrier_intervals_detail": barrier_intervals_detail,
         "peak_concurrent_barrier_qubits": peak_conc,
         "static_unplaced_bridge_qubits": static_unplaced_bridge_q,
         "unplaced_knill_bridge_qubits": unplaced_knill_bridge_q,
@@ -1058,12 +1347,15 @@ def verify_placed_netlist(
         "nontrivial_lop_window_count": nontrivial_lop_count,
         "nontrivial_cluster_window_count": nontrivial_cluster_count,
         "min_window_ticks_by_kind": min_wt_by_kind,
+        "min_active_window_ticks_by_kind": min_active_wt_by_kind,
+        "min_active_window_ticks_by_role": min_active_wt_by_role,
         "max_support_by_kind": max_sup_by_kind,
         "min_certified_d_by_kind": min_d_by_kind,
         "min_barrier_rounds": min_b_rounds or 0,
         "max_barrier_rounds": max_b_rounds or 0,
         "min_barrier_ancillas": min_b_anc or 0,
         "block_ids_used": sorted(all_win_blocks),
+        "per_block_audit": per_block_audit,
     }
 
 
@@ -1080,6 +1372,10 @@ def windows_from_netlist(
     reserved_barrier_qubits: int | None = None,
     cert_factory_fn: Any = None,
     default_cert_kind: str | None = None,
+    barrier_distance: int | None = None,
+    barrier_ancilla_per_block: bool = False,
+    oracle_min_window_ticks: dict[str, int] | None = None,
+    endpoint_closed: bool = False,
 ) -> dict[str, Any]:
     """Deterministically build placed windows + inserted barriers from QASM netlist and self-verify with verify_placed_netlist."""
     if int(max_support) < 2:
@@ -1102,128 +1398,284 @@ def windows_from_netlist(
             "default",
         })
     )
-    for wt_k in wt_map:
+    for wt_k, wt_v in wt_map.items():
         if wt_k not in allowed_wt_keys:
             raise ValueError(f"INVALID-WINDOW-TICKS-KEY: unknown key {wt_k!r} in window_ticks_map")
+        if int(wt_v) < 0:
+            raise ValueError(f"WINDOW-DURATION-BELOW-CERT: negative window_ticks_map[{wt_k!r}]={wt_v}")
     b_ticks = int(barrier_ticks if barrier_ticks is not None else (6 * int(barrier_rounds) + 6))
+
+    def _cert_for_op(op_item: dict[str, Any]) -> dict[str, Any]:
+        k_op = op_item["kind"]
+        qs_op = tuple(int(q) for q in op_item["qubits"])
+        if cert_factory_fn is not None:
+            return cert_factory_fn(op_item, int(max_support))
+        if default_cert_kind is not None:
+            return {"kind": str(default_cert_kind), "max_active_support": max(int(max_support), len(qs_op))}
+        return {
+            "kind": "cluster_cert" if k_op in ("h", "s", "sdg", "cz") else "surface_lop",
+            "max_active_support": max(int(max_support), len(qs_op)),
+        }
+
+    def _dur_for_op(op_item: dict[str, Any], cert_kind: str) -> tuple[int, int]:
+        k_op = op_item["kind"]
+        if k_op in ("x", "z", "y", "reset") and not op_item["conds"]:
+            d_raw = int(wt_map.get(k_op, 0))
+            return max(1, d_raw), 0
+        if k_op in wt_map:
+            dur_val = int(wt_map[k_op])
+            explicit = True
+        elif k_op == "measure":
+            dur_val = int(op_item.get("default_ticks", 1))
+            explicit = False
+        elif cert_kind in wt_map:
+            dur_val = int(wt_map[cert_kind])
+            explicit = True
+        elif "default" in wt_map:
+            dur_val = int(wt_map["default"])
+            explicit = True
+        else:
+            dur_val = int(op_item.get("default_ticks", 6))
+            explicit = False
+        if not explicit and oracle_min_window_ticks and k_op != "measure":
+            dur_val = max(
+                dur_val,
+                int(oracle_min_window_ticks.get(cert_kind, 0)),
+                int(oracle_min_window_ticks.get("non_pauli", 0)),
+                int(oracle_min_window_ticks.get("role:cnot", 0)) if k_op in ("cx", "cz", "swap", "cnot") else 0,
+            )
+        dur_pos = max(1, dur_val)
+        return dur_pos, dur_pos
 
     placed: list[dict[str, Any]] = []
     cur_t = 0
-    wire_t: dict[int, int] = {}
-    bit_t: dict[int, int] = {}
-    comp_of: dict[int, set[int]] = {}
     bar_idx = 0
 
-    def _emit_barrier(bar_blocks: list[int]) -> None:
-        nonlocal bar_idx, cur_t
-        t_b_start = max((wire_t.get(q, 0) for q in bar_blocks), default=cur_t)
-        t_b_end = t_b_start + b_ticks
-        placed.append({
-            "id": f"knill_bar_{bar_idx}",
-            "is_barrier": True,
-            "blocks": bar_blocks,
-            "t_start": t_b_start,
-            "t_end": t_b_end,
-            "window_ticks": b_ticks,
-            "ancilla_qubits": int(barrier_ancilla_qubits),
-            "cert": {"kind": "surface_knill_barrier", "b_rounds": int(barrier_rounds)},
-        })
-        bar_idx += 1
-        cur_t = max(cur_t, t_b_end)
-        bar_set = set(bar_blocks)
-        for q in bar_blocks:
-            wire_t[q] = t_b_end
-            old = comp_of.pop(q, None)
-            if old is not None:
-                rem = old - bar_set
-                if any(r >= 0 for r in rem):
-                    for rq in rem:
-                        if rq >= 0:
-                            comp_of[rq] = set(rem)
-
-    for idx, op in enumerate(expanded_ops):
-        kind = op["kind"]
-        qs = tuple(int(q) for q in op["qubits"])
-        if kind not in ("x", "z", "y", "reset", "measure"):
-            def _touch_union() -> set[int]:
-                u = set(qs)
-                for q in qs:
-                    u |= comp_of.get(q, {q})
-                return u
-
-            while len(_touch_union()) > int(max_support):
-                cand_comps = [comp_of[q] for q in qs if q in comp_of and any(x >= 0 for x in comp_of[q])]
-                if not cand_comps:
-                    break
-                best_comp = max(cand_comps, key=lambda s: (len(s), sorted(s)))
-                real_bar = sorted(q_c for q_c in best_comp if q_c >= 0)
-                if not real_bar:
-                    break
-                _emit_barrier(real_bar)
-
-        t_op_start = max((wire_t.get(q, 0) for q in qs), default=0)
-        for bk in op["conds"]:
-            if bk in bit_t:
-                t_op_start = max(t_op_start, bit_t[bk] + 1 + int(reaction_latency_ticks))
-        cert_obj = (
-            cert_factory_fn(op, int(max_support))
-            if cert_factory_fn is not None
-            else (
-                {"kind": str(default_cert_kind), "max_active_support": max(int(max_support), len(qs))}
-                if default_cert_kind is not None
-                else {"kind": "cluster_cert" if kind in ("h", "s", "sdg", "cz") else "surface_lop", "max_active_support": max(int(max_support), len(qs))}
-            )
+    if endpoint_closed:
+        all_wires = sorted(
+            set(range(int(parsed["width"]))) | {int(q) for op in expanded_ops for q in op["qubits"]}
         )
-        cert_kind = str(cert_obj.get("kind", ""))
-        if kind in ("x", "z", "y", "reset") and not op["conds"]:
-            dur = int(wt_map.get(kind, 0))
-            t_op_end = t_op_start + max(1, dur)
-            wt_use = 0
-        else:
-            if kind in wt_map:
-                dur = int(wt_map[kind])
-            elif kind == "measure":
-                dur = int(op.get("default_ticks", 1))
-            elif cert_kind in wt_map:
-                dur = int(wt_map[cert_kind])
-            elif "default" in wt_map:
-                dur = int(wt_map["default"])
+        b_base_rounds = int(barrier_rounds)
+        b_dist = int(barrier_distance if barrier_distance is not None else b_base_rounds)
+        b_base_ticks = max(b_ticks, 6 * b_base_rounds + 6)
+
+        def _anc_for(n_blks: int) -> int:
+            return (n_blks * int(barrier_ancilla_qubits)) if barrier_ancilla_per_block else int(barrier_ancilla_qubits)
+
+        layers: list[tuple[str, list[dict[str, Any]]]] = []
+        layer_wires: list[set[int]] = []
+        last_layer_on_wire: dict[int, int] = {}
+        meas_layer_by_bit: dict[int, int] = {}
+        for op in expanded_ops:
+            cls_i = "pauli_reset_meas" if (op["kind"] in ("x", "y", "z", "reset", "measure") and not op["conds"]) else "active"
+            qs_set = {int(q) for q in op["qubits"]}
+            min_layer = 0
+            for q in qs_set:
+                if q in last_layer_on_wire:
+                    min_layer = max(min_layer, last_layer_on_wire[q] + 1)
+            for bk in op["conds"]:
+                if bk in meas_layer_by_bit:
+                    min_layer = max(min_layer, meas_layer_by_bit[bk] + 1)
+            chosen_l: int | None = None
+            for l_i in range(min_layer, len(layers)):
+                if layers[l_i][0] == cls_i and not (layer_wires[l_i] & qs_set):
+                    chosen_l = l_i
+                    break
+            if chosen_l is None:
+                chosen_l = len(layers)
+                layers.append((cls_i, []))
+                layer_wires.append(set())
+            layers[chosen_l][1].append(op)
+            layer_wires[chosen_l].update(qs_set)
+            for q in qs_set:
+                last_layer_on_wire[q] = chosen_l
+            if op["kind"] == "measure":
+                for bk in op["bits"]:
+                    meas_layer_by_bit[bk] = chosen_l
+
+        win_idx = 0
+        for l_idx, (l_cls, l_ops) in enumerate(layers):
+            if l_cls == "pauli_reset_meas":
+                for op in l_ops:
+                    qs_op = sorted(set(int(q) for q in op["qubits"]))
+                    cert_obj = _cert_for_op(op)
+                    wt_use = 1 if op["kind"] == "measure" else 0
+                    placed.append({
+                        "id": f"w_{win_idx}",
+                        "op_ids": [op["op_id"]],
+                        "blocks": qs_op,
+                        "t_start": cur_t,
+                        "t_end": cur_t + 1,
+                        "window_ticks": wt_use,
+                        "max_support_certified": max(int(max_support), len(qs_op)),
+                        "cert": cert_obj,
+                    })
+                    win_idx += 1
+                cur_t += 1
+                if l_idx + 1 < len(layers) and all_wires:
+                    lat_extra = max(0, 1 + int(reaction_latency_ticks) - 6)
+                    b_sync_rounds = max(b_base_rounds, ceil_div(lat_extra, 6))
+                    b_sync_ticks = 6 * b_sync_rounds + 6
+                    placed.append({
+                        "id": f"knill_bar_{bar_idx}",
+                        "is_barrier": True,
+                        "blocks": list(all_wires),
+                        "t_start": cur_t,
+                        "t_end": cur_t + b_sync_ticks,
+                        "window_ticks": b_sync_ticks,
+                        "ancilla_qubits": _anc_for(len(all_wires)),
+                        "cert": {"kind": "surface_knill_barrier", "b_rounds": b_sync_rounds, "d": b_dist},
+                    })
+                    bar_idx += 1
+                    cur_t += b_sync_ticks
             else:
-                dur = int(op.get("default_ticks", 6))
-            t_op_end = t_op_start + max(1, dur)
-            wt_use = max(1, dur)
-        placed.append({
-            "id": f"w_{idx}",
-            "op_ids": [op["op_id"]],
-            "blocks": sorted(set(qs)),
-            "t_start": t_op_start,
-            "t_end": t_op_end,
-            "window_ticks": wt_use,
-            "max_support_certified": max(int(max_support), len(qs)),
-            "cert": cert_obj,
-        })
-        for q in qs:
-            wire_t[q] = t_op_end
-        if kind == "reset":
-            for q in qs:
+                op_entries: list[tuple[dict[str, Any], dict[str, Any], int]] = []
+                layer_dur = 6
+                for op in l_ops:
+                    cert_obj = _cert_for_op(op)
+                    span_dur, wt_use = _dur_for_op(op, str(cert_obj.get("kind", "")))
+                    op_dur = max(6, wt_use, span_dur)
+                    layer_dur = max(layer_dur, op_dur)
+                    op_entries.append((op, cert_obj, op_dur))
+                k_extra = ceil_div(layer_dur, 6)
+                act_dur = 6 * k_extra
+                slot_dur = act_dur + b_base_ticks
+                active_qs: set[int] = set()
+                for op, cert_obj, _op_dur in op_entries:
+                    qs_op = sorted(set(int(q) for q in op["qubits"]))
+                    active_qs.update(qs_op)
+                    placed.append({
+                        "id": f"w_{win_idx}",
+                        "op_ids": [op["op_id"]],
+                        "blocks": qs_op,
+                        "t_start": cur_t,
+                        "t_end": cur_t + act_dur,
+                        "window_ticks": act_dur,
+                        "max_support_certified": max(int(max_support), len(qs_op)),
+                        "cert": cert_obj,
+                    })
+                    win_idx += 1
+                    placed.append({
+                        "id": f"knill_bar_{bar_idx}",
+                        "is_barrier": True,
+                        "blocks": qs_op,
+                        "t_start": cur_t + act_dur,
+                        "t_end": cur_t + slot_dur,
+                        "window_ticks": b_base_ticks,
+                        "ancilla_qubits": _anc_for(len(qs_op)),
+                        "cert": {"kind": "surface_knill_barrier", "b_rounds": b_base_rounds, "d": b_dist},
+                    })
+                    bar_idx += 1
+                idle_qs = [q for q in all_wires if q not in active_qs]
+                if idle_qs:
+                    idle_b_rounds = b_base_rounds + k_extra
+                    placed.append({
+                        "id": f"knill_bar_{bar_idx}",
+                        "is_barrier": True,
+                        "blocks": idle_qs,
+                        "t_start": cur_t,
+                        "t_end": cur_t + slot_dur,
+                        "window_ticks": slot_dur,
+                        "ancilla_qubits": _anc_for(len(idle_qs)),
+                        "cert": {"kind": "surface_knill_barrier", "b_rounds": idle_b_rounds, "d": b_dist},
+                    })
+                    bar_idx += 1
+                cur_t += slot_dur
+    else:
+        wire_t: dict[int, int] = {}
+        bit_t: dict[int, int] = {}
+        comp_of: dict[int, set[int]] = {}
+
+        def _emit_barrier(bar_blocks: list[int]) -> None:
+            nonlocal bar_idx, cur_t
+            t_b_start = max((wire_t.get(q, 0) for q in bar_blocks), default=cur_t)
+            t_b_end = t_b_start + b_ticks
+            b_anc = (len(bar_blocks) * int(barrier_ancilla_qubits)) if barrier_ancilla_per_block else int(barrier_ancilla_qubits)
+            b_cert_obj: dict[str, Any] = {"kind": "surface_knill_barrier", "b_rounds": int(barrier_rounds)}
+            if barrier_distance is not None:
+                b_cert_obj["d"] = int(barrier_distance)
+            placed.append({
+                "id": f"knill_bar_{bar_idx}",
+                "is_barrier": True,
+                "blocks": bar_blocks,
+                "t_start": t_b_start,
+                "t_end": t_b_end,
+                "window_ticks": b_ticks,
+                "ancilla_qubits": b_anc,
+                "cert": b_cert_obj,
+            })
+            bar_idx += 1
+            cur_t = max(cur_t, t_b_end)
+            bar_set = set(bar_blocks)
+            for q in bar_blocks:
+                wire_t[q] = t_b_end
                 old = comp_of.pop(q, None)
                 if old is not None:
-                    rem = old - set(qs)
+                    rem = old - bar_set
                     if any(r >= 0 for r in rem):
-                        rem_ghost = rem | {-(idx + 1)}
-                        for rq in rem_ghost:
+                        for rq in rem:
                             if rq >= 0:
-                                comp_of[rq] = set(rem_ghost)
-        elif kind == "measure":
-            for bwire in op["bits"]:
-                bit_t[bwire] = t_op_end
-        elif kind not in ("x", "z", "y"):
-            merged = set(qs)
+                                comp_of[rq] = set(rem)
+
+        for idx, op in enumerate(expanded_ops):
+            kind = op["kind"]
+            qs = tuple(int(q) for q in op["qubits"])
+            if kind not in ("x", "z", "y", "reset", "measure"):
+                def _touch_union() -> set[int]:
+                    u = set(qs)
+                    for q in qs:
+                        u |= comp_of.get(q, {q})
+                    return u
+
+                while len(_touch_union()) > int(max_support):
+                    cand_comps = [comp_of[q] for q in qs if q in comp_of and any(x >= 0 for x in comp_of[q])]
+                    if not cand_comps:
+                        break
+                    best_comp = max(cand_comps, key=lambda s: (len(s), sorted(s)))
+                    real_bar = sorted(q_c for q_c in best_comp if q_c >= 0)
+                    if not real_bar:
+                        break
+                    _emit_barrier(real_bar)
+
+            t_op_start = max((wire_t.get(q, 0) for q in qs), default=0)
+            for bk in op["conds"]:
+                if bk in bit_t:
+                    t_op_start = max(t_op_start, bit_t[bk] + 1 + int(reaction_latency_ticks))
+            cert_obj = _cert_for_op(op)
+            span_dur, wt_use = _dur_for_op(op, str(cert_obj.get("kind", "")))
+            t_op_end = t_op_start + span_dur
+            placed.append({
+                "id": f"w_{idx}",
+                "op_ids": [op["op_id"]],
+                "blocks": sorted(set(qs)),
+                "t_start": t_op_start,
+                "t_end": t_op_end,
+                "window_ticks": wt_use,
+                "max_support_certified": max(int(max_support), len(qs)),
+                "cert": cert_obj,
+            })
             for q in qs:
-                merged |= comp_of.get(q, {q})
-            for mq in merged:
-                comp_of[mq] = merged
-        cur_t = max(cur_t, t_op_end)
+                wire_t[q] = t_op_end
+            if kind == "reset":
+                for q in qs:
+                    old = comp_of.pop(q, None)
+                    if old is not None:
+                        rem = old - set(qs)
+                        if any(r >= 0 for r in rem):
+                            rem_ghost = rem | {-(idx + 1)}
+                            for rq in rem_ghost:
+                                if rq >= 0:
+                                    comp_of[rq] = set(rem_ghost)
+            elif kind == "measure":
+                for bwire in op["bits"]:
+                    bit_t[bwire] = t_op_end
+            elif kind not in ("x", "z", "y"):
+                merged = set(qs)
+                for q in qs:
+                    merged |= comp_of.get(q, {q})
+                for mq in merged:
+                    comp_of[mq] = merged
+            cur_t = max(cur_t, t_op_end)
 
     if reserved_barrier_qubits is not None:
         res_bar_q = int(reserved_barrier_qubits)
@@ -1244,13 +1696,15 @@ def windows_from_netlist(
         qasm_text=qasm_text,
         placed_windows=placed,
         magic_templates=magic_templates,
-        reaction_latency_ticks=reaction_latency_ticks,
-        active_span_ticks=cur_t,
+        reaction_latency_ticks=int(reaction_latency_ticks),
+        active_span_ticks=max(1, cur_t),
         reserved_barrier_qubits=res_bar_q,
+        connectivity=None,
+        oracle_min_window_ticks=oracle_min_window_ticks,
     )
     return {
         "placed_windows": placed,
-        "min_active_ticks": max(cur_t, int(audit["critical_path_ticks"])),
-        "reserved_barrier_qubits": audit["peak_concurrent_barrier_qubits"],
+        "min_active_ticks": max(1, cur_t, int(audit["critical_path_ticks"]), int(audit["placed_span_ticks"])),
+        "reserved_barrier_qubits": max(res_bar_q, int(audit["peak_concurrent_barrier_qubits"])),
         "audit": audit,
     }

@@ -1,0 +1,36 @@
+# FTQL stdlib 2D surface-code helpers (pure sandboxed FTQL)
+def make_surface_zone(zone_id="surf_data", distance=11, n_blocks=1, connectivity="2D-Grid"):
+    return zone(
+        zone_id,
+        "surface_peierls",
+        n_blocks=n_blocks,
+        k_block=1,
+        physical_qubits_per_block=qubits(2 * distance * distance),
+        connectivity=connectivity,
+        distance=distance,
+        buffer_rounds=distance,
+        windows=[
+            {
+                "name": zone_id + "_mem",
+                "kind": "surface_memory",
+                "distance": distance,
+                "rounds": distance,
+                "count": "auto",
+            }
+        ],
+    )
+
+def make_surface_t_factory(d0=5, d1=7, d2=9, stages=1, target_zone="surf_data", connectivity="2D-Grid"):
+    return factory(
+        "t",
+        "surface_factory",
+        "surface-rm15",
+        code_family="surface",
+        target_zone=target_zone,
+        connectivity=connectivity,
+        outputs_per_delivery="auto",
+        output_patches_per_delivery="auto",
+        batch_correlated="auto",
+        retry_cap="auto",
+        params={"d0": d0, "d1": d1, "d2": d2, "stages": stages},
+    )

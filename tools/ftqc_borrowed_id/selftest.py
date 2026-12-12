@@ -227,6 +227,15 @@ def leg_p7_lrat_and_surface() -> str:
     })
     assert s10["heuristic_used"] is False and s10["batch_correlated"] is True
     assert s10["outputs_per_delivery"] == 2 and s10["output_patches_per_delivery"] == 2
+    assert s10["unit_ticks"] == 6 * s10["unit_rounds"]
+    assert s10["produces"]["unit_ticks"] == 6 * s10["produces"]["unit_rounds"]
+    from ftqc_borrowed_id.surface_compile import _quantize_rel_up
+    assert _quantize_rel_up(Fraction(1, 3)) == Fraction(1, 3)
+    try:
+        _quantize_rel_up(Fraction(3, 5))
+        raise AssertionError("Expected QUANTIZE-PROB-OVERFLOW for > 1/2")
+    except ValueError as _qexc:
+        assert "QUANTIZE-PROB-OVERFLOW" in str(_qexc)
 
     s2 = certify_surface_sgj_factory({
         "scheme": "surface-sgj11-to-cube8-ccz",

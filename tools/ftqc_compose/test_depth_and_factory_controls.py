@@ -481,7 +481,7 @@ class TestDepthAndFactoryControls(unittest.TestCase):
         rm15_small = certify_surface_rm15_factory(
             {"physical_p": "1/200000", "noise": "depolarizing", "d0": 3, "d1": 5, "d2": 3, "stages": 1}
         )
-        rm15_rounds = int(rm15_small["unit_ticks"])
+        rm15_rounds = int(rm15_small.get("unit_rounds", rm15_small["unit_ticks"]))
         rm15_q = int(rm15_small["unit_qubits"])
 
         with tempfile.TemporaryDirectory() as td:

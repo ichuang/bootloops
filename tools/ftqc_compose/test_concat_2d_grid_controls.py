@@ -84,7 +84,7 @@ def _clean_surfham_spec(
         "d2": 7,
     })
     unit_q = int(fac["unit_qubits"])
-    unit_ticks = 6 * int(fac["unit_ticks"])
+    unit_ticks = int(fac["unit_ticks"]) if "unit_rounds" in fac else 6 * int(fac["unit_ticks"])
     step_ticks = 6 * d_alu
     react_ticks = 6 * latency_rounds
     # Compute epoch length cleanly covering D_ticks

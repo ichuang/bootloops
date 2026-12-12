@@ -4,11 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-import sys
 from typing import Any
-
-if hasattr(sys, "set_int_max_str_digits"):
-    sys.set_int_max_str_digits(0)
 
 from .units import reject_floats
 
@@ -150,6 +146,8 @@ def lower_ir_to_spec(
             spec["ft_bound"]["division_name"] = meta["division_name"]
         if meta.get("division_id") is not None:
             spec["ft_bound"]["division_id"] = meta["division_id"]
+        if bool(meta.get("exhibition", False)):
+            spec["ft_bound"]["exhibition"] = True
     else:
         raise ValueError(f"UNKNOWN-ARCH-MODE: {arch['mode']!r}")
 

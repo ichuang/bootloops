@@ -125,7 +125,7 @@ class TestArithVerify(unittest.TestCase):
             {"physical_p": "1/10000", "noise": "depolarizing", "d0": 3, "d1": 5, "d2": 3, "stages": 1}
         )
         fac_q = n_magic * 4 * fac["unit_qubits"]
-        fac_t = fac["unit_ticks"]
+        fac_t = int(fac.get("unit_rounds", fac["unit_ticks"]))
         patch_q = 2 * d * d
         data_q = 12 * patch_q
         cert_spec = {
@@ -189,7 +189,7 @@ class TestArithVerify(unittest.TestCase):
                             "retry_cap": 4,
                             "retry_mode": "parallel",
                             "unit_qubits": fac["unit_qubits"],
-                            "unit_ticks": fac["unit_ticks"],
+                            "unit_ticks": fac_t,
                             "batch_correlated": False,
                             "account_rejection": True,
                         },

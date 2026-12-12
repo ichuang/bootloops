@@ -6,12 +6,8 @@ zero `ast.Div` (`/`) operators.
 
 from __future__ import annotations
 
-import sys
-
-if hasattr(sys, "set_int_max_str_digits"):
-    sys.set_int_max_str_digits(0)
-
-FTQL_VERSION = "ftql-1"
+FTQL_VERSION = "ftql-2"
+SUPPORTED_FTQL_VERSIONS = frozenset({"ftql-1", "ftql-2"})
 IR_SCHEMA = "ftqc_cert_ir-1"
 COMPOSED_ZONES_ENGINE = "composed-zones"
 COMPOSED_ZONES_VERSION = "composed-zones-1"
@@ -30,6 +26,7 @@ from .lower import lower_ir_to_spec
 
 __all__ = [
     "FTQL_VERSION",
+    "SUPPORTED_FTQL_VERSIONS",
     "IR_SCHEMA",
     "COMPOSED_ZONES_ENGINE",
     "COMPOSED_ZONES_VERSION",

@@ -89,6 +89,10 @@ def _require_ticks_int(val: Any, label: str) -> int:
     return ticks_to_int(val)
 
 
+def _is_auto(val: Any) -> bool:
+    return val is None or val == "auto"
+
+
 def problem_ref(
     path: str = "problem.json",
     *,
@@ -186,6 +190,62 @@ def qasm_ref(
     }
 
 
+def receipt_ref(
+    role: str,
+    *,
+    sha256: str,
+    path: str | None = None,
+    spec_path: str | None = None,
+    spec_sha256: str | None = None,
+    receipt: dict[str, Any] | None = None,
+    spec: dict[str, Any] | None = None,
+    target_d: int = 3,
+    expected_op: str | None = None,
+    connectivity: str | None = None,
+    exhibition: bool = False,
+    dep_dir: str | None = None,
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """E2: Declare a typed cryptographic receipt contract verified live by `ftqc.verify.verify_receipt`."""
+    valid_roles = {"memory", "surgery", "extractor", "factory"}
+    if role not in valid_roles:
+        raise ValueError(f"RECEIPT-ROLE-MISMATCH: role {role!r} not in {sorted(valid_roles)}")
+    if not isinstance(sha256, str) or len(sha256) != 64 or any(c not in "0123456789abcdefABCDEF" for c in sha256):
+        raise ValueError("RECEIPT-DIGEST-MISMATCH: receipt_ref requires 64-hex sha256")
+    if path is None and receipt is None:
+        raise ValueError("RECEIPT-UNVERIFIED: receipt_ref requires either 'path' or inline 'receipt'")
+    if connectivity is not None and connectivity not in CONNECTIVITIES:
+        raise ValueError(f"RECEIPT-CONNECTIVITY-VIOLATION: invalid connectivity {connectivity!r}")
+    out: dict[str, Any] = {
+        "_ftql_kind": "receipt_ref",
+        "role": str(role),
+        "sha256": str(sha256).lower(),
+        "target_d": exact_pos_int(target_d, "receipt_ref.target_d"),
+        "exhibition": bool(exhibition),
+    }
+    if path is not None:
+        out["path"] = str(path)
+    if spec_path is not None:
+        out["spec_path"] = str(spec_path)
+    if spec_sha256 is not None:
+        if not isinstance(spec_sha256, str) or len(spec_sha256) != 64 or any(c not in "0123456789abcdefABCDEF" for c in spec_sha256):
+            raise ValueError("RECEIPT-DIGEST-MISMATCH: receipt_ref.spec_sha256 must be 64-hex")
+        out["spec_sha256"] = str(spec_sha256).lower()
+    if receipt is not None:
+        out["receipt"] = normalize_exact(receipt, "receipt_ref.receipt")
+    if spec is not None:
+        out["spec"] = normalize_exact(spec, "receipt_ref.spec")
+    if expected_op is not None:
+        out["expected_op"] = str(expected_op)
+    if connectivity is not None:
+        out["connectivity"] = str(connectivity)
+    if dep_dir is not None:
+        out["dep_dir"] = str(dep_dir)
+    if params is not None:
+        out["params"] = normalize_exact(params, "receipt_ref.params")
+    return out
+
+
 def zone(
     zone_id: str,
     kind: str,
@@ -210,6 +270,7 @@ def zone(
     noise_rates: dict[str, Any] | None = None,
     addressability: str | None = None,
     omit_spectator_idles: bool = False,
+    receipt: dict[str, Any] | None = None,
     extras: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Declare a certified FTQC code zone (`cluster_cert`, `aft_lop_cw`, `surface_peierls`, `percolation_cert`, `symplectic_cluster_cert`, `concat_2d_grid`)."""
@@ -228,6 +289,7 @@ def zone(
         "percolation_cert",
         "symplectic_cluster_cert",
         "concat_2d_grid",
+        "receipt_contract",
     }
     if kind not in valid_kinds:
         raise ValueError(f"UNKNOWN-ZONE-KIND: {kind!r} not in {sorted(valid_kinds)}")
@@ -255,6 +317,7 @@ def zone(
         "noise_rates": normalize_exact(noise_rates, f"zone({zone_id}).noise_rates") if noise_rates is not None else None,
         "addressability": addressability,
         "omit_spectator_idles": False,
+        **({"receipt": normalize_exact(receipt, f"zone({zone_id}).receipt")} if receipt is not None else {}),
         "extras": normalize_exact(extras or {}, f"zone({zone_id}).extras"),
     }
 
@@ -270,25 +333,30 @@ def factory(
     unit_ticks: Any = None,
     unit_rounds: Any = None,
     unit_qubits: Any = None,
-    outputs_per_delivery: int = 1,
-    output_patches_per_delivery: int | None = None,
+    outputs_per_delivery: int | str | None = None,
+    output_patches_per_delivery: int | str | None = None,
     accept_prob_lower: Any = None,
-    batch_correlated: bool | None = None,
+    batch_correlated: bool | str | None = None,
     retry_mode: str = "parallel",
-    retry_cap: int = 1,
+    retry_cap: int | str | None = 1,
     params: dict[str, Any] | None = None,
+    receipt: dict[str, Any] | None = None,
     noise_rates: dict[str, Any] | None = None,
     peierls_options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Declare a certified magic-state or ancilla factory."""
-    if kind not in ("aft_factory", "surface_factory", "qldpc_factory", "ancilla_factory"):
+    if kind not in ("aft_factory", "surface_factory", "qldpc_factory", "ancilla_factory", "borrowed_id_factory", "receipt_contract", "placed_factory"):
         raise ValueError(f"UNKNOWN-FACTORY-KIND: {kind!r}")
     if connectivity is not None and connectivity not in CONNECTIVITIES:
         raise ValueError(f"HYBRID-CONNECTIVITY-VIOLATION: factory {resource!r} connectivity {connectivity!r} invalid")
-    ut_val = ticks_to_int(unit_ticks) if unit_ticks is not None else None
-    ur_val = rounds_to_int(unit_rounds) if unit_rounds is not None else None
-    uq_val = qubits_to_int(unit_qubits) if unit_qubits is not None else None
-    p_acc = rat_str(exact_fraction(accept_prob_lower, f"factory({resource}).accept_prob_lower")) if accept_prob_lower is not None else None
+    ut_val = None if _is_auto(unit_ticks) else ticks_to_int(unit_ticks)
+    ur_val = None if _is_auto(unit_rounds) else rounds_to_int(unit_rounds)
+    uq_val = None if _is_auto(unit_qubits) else qubits_to_int(unit_qubits)
+    opd_val = None if _is_auto(outputs_per_delivery) else exact_pos_int(outputs_per_delivery, f"factory({resource}).outputs_per_delivery")
+    oppd_val = None if _is_auto(output_patches_per_delivery) else exact_pos_int(output_patches_per_delivery, f"factory({resource}).output_patches_per_delivery")
+    p_acc = None if _is_auto(accept_prob_lower) else rat_str(exact_fraction(accept_prob_lower, f"factory({resource}).accept_prob_lower"))
+    bc_val = None if _is_auto(batch_correlated) else bool(batch_correlated)
+    rc_val = None if _is_auto(retry_cap) else exact_pos_int(retry_cap, f"factory({resource}).retry_cap")
     return {
         "_ftql_kind": "factory",
         "resource": str(resource),
@@ -300,20 +368,97 @@ def factory(
         "unit_ticks": ut_val,
         "unit_rounds": ur_val,
         "unit_qubits": uq_val,
-        "outputs_per_delivery": exact_pos_int(outputs_per_delivery, f"factory({resource}).outputs_per_delivery"),
-        "output_patches_per_delivery": (
-            exact_pos_int(output_patches_per_delivery, f"factory({resource}).output_patches_per_delivery")
-            if output_patches_per_delivery is not None
-            else None
-        ),
+        "outputs_per_delivery": opd_val,
+        "output_patches_per_delivery": oppd_val,
         "accept_prob_lower": p_acc,
-        "batch_correlated": batch_correlated,
+        "batch_correlated": bc_val,
         "retry_mode": str(retry_mode),
-        "retry_cap": exact_pos_int(retry_cap, f"factory({resource}).retry_cap"),
+        "retry_cap": rc_val,
         "params": normalize_exact(params or {}, f"factory({resource}).params"),
+        **({"receipt": normalize_exact(receipt, f"factory({resource}).receipt")} if receipt is not None else {}),
         "noise_rates": normalize_exact(noise_rates, f"factory({resource}).noise_rates") if noise_rates is not None else None,
         "peierls_options": normalize_exact(peierls_options, f"factory({resource}).peierls_options") if peierls_options is not None else None,
     }
+
+
+
+def borrowed_id_factory(
+    resource: str,
+    k: int,
+    r: int,
+    l: int,
+    columns: list[int] | tuple[int, ...],
+    coeffs: list[int] | tuple[int, ...],
+    *,
+    d0: int = 7,
+    d_fac: int = 15,
+    r_inj: int = 6,
+    target_zone: str | None = None,
+    connectivity: str | None = "2D-Grid",
+    code_family: str | None = "surface",
+    lrat_proof: Any = None,
+    claimed_distance: int | None = None,
+    use_recycle: bool = True,
+    name: str | None = None,
+    unit_ticks: Any = None,
+    unit_rounds: Any = None,
+    unit_qubits: Any = None,
+    outputs_per_delivery: int | str | None = None,
+    output_patches_per_delivery: int | str | None = None,
+    accept_prob_lower: Any = None,
+    batch_correlated: bool | str | None = None,
+    retry_mode: str = "parallel",
+    retry_cap: int | str | None = 1,
+    noise_rates: dict[str, Any] | None = None,
+    peierls_options: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """E1: Declare a bring-your-own borrowed-identity distillation factory verified on derived surface layout."""
+    k_val = exact_pos_int(k, f"borrowed_id_factory({resource}).k")
+    r_val = exact_pos_int(r, f"borrowed_id_factory({resource}).r")
+    l_val = exact_pos_int(l, f"borrowed_id_factory({resource}).l")
+    if not isinstance(columns, (list, tuple)) or not columns:
+        raise ValueError(f"INVALID-FACTORY: borrowed_id_factory({resource}).columns must be non-empty")
+    if not isinstance(coeffs, (list, tuple)) or len(coeffs) != len(columns):
+        raise ValueError(f"INVALID-FACTORY: borrowed_id_factory({resource}).coeffs must match columns length")
+    merged_params = dict(params or {})
+    merged_params.update({
+        "k": k_val,
+        "r": r_val,
+        "l": l_val,
+        "columns": [exact_nonneg_int(c, f"borrowed_id_factory({resource}).columns") for c in columns],
+        "coeffs": [normalize_exact(c, f"borrowed_id_factory({resource}).coeffs") for c in coeffs],
+        "d0": exact_pos_int(d0, f"borrowed_id_factory({resource}).d0"),
+        "d_fac": exact_pos_int(d_fac, f"borrowed_id_factory({resource}).d_fac"),
+        "r_inj": exact_pos_int(r_inj, f"borrowed_id_factory({resource}).r_inj"),
+        "use_recycle": bool(use_recycle),
+    })
+    if name is not None:
+        merged_params["name"] = str(name)
+    if claimed_distance is not None:
+        merged_params["claimed_distance"] = exact_pos_int(claimed_distance, f"borrowed_id_factory({resource}).claimed_distance")
+    if lrat_proof is not None:
+        merged_params["lrat_proof"] = normalize_exact(lrat_proof, f"borrowed_id_factory({resource}).lrat_proof")
+    return factory(
+        resource=resource,
+        kind="borrowed_id_factory",
+        scheme=f"borrowed-id-{k_val}-{r_val}-l{l_val}",
+        code_family=code_family,
+        target_zone=target_zone,
+        connectivity=connectivity,
+        unit_ticks=unit_ticks,
+        unit_rounds=unit_rounds,
+        unit_qubits=unit_qubits,
+        outputs_per_delivery=outputs_per_delivery,
+        output_patches_per_delivery=output_patches_per_delivery,
+        accept_prob_lower=accept_prob_lower,
+        batch_correlated=batch_correlated,
+        retry_mode=retry_mode,
+        retry_cap=retry_cap,
+        params=merged_params,
+        noise_rates=noise_rates,
+        peierls_options=peierls_options,
+    )
 
 
 def bridge(
@@ -322,13 +467,13 @@ def bridge(
     *,
     source: str,
     target: str,
-    bridge_qubits: Any,
+    bridge_qubits: Any = None,
     latency: Any = None,
     latency_ticks: Any = None,
     connectivity: str | None = None,
-    count: int = 1,
-    distance: int | None = None,
-    b_rounds: int | None = None,
+    count: int | str | None = 1,
+    distance: int | str | None = None,
+    b_rounds: int | str | None = None,
     windows: list[dict[str, Any]] | None = None,
     registry_id: str | None = None,
     registry_sha256: str | None = None,
@@ -339,18 +484,22 @@ def bridge(
     t_start: Any = None,
     t_end: Any = None,
     blocks: list[int] | None = None,
+    receipt: dict[str, Any] | None = None,
     params: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Declare an explicit, costed cross-zone or factory-injection bridge."""
-    valid_kinds = {"placement_b_knill", "lattice_surgery_bus", "teleport_ancilla", "lg1_fetch_alu", "unpack_hallway"}
+    valid_kinds = {"placement_b_knill", "lattice_surgery_bus", "teleport_ancilla", "lg1_fetch_alu", "unpack_hallway", "receipt_contract"}
     if kind not in valid_kinds:
         raise ValueError(f"UNKNOWN-BRIDGE-KIND: {kind!r} not in {sorted(valid_kinds)}")
-    bq = exact_pos_int(qubits_to_int(bridge_qubits), f"bridge({bridge_id}).bridge_qubits")
+    bq = None if _is_auto(bridge_qubits) else exact_pos_int(qubits_to_int(bridge_qubits), f"bridge({bridge_id}).bridge_qubits")
     lat_in = latency if latency is not None else latency_ticks
     lat = _require_ticks_int(lat_in, f"bridge({bridge_id}).latency") if lat_in is not None else 0
     if connectivity is not None and connectivity not in CONNECTIVITIES:
         raise ValueError(f"HYBRID-CONNECTIVITY-VIOLATION: bridge {bridge_id!r} connectivity {connectivity!r} invalid")
     err_str = rat_str(exact_fraction(error_upper, f"bridge({bridge_id}).error_upper")) if error_upper is not None else None
+    cnt_val = None if _is_auto(count) else exact_pos_int(count, f"bridge({bridge_id}).count")
+    dist_val = None if _is_auto(distance) else exact_pos_int(distance, f"bridge({bridge_id}).distance")
+    br_val = None if _is_auto(b_rounds) else exact_nonneg_int(b_rounds, f"bridge({bridge_id}).b_rounds")
     out_br = {
         "_ftql_kind": "bridge",
         "bridge_id": str(bridge_id),
@@ -360,9 +509,9 @@ def bridge(
         "bridge_qubits": bq,
         "latency_ticks": lat,
         "connectivity": connectivity,
-        "count": exact_pos_int(count, f"bridge({bridge_id}).count"),
-        "distance": exact_pos_int(distance, f"bridge({bridge_id}).distance") if distance is not None else None,
-        "b_rounds": exact_nonneg_int(b_rounds, f"bridge({bridge_id}).b_rounds") if b_rounds is not None else None,
+        "count": cnt_val,
+        "distance": dist_val,
+        "b_rounds": br_val,
         "windows": normalize_exact(windows or [], f"bridge({bridge_id}).windows"),
         "registry_id": registry_id,
         "registry_sha256": registry_sha256,
@@ -379,6 +528,8 @@ def bridge(
         out_br["t_end"] = _require_ticks_int(t_end, f"bridge({bridge_id}).t_end")
     if blocks is not None:
         out_br["blocks"] = [exact_nonneg_int(b, f"bridge({bridge_id}).blocks") for b in blocks]
+    if receipt is not None:
+        out_br["receipt"] = normalize_exact(receipt, f"bridge({bridge_id}).receipt")
     return out_br
 
 
@@ -464,7 +615,7 @@ def lowering_spec(
 
 def schedule_waves(
     *,
-    data_qubits: Any,
+    data_qubits: Any = None,
     waves: list[dict[str, Any]],
     clock_unit: str = "physical_ticks",
     reaction_latency: Any = None,
@@ -489,12 +640,14 @@ def schedule_waves(
         ("grid_floorplan", grid_floorplan),
     ):
         _validate_clock_unit(val, clock_unit, f"schedule_waves.{nm}")
+    dq_val = None if _is_auto(data_qubits) else exact_pos_int(qubits_to_int(data_qubits), "data_qubits")
+    bq_val = None if _is_auto(bridge_qubits) else qubits_to_int(bridge_qubits)
     return {
         "_ftql_kind": "schedule",
         "sched_kind": "waves",
         "clock_unit": clock_unit,
-        "data_qubits": exact_pos_int(qubits_to_int(data_qubits), "data_qubits"),
-        "bridge_qubits": qubits_to_int(bridge_qubits),
+        "data_qubits": dq_val,
+        "bridge_qubits": bq_val,
         "pipeline_buffer_qubits": qubits_to_int(pipeline_buffer_qubits),
         "reaction_latency_ticks": _require_ticks_int(reaction_latency, "reaction_latency") if reaction_latency is not None else 0,
         "warmup_ticks": _require_ticks_int(warmup_ticks, "warmup_ticks") if warmup_ticks is not None else 0,
@@ -509,8 +662,8 @@ def schedule_waves(
 
 def schedule_pooled(
     *,
-    data_qubits: Any,
-    active_ticks: Any,
+    data_qubits: Any = None,
+    active_ticks: Any = None,
     consumes: dict[str, int] | list[dict[str, Any]],
     factory_pool: dict[str, Any],
     clock_unit: str = "physical_ticks",
@@ -538,14 +691,17 @@ def schedule_pooled(
         if isinstance(consumes, dict)
         else normalize_exact(consumes, "consumes")
     )
+    dq_val = None if _is_auto(data_qubits) else exact_pos_int(qubits_to_int(data_qubits), "data_qubits")
+    bq_val = None if _is_auto(bridge_qubits) else qubits_to_int(bridge_qubits)
+    at_val = None if _is_auto(active_ticks) else _require_ticks_int(active_ticks, "active_ticks")
     return {
         "_ftql_kind": "schedule",
         "sched_kind": "pooled",
         "clock_unit": clock_unit,
-        "data_qubits": exact_pos_int(qubits_to_int(data_qubits), "data_qubits"),
-        "bridge_qubits": qubits_to_int(bridge_qubits),
+        "data_qubits": dq_val,
+        "bridge_qubits": bq_val,
         "pipeline_buffer_qubits": qubits_to_int(pipeline_buffer_qubits),
-        "active_ticks": _require_ticks_int(active_ticks, "active_ticks"),
+        "active_ticks": at_val,
         "warmup_ticks": _require_ticks_int(warmup_ticks, "warmup_ticks") if warmup_ticks is not None else None,
         "consumes": cons_list,
         "factory_pool": normalize_exact(factory_pool, "factory_pool"),
@@ -553,6 +709,211 @@ def schedule_pooled(
         "grid": normalize_exact(grid, "grid") if grid is not None else None,
         "grid_floorplan": normalize_exact(grid_floorplan, "grid_floorplan") if grid_floorplan is not None else None,
     }
+
+
+
+def placed_factory_stage(
+    stage_id: str,
+    *,
+    q_start: int,
+    q_end: int,
+    t_start: Any,
+    t_end: Any,
+    distance: int,
+    mode: str = "parallel",
+    unit_qubits: Any,
+    unit_ticks: Any,
+    n_del: int = 1,
+    outputs_per_delivery: int = 1,
+    retry_cap: int = 1,
+    pool_size: int | None = None,
+    t_batches: int = 1,
+    mux_qubits: Any = 0,
+    drain_ticks: Any = 0,
+    error_mode: str = "conditional",
+    eps_cond: Any = None,
+    p_acc_eff: Any = None,
+    eps_dist: Any = None,
+    eps_uncond: Any = None,
+    eps_cliff: Any = None,
+    p_acc: Any = None,
+    factory_spec: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """E3: Declare a placed spacetime stage box inside a multi-stage factory netlist."""
+    out: dict[str, Any] = {
+        "stage_id": str(stage_id),
+        "q_start": exact_nonneg_int(q_start, f"stage({stage_id}).q_start"),
+        "q_end": exact_pos_int(q_end, f"stage({stage_id}).q_end"),
+        "t_start": _require_ticks_int(t_start, f"stage({stage_id}).t_start"),
+        "t_end": _require_ticks_int(t_end, f"stage({stage_id}).t_end"),
+        "distance": exact_pos_int(distance, f"stage({stage_id}).distance"),
+        "mode": str(mode),
+        "unit_qubits": qubits_to_int(unit_qubits),
+        "unit_ticks": _require_ticks_int(unit_ticks, f"stage({stage_id}).unit_ticks"),
+        "n_del": exact_pos_int(n_del, f"stage({stage_id}).n_del"),
+        "outputs_per_delivery": exact_pos_int(outputs_per_delivery, f"stage({stage_id}).outputs_per_delivery"),
+        "retry_cap": exact_pos_int(retry_cap, f"stage({stage_id}).retry_cap"),
+        "error_mode": str(error_mode),
+    }
+    if pool_size is not None:
+        out["pool_size"] = exact_pos_int(pool_size, f"stage({stage_id}).pool_size")
+        out["t_batches"] = exact_pos_int(t_batches, f"stage({stage_id}).t_batches")
+        out["mux_qubits"] = qubits_to_int(mux_qubits)
+        out["drain_ticks"] = _require_ticks_int(drain_ticks, f"stage({stage_id}).drain_ticks")
+    if eps_cond is not None:
+        out["eps_cond"] = rat_str(exact_fraction(eps_cond, f"stage({stage_id}).eps_cond"))
+    if p_acc_eff is not None:
+        out["p_acc_eff"] = rat_str(exact_fraction(p_acc_eff, f"stage({stage_id}).p_acc_eff"))
+    if eps_dist is not None:
+        out["eps_dist"] = rat_str(exact_fraction(eps_dist, f"stage({stage_id}).eps_dist"))
+    if eps_uncond is not None:
+        out["eps_uncond"] = rat_str(exact_fraction(eps_uncond, f"stage({stage_id}).eps_uncond"))
+    if eps_cliff is not None:
+        out["eps_cliff"] = rat_str(exact_fraction(eps_cliff, f"stage({stage_id}).eps_cliff"))
+    if p_acc is not None:
+        out["p_acc"] = rat_str(exact_fraction(p_acc, f"stage({stage_id}).p_acc"))
+    if factory_spec is not None:
+        out["factory_spec"] = normalize_exact(factory_spec, f"stage({stage_id}).factory_spec")
+    return out
+
+
+def placed_factory_edge(
+    src: str,
+    dst: str,
+    *,
+    k_in: int = 1,
+    d_buf: int | None = None,
+    patches_per_input: int = 1,
+    eps_grow: Any = 0,
+    eps_buf: Any = 0,
+    retry_disjoint: bool = True,
+    eps_shared: Any = None,
+) -> dict[str, Any]:
+    """E3: Declare a causal cross-stage factory dependency edge with expansion/buffer bounds."""
+    out: dict[str, Any] = {
+        "src": str(src),
+        "dst": str(dst),
+        "k_in": exact_pos_int(k_in, f"edge({src}->{dst}).k_in"),
+        "patches_per_input": exact_pos_int(patches_per_input, f"edge({src}->{dst}).patches_per_input"),
+        "eps_grow": rat_str(exact_fraction(eps_grow, f"edge({src}->{dst}).eps_grow")),
+        "eps_buf": rat_str(exact_fraction(eps_buf, f"edge({src}->{dst}).eps_buf")),
+        "retry_disjoint": bool(retry_disjoint),
+    }
+    if d_buf is not None:
+        out["d_buf"] = exact_pos_int(d_buf, f"edge({src}->{dst}).d_buf")
+    if eps_shared is not None:
+        out["eps_shared"] = rat_str(exact_fraction(eps_shared, f"edge({src}->{dst}).eps_shared"))
+    return out
+
+
+def placed_factory_box(
+    kind: str,
+    src: str,
+    dst: str,
+    *,
+    q_start: int,
+    q_end: int,
+    t_start: Any,
+    t_end: Any,
+    name: str | None = None,
+) -> dict[str, Any]:
+    """E3: Declare an explicit `idle` or `expand` sub-box on a placed factory edge."""
+    if kind not in ("idle", "expand"):
+        raise ValueError(f"PLACED-FACTORY-INVALID: box kind must be 'idle' or 'expand', got {kind!r}")
+    out: dict[str, Any] = {
+        "kind": str(kind),
+        "src": str(src),
+        "dst": str(dst),
+        "q_start": exact_nonneg_int(q_start, f"{kind}_box.q_start"),
+        "q_end": exact_pos_int(q_end, f"{kind}_box.q_end"),
+        "t_start": _require_ticks_int(t_start, f"{kind}_box.t_start"),
+        "t_end": _require_ticks_int(t_end, f"{kind}_box.t_end"),
+    }
+    if name is not None:
+        out["name"] = str(name)
+    return out
+
+
+def placed_factory(
+    resource: str,
+    *,
+    stages: list[dict[str, Any]],
+    edges: list[dict[str, Any]] | None = None,
+    idle_boxes: list[dict[str, Any]] | None = None,
+    expand_boxes: list[dict[str, Any]] | None = None,
+    output_stage: str | None = None,
+    Q_fac: Any = None,
+    D_fac: Any = None,
+    target_zone: str | None = None,
+    connectivity: str | None = "2D-Grid",
+    code_family: str | None = "surface",
+    peierls_options: dict[str, Any] | None = None,
+    noise_rates: dict[str, Any] | None = None,
+    scheme: str = "placed-factory-netlist",
+) -> dict[str, Any]:
+    """E3: Declare a placed multi-stage factory netlist checked under P-FTQL-4."""
+    netlist: dict[str, Any] = {
+        "stages": normalize_exact(stages, f"placed_factory({resource}).stages"),
+        "edges": normalize_exact(list(edges or []), f"placed_factory({resource}).edges"),
+        "idle_boxes": normalize_exact(list(idle_boxes or []), f"placed_factory({resource}).idle_boxes"),
+        "expand_boxes": normalize_exact(list(expand_boxes or []), f"placed_factory({resource}).expand_boxes"),
+    }
+    if output_stage is not None:
+        netlist["output_stage"] = str(output_stage)
+    if Q_fac is not None:
+        netlist["Q_fac"] = qubits_to_int(Q_fac)
+    if D_fac is not None:
+        netlist["D_fac"] = _require_ticks_int(D_fac, f"placed_factory({resource}).D_fac")
+    if peierls_options is not None:
+        netlist["peierls_options"] = normalize_exact(peierls_options, f"placed_factory({resource}).peierls_options")
+    return factory(
+        resource=resource,
+        kind="placed_factory",
+        scheme=scheme,
+        code_family=code_family,
+        target_zone=target_zone,
+        connectivity=connectivity,
+        params={"netlist": netlist},
+        noise_rates=noise_rates,
+        peierls_options=peierls_options,
+    )
+
+
+def schedule_placed_factories(
+    *,
+    data_qubits: Any = None,
+    waves: list[dict[str, Any]],
+    placed_factories: dict[str, Any] | None = None,
+    clock_unit: str = "physical_ticks",
+    reaction_latency: Any = None,
+    warmup_ticks: Any = None,
+    tail_ticks: Any = None,
+    bridge_qubits: Any = 0,
+    pipeline_buffer_qubits: Any = 0,
+    require_zero_wait: bool = False,
+    live_label: str = "data",
+    grid: dict[str, Any] | None = None,
+    grid_floorplan: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """E3: Declare a multi-wave schedule embedding verified placed-box factory netlists."""
+    base = schedule_waves(
+        data_qubits=data_qubits,
+        waves=waves,
+        clock_unit=clock_unit,
+        reaction_latency=reaction_latency,
+        warmup_ticks=warmup_ticks,
+        tail_ticks=tail_ticks,
+        bridge_qubits=bridge_qubits,
+        pipeline_buffer_qubits=pipeline_buffer_qubits,
+        require_zero_wait=require_zero_wait,
+        live_label=live_label,
+        grid=grid,
+        grid_floorplan=grid_floorplan,
+    )
+    base["sched_kind"] = "placed-factories"
+    if placed_factories is not None:
+        base["placed_factories"] = normalize_exact(placed_factories, "schedule_placed_factories.placed_factories")
+    return base
 
 
 def schedule_boxes(
@@ -806,15 +1167,21 @@ def windows_from_netlist_spec(
     reaction_latency_ticks: Any = None,
     reserved_barrier_qubits: Any = None,
     default_cert_kind: str | None = None,
+    barrier_distance: int | str | None = None,
+    barrier_ancilla_per_block: bool = False,
+    endpoint_closed: bool = False,
 ) -> dict[str, Any]:
     """Build or declare deferred placed-windows + barriers synthesis from SHA-pinned QASM netlist."""
     wt_m = {str(k): _require_ticks_int(v, f"window_ticks_map.{k}") for k, v in (window_ticks_map or {}).items()}
     br = exact_pos_int(barrier_rounds, "barrier_rounds")
-    baq = qubits_to_int(barrier_ancilla_qubits)
+    baq = None if _is_auto(barrier_ancilla_qubits) else qubits_to_int(barrier_ancilla_qubits)
     bt = _require_ticks_int(barrier_ticks, "barrier_ticks") if barrier_ticks is not None else None
     rlat = _require_ticks_int(reaction_latency_ticks, "reaction_latency_ticks") if reaction_latency_ticks is not None else 0
-    rbq = qubits_to_int(reserved_barrier_qubits) if reserved_barrier_qubits is not None else None
+    rbq = None if _is_auto(reserved_barrier_qubits) else qubits_to_int(reserved_barrier_qubits)
     dck = str(default_cert_kind) if default_cert_kind is not None else None
+    bdist = None if _is_auto(barrier_distance) else exact_pos_int(barrier_distance, "barrier_distance")
+    bapb = bool(barrier_ancilla_per_block)
+    epc = bool(endpoint_closed)
     if qasm_text is not None:
         from .netlist_checker import windows_from_netlist
 
@@ -824,11 +1191,14 @@ def windows_from_netlist_spec(
             max_support=exact_pos_int(max_support, "max_support"),
             window_ticks_map=wt_m,
             barrier_rounds=br,
-            barrier_ancilla_qubits=baq,
+            barrier_ancilla_qubits=200 if baq is None else baq,
             barrier_ticks=bt,
             reaction_latency_ticks=rlat,
             reserved_barrier_qubits=rbq,
             default_cert_kind=dck,
+            barrier_distance=bdist,
+            barrier_ancilla_per_block=bapb,
+            endpoint_closed=epc,
         )
     return {
         "_ftql_kind": "netlist_windows_auto",
@@ -841,4 +1211,7 @@ def windows_from_netlist_spec(
         "reaction_latency_ticks": rlat,
         "reserved_barrier_qubits": rbq,
         "default_cert_kind": dck,
+        "barrier_distance": bdist,
+        "barrier_ancilla_per_block": bapb,
+        "endpoint_closed": epc,
     }

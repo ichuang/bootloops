@@ -87,7 +87,7 @@ def _build_aft_a1_spec(
             {"physical_p": p_str, "noise": "depolarizing", "d0": 3, "d1": 5, "d2": 3, "stages": 1}
         )
         u_q = int(rm15["unit_qubits"])
-        u_rounds = int(rm15["unit_ticks"])
+        u_rounds = int(rm15.get("unit_rounds", rm15["unit_ticks"]))
         u_t = 6 * u_rounds
         out_per = 1
         p_acc = str(rm15["accept_prob_lower_exact"])
