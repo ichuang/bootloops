@@ -1183,6 +1183,16 @@ ENTRY = entry(
             with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
                 eval_ftq_source(bad_reg)
 
+        # P9 regressions: empty-list repetition, MAX_STR_LEN vs max_alloc, precheck_int_pow, precheck_int_mul
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+            eval_ftq_source('x = [] * 300000\nENTRY = x\n')
+        with self.assertRaisesRegex(ValueError, r"str\.replace\(\) exceeds MAX_STR_LEN"):
+            eval_ftq_source('x = ("a" * 100).replace("a", "b" * 5000, -1)\nENTRY = x\n', max_alloc=600_000)
+        with self.assertRaisesRegex(ValueError, "result exceeds .* bits"):
+            eval_ftq_source('x = (2 ** 1024) ** 1024\nENTRY = x\n')
+        with self.assertRaisesRegex(ValueError, "operand bit_lengths"):
+            eval_ftq_source('a = (2 ** 1024) ** 600\nENTRY = a * a\n')
+
         # Valid 28731-digit decimal string parses cleanly without mutating global 4300 limit
         big_dec = "0." + ("0" * 28728) + "125"
         res_f = exact_fraction(big_dec, "big_dec")
@@ -1301,6 +1311,64 @@ ENTRY = entry(
         }
         with self.assertRaisesRegex(ValueError, "AFT-UNPAID-WINDOW-CUT"):
             algorithm_cert_result(spec_bypass)
+
+        # P9 regressions: direct KNILL-WIDTH-DEFICIT (M33), cross-zone unpaid cut (M37), active/mem straddle gap (M38)
+        wins_short_b = copy.deepcopy(wins)
+        bar_short = next(w for w in wins_short_b if w["id"] == "bar0")
+        bar_short["b_rounds"] = 2
+        bar_short["cert"]["b_rounds"] = 2
+        with self.assertRaisesRegex(ValueError, "KNILL-WIDTH-DEFICIT"):
+            verify_placed_netlist(
+                qasm_text=qasm, placed_windows=wins_short_b, magic_templates=None,
+                reaction_latency_ticks=0, active_span_ticks=span, reserved_barrier_qubits=bar_anc,
+                bridges=bridges, zone_distance_by_block={i: d_z for i in range(4)}, zone_stride_by_block={i: st_z for i in range(4)},
+            )
+
+        ft_wrong_zone_cut = copy.deepcopy(ft_spec)
+        ft_wrong_zone_cut["zones"].append({
+            "zone_id": "other_z",
+            "kind": "surface_peierls",
+            "n_blocks": 1,
+            "k_block": 1,
+            "distance": d_z,
+            "physical_qubits_per_block": st_z,
+            "windows": [
+                {"kind": "surface_memory", "distance": d_z, "rounds": 10, "count": 10, "sector": "XZ"},
+            ],
+        })
+        ft_wrong_zone_cut["bridges"][0]["count"] = 1
+        ft_wrong_zone_cut["bridges"].append({
+            "bridge_id": "kb_other",
+            "kind": "placement_b_knill",
+            "source": "other_z",
+            "target": "other_z",
+            "distance": d_z,
+            "b_rounds": d_z,
+            "sector": "XZ",
+            "bridge_qubits": bar_anc,
+            "latency_ticks": bar_w,
+            "count": 3,
+        })
+        ft_wrong_zone_cut["bridges"].append({
+            "bridge_id": "bus",
+            "kind": "lattice_surgery_bus",
+            "source": "aft_z",
+            "target": "other_z",
+            "distance": d_z,
+            "b_rounds": d_z,
+            "bridge_qubits": 2 * d_z * d_z,
+            "latency_ticks": 6 * d_z,
+            "count": 1,
+        })
+        si_other = dict(si, Q_peak=6 * st_z + 2 * bar_anc)
+        with self.assertRaisesRegex(ValueError, "AFT-UNPAID-WINDOW-CUT: zone 'aft_z' placed Knill cuts"):
+            eval_composed_zones_ft_bound(ft_wrong_zone_cut, Fraction(1, 10000), "LS", si_other, True, strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na)
+
+        na_gap = copy.deepcopy(na)
+        first_blk = sorted(na_gap["per_block_audit"], key=lambda k: int(k))[0]
+        na_gap["per_block_audit"][first_blk]["has_active_mem_gap"] = True
+        with self.assertRaisesRegex(ValueError, "straddles active/memory windows"):
+            eval_composed_zones_ft_bound(ft_spec, Fraction(1, 10000), "LS", si, True, strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na_gap)
 
     def test_C134_standalone_judge_manifest_integrity(self) -> None:
         import hashlib
@@ -1707,6 +1775,20 @@ ENTRY = entry(problem=prob, qasm=circ, zones=[z_0, z_1], factories=[fac_ccz], br
             )
             with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
                 compile_ftq_source(heavy_main, entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
+
+            # Include depth cap chain (depth 5 > MAX_INCLUDE_DEPTH=4 while total 5 <= MAX_TOTAL_INCLUDES=16)
+            d4_p = tdir.joinpath("d4.ftq")
+            d4_p.write_text("VAL = 1\n", encoding="utf-8")
+            prev_name = "d4.ftq"
+            prev_sha = hashlib.sha256(d4_p.read_bytes()).hexdigest()
+            for lvl in (3, 2, 1, 0):
+                cur_name = f"d{lvl}.ftq"
+                cur_p = tdir.joinpath(cur_name)
+                cur_p.write_text(f'nxt = include_ftq("{prev_name}", sha256="{prev_sha}")\n', encoding="utf-8")
+                prev_name = cur_name
+                prev_sha = hashlib.sha256(cur_p.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(ValueError, "max depth"):
+                compile_ftq_source(f'd0 = include_ftq("d0.ftq", sha256="{prev_sha}")\n' + base_src, entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
 
 
     def test_C143_borrowed_id_factory_and_lrat_gate(self) -> None:
