@@ -164,7 +164,7 @@ def analyze_active_epoch_pullback(
                 cur_sec[b] = "Z"
             elif cur_sec[b] == "Z":
                 cur_sec[b] = "X"
-        elif g[1] == "S":
+        elif g[1] in ("S", "SDG"):
             b = g[2]
             if cur_sec[b] == "X":
                 cur_sec[b] = "Y"
@@ -302,6 +302,52 @@ def analyze_active_epoch_pullback(
                     qb.append(v)
         comps.append(sorted(members))
 
+    # Per-observable individual pullback so multiple terminal_obs never under-report via product cancellation
+    per_obs_max_support = 0
+    for ob_b, ob_ax in spec["terminal_obs"]:
+        o_sec = ["I"] * blocks
+        o_sec[ob_b] = ob_ax
+        ob_sup = 1
+        for li in range(len(spec["layers"]) - 1, -1, -1):
+            ob_sup = max(ob_sup, sum(1 for s in o_sec if s != "I"))
+            g = gate_by_layer.get(li)
+            if not g:
+                continue
+            if g[1] == "H":
+                gb = g[2]
+                if o_sec[gb] == "X":
+                    o_sec[gb] = "Z"
+                elif o_sec[gb] == "Z":
+                    o_sec[gb] = "X"
+            elif g[1] in ("S", "SDG"):
+                gb = g[2]
+                if o_sec[gb] in ("X", "Y"):
+                    o_sec[gb] = "Y" if o_sec[gb] == "X" else "X"
+                    non_css = True
+            elif g[1] == "CX":
+                cb, tb, _pm = g[2], g[3], g[4]
+                sc, st = o_sec[cb], o_sec[tb]
+                if sc != "I" or st != "I":
+                    ap = {s for s in (sc, st) if s != "I"}
+                    if len(ap) > 1 or "Y" in ap:
+                        mixed_sector_cx = True
+                    nsc, nst = sc, st
+                    if sc in ("X", "Y"):
+                        nst = _cx_combine(nst, "X")
+                    if st in ("Z", "Y"):
+                        nsc = _cx_combine(nsc, "Z")
+                    if nsc == "Y" or nst == "Y":
+                        non_css = True
+                    o_sec[cb], o_sec[tb] = nsc, nst
+        ob_sup = max(ob_sup, sum(1 for s in o_sec if s != "I"))
+        if ob_sup > per_obs_max_support:
+            per_obs_max_support = ob_sup
+        for bb, sec in enumerate(o_sec):
+            if sec == "Y":
+                non_css = True
+            elif sec in ("X", "Z") and sec != spec["prep_bases"][bb]:
+                prep_meas_mismatch = True
+
     if raise_on_error:
         if non_css:
             raise ValueError("AFT-NON-CSS-PULLBACK: observable pullback produces Y support on a code block")
@@ -321,7 +367,7 @@ def analyze_active_epoch_pullback(
         "comps": comps,
         "epoch_comps": epoch_comps,
         "active_support_by_layer": active_support_by_layer,
-        "max_active_support": max(active_support_by_layer.values(), default=0),
+        "max_active_support": max(max(active_support_by_layer.values(), default=0), per_obs_max_support),
         "non_css": non_css,
         "mixed_sector_cx": mixed_sector_cx,
         "plaquette_mismatch": plaquette_mismatch,

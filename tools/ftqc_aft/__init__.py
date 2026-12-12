@@ -33,7 +33,12 @@ from .aft_factories import (
 from .aft_compose import (
     certify_aft_compose,
     eval_aft_ft_bound,
+    eval_aft_placed_ft_bound,
 )
+from .placed_schema import ENGINE_PLACED, SCHEMA_PLACED
+from .placed_compiler import compile_placed_aft_spec
+from .placed_verify import verify_placed_spec
+from .baseline_all2all import compile_all2all_dround_baseline
 
 __all__ = [
     "SCHEMA_CIRCUIT",

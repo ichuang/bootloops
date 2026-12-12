@@ -1138,16 +1138,36 @@ def verify_registry_aft_lop_term(
     claimed_d = term.get("distance")
     if claimed_d is not None and int(claimed_d) > ver["d_circ"]:
         raise ValueError(f"AFT-DISTANCE-COLLAPSE: claimed distance={claimed_d} > verified {ver['d_circ']}")
+    req_supp = term.get("required_support")
+    if req_supp is not None and int(req_supp) > int(ver["active_support_size"]):
+        raise ValueError(
+            f"AFT-LOP-SUPPORT-UNDERCOUNT: {reg_id!r} active_support_size={ver['active_support_size']} < required {req_supp}"
+        )
+    req_rse = term.get("required_r_se")
+    if req_rse is not None and int(req_rse) > int(ver["r_se"]):
+        raise ValueError(
+            f"AFT-DISTANCE-COLLAPSE: {reg_id!r} r_se={ver['r_se']} < required {req_rse}"
+        )
+    entry_sec = str(entry.get("sector", "XZ")).upper()
+    claimed_sec = term.get("sector")
+    if claimed_sec is not None:
+        c_sec_u = str(claimed_sec).upper()
+        if entry_sec != "XZ" and c_sec_u != entry_sec:
+            raise ValueError(
+                f"REGISTRY-PARAM-MISMATCH: {reg_id!r} sector={entry_sec!r} != claimed {c_sec_u!r}"
+            )
     _record_hit({
         "registry_id": reg_id,
         "kind": "aft_lop_cert",
         "sha256": sha,
         "d_circ": ver["d_circ"],
+        "active_support_size": int(ver["active_support_size"]),
         "ler_hi_exact": f"{ver['ler_exact'].numerator}/{ver['ler_exact'].denominator}",
     })
     return {
         "registry_id": reg_id,
         "sha256": sha,
-        "sector": str(term.get("sector", entry.get("sector", "XZ"))).upper(),
+        "sector": entry_sec if claimed_sec is None else str(claimed_sec).upper(),
+        "max_active_support": int(ver["active_support_size"]),
         **ver,
     }

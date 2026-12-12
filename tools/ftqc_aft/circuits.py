@@ -182,7 +182,7 @@ def build_aft_surface_circuit(
         elif kind == "SDG":
             b = int(item[1])
             _append_layer_with_data_idles([("SDG", b * stride + q) for q in range(n_q)])
-            epoch_gates.append((len(layers) - 1, "S", b))
+            epoch_gates.append((len(layers) - 1, "SDG", b))
         elif kind == "CX":
             _emit_cx(int(item[1]), int(item[2]))
         elif kind == "CZ":

@@ -24,9 +24,12 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import copy
 import hashlib
 import json
 import sys
+
+_QASM3_ARITH_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 from fractions import Fraction
 from math import comb
 from pathlib import Path
@@ -68,6 +71,7 @@ ENGINE_VERSIONS = {
     "concat-rs-uhr": "concat-rs-uhr-1",
     "concat-2d-grid": "concat-2d-grid-1",
     "aft-correlated-cert": "aft-correlated-cert-1",
+    "aft-correlated-cert-2": "aft-correlated-cert-2",
     "composed-zones": "composed-zones-1",
 }
 _V4_QLDPC_SCHEMES = frozenset(
@@ -422,18 +426,36 @@ def _run_logical_checks(checks: list, ft_program: dict | None = None, *, strict_
             pspec = chk.get("problem_spec")
             if not isinstance(pspec, dict):
                 raise ValueError(f"logical_checks[{idx}] qasm3-arith requires dict 'problem_spec'")
-            ares = verify_arithmetic_qasm3(
-                qasm_text,
-                pspec,
-                solver=chk.get("solver"),
-                timeout=int(chk.get("timeout", 600)),
-                max_monomials=int(chk.get("max_monomials", 8192)),
-                include_dag_summary=strict_v4,
+            q_solver = chk.get("solver")
+            q_timeout = int(chk.get("timeout", 600))
+            q_maxm = int(chk.get("max_monomials", 8192))
+            q_ck = (
+                hashlib.sha256(qasm_text.encode("utf-8")).hexdigest(),
+                json.dumps(pspec, sort_keys=True, separators=(",", ":")),
+                None if q_solver is None else str(q_solver),
+                q_timeout,
+                q_maxm,
+                bool(strict_v4),
             )
-            if not ares.get("valid", False):
-                raise ValueError(
-                    f"logical_checks[{idx}] qasm3-arith failed verification: {ares.get('findings')}"
+            cached_ares = _QASM3_ARITH_CACHE.get(q_ck)
+            if cached_ares is not None:
+                ares = copy.deepcopy(cached_ares)
+            else:
+                ares = verify_arithmetic_qasm3(
+                    qasm_text,
+                    pspec,
+                    solver=q_solver,
+                    timeout=q_timeout,
+                    max_monomials=q_maxm,
+                    include_dag_summary=strict_v4,
                 )
+                if not ares.get("valid", False):
+                    raise ValueError(
+                        f"logical_checks[{idx}] qasm3-arith failed verification: {ares.get('findings')}"
+                    )
+                if len(_QASM3_ARITH_CACHE) >= 16:
+                    _QASM3_ARITH_CACHE.pop(next(iter(_QASM3_ARITH_CACHE)))
+                _QASM3_ARITH_CACHE[q_ck] = copy.deepcopy(ares)
             q_entry = {
                 "kind": "qasm3-arith",
                 "name": chk.get("name", f"qasm3_{idx}"),
@@ -1855,6 +1877,7 @@ def _eval_ft_bound(
     raw_schedule: dict | None = None,
     connectivity: str | None = None,
     deferred_netlist_audit: bool = False,
+    raw_spec: dict | None = None,
 ) -> tuple[Fraction, dict]:
     if not isinstance(ft_spec, dict) or "engine" not in ft_spec:
         raise ValueError("ft_bound must be a dict with an engine")
@@ -3998,6 +4021,24 @@ def _eval_ft_bound(
             deferred_netlist_audit=deferred_netlist_audit,
         )
 
+    if eng == "aft-correlated-cert-2":
+        from ftqc_aft.aft_compose import eval_aft_placed_ft_bound
+
+        eff_rates = noise_rates if noise_rates is not None else {k: p for k in NOISE_RATE_KEYS}
+        return eval_aft_placed_ft_bound(
+            ft_spec,
+            p,
+            noise_model,
+            sched_info,
+            closed_box,
+            strict=strict,
+            strict_v4=strict_v4,
+            noise_rates=eff_rates,
+            raw_schedule=raw_schedule,
+            connectivity=connectivity,
+            raw_spec=raw_spec,
+        )
+
     raise ValueError(f"unknown ft_bound engine {eng!r}")
 
 
@@ -4203,7 +4244,7 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
         if smode == "explicit-ticks":
             sched_info = _validate_explicit_ticks(sched, interface, hardware, connectivity)
         elif smode == "macro-boxes":
-            if isinstance(spec.get("ft_bound"), dict) and spec["ft_bound"].get("engine") == "aft-correlated-cert" and connectivity != "All-to-All":
+            if isinstance(spec.get("ft_bound"), dict) and spec["ft_bound"].get("engine") in ("aft-correlated-cert", "aft-correlated-cert-2") and connectivity != "All-to-All":
                 raise ValueError(f"AFT-CONNECTIVITY-VIOLATION: aft-correlated-cert requires All-to-All, got {connectivity!r}")
             sched_info = _validate_macro_boxes(sched, interface, hardware, connectivity, closed_box, strict=strict)
             if strict and connectivity == "2D-Grid":
@@ -4238,6 +4279,7 @@ def _algorithm_cert_result_inner(spec: dict) -> dict:
             raw_schedule=sched,
             connectivity=connectivity,
             deferred_netlist_audit=_has_deferred_nl,
+            raw_spec=spec,
         )
         from .lowering_audit import audit_lowering
 
