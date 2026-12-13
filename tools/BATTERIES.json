@@ -176,6 +176,10 @@
     "cmd": "python3 selftest.py",
     "cwd": "package"
   },
+  "lppm_reference": {
+    "cmd": "python3 tools/lppm_reference/selftest.py",
+    "cwd": "root"
+  },
   "maxcut": {
     "cmd": "python3 -m maxcut.decisive_validate && python3 -m maxcut.de_transport --selftest",
     "cwd": "root"
