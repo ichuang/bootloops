@@ -1206,6 +1206,11 @@ ENTRY = entry(
         res_f = exact_fraction(big_dec, "big_dec")
         self.assertGreater(res_f.denominator, 10 ** 1000)
 
+        from ftqc_lang.units import precheck_int_pow
+
+        with self.assertRaisesRegex(ValueError, "min_bits"):
+            precheck_int_pow(1 << 1024, 1024, max_int_bits=1 << 16)
+
     def test_C133_knill_endpoint_closure_and_deficits(self) -> None:
         import copy
         from fractions import Fraction
@@ -3000,6 +3005,30 @@ ENTRY = entry(problem=prob, qasm=q, zones=[z0], factories=[f0], bridges=[], cons
                 out = json.loads(proc.stdout)
                 self.assertEqual(out.get("code"), "ARITH-BINDING-FORBIDDEN-KIND", out)
 
+        from ftqc_lang.ir import eval_ftq_to_ir
+        from ftqc_lang.lower import lower_ir_to_spec
+
+        bad_kind_src = self._valid_surface_hybrid_source().replace(
+            "QASM = qasm_ref(\"circuit.qasm\", ",
+            "QASM = qasm_ref(\"circuit.qasm\", kind=\"block-program\", ",
+            1,
+        )
+        with self.assertRaisesRegex(ValueError, "ARITH-BINDING-FORBIDDEN-KIND"):
+            eval_ftq_to_ir(bad_kind_src, qasm_override=SAMPLE_QASM_ADD2)
+
+        bad_dict_src = self._valid_surface_hybrid_source().replace(
+            "ENTRY = entry(",
+            "QASM = {**QASM, \"spec_extras\": {\"qasm3\": \"evil\"}}\nENTRY = entry(",
+            1,
+        )
+        with self.assertRaisesRegex(ValueError, "SPEC-EXTRAS-RESERVED-KEY"):
+            eval_ftq_to_ir(bad_dict_src, qasm_override=SAMPLE_QASM_ADD2)
+
+        ir_se_bad = copy.deepcopy(_ir_ok)
+        ir_se_bad["qasm"]["spec_extras"] = {"qasm3": "evil"}
+        with self.assertRaisesRegex(ValueError, "SPEC-EXTRAS-RESERVED-KEY"):
+            lower_ir_to_spec(ir_se_bad, qasm_text=SAMPLE_QASM_ADD2)
+
     def test_C149_b3_trust_boundary_registry_fail_closed(self) -> None:
         import copy
         from ftqc_lang.ir import compile_ftq_source
@@ -3036,6 +3065,11 @@ ENTRY = entry(problem=prob, qasm=q, zones=[z0], factories=[f0], bridges=[], cons
         with self.assertRaisesRegex(ValueError, "UNCLASSIFIED-CONTESTANT-FIELD"):
             audit_composed_zones_ft_bound(ft_bad, strict=True)
 
+        ir_se_unk = copy.deepcopy(ir_ok)
+        ir_se_unk["qasm"]["spec_extras"] = {"unclassified_extra_cheat": 1}
+        with self.assertRaisesRegex(ValueError, "UNCLASSIFIED-CONTESTANT-FIELD"):
+            audit_ir_trust_boundary(ir_se_unk, strict=True)
+
     def test_C150_b4_pct_format_bomb_refused(self) -> None:
         import time
         from ftqc_lang.ast_sandbox import eval_ftq_source
@@ -3052,6 +3086,15 @@ ENTRY = entry(problem=prob, qasm=q, zones=[z0], factories=[f0], bridges=[], cons
                 eval_ftq_source(bomb_src, return_env=True)
             dt_ns = time.monotonic_ns() - t0
             self.assertLess(dt_ns, 500_000_000)
+
+        import ast
+        from ftqc_lang.ast_sandbox import _validate_ast
+
+        for bad_f_src in ('x = f"{1:01000000d}"', 'x = f"{1!r}"'):
+            with self.assertRaisesRegex(ValueError, "SANDBOX-FORBIDDEN"):
+                _validate_ast(ast.parse(bad_f_src, mode="exec"))
+        with self.assertRaisesRegex(ValueError, "SANDBOX-FORBIDDEN"):
+            eval_ftq_source('x = f"{1:0100d}"', return_env=True)
 
     def test_C151_b4_container_closure_and_huge_scalar_str(self) -> None:
         import os
@@ -3254,6 +3297,16 @@ cnt = len(d)
         range_src = "y = 1 << 65536\nxs = list(range(y, y + 50000))\n"
         with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
             eval_ftq_source(range_src, max_int_bits=None, max_arith_gas=50_000_000, return_env=True)
+
+        from ftqc_lang.units import precheck_int_mul
+
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+            eval_ftq_source("x = (1 << 4095) + (1 << 4095)", max_int_bits=4096, return_env=True)
+        with self.assertRaisesRegex(ValueError, "operand bit_lengths"):
+            precheck_int_mul(1 << 4096, 3, max_int_bits=4096)
+        rat_dos_src = "r = rat((1 << 4096) + 1, 3)\ninc = rat((1 << 4096) + 3, 5)\nfor i in range(60):\n    r = r + inc\n"
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT: arithmetic gas"):
+            eval_ftq_source(rat_dos_src, max_int_bits=None, max_arith_gas=100_000, return_env=True)
 
     def test_C155_b5_judge_harness_and_problem_override_pin(self) -> None:
         import hashlib
@@ -3721,6 +3774,20 @@ cnt = len(d)
             with self.assertRaisesRegex(ValueError, "MANIFEST-INTEGRITY-FAIL"):
                 verify_and_load_cache(cpath, mpath, expected_bundle_digest="f" * 64)
 
+            import json
+            from ftqc_lang.cert_cache import sha256_bytes, sha256_obj
+
+            save_verified_cache(cpath, mpath, entries, bundle_digest="f" * 64)
+            tamper_doc = json.loads(cpath.read_text(encoding="utf-8"))
+            tamper_doc["entries"][key]["verdict"] = "INVALID"
+            cpath.write_text(json.dumps(tamper_doc, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+            tamper_man = json.loads(mpath.read_text(encoding="utf-8"))
+            tamper_man["cache_sha256"] = sha256_bytes(cpath.read_bytes())
+            tamper_man["entries_sha256"] = sha256_obj(tamper_doc["entries"])
+            mpath.write_text(json.dumps(tamper_man, indent=2, sort_keys=True, allow_nan=False) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "record_sha256 tamper"):
+                verify_and_load_cache(cpath, mpath, expected_bundle_digest="f" * 64)
+
             save_verified_cache(cpath, mpath, entries, bundle_digest="f" * 64)
             mpath.unlink()
             with self.assertRaisesRegex(ValueError, "MANIFEST-INTEGRITY-FAIL"):
@@ -3827,10 +3894,15 @@ cnt = len(d)
         with self.assertRaisesRegex(ValueError, "ARITH-BINDING-SPLIT"):
             compile_ftq_source(src_split, qasm_override=SAMPLE_QASM_ADD2)
 
-        _ir_ok, sp_ok = compile_ftq_source(
+        ir_tb_ok, sp_ok = compile_ftq_source(
             self._valid_surface_hybrid_source(active_ticks=640, bridge_qubits=98, conn="All-to-All"),
             qasm_override=SAMPLE_QASM_ADD2,
         )
+        from ftqc_lang.trust_boundary import audit_ir_trust_boundary
+        ir_tb_bad = copy.deepcopy(ir_tb_ok)
+        ir_tb_bad["qasm"]["extra_checks"] = [{"kind": "qasm3-arith", "name": "spoof"}]
+        with self.assertRaisesRegex(ValueError, "ARITH-BINDING-SPLIT"):
+            audit_ir_trust_boundary(ir_tb_bad, strict=True)
         extra_chk = copy.deepcopy(sp_ok["logical_checks"][0])
         extra_chk["qasm3"] = extra_chk["qasm3"] + "\n// extra"
         sp_ok["logical_checks"].append(extra_chk)
