@@ -89,10 +89,22 @@ no-float check, plus:
   (simulator stubbed), pinning scheduling details the functional tests cannot see;
 - `test_golden.py`: the 15 benchmark compute witnesses, byte for byte (needs
   `LPPM_COMP`; benchmark 09 also needs `LPPM_BP_AES`).
+- `test_cge_uncompute.py`: Stride-2 Cubic Ghost Exorcism (`cge_uncompute.py`)
+  algebraic factorization/run/shift checks (P0), `n=4,6,8` controlled modular
+  adder L-PPM circuits vs `sim.py` (P1, P2, P7), planted corruptions (P3, P4),
+  80-digit exact cost reconciliation (P8), and (when `LPPM_COMP` is set)
+  `11_ecc_p256_cmodadd/track2` Bot-45 transform + `track1` CGE audit.
 
 Regenerate a golden digest only after an intended schedule change
 (`LPPM_MINIGOLDEN_PRINT=1`; `p9/golden_gen.py` in the campaign folder). Tests that need a competition checkout (benchmark data) run only
 when `LPPM_COMP` points to one and are skipped by name otherwise.
+
+4. **Cubic Ghost Exorcism (`cge_uncompute.py`).** Zero-float Stride-2 (and
+   general Stride-B) carry-uncomputation primitives, small-width controlled
+   modular adder builders, 80-digit `Decimal` DAG/buffer/factory cost
+   reconciliation (`reconcile_exact_cost`, `analytic_cge_extension_80d`), and
+   window-selective dual-chain schedule/factory DAG transformation
+   (`transform_track2_cge`, `audit_track1_cge`) for `11_ecc_p256_cmodadd`.
 
 ## PROVENANCE
 
