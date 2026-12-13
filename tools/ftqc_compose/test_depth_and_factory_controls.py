@@ -825,6 +825,15 @@ class TestDepthAndFactoryControls(unittest.TestCase):
         s4_m22["cert_schema"] = CERT_SCHEMA_V4
         s4_m22["schedule"]["clock_unit"] = "surface_rounds"
         s4_m22["lowering_map"]["nonclifford_op_ticks"] = 1
+        s4_m22["target_eps"] = "1/2"
+        s4_m22["lowering_map"]["magic_resource_weights"] = {"CCX": 4, "AND": 4, "CCZ": 4, "T": 1, "TDG": 1}
+        s4_m22["ft_bound"]["consumed_resources"]["t_d2"] = 4
+        for _bx in s4_m22["schedule"]["boxes"]:
+            if _bx.get("kind") == "factory":
+                _bx["produces"]["deliveries"] = 4
+                _bx["produces"]["retry_cap"] = 1
+            elif _bx.get("kind") == "active" and _bx.get("consumes"):
+                _bx["consumes"][0]["count"] = 4
         res_m22 = evaluate(s4_m22)
         self.assertEqual(res_m22["status"], "certified")
         self.assertEqual(res_m22["clock_kappa"], 6)

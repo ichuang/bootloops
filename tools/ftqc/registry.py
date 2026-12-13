@@ -342,12 +342,25 @@ def verify_registry_cluster_term(
     sec_raw = entry.get("sector") or cert_body.get("sector") or qs_meta.get("sector", qs_meta.get("basis", ""))
     sec_str = str(sec_raw).upper() if sec_raw else ("XZ" if qs_meta else "")
     circuit_kind = str(entry.get("circuit_kind") or cert_body.get("circuit_kind") or qs_meta.get("circuit_kind", ""))
+    d_raw = (
+        entry.get("d_eff")
+        or entry.get("d_lb")
+        or entry.get("distance")
+        or cert_body.get("d_eff")
+        or cert_body.get("d_lb")
+        or cert_body.get("distance")
+        or qs_meta.get("d_eff")
+        or qs_meta.get("d_lb")
+        or qs_meta.get("distance")
+    )
+    d_eff = max(3, int(d_raw)) if d_raw is not None else max(3, 2 * int(r_cert) + 1)
     return {
         "registry_id": reg_id,
         "sha256": sha,
         "code": code_name,
         "sector": sec_str,
         "circuit_kind": circuit_kind,
+        "d_eff": d_eff,
         "window_ticks": _win_ticks if _win_ticks > 0 else 20,
         "physical_qubits_per_block": _phys_blk_q,
         "model_scope": model_scope,

@@ -163,6 +163,31 @@ def problem_ref(
     }
 
 
+RESERVED_SPEC_EXTRAS_KEYS = frozenset({
+    "kind",
+    "name",
+    "path",
+    "sha256",
+    "qasm_path",
+    "qasm_sha256",
+    "problem_spec",
+    "qasm3",
+    "algorithm",
+    "modulus",
+    "bits",
+    "expected_output",
+    "input_bits",
+    "output_bits",
+    "calls",
+    "shots",
+    "verify_mode",
+    "spec",
+    "arith_spec",
+    "oracle",
+    "circuit",
+})
+
+
 def qasm_ref(
     path: str = "circuit.qasm",
     *,
@@ -178,6 +203,12 @@ def qasm_ref(
         raise ValueError("qasm_ref.path must be a non-empty string")
     if sha256 is not None and (not isinstance(sha256, str) or len(sha256) != 64):
         raise ValueError("HASH-MISMATCH: qasm_ref.sha256 must be 64-hex string")
+    norm_extras = normalize_exact(spec_extras or {}, "qasm.spec_extras")
+    if not isinstance(norm_extras, dict):
+        raise ValueError("qasm_ref.spec_extras must be a dict")
+    bad_reserved = sorted(k for k in norm_extras if str(k) in RESERVED_SPEC_EXTRAS_KEYS)
+    if bad_reserved:
+        raise ValueError(f"SPEC-EXTRAS-RESERVED-KEY: forbidden key(s) {bad_reserved!r} in qasm.spec_extras")
     return {
         "_ftql_kind": "qasm_ref",
         "kind": str(kind),
@@ -493,7 +524,7 @@ def bridge(
         raise ValueError(f"UNKNOWN-BRIDGE-KIND: {kind!r} not in {sorted(valid_kinds)}")
     bq = None if _is_auto(bridge_qubits) else exact_pos_int(qubits_to_int(bridge_qubits), f"bridge({bridge_id}).bridge_qubits")
     lat_in = latency if latency is not None else latency_ticks
-    lat = _require_ticks_int(lat_in, f"bridge({bridge_id}).latency") if lat_in is not None else 0
+    lat = None if (lat_in is None or _is_auto(lat_in)) else _require_ticks_int(lat_in, f"bridge({bridge_id}).latency")
     if connectivity is not None and connectivity not in CONNECTIVITIES:
         raise ValueError(f"HYBRID-CONNECTIVITY-VIOLATION: bridge {bridge_id!r} connectivity {connectivity!r} invalid")
     err_str = rat_str(exact_fraction(error_upper, f"bridge({bridge_id}).error_upper")) if error_upper is not None else None

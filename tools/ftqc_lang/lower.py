@@ -6,6 +6,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from .types import RESERVED_SPEC_EXTRAS_KEYS
 from .units import reject_floats
 
 
@@ -56,7 +57,7 @@ def lower_ir_to_spec(
         "connectivity": meta["connectivity"],
         "intrinsic": prob["intrinsic"],
         "target_eps": meta["target_eps"],
-        "strict_less": bool(meta.get("strict_less", True)),
+        "strict_less": bool(meta.get("strict_less", False)),
         "schedule": sched,
     }
     if meta.get("noise_rates") is not None:
@@ -99,6 +100,8 @@ def lower_ir_to_spec(
         if qtxt is not None:
             chk["qasm3"] = qtxt
         for ek, ev in (qspec.get("spec_extras") or {}).items():
+            if str(ek) in RESERVED_SPEC_EXTRAS_KEYS:
+                raise ValueError(f"SPEC-EXTRAS-RESERVED-KEY: forbidden key {ek!r} in qasm.spec_extras")
             chk[ek] = ev
         logical_checks.append(chk)
         for extra_chk in qspec.get("extra_checks") or []:

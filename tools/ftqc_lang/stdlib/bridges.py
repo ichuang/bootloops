@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..types import bridge
-from ..units import ticks
+from ..units import exact_pos_int, ticks
 
 
 def knill_barrier_bridge(
@@ -29,7 +29,7 @@ def knill_barrier_bridge(
         source=source,
         target=target,
         bridge_qubits=bridge_qubits,
-        latency=ticks(6) if latency is None else latency,
+        latency=latency,
         connectivity=connectivity,
         count=count,
         distance=distance,
@@ -65,7 +65,7 @@ def teleport_bridge(
         source=source,
         target=target,
         bridge_qubits=bridge_qubits,
-        latency=ticks(12) if latency is None else latency,
+        latency=latency,
         connectivity=connectivity,
         count=count,
         registry_id=registry_id,
@@ -96,7 +96,7 @@ def lattice_surgery_bridge(
         source=source,
         target=target,
         bridge_qubits=(2 * d_val * d_val) if bridge_qubits is None else bridge_qubits,
-        latency=ticks(6 * d_val) if latency is None else latency,
+        latency=ticks(6 * (exact_pos_int(b_rounds, "lattice_surgery_bridge.b_rounds") if b_rounds is not None else d_val)) if latency is None else latency,
         connectivity=connectivity,
         count=count,
         distance=d_val,

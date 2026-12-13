@@ -137,7 +137,7 @@ def lift_spec_to_ftq(
         f'    noise_model={json.dumps(spec["noise_model"])}',
         f'    p={_format_rat_expr(spec["p"])}',
         f'    target_eps={te_expr}',
-        f'    strict_less={bool(spec.get("strict_less", True))!r}',
+        f'    strict_less={bool(spec.get("strict_less", False))!r}',
         f'    intrinsic={_format_ftq_value(spec.get("intrinsic", {"mode": "exact-zero"}), 4)}',
     ])
     if spec.get("division_name") is not None:

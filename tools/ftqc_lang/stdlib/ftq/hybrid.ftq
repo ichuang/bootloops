@@ -1,12 +1,12 @@
 # FTQL stdlib qLDPC+AFT hybrid helpers (pure sandboxed FTQL)
-def make_knill_bus(source="mem_pp104", target="aft_alu", distance=11, bridge_id="knill_barrier_bus"):
+def make_knill_bus(source="mem_pp104", target="aft_alu", distance=11, bridge_id="knill_barrier_bus", latency=None):
     return bridge(
         bridge_id,
         "placement_b_knill",
         source=source,
         target=target,
         bridge_qubits="auto",
-        latency=ticks(6),
+        latency=latency,
         connectivity="All-to-All",
         count="auto",
         distance=distance,

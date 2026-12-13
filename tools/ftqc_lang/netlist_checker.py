@@ -495,6 +495,7 @@ def verify_placed_netlist(
     barrier_intervals_detail: list[dict[str, Any]] = []
     total_barrier_cuts = 0
     window_meta_by_id: dict[str, dict[str, Any]] = {}
+    window_block_spans: list[dict[str, Any]] = []
 
     for w_idx, w in enumerate(placed_windows):
         wid = str(w.get("id", f"w_{w_idx}"))
@@ -726,6 +727,19 @@ def verify_placed_netlist(
             "cert_kind": ckind_w,
             "window_ticks": wt,
         }
+        window_block_spans.append({
+            "id": wid,
+            "kind": ckind_w,
+            "role": str(w.get("role", "")),
+            "blocks": sorted({int(b) for b in blocks}),
+            "op_count": max(len(covered_here), len(w.get("ops") or [])),
+            "window_ticks": wt,
+            "span_ticks": int(te) - int(ts),
+            "count": int(w.get("count", 1) or 1),
+            "is_pauli": all_pauli_or_reset,
+            "is_meas": all_meas,
+            "has_2q": has_2q,
+        })
         ops_per_window[wid] = len(covered_here)
 
     # Active/idle windows cannot overlap each other on shared blocks (O(W log W))
@@ -1187,7 +1201,7 @@ def verify_placed_netlist(
                 f"AFT-LOP-SUPPORT-UNDERCOUNT: window {wid!r} certifies |S|={cert_s} < Clifford pullback |S|={comp_s}"
             )
         if sector_mixed_by_win.get(wid, False):
-            if ckind not in ("cluster_cert", "surface_peierls", "symplectic_cluster_cert"):
+            if ckind not in ("cluster_cert", "percolation_cert", "surface_peierls", "symplectic_cluster_cert"):
                 # Enforce Rule P-B cluster cert when H/CZ/S mixes X/Z sectors without a barrier cut
                 if not w.get("cluster_fallback_registry_id"):
                     raise ValueError(
@@ -1209,7 +1223,7 @@ def verify_placed_netlist(
                 min_active_wt_by_role["measure"] = wt_cur if "measure" not in min_active_wt_by_role else min(min_active_wt_by_role["measure"], wt_cur)
             if ckind == "surface_lop":
                 nontrivial_lop_count += 1
-            elif ckind in ("cluster_cert", "surface_peierls", "symplectic_cluster_cert"):
+            elif ckind in ("cluster_cert", "percolation_cert", "surface_peierls", "symplectic_cluster_cert"):
                 nontrivial_cluster_count += 1
         max_sup_by_kind[ckind] = max(max_sup_by_kind.get(ckind, 1), comp_s)
         if "d" in cert:
@@ -1244,6 +1258,7 @@ def verify_placed_netlist(
         max_mem_seg_b = 0
         has_straddle_b = False
         has_act_mem_gap_b = False
+        epochs_b: list[dict[str, Any]] = []
 
         for seg_a, seg_b in bf_spans:
             seg_wins = [w for w in nwins_b if w["t_start"] >= seg_a and w["t_end"] <= seg_b]
@@ -1289,6 +1304,8 @@ def verify_placed_netlist(
                 if e_b <= e_a:
                     continue
                 non_virt = [w for w in e_wins if not w["is_pauli"] and not w["is_meas"]]
+                n_act_ep = sum(1 for w in non_virt if not w["is_idle"])
+                epochs_b.append({"e_a": e_a, "e_b": e_b, "n_act": n_act_ep})
                 if not non_virt:
                     max_mem_seg_b = max(max_mem_seg_b, e_b - e_a)
                 elif len(non_virt) == 1:
@@ -1316,6 +1333,7 @@ def verify_placed_netlist(
             "has_active_mem_gap": has_act_mem_gap_b,
             "barrier_cuts": len(bars_b),
             "multi_block_desync": None,
+            "epochs": epochs_b,
         }
 
     for wid, seg_map in win_seg_by_block.items():
@@ -1355,6 +1373,12 @@ def verify_placed_netlist(
         "max_barrier_rounds": max_b_rounds or 0,
         "min_barrier_ancillas": min_b_anc or 0,
         "block_ids_used": sorted(all_win_blocks),
+        "nonpauli_op_wires": [
+            (str(op["kind"]), tuple(int(q) for q in op["qubits"]))
+            for op in expanded_ops
+            if op["kind"] not in ("x", "y", "z", "id")
+        ],
+        "window_block_spans": window_block_spans,
         "per_block_audit": per_block_audit,
     }
 

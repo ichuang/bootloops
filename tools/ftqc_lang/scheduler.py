@@ -433,6 +433,8 @@ def _synthesize_placed_factories_schedule(
     sched_cfg: dict[str, Any],
     fac_lookup: dict[str, dict[str, Any]],
     problem_meta: dict[str, Any] | None = None,
+    *,
+    strict: bool = False,
 ) -> dict[str, Any]:
     placed_map = dict(sched_cfg.get("placed_factories") or {})
     verified_pf: dict[str, dict[str, Any]] = {}
@@ -485,6 +487,7 @@ def _synthesize_placed_factories_schedule(
             noise_rates=f_nr,
             connectivity=pf_conn,
             require_certified_oracles=False,
+            strict=strict,
         )
         verified_pf[rkind] = pf_audit
         n_del_out = int(pf_audit["deliveries"])
@@ -587,7 +590,7 @@ def compile_and_verify_schedule_and_lowering(
     elif skind == "pooled":
         sched = _synthesize_pooled_schedule(sched_cfg, fac_lookup)
     elif skind == "placed-factories":
-        sched = _synthesize_placed_factories_schedule(sched_cfg, fac_lookup, problem_meta=problem_meta)
+        sched = _synthesize_placed_factories_schedule(sched_cfg, fac_lookup, problem_meta=problem_meta, strict=strict_v4)
     elif skind == "macro-boxes":
         sched = {
             "mode": "macro-boxes",
@@ -715,6 +718,19 @@ def compile_and_verify_schedule_and_lowering(
             lmap["live_duration_ticks"] = d_ticks
 
         res_equiv = lmap.get("resource_to_magic_units", {})
+        if isinstance(res_equiv, dict):
+            for rk_e, rv_e in res_equiv.items():
+                if type(rv_e) is not int or rv_e != 1:
+                    raise ValueError(
+                        f"MAGIC-UNIT-OVERRIDE-FORBIDDEN: resource_to_magic_units[{rk_e!r}]={rv_e!r} != 1 forbidden under ftqc_algo_cert-4"
+                    )
+        magic_w = lmap.get("magic_resource_weights")
+        if isinstance(magic_w, dict):
+            for mk in ("T", "TDG", "AND", "CCX", "CCZ", "CSWAP"):
+                if mk in magic_w and (type(magic_w[mk]) is not int or magic_w[mk] < 1):
+                    raise ValueError(
+                        f"MAGIC-UNIT-OVERRIDE-FORBIDDEN: cannot weaken magic_resource_weights[{mk!r}]={magic_w[mk]!r} < 1"
+                    )
         cons_timeline: list[tuple[int, int]] = []
         for ab in active_boxes:
             c_units = sum(int(cs["count"]) * int(res_equiv.get(str(cs["kind"]), 1)) for cs in ab.get("consumes", []))

@@ -171,6 +171,7 @@ def _derive_certified_stage_oracle(
     noise_model: str,
     noise_rates: dict[str, Fraction],
     connectivity: str = "2D-Grid",
+    exhibition: bool = False,
 ) -> dict[str, Any]:
     """Re-derive certified factory stage metrics from BootLoops certifiers (function-local imports)."""
     from .receipt_contracts import verify_receipt_contract
@@ -229,7 +230,9 @@ def _derive_certified_stage_oracle(
         eps_out = _oracle_prob(der["output_error_exact"], "der.output_error_exact")
         if der.get("n_inputs") is not None:
             n_in_c = int(der["n_inputs"])
+        mk_sf = "ccz" if any(tok in scheme.lower() for tok in ("ccz", "ccx", "and2", "8-to-ccz")) else "t"
         return {
+            "magic_kind": mk_sf,
             "distance": dist_v,
             "unit_qubits": int(der["unit_qubits"]),
             "unit_ticks": int(der["unit_ticks"]),
@@ -252,6 +255,7 @@ def _derive_certified_stage_oracle(
         bf_spec["noise_rates"] = nr_strs
         der = certify_surface_borrowed_id_factory(bf_spec)
         return {
+            "magic_kind": str(der["magic_kind"]),
             "distance": exact_pos_int(der["distances"]["d_fac"], "der.d_fac"),
             "unit_qubits": int(der["unit_qubits"]),
             "unit_ticks": int(der["unit_ticks"]),
@@ -276,8 +280,16 @@ def _derive_certified_stage_oracle(
             problem_noise_model=noise_model,
             problem_noise_rates=noise_rates,
             problem_connectivity=connectivity,
+            exhibition=exhibition,
         )
         return {
+            "magic_kind": str(rc_info["magic_kind"]),
+            "receipt_contract": {
+                "schema": rc_info["schema"],
+                "sha256": rc_info["sha256"],
+                "model_scope": rc_info["model_scope"],
+                "role": "factory",
+            },
             "distance": int(rc_info["d_eff"]),
             "unit_qubits": int(rc_info["qubits"]),
             "unit_ticks": int(rc_info["ticks"]),
@@ -302,6 +314,8 @@ def verify_placed_factory_netlist(
     noise_rates: dict[str, Fraction] | None = None,
     connectivity: str = "2D-Grid",
     require_certified_oracles: bool = False,
+    strict: bool = False,
+    exhibition: bool = False,
 ) -> dict[str, Any]:
     """Verify a multi-stage placed-box factory netlist (`E3` / `P-FTQL-4`, zero floats, zero ast.Div)."""
     reject_floats(netlist, "placed_factory")
@@ -417,30 +431,6 @@ def verify_placed_factory_netlist(
                 raise ValueError(f"PLACED-STAGE-UNCERTIFIED: stage {sid!r} requires certified factory_spec")
             if physical_p is None or noise_model is None:
                 raise ValueError("PLACED-STAGE-UNCERTIFIED: oracle verification requires physical_p and noise_model")
-            eff_rates = noise_rates if noise_rates is not None else {k: physical_p for k in NOISE_RATE_KEYS}
-            cert = _derive_certified_stage_oracle(
-                fspec,
-                p=physical_p,
-                noise_model=noise_model,
-                noise_rates=eff_rates,
-                connectivity=connectivity,
-            )
-            if d_st < cert["distance"]:
-                raise ValueError(f"STAGE-DISTANCE-MISMATCH: stage {sid!r} distance {d_st} < oracle {cert['distance']}")
-            if uq < cert["unit_qubits"] or ut < cert["unit_ticks"]:
-                raise_refusal(
-                    "STAGE-FOOTPRINT-DEFICIT",
-                    f"STAGE-FOOTPRINT-DEFICIT: stage {sid!r} unit ({uq}x{ut}) < certified ({cert['unit_qubits']}x{cert['unit_ticks']})",
-                )
-            if k_out != cert["outputs_per_delivery"]:
-                raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: stage {sid!r} outputs_per_delivery {k_out} != {cert['outputs_per_delivery']}")
-            if st_norm.get("eps_cliff") is None:
-                st_norm["eps_cliff"] = rat_str(cert["eps_cliff"])
-            elif exact_fraction(st_norm["eps_cliff"], f"stage({sid}).eps_cliff") < cert["eps_cliff"]:
-                raise ValueError(f"STAGE-ERROR-UNDERSTATED: stage {sid!r} eps_cliff < oracle")
-            stage_certs[sid] = cert
-        elif st_norm.get("eps_cliff") is None:
-            st_norm["eps_cliff"] = "0"
 
         stages_by_id[sid] = st_norm
         all_boxes.append({"box_kind": "stage", "name": f"stage:{sid}", "q_start": qs, "q_end": qe, "t_start": ts, "t_end": te})
@@ -547,6 +537,15 @@ def verify_placed_factory_netlist(
             )
 
         retry_disjoint = bool(ed.get("retry_disjoint", True))
+        if strict and not retry_disjoint:
+            raise_refusal(
+                "SHARED-BATCH-RETRY-FORBIDDEN",
+                f"SHARED-BATCH-RETRY-FORBIDDEN: edge ({u_id}->{v_id}) forbids retry_disjoint=False in strict mode",
+                explanation={
+                    "code": "SHARED-BATCH-RETRY-FORBIDDEN",
+                    "entity": f"{u_id}->{v_id}",
+                },
+            )
         eps_shared = exact_fraction(ed.get("eps_shared", 0), f"edge({u_id}->{v_id}).eps_shared")
         if not retry_disjoint and ed.get("eps_shared") is None:
             raise_refusal(
@@ -765,11 +764,45 @@ def verify_placed_factory_netlist(
                 "eps_buf_exact": rat_str(ed["eps_buf"]),
             })
 
+    # 3b. Derive certified stage oracles ONLY after all fast structural/geometry/edge/delivery checks pass
+    eff_rates = noise_rates if noise_rates is not None else (
+        {k: physical_p for k in NOISE_RATE_KEYS} if physical_p is not None else {}
+    )
+    for sid in topo:
+        st_norm = stages_by_id[sid]
+        if require_certified_oracles or st_norm.get("factory_spec") is not None:
+            fspec = st_norm["factory_spec"]
+            cert = _derive_certified_stage_oracle(
+                fspec,
+                p=physical_p,
+                noise_model=noise_model,
+                noise_rates=eff_rates,
+                connectivity=connectivity,
+                exhibition=exhibition,
+            )
+            if st_norm["distance"] < cert["distance"]:
+                raise ValueError(f"STAGE-DISTANCE-MISMATCH: stage {sid!r} distance {st_norm['distance']} < oracle {cert['distance']}")
+            if st_norm["unit_qubits"] < cert["unit_qubits"] or st_norm["unit_ticks"] < cert["unit_ticks"]:
+                raise_refusal(
+                    "STAGE-FOOTPRINT-DEFICIT",
+                    f"STAGE-FOOTPRINT-DEFICIT: stage {sid!r} unit ({st_norm['unit_qubits']}x{st_norm['unit_ticks']}) < certified ({cert['unit_qubits']}x{cert['unit_ticks']})",
+                )
+            if st_norm["outputs_per_delivery"] != cert["outputs_per_delivery"]:
+                raise ValueError(f"FACTORY-FOOTPRINT-MISMATCH: stage {sid!r} outputs_per_delivery {st_norm['outputs_per_delivery']} != {cert['outputs_per_delivery']}")
+            if st_norm.get("eps_cliff") is None:
+                st_norm["eps_cliff"] = rat_str(cert["eps_cliff"])
+            elif exact_fraction(st_norm["eps_cliff"], f"stage({sid}).eps_cliff") < cert["eps_cliff"]:
+                raise ValueError(f"STAGE-ERROR-UNDERSTATED: stage {sid!r} eps_cliff < oracle")
+            stage_certs[sid] = cert
+        elif st_norm.get("eps_cliff") is None:
+            st_norm["eps_cliff"] = "0"
+
     # 4. Topological Bayes / unconditional error propagation + fault-aware retry exhaustion
     one = Fraction(1, 1)
     stage_eps_cond: dict[str, Fraction] = {}
     stage_p_acc_eff: dict[str, Fraction] = {}
     stage_summaries: dict[str, dict[str, Any]] = {}
+    nested_receipt_contracts: list[dict[str, Any]] = []
     retry_total = Fraction(0, 1)
 
     for sid in topo:
@@ -813,6 +846,22 @@ def verify_placed_factory_netlist(
                     raise ValueError(f"STAGE-ACCEPTANCE-OVERSTATED: stage {sid!r} p_acc > oracle p_acc_dist")
 
         err_mode = str(st.get("error_mode", "conditional")).lower()
+        if cert is not None and err_mode == "unconditional":
+            p_stage = exact_fraction(
+                st.get("p_acc", cert.get("p_acc_dist", cert["p_acc"]) if is_full_downstream else cert["p_acc"]),
+                f"stage({sid}).p_acc",
+            )
+            req_uncond = Fraction(0, 1) if is_full_downstream else (cert["eps_dist"] * p_stage)
+            if st.get("eps_uncond") is None:
+                raise ValueError(f"PLACED-STAGE-SPEC-INVALID: stage {sid!r} error_mode='unconditional' requires eps_uncond")
+            if exact_fraction(st["eps_uncond"], f"stage({sid}).eps_uncond") < req_uncond:
+                raise ValueError(
+                    f"STAGE-ERROR-UNDERSTATED: stage {sid!r} eps_uncond < oracle eps_dist * p_acc"
+                )
+            if require_certified_oracles or strict:
+                raise ValueError(
+                    f"PLACED-STAGE-SPEC-INVALID: stage {sid!r} cannot use error_mode='unconditional' with certified oracle"
+                )
         if st.get("eps_cond") is not None:
             if inc:
                 raise ValueError(
@@ -831,24 +880,44 @@ def verify_placed_factory_netlist(
             p_acc = exact_fraction(st["p_acc"], f"stage({sid}).p_acc")
             if p_acc <= 0 or p_acc > 1 or eps_dist < 0 or eps_dist > 1 or eps_cliff < 0 or eps_cliff > 1:
                 raise ValueError(f"PLACED-STAGE-SPEC-INVALID: stage {sid!r} conditional probabilities out of range")
-            p_acc_eff = (one - eps_pre) * (one - eps_cliff) * p_acc
-            if p_acc_eff <= 0:
-                raise_refusal("PLACED-ACCEPTANCE-COLLAPSED", f"PLACED-ACCEPTANCE-COLLAPSED: stage {sid!r} p_acc_eff <= 0")
-            num = eps_pre + (one - eps_pre) * ((one - eps_cliff) * p_acc * eps_dist + eps_cliff)
-            den = eps_pre + (one - eps_pre) * ((one - eps_cliff) * p_acc + eps_cliff)
-            eps_c = one if den <= 0 else min(one, _frac_div(num, den))
+            if str(noise_model or "").strip() in ("LS", "local-stochastic"):
+                # P-FTQL-4' general-LS additive union bound e = min(1, eps_pre + eps_cliff)
+                e_tot = min(one, eps_pre + eps_cliff)
+                one_minus_e = one - e_tot
+                p_acc_eff = one_minus_e * p_acc
+                if p_acc_eff <= 0:
+                    raise_refusal("PLACED-ACCEPTANCE-COLLAPSED", f"PLACED-ACCEPTANCE-COLLAPSED: stage {sid!r} p_acc_eff <= 0 under LS")
+                num = e_tot + one_minus_e * p_acc * eps_dist
+                den = e_tot + one_minus_e * p_acc
+                eps_c = one if den <= 0 else min(one, _frac_div(num, den))
+            else:
+                p_acc_eff = (one - eps_pre) * (one - eps_cliff) * p_acc
+                if p_acc_eff <= 0:
+                    raise_refusal("PLACED-ACCEPTANCE-COLLAPSED", f"PLACED-ACCEPTANCE-COLLAPSED: stage {sid!r} p_acc_eff <= 0")
+                num = eps_pre + (one - eps_pre) * ((one - eps_cliff) * p_acc * eps_dist + eps_cliff)
+                den = eps_pre + (one - eps_pre) * ((one - eps_cliff) * p_acc + eps_cliff)
+                eps_c = one if den <= 0 else min(one, _frac_div(num, den))
         elif err_mode == "unconditional":
             eps_uncond = exact_fraction(st["eps_uncond"], f"stage({sid}).eps_uncond")
             eps_cliff = exact_fraction(st.get("eps_cliff", 0), f"stage({sid}).eps_cliff")
             p_acc = exact_fraction(st["p_acc"], f"stage({sid}).p_acc")
             if p_acc <= 0 or p_acc > 1 or eps_uncond < 0 or eps_uncond > 1 or eps_cliff < 0 or eps_cliff > 1:
                 raise ValueError(f"PLACED-STAGE-SPEC-INVALID: stage {sid!r} unconditional probabilities out of range")
-            inner_acc = max(Fraction(0, 1), (one - eps_cliff) * p_acc - eps_uncond)
-            p_acc_eff = (one - eps_pre) * inner_acc
-            if p_acc_eff <= 0:
-                raise_refusal("PLACED-ACCEPTANCE-COLLAPSED", f"PLACED-ACCEPTANCE-COLLAPSED: stage {sid!r} p_acc_eff <= 0")
-            num = eps_pre + (one - eps_pre) * (eps_uncond + eps_cliff)
-            eps_c = min(one, _frac_div(num, p_acc_eff))
+            if str(noise_model or "").strip() in ("LS", "local-stochastic"):
+                e_tot = min(one, eps_pre + eps_cliff)
+                one_minus_e = one - e_tot
+                p_acc_eff = max(Fraction(0, 1), one_minus_e * max(Fraction(0, 1), p_acc - eps_uncond))
+                if p_acc_eff <= 0:
+                    raise_refusal("PLACED-ACCEPTANCE-COLLAPSED", f"PLACED-ACCEPTANCE-COLLAPSED: stage {sid!r} p_acc_eff <= 0 under LS")
+                num = min(one, e_tot + one_minus_e * eps_uncond)
+                eps_c = min(one, _frac_div(num, p_acc_eff))
+            else:
+                inner_acc = max(Fraction(0, 1), (one - eps_cliff) * p_acc - eps_uncond)
+                p_acc_eff = (one - eps_pre) * inner_acc
+                if p_acc_eff <= 0:
+                    raise_refusal("PLACED-ACCEPTANCE-COLLAPSED", f"PLACED-ACCEPTANCE-COLLAPSED: stage {sid!r} p_acc_eff <= 0")
+                num = eps_pre + (one - eps_pre) * (eps_uncond + eps_cliff)
+                eps_c = min(one, _frac_div(num, p_acc_eff))
         else:
             raise ValueError(f"PLACED-FACTORY-INVALID: stage {sid!r} error_mode={err_mode!r}")
 
@@ -860,7 +929,7 @@ def verify_placed_factory_netlist(
         stage_eps_cond[sid] = eps_c
         stage_p_acc_eff[sid] = p_acc_eff
         retry_total += exh_s
-        stage_summaries[sid] = {
+        st_sum: dict[str, Any] = {
             "stage_id": sid,
             "mode": st["mode"],
             "distance": st["distance"],
@@ -872,16 +941,32 @@ def verify_placed_factory_netlist(
             "p_acc_eff_exact": rat_str(p_acc_eff),
             "retry_exhaustion_exact": rat_str(exh_s),
         }
+        if cert is not None:
+            st_sum["magic_kind"] = cert.get("magic_kind", "")
+            rc_meta = cert.get("receipt_contract")
+            if isinstance(rc_meta, dict):
+                st_sum["model_scope"] = rc_meta["model_scope"]
+                nested_receipt_contracts.append({
+                    "entity": f"placed_stage:{sid}:{rc_meta['schema']}",
+                    "role": rc_meta["role"],
+                    "schema": rc_meta["schema"],
+                    "sha256": rc_meta["sha256"],
+                    "model_scope": rc_meta["model_scope"],
+                })
+        stage_summaries[sid] = st_sum
 
     retry_total = min(one, retry_total + eps_shared_total)
     out_st = stages_by_id[out_stage_id]
     eps_out = stage_eps_cond[out_stage_id]
+    out_cert = stage_certs.get(out_stage_id)
 
     return {
         "mode": "placed-factory-netlist",
         "Q_fac": q_fac,
         "D_fac": d_fac,
         "output_stage": out_stage_id,
+        "magic_kind": str(out_cert.get("magic_kind", "")) if out_cert else "",
+        "receipt_contracts": nested_receipt_contracts,
         "deliveries": out_st["n_del"],
         "outputs_per_delivery": out_st["outputs_per_delivery"],
         "output_error_exact": rat_str(eps_out),
