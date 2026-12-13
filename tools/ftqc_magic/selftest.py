@@ -44,7 +44,15 @@ from ftqc_magic import (  # noqa: E402
     build_canonical_t_factory,
     build_gf8_reed_solomon_ccz_factory,
     build_itogawa_short_check_schedule,
+    build_mm_2x2x,
     build_msc3_double_check_schedule,
+    build_multi_tofsharp,
+    build_pp_3x,
+    certify_z_distance_mitm,
+    small_r_upper_bound_fraction,
+    solve_odd_weights_cz_free,
+    to_binary_factory,
+    verify_triorthogonality,
     build_receipt,
     build_surface_escape_dem,
     build_tricycle_code,
@@ -484,6 +492,37 @@ def leg_n1_n6_sabotage_controls() -> str:
     return "N1..N6_all_refused_cleanly"
 
 
+
+def leg_l8_block_triorthogonal() -> str:
+    mm6 = build_mm_2x2x(6)
+    pp6 = build_pp_3x(6)
+    mm12 = build_mm_2x2x(12)
+    t4 = build_multi_tofsharp(4)
+    t6 = build_multi_tofsharp(6)
+    assert mm6.d_z == 4 and mm6.a4_nontriv == 27936
+    assert pp6.d_z == 4 and pp6.a4_nontriv == 27776
+    assert mm12.d_z == 4 and mm12.a4_nontriv == 89208 and mm12.r == 17
+    assert t4.d_z == 4 and t4.a4_nontriv == 29095 and t4.r == 9
+    assert t6.d_z == 4 and t6.a4_nontriv == 56562 and t6.r == 11
+    # Sabotage controls: odd M refusal, G1 flip refusal, drop check row
+    _assert_raises_refusal("BLOCK_TRIORTH_ERR", lambda: build_mm_2x2x(3))
+    _assert_raises_refusal("BLOCK_TRIORTH_ERR", lambda: verify_triorthogonality([mm6.g1[0] ^ 1] + list(mm6.g1[1:]), mm6.g0, mm6.n))
+    # Isolated P9 single-guard negative controls (each hits exactly one check)
+    _assert_raises_refusal("BLOCK_TRIORTH_ERR", lambda: verify_triorthogonality([], [0b0111], 4))  # odd check weight only
+    _assert_raises_refusal("BLOCK_TRIORTH_ERR", lambda: verify_triorthogonality([0b1111], [0b1111], 4))  # rank deficient only
+    _assert_raises_refusal("BLOCK_TRIORTH_ERR", lambda: verify_triorthogonality([0b0011], [0b0110], 4))  # odd pairwise overlap only
+    z = [sum(((x >> b) & 1) << x for x in range(16)) for b in range(4)]
+    _assert_raises_refusal("BLOCK_TRIORTH_ERR", lambda: verify_triorthogonality([z[0] & z[1], z[2]], [z[3]], 16))  # isolated G0 leak
+    # Cross-lineage BinaryFactory parity on M=2 (n=64)
+    mm2 = build_mm_2x2x(2)
+    bf = to_binary_factory(mm2)
+    dist_bf = bf.certify_distance(max_exact_weight=4, use_sat_if_available=False)
+    assert dist_bf.distance == 4 and dist_bf.leading_harmful_count == mm2.a4_nontriv
+    # Null check p=0 -> p_acc=1, P_block_upper=0
+    null_res = small_r_upper_bound_fraction(mm6.g0, mm6.n, [Fraction(0)] * mm6.n)
+    assert null_res["p_acc"] == Fraction(1) and null_res["P_block_upper"] == Fraction(0)
+    return "mm6/mm12/pp6/4xtof/6xtof_verified_and_sabotaged"
+
 def _run_mutant_probe() -> None:
     """Fast (<0.15s) probe executed inside isolated mutated copies for M1..M4."""
     # Covers M4 (ROUND_CEILING soundness):
@@ -587,6 +626,7 @@ def main(argv: list[str] | None = None) -> int:
         ("L5_cultivation_clifford_hooks", leg_l5_cultivation_clifford_hooks),
         ("L6_caliper_and_qldpc", leg_l6_caliper_and_qldpc),
         ("L7_pipeline_catalysis_bridges_and_cli", leg_l7_pipeline_catalysis_bridges_and_cli),
+        ("L8_block_triorthogonal", leg_l8_block_triorthogonal),
         ("N1_N6_sabotage_controls", leg_n1_n6_sabotage_controls),
         ("M1_M4_mutant_kills", leg_m1_m4_mutant_kills),
     ]
