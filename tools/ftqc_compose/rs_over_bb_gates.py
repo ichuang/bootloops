@@ -1525,7 +1525,7 @@ def design_path1_rs_over_bb_spec(
     p_str = str(problem["p"])
     p_val = Fraction(p_str)
     target_eps = Fraction(str(problem["target_eps"]))
-    strict_less = bool(problem.get("strict_less", True))
+    strict_less = bool(problem.get("strict_less", False))
     noise_model = str(problem.get("noise_model", "IID-Dep"))
     dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
     use_po: dict[str, Any] = (
@@ -2018,7 +2018,7 @@ def design_path2_rs_over_bb_spec(
     p_str = str(problem["p"])
     p_val = Fraction(p_str)
     target_eps = Fraction(str(problem["target_eps"]))
-    strict_less = bool(problem.get("strict_less", True))
+    strict_less = bool(problem.get("strict_less", False))
     noise_model = str(problem.get("noise_model", "IID-Dep"))
     dec_noise = "local-stochastic" if noise_model == "LS" else "depolarizing"
     react_lat = int(problem.get("latency_ticks", problem.get("reaction_latency_ticks", 0)))

@@ -206,6 +206,32 @@ def extract_claim(receipt: dict[str, Any], *, verify_claim_sha: bool = True) -> 
     if schema in ("ftqc_algo_cert-1", "ftqc_algo_cert-2", "ftqc_algo_cert-3", "ftqc_algo_cert-4"):
         return extract_algo_claim_from_result(receipt)
 
+    if schema == "ftqc_aft-factory-1":
+        stripped = {
+            k: v
+            for k, v in receipt.items()
+            if k not in ("bootloops", "tool", "source_sha256")
+        }
+        res = stripped.get("result")
+        if isinstance(res, dict):
+            res_c = dict(res)
+            for skey in ("stage1", "stage2"):
+                st_v = res_c.get(skey)
+                if isinstance(st_v, dict):
+                    st_c = dict(st_v)
+                    if st_c.get("fac_barrier_ticks") == 0:
+                        st_c.pop("fac_barrier_ticks", None)
+                    if st_c.get("n_internal_barriers") == 0:
+                        st_c.pop("n_internal_barriers", None)
+                    placed_int = st_c.get("placed_internal_support")
+                    if placed_int is False:
+                        st_c.pop("placed_internal_support", None)
+                    if st_c.get("internal_support_certified") == 2 and not placed_int:
+                        st_c.pop("internal_support_certified", None)
+                    res_c[skey] = st_c
+            stripped["result"] = res_c
+        return stripped
+
     # Other 7 ftqc_* packages: strip non-normative provenance/tool headers
     stripped = {
         k: v

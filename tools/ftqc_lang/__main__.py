@@ -10,6 +10,7 @@ import sys
 
 from .ir import canonical_json, compile_ftq_file, eval_ftq_to_ir, sha256_obj, verify_ftq_ir_binding
 from .lift import lift_spec_to_ftq
+from .units import DEFAULT_MAX_ARITH_GAS, MAX_INT_BITS
 
 
 def _load_json(path: Path) -> dict:
@@ -28,11 +29,15 @@ def main(argv: list[str] | None = None) -> int:
 
     p_check = sub.add_parser("check", help="Validate sandbox, units, timers, and IR without writing files")
     p_check.add_argument("ftq", type=Path)
+    p_check.add_argument("--max-int-bits", type=int, default=MAX_INT_BITS)
+    p_check.add_argument("--max-arith-gas", type=int, default=DEFAULT_MAX_ARITH_GAS)
 
     p_comp = sub.add_parser("compile", help="Compile .ftq -> ir.json and spec.json")
     p_comp.add_argument("ftq", type=Path)
     p_comp.add_argument("--ir-out", type=Path, default=None)
     p_comp.add_argument("-o", "--spec-out", type=Path, required=True)
+    p_comp.add_argument("--max-int-bits", type=int, default=MAX_INT_BITS)
+    p_comp.add_argument("--max-arith-gas", type=int, default=DEFAULT_MAX_ARITH_GAS)
 
     p_lift = sub.add_parser("lift", help="Lift legacy spec.json -> concise .ftq")
     p_lift.add_argument("spec", type=Path)
@@ -45,16 +50,20 @@ def main(argv: list[str] | None = None) -> int:
     p_ver.add_argument("--spec", type=Path, default=None)
     p_ver.add_argument("--registry", type=Path, default=None)
     p_ver.add_argument("--receipt-out", type=Path, default=None)
+    p_ver.add_argument("--max-int-bits", type=int, default=MAX_INT_BITS)
+    p_ver.add_argument("--max-arith-gas", type=int, default=DEFAULT_MAX_ARITH_GAS)
 
     p_fmt = sub.add_parser("fmt", help="Print canonical IR JSON summary for a .ftq file")
     p_fmt.add_argument("ftq", type=Path)
+    p_fmt.add_argument("--max-int-bits", type=int, default=MAX_INT_BITS)
+    p_fmt.add_argument("--max-arith-gas", type=int, default=DEFAULT_MAX_ARITH_GAS)
 
     sub.add_parser("selftest", help="Run ftqc_lang selftest battery (L0-L8 & C105-C114)")
 
     args = parser.parse_args(argv)
     try:
         if args.cmd == "check":
-            ir_doc, _ = eval_ftq_to_ir(args.ftq.read_text(encoding="utf-8"), entry_dir=args.ftq.resolve().parent)
+            ir_doc, _ = eval_ftq_to_ir(args.ftq.read_text(encoding="utf-8"), entry_dir=args.ftq.resolve().parent, max_int_bits=args.max_int_bits, max_arith_gas=args.max_arith_gas)
             print(json.dumps({
                 "status": "OK",
                 "schema": ir_doc["schema"],
@@ -65,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "compile":
-            ir_doc, spec = compile_ftq_file(args.ftq)
+            ir_doc, spec = compile_ftq_file(args.ftq, max_int_bits=args.max_int_bits, max_arith_gas=args.max_arith_gas)
             args.spec_out.write_text(json.dumps(spec, indent=2, sort_keys=True) + "\n", encoding="utf-8")
             if args.ir_out is not None:
                 args.ir_out.write_text(json.dumps(ir_doc, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -86,7 +95,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "verify":
-            ir_doc, spec = compile_ftq_file(args.ftq)
+            ir_doc, spec = compile_ftq_file(args.ftq, max_int_bits=args.max_int_bits, max_arith_gas=args.max_arith_gas)
             if args.ir is not None:
                 stored_ir = _load_json(args.ir)
                 stored_spec = _load_json(args.spec) if args.spec is not None else None
@@ -116,7 +125,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "fmt":
-            ir_doc, _ = eval_ftq_to_ir(args.ftq.read_text(encoding="utf-8"), entry_dir=args.ftq.resolve().parent)
+            ir_doc, _ = eval_ftq_to_ir(args.ftq.read_text(encoding="utf-8"), entry_dir=args.ftq.resolve().parent, max_int_bits=args.max_int_bits, max_arith_gas=args.max_arith_gas)
             print(json.dumps(ir_doc, indent=2, sort_keys=True))
             return 0
 

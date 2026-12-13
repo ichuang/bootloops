@@ -330,6 +330,14 @@ def _audit_sgj_ppr_layout(catalog_name: str, target_kind: str) -> dict[str, Any]
     return _audit_ppr_layout_for_factory(fac, catalog_name=catalog_name)
 
 
+def _derive_borrowed_id_magic_kind(alg: dict[str, Any]) -> str:
+    """Derive certified magic family ('ccz' vs 't') strictly from target polynomial degree."""
+    monos = alg["clean_target"].non_clifford_monomials() or alg["target"].non_clifford_monomials()
+    if any(mask.bit_count() >= 3 for mask in monos):
+        return "ccz"
+    return "t"
+
+
 def _audit_borrowed_id_ppr_layout(
     fac: BorrowedIdentityFactory,
     *,
@@ -365,6 +373,7 @@ def _audit_borrowed_id_ppr_layout(
     lay["lrat_info"] = lrat_info
     lay["outputs_per_delivery"] = _derive_separable_output_count(alg, fac.k)
     lay["output_patches_per_delivery"] = fac.k
+    lay["magic_kind"] = _derive_borrowed_id_magic_kind(alg)
     return lay
 
 
@@ -1060,6 +1069,7 @@ def certify_surface_borrowed_id_factory(spec: dict[str, Any]) -> dict[str, Any]:
     return {
         "mode": "surface-borrowed-id-factory",
         "scheme": scheme_lbl,
+        "magic_kind": str(lay["magic_kind"]),
         "name": name,
         "status": "proved",
         "heuristic_used": False,
