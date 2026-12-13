@@ -13,9 +13,14 @@ from typing import Any
 
 from .units import (
     Rat,
+    _charge_active_gas,
+    beta_int,
+    beta_rat,
     ceil_div,
     exact_fraction,
     exact_pos_int,
+    format_int_capped,
+    gamma_2_cost,
     qubits_to_int,
     raise_refusal,
     rat_str,
@@ -30,22 +35,47 @@ def _no_float_json(tok: str) -> Any:
     raise_refusal("FLOAT-FORBIDDEN", f"FLOAT-FORBIDDEN: JSON float token {tok!r} is forbidden")
 
 
-def _canon_key_obj(obj: Any) -> Any:
+def _unique_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise_refusal("DUPLICATE-JSON-KEY", f"DUPLICATE-JSON-KEY: duplicate JSON key {k!r}")
+        out[k] = v
+    return out
+
+
+def _canon_key_obj(obj: Any, *, _depth: int = 0) -> Any:
+    if _depth > 24:
+        raise_refusal("SANDBOX-LIMIT", "SANDBOX-LIMIT: oracle query key nesting depth > 24")
     if isinstance(obj, (float, complex)):
         raise_refusal("FLOAT-FORBIDDEN", f"FLOAT-FORBIDDEN: float argument {obj!r} forbidden in oracle query")
     if isinstance(obj, Rat):
-        return ["Rat", f"{obj.value.numerator}/{obj.value.denominator}"]
+        return ["Rat", _canon_key_obj(obj.value, _depth=_depth + 1)]
     if isinstance(obj, Fraction):
-        return ["Frac", f"{obj.numerator}/{obj.denominator}"]
+        return [
+            "Frac",
+            format_int_capped(obj.numerator, max_len=4096, label="oracle_key.num"),
+            format_int_capped(obj.denominator, max_len=4096, label="oracle_key.den"),
+        ]
+    if type(obj) is int:
+        return format_int_capped(obj, max_len=4096, label="oracle_key.int") if beta_int(obj) > 256 else obj
     if isinstance(obj, Path):
         return str(obj)
     if isinstance(obj, dict):
-        return [[str(k), _canon_key_obj(v)] for k, v in sorted(obj.items(), key=lambda kv: str(kv[0]))]
+        if len(obj) > 256:
+            raise_refusal("SANDBOX-LIMIT", f"SANDBOX-LIMIT: oracle query dict too large ({len(obj)})")
+        return [[str(k), _canon_key_obj(v, _depth=_depth + 1)] for k, v in sorted(obj.items(), key=lambda kv: str(kv[0]))]
     if isinstance(obj, (list, tuple)):
-        return [_canon_key_obj(x) for x in obj]
+        if len(obj) > 1024:
+            raise_refusal("SANDBOX-LIMIT", f"SANDBOX-LIMIT: oracle query sequence too large ({len(obj)})")
+        return [_canon_key_obj(x, _depth=_depth + 1) for x in obj]
     if isinstance(obj, (set, frozenset)):
-        items = [_canon_key_obj(x) for x in obj]
+        if len(obj) > 1024:
+            raise_refusal("SANDBOX-LIMIT", f"SANDBOX-LIMIT: oracle query set too large ({len(obj)})")
+        items = [_canon_key_obj(x, _depth=_depth + 1) for x in obj]
         return sorted(items, key=lambda x: json.dumps(x, sort_keys=True))
+    if isinstance(obj, str) and len(obj) > 16384:
+        raise_refusal("SANDBOX-LIMIT", f"SANDBOX-LIMIT: oracle query string key length {len(obj)} > 16384")
     return obj
 
 
@@ -86,15 +116,20 @@ class OracleQuerySession:
         *,
         entry_dir: Path | None = None,
         problem_override: dict[str, Any] | None = None,
+        problem_override_raw_sha256: str | None = None,
         registry_manifest: Path | None = None,
         max_calls: int = MAX_ORACLE_QUERIES,
     ) -> None:
         self.entry_dir = entry_dir.resolve() if entry_dir is not None else None
         self.problem_override = dict(problem_override) if problem_override is not None else None
+        self.problem_override_raw_sha256 = (
+            problem_override_raw_sha256.lower() if isinstance(problem_override_raw_sha256, str) else None
+        )
         self.registry_manifest = registry_manifest.resolve() if registry_manifest is not None else None
         self.max_calls = int(max_calls)
         self._cache: dict[str, Any] = {}
         self._calls: int = 0
+        self._retry_calls: int = 0
 
     @property
     def query_count(self) -> int:
@@ -103,6 +138,8 @@ class OracleQuerySession:
     def _cached(self, op_name: str, key_args: Any, compute_fn: Callable[[], Any]) -> Any:
         key_payload = [op_name, _canon_key_obj(key_args)]
         cache_key = json.dumps(key_payload, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        if len(cache_key) > 65536:
+            raise_refusal("SANDBOX-LIMIT", f"SANDBOX-LIMIT: oracle cache key size {len(cache_key)} > 65536")
         if cache_key in self._cache:
             return _sanitize_sandbox_value(self._cache[cache_key])
         next_calls = self._calls + 1
@@ -161,19 +198,19 @@ class OracleQuerySession:
                 )
             if self.problem_override is not None and str(rel_path) == "problem.json":
                 prob_disk = dict(self.problem_override)
-                if exp_sha and ppath.is_file():
-                    raw_b = ppath.read_bytes()
-                    f_sha = hashlib.sha256(raw_b).hexdigest()
-                    o_sha = _sha256_canonical(json.loads(raw_b.decode("utf-8"), parse_float=_no_float_json, parse_constant=_no_float_json))
-                    if exp_sha not in (f_sha, o_sha):
+                if exp_sha:
+                    ov_hashes = {_sha256_canonical(prob_disk).lower()}
+                    if self.problem_override_raw_sha256:
+                        ov_hashes.add(self.problem_override_raw_sha256.lower())
+                    if str(exp_sha).lower() not in ov_hashes:
                         raise_refusal(
                             "HASH-MISMATCH",
-                            f"HASH-MISMATCH: problem_ref sha256 {exp_sha!r} != file {f_sha!r}",
+                            f"HASH-MISMATCH: problem_ref sha256 {exp_sha!r} != problem override digest",
                         )
             elif ppath.is_file():
                 raw_b = ppath.read_bytes()
                 f_sha = hashlib.sha256(raw_b).hexdigest()
-                loaded = json.loads(raw_b.decode("utf-8"), parse_float=_no_float_json, parse_constant=_no_float_json)
+                loaded = json.loads(raw_b.decode("utf-8"), parse_float=_no_float_json, parse_constant=_no_float_json, object_pairs_hook=_unique_object_pairs)
                 o_sha = _sha256_canonical(loaded)
                 if exp_sha and exp_sha not in (f_sha, o_sha):
                     raise_refusal(
@@ -190,11 +227,15 @@ class OracleQuerySession:
                 )
         elif self.problem_override is not None and (not rel_path or str(rel_path) == "problem.json"):
             prob_disk = dict(self.problem_override)
-            if exp_sha and exp_sha != _sha256_canonical(prob_disk):
-                raise_refusal(
-                    "HASH-MISMATCH",
-                    f"HASH-MISMATCH: problem_ref sha256 {exp_sha!r} != override digest",
-                )
+            if exp_sha:
+                ov_hashes = {_sha256_canonical(prob_disk).lower()}
+                if self.problem_override_raw_sha256:
+                    ov_hashes.add(self.problem_override_raw_sha256.lower())
+                if str(exp_sha).lower() not in ov_hashes:
+                    raise_refusal(
+                        "HASH-MISMATCH",
+                        f"HASH-MISMATCH: problem_ref sha256 {exp_sha!r} != override digest",
+                    )
         elif rel_path and self.entry_dir is None and inline is None:
             raise_refusal(
                 "MISSING-EXTERNAL-FILE",
@@ -205,6 +246,33 @@ class OracleQuerySession:
 
     def problem_meta(self, path_or_ref: Any = None) -> dict[str, Any]:
         """Load pinned problem metadata in sandbox-safe exact representation (using Rat)."""
+        if path_or_ref is None:
+            pass
+        elif isinstance(path_or_ref, str):
+            if len(path_or_ref) > 512 or "\x00" in path_or_ref:
+                raise_refusal("INVALID-ORACLE-QUERY", "INVALID-ORACLE-QUERY: invalid problem_meta path string")
+        elif isinstance(path_or_ref, dict):
+            if path_or_ref.get("_ftql_kind") != "problem_ref":
+                raise_refusal(
+                    "INVALID-ORACLE-QUERY",
+                    "INVALID-ORACLE-QUERY: problem_meta dict must be problem_ref",
+                )
+            if len(path_or_ref) > 32:
+                raise_refusal("INVALID-ORACLE-QUERY", "INVALID-ORACLE-QUERY: problem_ref dict has too many fields")
+            p_path = path_or_ref.get("path")
+            if p_path is not None and (not isinstance(p_path, str) or len(p_path) > 512 or "\x00" in p_path):
+                raise_refusal("INVALID-ORACLE-QUERY", "INVALID-ORACLE-QUERY: invalid problem_ref.path")
+            p_sha = path_or_ref.get("sha256")
+            if p_sha is not None and (
+                not isinstance(p_sha, str) or len(p_sha) != 64 or not all(c in "0123456789abcdefABCDEF" for c in p_sha)
+            ):
+                raise_refusal("INVALID-ORACLE-QUERY", "INVALID-ORACLE-QUERY: invalid problem_ref.sha256")
+        else:
+            raise_refusal(
+                "INVALID-ORACLE-QUERY",
+                f"INVALID-ORACLE-QUERY: problem_meta expects path str, problem_ref, or None, got {type(path_or_ref).__name__}",
+            )
+
         def _compute() -> dict[str, Any]:
             prob_disk, inline = self._resolve_problem_disk(path_or_ref)
             merged: dict[str, Any] = {}
@@ -253,7 +321,7 @@ class OracleQuerySession:
                 "noise_model": merged.get("noise_model"),
                 "p": Rat(exact_fraction(p_raw, "problem_meta.p")) if p_raw is not None else None,
                 "target_eps": te_out,
-                "strict_less": bool(merged.get("strict_less", True)),
+                "strict_less": bool(merged.get("strict_less", False)),
                 "latency_ticks": int(merged.get("latency_ticks", 0)) if merged.get("latency_ticks") is not None else 0,
                 "division_name": merged.get("division_name"),
                 "division_id": merged.get("division_id"),
@@ -774,26 +842,50 @@ class OracleQuerySession:
     ) -> int:
         """Minimal integer retry_cap r in [1, 64] such that deliveries * (1 - p_acc)^r <= max_tail_eps."""
         _ = retry_mode
+        next_rc = self._retry_calls + 1
+        if next_rc > self.max_calls:
+            raise_refusal(
+                "ORACLE-QUERY-LIMIT",
+                f"ORACLE-QUERY-LIMIT: exceeded retry_cap_for_budget call quota ({self.max_calls})",
+                explanation={
+                    "code": "ORACLE-QUERY-LIMIT",
+                    "entity": "retry_cap_for_budget",
+                    "actual": next_rc,
+                    "max_calls": self.max_calls,
+                },
+            )
+        self._retry_calls = next_rc
+
         raw_p = fac_or_p_acc["accept_prob_lower"] if isinstance(fac_or_p_acc, dict) else fac_or_p_acc
         p_acc = exact_fraction(raw_p, "retry_cap_for_budget.p_acc")
         d_cnt = exact_pos_int(deliveries, "retry_cap_for_budget.deliveries")
         eps_lim = exact_fraction(max_tail_eps, "retry_cap_for_budget.max_tail_eps")
+        _charge_active_gas(gamma_2_cost(max(beta_rat(p_acc), beta_rat(eps_lim), beta_int(d_cnt))))
         if p_acc <= 0 or p_acc > 1 or eps_lim <= 0:
             raise_refusal(
                 "ORACLE-RETRY-UNFEASIBLE",
-                f"ORACLE-RETRY-UNFEASIBLE: require 0 < accept_prob_lower <= 1 and max_tail_eps > 0, got p_acc={p_acc}, eps={eps_lim}",
+                "ORACLE-RETRY-UNFEASIBLE: require 0 < accept_prob_lower <= 1 and max_tail_eps > 0",
             )
         if p_acc == 1:
             return 1
         q_fail = Fraction(1, 1) - p_acc
+        # Exact O(1) Bernoulli lower bound: for r <= 64, (1 - p)^r >= max(0, 1 - r*p) >= 1 - 64*p
+        if Fraction(64, 1) * p_acc < Fraction(1, 1):
+            bernoulli_lb = (Fraction(1, 1) - Fraction(64, 1) * p_acc) * d_cnt
+            if bernoulli_lb > eps_lim:
+                raise_refusal(
+                    "ORACLE-RETRY-UNFEASIBLE",
+                    "ORACLE-RETRY-UNFEASIBLE: retry_cap > 64 proved unfeasible by exact Bernoulli lower bound",
+                )
         q_pow = q_fail
         for r in range(1, 65):
             if d_cnt * q_pow <= eps_lim:
                 return r
+            _charge_active_gas(gamma_2_cost(2 * beta_rat(q_pow)))
             q_pow *= q_fail
         raise_refusal(
             "ORACLE-RETRY-UNFEASIBLE",
-            f"ORACLE-RETRY-UNFEASIBLE: retry_cap > 64 required for deliveries={d_cnt}, p_acc={p_acc}, budget={eps_lim}",
+            f"ORACLE-RETRY-UNFEASIBLE: retry_cap > 64 required for deliveries (bits={beta_int(d_cnt)})",
         )
 
     def knill_barrier_min_qubits(self, distance_or_stride: Any, *, is_stride: bool = False) -> int:

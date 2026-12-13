@@ -51,6 +51,7 @@ def pp104_memory_zone(
     *,
     n_blocks: int = 1,
     k_block: int = 30,
+    distance: int | None = None,
     physical_qubits_per_block: Any = None,
     addressability: str = "hot_alu_fetch",
     detector_range: int = 2,
@@ -72,6 +73,7 @@ def pp104_memory_zone(
         tlist = [tx, tz]
     else:
         tlist = list(terms)
+    kw_d = {"distance": int(distance)} if distance is not None else {}
     return zone(
         zone_id,
         "cluster_cert",
@@ -83,6 +85,7 @@ def pp104_memory_zone(
         decoder={"algorithm": "equivariant_localized", "detector_range": int(detector_range)},
         terms=tlist,
         noise_rates=noise_rates,
+        **kw_d,
     )
 
 
@@ -125,6 +128,7 @@ def bb_memory_zone(
     *,
     n_blocks: int = 1,
     k_block: int = 12,
+    distance: int | None = None,
     physical_qubits_per_block: Any = None,
     addressability: str = "hot_alu_fetch",
     detector_range: int = 2,
@@ -138,6 +142,7 @@ def bb_memory_zone(
         {"name": f"{zone_id}_x", "registry_id": reg_x, "sector": "X", "role": "memory", "count": "auto"},
         {"name": f"{zone_id}_z", "registry_id": reg_z, "sector": "Z", "role": "memory", "count": "auto"},
     ]
+    kw_d = {"distance": int(distance)} if distance is not None else {}
     return zone(
         zone_id,
         "cluster_cert",
@@ -149,4 +154,5 @@ def bb_memory_zone(
         decoder={"algorithm": "equivariant_localized", "detector_range": int(detector_range)},
         terms=tlist,
         noise_rates=noise_rates,
+        **kw_d,
     )

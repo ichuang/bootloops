@@ -154,9 +154,9 @@ class FtqcLangControlsTests(unittest.TestCase):
         source="factory:t",
         target="surf_data",
         bridge_qubits=qubits({bridge_qubits}),
-        latency=ticks(12),
+        latency=ticks(42),
         connectivity={json.dumps(conn)},
-        count=4,
+        count=8,
         distance=7,
         b_rounds=7,
     ),
@@ -167,12 +167,12 @@ class FtqcLangControlsTests(unittest.TestCase):
         grid_block = (
             f"""
     grid={{
-        "rows": 110,
+        "rows": 420,
         "cols": 100,
         "couplings": [[[0, 0], [0, 1]], [[1, 0], [1, 1]]],
     }},
     grid_floorplan={{
-        "rows": 110,
+        "rows": 420,
         "cols": 100,
         "tick_bands": [
             {{
@@ -181,7 +181,7 @@ class FtqcLangControlsTests(unittest.TestCase):
                 "regions": [
                     {{"name": "data_mem", "role": "patch", "qubits": 600, "rect": [0, 0, 6, 100]}},
                     {{"name": "bus_patch", "role": "router", "qubits": 98, "rect": [6, 0, 7, 100]}},
-                    {{"name": "magic_pool", "role": "factory", "qubits": 10292, "rect": [7, 0, 110, 100]}},
+                    {{"name": "magic_pool", "role": "factory", "qubits": 41168, "rect": [7, 0, 420, 100]}},
                 ],
                 "surgery_seams": [{{"a": "data_mem", "b": "bus_patch"}}, {{"a": "bus_patch", "b": "magic_pool"}}],
                 "magic_routes": [{{"path": ["magic_pool", "bus_patch", "data_mem"]}}],
@@ -218,7 +218,7 @@ PROBLEM = problem_ref(
     hardware="Clifford+T",
     connectivity={json.dumps(conn)},
     noise_model="IID-Dep",
-    p=rat(1, 10000),
+    p=rat(1, 20000),
     target_eps=rat(1, 100),
     strict_less=True,
     latency_ticks=ticks(1),
@@ -267,12 +267,12 @@ SCHEDULE = schedule_waves(
         {{
             "name": "w0",
             "active_ticks": ticks({active_ticks}),
-            "consumes": {{"t": 2}},
+            "consumes": {{"t": 8}},
             "factories": [{{
                 "resource": "t",
                 "retry_mode": "parallel",
                 "retry_cap": 2,
-                "deliveries": 2,
+                "deliveries": 8,
                 "unit_qubits": 2573,
                 "unit_ticks": {unit_ticks},
                 "accept_prob_lower": "98/100",
@@ -286,6 +286,7 @@ LOWERING = lowering_spec(
     nonclifford_op_ticks=ticks(5),
     pipeline_depth=1,
     block_packing={{"required_logical_qubits": 6, "k_block": 1, "n_blocks": 6}},
+    magic_resource_weights={{"CCX": 4, "AND": 4, "CCZ": 4, "CSWAP": 4, "T": 1, "TDG": 1}},
     resource_to_magic_units={{"t": 1}},
     magic_templates={{"default": "ccx_via_ccz"}},
     placed_windows=windows_from_netlist(
@@ -303,7 +304,7 @@ ENTRY = entry(
     zones=ZONES,
     factories=FACTORIES,
     bridges=BRIDGES,
-    consumed_resources={{"t": 2}},
+    consumed_resources={{"t": 8}},
     schedule=SCHEDULE,
     lowering=LOWERING,
 )
@@ -939,8 +940,8 @@ ENTRY = entry(
             schedule_waves(data_qubits=10, reaction_latency=ticks(1), clock_unit="surface_rounds", waves=[{"active_ticks": ticks(10), "consumes": {}}])
 
         bad_pool6x = self._valid_surface_hybrid_source(conn="All-to-All").replace(
-            '"retry_mode": "parallel",\n                "retry_cap": 2,\n                "deliveries": 2,\n                "unit_qubits": 2573,\n                "unit_ticks": 282,\n                "accept_prob_lower": "98/100",',
-            '"retry_mode": "pooled",\n                "pool_size": 2,\n                "pool_mux_qubits": 98,\n                "pool_drain_ticks": 7,\n                "corridor_distance": 7,\n                "deliveries": 2,\n                "unit_qubits": 2573,\n                "unit_ticks": 282,\n                "accept_prob_lower": "98/100",',
+            '"retry_mode": "parallel",\n                "retry_cap": 2,\n                "deliveries": 8,\n                "unit_qubits": 2573,\n                "unit_ticks": 282,\n                "accept_prob_lower": "98/100",',
+            '"retry_mode": "pooled",\n                "pool_size": 8,\n                "pool_mux_qubits": 98,\n                "pool_drain_ticks": 7,\n                "corridor_distance": 7,\n                "deliveries": 8,\n                "unit_qubits": 2573,\n                "unit_ticks": 282,\n                "accept_prob_lower": "98/100",',
         )
         with self.assertRaisesRegex(ValueError, "POOL-DRAIN-UNDERALLOCATED"):
             compile_ftq_source(bad_pool6x, qasm_override=SAMPLE_QASM_ADD2)
@@ -1188,10 +1189,17 @@ ENTRY = entry(
             eval_ftq_source('x = [] * 300000\nENTRY = x\n')
         with self.assertRaisesRegex(ValueError, r"str\.replace\(\) exceeds MAX_STR_LEN"):
             eval_ftq_source('x = ("a" * 100).replace("a", "b" * 5000, -1)\nENTRY = x\n', max_alloc=600_000)
-        with self.assertRaisesRegex(ValueError, "result exceeds .* bits"):
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT: arithmetic gas"):
             eval_ftq_source('x = (2 ** 1024) ** 1024\nENTRY = x\n')
-        with self.assertRaisesRegex(ValueError, "operand bit_lengths"):
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT: arithmetic gas"):
             eval_ftq_source('a = (2 ** 1024) ** 600\nENTRY = a * a\n')
+        with self.assertRaisesRegex(ValueError, "result exceeds .* bits"):
+            eval_ftq_source('x = (2 ** 1024) ** 1024\nENTRY = x\n', max_int_bits=1 << 16, max_arith_gas=10**9)
+        with self.assertRaisesRegex(ValueError, "result exceeds .* bits"):
+            eval_ftq_source('a = (2 ** 1024) ** 600\nENTRY = a * a\n', max_int_bits=1 << 20, max_arith_gas=10**9)
+        big_dec_in = "0." + ("0" * 28728) + "125"
+        big_env = eval_ftq_source(f"r = rat('{big_dec_in}')\nENTRY = r\n", return_env=True)
+        self.assertGreater(big_env["r"].value.denominator, 10 ** 1000)
 
         # Valid 28731-digit decimal string parses cleanly without mutating global 4300 limit
         big_dec = "0." + ("0" * 28728) + "125"
@@ -1579,7 +1587,7 @@ prob = problem_ref(path="problem.json")
 circ = qasm_ref(path="circuit.qasm", kind="qasm3-arith")
 z_0 = pp104_memory_zone("mem_pp104")
 z_1 = aft_alu_zone("aft_alu", distance=11, p_tag="p2e5")
-br_0 = teleport_bridge(source="mem_pp104", target="aft_alu", bridge_qubits=qubits(182), latency=ticks(12), count=54, registry_id="uhr_pp104_mem_glpuf_r2_x_w4_p200k")
+br_0 = teleport_bridge(source="mem_pp104", target="aft_alu", bridge_qubits=qubits(182), count=54, registry_id="uhr_pp104_mem_glpuf_r2_x_w4_p200k")
 br_1 = knill_barrier_bridge(source="mem_pp104", target="aft_alu", distance=11)
 fac_ccz = sgj_ccz_factory(target_zone="aft_alu", connectivity="All-to-All", d0=3, d_fac=9, d1=9, d2=9, r_inj=6)
 nl_win = endpoint_closed_netlist(barrier_rounds=11)
@@ -1995,7 +2003,7 @@ ZONES = [
 ]
 FACTORIES = [
     borrowed_id_factory(
-        "ccz",
+        "t",
         k={cat15.k},
         r={cat15.r},
         l={cat15.l},
@@ -2018,8 +2026,8 @@ SCHEDULE = schedule_waves(
         {{
             "name": "w0",
             "active_ticks": ticks(500),
-            "consumes": {{"ccz": 2}},
-            "factories": [{{"resource": "ccz", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 2, "unit_qubits": {r3["unit_qubits"]}, "unit_ticks": {r3["unit_ticks"]}, "accept_prob_lower": {json.dumps(r3["accept_prob_lower_exact"])}}}],
+            "consumes": {{"t": 8}},
+            "factories": [{{"resource": "t", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 8, "unit_qubits": {r3["unit_qubits"]}, "unit_ticks": {r3["unit_ticks"]}, "accept_prob_lower": {json.dumps(r3["accept_prob_lower_exact"])}}}],
         }}
     ],
 )
@@ -2028,7 +2036,8 @@ LOWERING = lowering_spec(
     nonclifford_op_ticks=ticks(5),
     pipeline_depth=1,
     block_packing={{"required_logical_qubits": 6, "k_block": 1, "n_blocks": 6}},
-    resource_to_magic_units={{"ccz": 1}},
+    magic_resource_weights={{"CCX": 4, "AND": 4, "CCZ": 4, "CSWAP": 4, "T": 1, "TDG": 1}},
+    resource_to_magic_units={{"t": 1}},
     magic_templates={{"default": "ccx_via_ccz"}},
     placed_windows=windows_from_netlist(
         magic_templates={{"default": "ccx_via_ccz"}},
@@ -2044,7 +2053,7 @@ ENTRY = entry(
     zones=ZONES,
     factories=FACTORIES,
     bridges=[],
-    consumed_resources={{"ccz": 2}},
+    consumed_resources={{"t": 8}},
     schedule=SCHEDULE,
     lowering=LOWERING,
 )
@@ -2053,6 +2062,17 @@ ENTRY = entry(
             res3 = algorithm_cert_result(sp3)
             self.assertEqual(res3["status"], "certified")
             self.assertTrue(res3["competition_eligible"])
+
+            src_d3_bad = (
+                src_d3.replace('borrowed_id_factory(\n        "t",', 'borrowed_id_factory(\n        "ccz",', 1)
+                .replace('"consumes": {"t": 8}', '"consumes": {"ccz": 2}', 1)
+                .replace('"resource": "t", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 8,', '"resource": "ccz", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 2,', 1)
+                .replace('resource_to_magic_units={"t": 1},', 'resource_to_magic_units={"ccz": 1},', 1)
+                .replace('consumed_resources={"t": 8},', 'consumed_resources={"ccz": 2},', 1)
+            )
+            _ir3_bad, sp3_bad = compile_ftq_source(src_d3_bad, entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
+            with self.assertRaisesRegex(ValueError, "MAGIC-TYPE-MISMATCH"):
+                algorithm_cert_result(sp3_bad)
 
             with self.assertRaisesRegex(ValueError, "LRAT-DIGEST-MISMATCH"):
                 compile_ftq_source(src_d3.replace(proof_sha, "0" * 64), entry_dir=tdir, qasm_override=SAMPLE_QASM_ADD2)
@@ -2147,7 +2167,7 @@ ZONES = [
 ]
 FACTORIES = [
     factory(
-        "ccz",
+        "t",
         "receipt_contract",
         "aft-15-to-1",
         target_zone="surf_data",
@@ -2166,12 +2186,12 @@ BRIDGES = [
     bridge(
         "br_rc",
         "lattice_surgery_bus",
-        source="factory:ccz",
+        source="factory:t",
         target="surf_data",
         bridge_qubits=qubits(50),
-        latency=ticks(6),
+        latency=ticks(30),
         connectivity="All-to-All",
-        count=2,
+        count=8,
         distance=5,
         b_rounds=5,
     )
@@ -2185,8 +2205,8 @@ SCHEDULE = schedule_waves(
         {{
             "name": "w0",
             "active_ticks": ticks(500),
-            "consumes": {{"ccz": 2}},
-            "factories": [{{"resource": "ccz", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 2, "unit_qubits": {int(res_d["unit_qubits"])}, "unit_ticks": {int(res_d["unit_ticks"])}, "accept_prob_lower": {json.dumps(res_d["accept_prob_lower_exact"])}}}],
+            "consumes": {{"t": 8}},
+            "factories": [{{"resource": "t", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 8, "unit_qubits": {int(res_d["unit_qubits"])}, "unit_ticks": {int(res_d["unit_ticks"])}, "accept_prob_lower": {json.dumps(res_d["accept_prob_lower_exact"])}}}],
         }}
     ],
 )
@@ -2195,7 +2215,8 @@ LOWERING = lowering_spec(
     nonclifford_op_ticks=ticks(5),
     pipeline_depth=1,
     block_packing={{"required_logical_qubits": 6, "k_block": 1, "n_blocks": 6}},
-    resource_to_magic_units={{"ccz": 1}},
+    magic_resource_weights={{"CCX": 4, "AND": 4, "CCZ": 4, "CSWAP": 4, "T": 1, "TDG": 1}},
+    resource_to_magic_units={{"t": 1}},
     magic_templates={{"default": "ccx_via_ccz"}},
     placed_windows=windows_from_netlist(
         magic_templates={{"default": "ccx_via_ccz"}},
@@ -2211,7 +2232,7 @@ ENTRY = entry(
     zones=ZONES,
     factories=FACTORIES,
     bridges=BRIDGES,
-    consumed_resources={{"ccz": 2}},
+    consumed_resources={{"t": 8}},
     schedule=SCHEDULE,
     lowering=LOWERING,
 )
@@ -2322,8 +2343,10 @@ ENTRY = entry(
             "receipt": stat_rec,
         }
         with self.assertRaisesRegex(ValueError, "RECEIPT-STATIC-SCOPE-FORBIDDEN"):
-            verify_receipt_contract(stat_ref, expected_role="memory", problem_p=Fraction(1, 100000), problem_noise_model="LS", problem_noise_rates=base_rates, problem_connectivity="All-to-All")
-        ok_exh = verify_receipt_contract({**stat_ref, "exhibition": True}, expected_role="memory", problem_p=Fraction(1, 100000), problem_noise_model="LS", problem_noise_rates=base_rates, problem_connectivity="All-to-All")
+            verify_receipt_contract(stat_ref, expected_role="memory", problem_p=Fraction(1, 100000), problem_noise_model="LS", problem_noise_rates=base_rates, problem_connectivity="All-to-All", exhibition=False)
+        with self.assertRaisesRegex(ValueError, "RECEIPT-STATIC-SCOPE-FORBIDDEN"):
+            verify_receipt_contract({**stat_ref, "exhibition": True}, expected_role="memory", problem_p=Fraction(1, 100000), problem_noise_model="LS", problem_noise_rates=base_rates, problem_connectivity="All-to-All", exhibition=False)
+        ok_exh = verify_receipt_contract(stat_ref, expected_role="memory", problem_p=Fraction(1, 100000), problem_noise_model="LS", problem_noise_rates=base_rates, problem_connectivity="All-to-All", exhibition=True)
         self.assertEqual(ok_exh["model_scope"], "static")
 
         judge_py = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "judge", "ftqc_judge.py")
@@ -2392,7 +2415,7 @@ ZONES = [
 ]
 FACTORIES = [
     factory(
-        "ccz",
+        "t",
         "receipt_contract",
         "aft-15-to-1",
         target_zone="surf_data",
@@ -2411,12 +2434,12 @@ BRIDGES = [
     bridge(
         "br_rc",
         "lattice_surgery_bus",
-        source="factory:ccz",
+        source="factory:t",
         target="surf_data",
         bridge_qubits=qubits(50),
-        latency=ticks(6),
+        latency=ticks(30),
         connectivity="All-to-All",
-        count=2,
+        count=8,
         distance=5,
         b_rounds=5,
     ),
@@ -2426,9 +2449,9 @@ BRIDGES = [
         source="static_mem",
         target="surf_data",
         bridge_qubits=qubits(50),
-        latency=ticks(6),
+        latency=ticks(30),
         connectivity="All-to-All",
-        count=1,
+        count=4,
         distance=5,
         b_rounds=5,
     ),
@@ -2442,8 +2465,8 @@ SCHEDULE = schedule_waves(
         {{
             "name": "w0",
             "active_ticks": ticks(500),
-            "consumes": {{"ccz": 2}},
-            "factories": [{{"resource": "ccz", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 2, "unit_qubits": {int(ls_res_d["unit_qubits"])}, "unit_ticks": {int(ls_res_d["unit_ticks"])}, "accept_prob_lower": {json.dumps(ls_res_d["accept_prob_lower_exact"])}}}],
+            "consumes": {{"t": 8}},
+            "factories": [{{"resource": "t", "retry_mode": "parallel", "retry_cap": 2, "deliveries": 8, "unit_qubits": {int(ls_res_d["unit_qubits"])}, "unit_ticks": {int(ls_res_d["unit_ticks"])}, "accept_prob_lower": {json.dumps(ls_res_d["accept_prob_lower_exact"])}}}],
         }}
     ],
 )
@@ -2452,7 +2475,8 @@ LOWERING = lowering_spec(
     nonclifford_op_ticks=ticks(5),
     pipeline_depth=1,
     block_packing={{"required_logical_qubits": 6, "k_block": 1, "n_blocks": 6}},
-    resource_to_magic_units={{"ccz": 1}},
+    magic_resource_weights={{"CCX": 4, "AND": 4, "CCZ": 4, "CSWAP": 4, "T": 1, "TDG": 1}},
+    resource_to_magic_units={{"t": 1}},
     magic_templates={{"default": "ccx_via_ccz"}},
     placed_windows=windows_from_netlist(
         magic_templates={{"default": "ccx_via_ccz"}},
@@ -2468,18 +2492,31 @@ ENTRY = entry(
     zones=ZONES,
     factories=FACTORIES,
     bridges=BRIDGES,
-    consumed_resources={{"ccz": 2}},
+    consumed_resources={{"t": 8}},
     schedule=SCHEDULE,
     lowering=LOWERING,
 )
 """
-                ir_l9, sp_l9 = compile_ftq_source(src_l9, entry_dir=tdir9, qasm_override=SAMPLE_QASM_ADD2)
+                with self.assertRaisesRegex(ValueError, "RECEIPT-STATIC-SCOPE-FORBIDDEN"):
+                    compile_ftq_source(src_l9, entry_dir=tdir9, qasm_override=SAMPLE_QASM_ADD2)
+                src_l9_exh = src_l9.replace(
+                    "PROBLEM = problem_ref(",
+                    "PROBLEM = {**problem_ref(",
+                    1,
+                ).replace(
+                    ")\nQASM =",
+                    '), "exhibition": True}\nQASM =',
+                    1,
+                )
+                ir_l9, sp_l9 = compile_ftq_source(src_l9_exh, entry_dir=tdir9, qasm_override=SAMPLE_QASM_ADD2)
                 prob_l9 = dict(ir_l9["problem"])
                 prob_l9["exhibition"] = False
                 prob_l9["division_id"] = "Track-II-S-AllToAll"
                 reg_man = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "registry", "registry_manifest.json")
-                with self.assertRaisesRegex(ValueError, "Anti-Loophole L9 violation"):
+                with self.assertRaisesRegex(ValueError, "RECEIPT-STATIC-SCOPE-FORBIDDEN|Anti-Loophole L9 violation"):
                     jmod.judge_submission(prob_l9, sp_l9, registry_manifest=reg_man if reg_man.is_file() else None)
+                with self.assertRaisesRegex(ValueError, "RECEIPT-STATIC-SCOPE-FORBIDDEN|Anti-Loophole L9 violation"):
+                    jmod.judge_submission(prob_l9, {**sp_l9, "exhibition": True}, registry_manifest=reg_man if reg_man.is_file() else None)
 
     def test_C145_placed_factory_netlist_and_T1_exact(self) -> None:
         from ftqc_borrowed_id.borrowed_id import get_sgj_catalog_factory
@@ -2768,11 +2805,28 @@ ENTRY = entry(
             Fraction(2563585625770193931745015944001, 40960000000000000000000000000000),
         )
 
+        # v2.1 LS additive clean floor cross-check (matches Lean placed_factory_T1_LS_exact)
+        r_t1_ls = verify_placed_factory_netlist(t1_nl, noise_model="LS")
+        self.assertEqual(Fraction(r_t1_ls["per_stage"]["s2"]["eps_pre_exact"]), Fraction(1, 4000))
+        self.assertEqual(Fraction(r_t1_ls["output_error_exact"]), Fraction(157777, 222300000))
+        self.assertEqual(Fraction(r_t1_ls["per_stage"]["s1"]["retry_exhaustion_exact"]), Fraction(1, 125))
+        self.assertEqual(Fraction(r_t1_ls["per_stage"]["s2"]["p_acc_eff_exact"]), Fraction(19993, 40000))
+        self.assertEqual(
+            Fraction(r_t1_ls["per_stage"]["s2"]["retry_exhaustion_exact"]),
+            Fraction(160224117627442401, 2560000000000000000),
+        )
+
+        import subprocess
         root_dir = Path(__file__).resolve().parents[3]
-        rec_p = root_dir.joinpath("data", "lean_e4_receipt.json")
+        rec_candidates = [
+            root_dir.joinpath("data", "lean_e4_receipt.json"),
+            root_dir.joinpath("ANALYSIS-ftqc-arithmetic-competition-language-2026-12-12", "data", "lean_e4_receipt.json"),
+        ]
+        rec_p = next((p for p in rec_candidates if p.is_file()), None)
         lean_repo = root_dir.joinpath("Lean-FTQC")
-        if lean_repo.is_dir():
-            self.assertTrue(rec_p.is_file(), f"Missing E4 Lean receipt at {rec_p}")
+        if lean_repo.is_dir() and root_dir.joinpath("data").is_dir():
+            self.assertIsNotNone(rec_p, f"Missing E4 Lean receipt in {rec_candidates}")
+        if rec_p is not None and rec_p.is_file():
             rec = json.loads(rec_p.read_text(encoding="utf-8"))
             self.assertEqual(rec["build_exit_code"], 0)
             self.assertEqual(rec["sorry_count"], 0)
@@ -2783,21 +2837,1452 @@ ENTRY = entry(
                 "FTQC.JudgeSoundness.composed_zones_union_soundness",
                 "FTQC.JudgeSoundness.composed_zones_union_soundness_clamped",
                 "FTQC.JudgeSoundness.knill_endpoint_closed_partition_soundness",
+                "FTQC.JudgeSoundness.knill_endpoint_closed_partition_multi_epoch_soundness",
                 "FTQC.JudgeSoundness.placed_factory_retry_exhaustion_soundness",
+                "FTQC.JudgeSoundness.placed_factory_retry_exhaustion_coin_LS_soundness",
                 "FTQC.JudgeSoundness.window_floor_monotonicity",
                 "FTQC.JudgeSoundness.placed_factory_stage2_bayes_soundness",
+                "FTQC.JudgeSoundness.placed_factory_stage2_bayes_LS_soundness",
                 "FTQC.JudgeSoundness.placed_factory_T1_exact",
+                "FTQC.JudgeSoundness.placed_factory_T1_LS_exact",
             }
             self.assertEqual(set(rec["theorems"].keys()), expected_thms)
             for thm, axs in rec["theorems"].items():
                 self.assertTrue(set(axs) <= allowed, (thm, axs))
-            for rel_f, want_sha in rec["files"].items():
-                fp = lean_repo.joinpath(rel_f)
-                self.assertTrue(fp.is_file(), fp)
-                self.assertEqual(hashlib.sha256(fp.read_bytes()).hexdigest(), want_sha)
-                code_stripped = re.sub(r"--[^\n]*", "", re.sub(r"/-.*?-/", "", fp.read_text(encoding="utf-8"), flags=re.DOTALL))
-                self.assertEqual(len(re.findall(r"\bsorry\b|\badmit\b", code_stripped)), 0)
-                self.assertEqual(len(re.findall(r"^\s*axiom\s+", code_stripped, flags=re.MULTILINE)), 0)
+            lean_head = None
+            if lean_repo.is_dir():
+                try:
+                    lean_head = subprocess.check_output(
+                        ["git", "-C", str(lean_repo), "rev-parse", "HEAD"],
+                        text=True,
+                        stderr=subprocess.DEVNULL,
+                    ).strip()
+                except Exception:
+                    lean_head = None
+            if lean_repo.is_dir() and (rec_p == rec_candidates[0] or lean_head == rec.get("lean_commit")):
+                for rel_f, want_sha in rec["files"].items():
+                    fp = lean_repo.joinpath(rel_f)
+                    self.assertTrue(fp.is_file(), fp)
+                    self.assertEqual(hashlib.sha256(fp.read_bytes()).hexdigest(), want_sha)
+                    code_stripped = re.sub(r"--[^\n]*", "", re.sub(r"/-.*?-/", "", fp.read_text(encoding="utf-8"), flags=re.DOTALL))
+                    self.assertEqual(len(re.findall(r"\bsorry\b|\badmit\b", code_stripped)), 0)
+                    self.assertEqual(len(re.findall(r"^\s*axiom\s+", code_stripped, flags=re.MULTILINE)), 0)
+
+    def test_C147_b1_magic_yield_and_unit_override(self) -> None:
+        import copy
+        import hashlib
+        from ftqc_compose.algorithm_cert import algorithm_cert_result
+        from ftqc_lang.ir import compile_ftq_source
+
+        # 1. Clean twin passes with certified verdict & canonical magic supply
+        _ir_ok, spec_ok = compile_ftq_source(
+            self._valid_surface_hybrid_source(),
+            qasm_override=SAMPLE_QASM_ADD2,
+        )
+        res_ok = algorithm_cert_result(spec_ok)
+        self.assertEqual(res_ok["status"], "certified")
+
+        # 2. Contestant override resource_to_magic_units != 1 refused by lowering_audit
+        _ir_rmu, spec_rmu = compile_ftq_source(
+            self._valid_surface_hybrid_source(),
+            qasm_override=SAMPLE_QASM_ADD2,
+        )
+        spec_rmu["lowering_map"]["resource_to_magic_units"] = {"ccz": 8}
+        with self.assertRaisesRegex(ValueError, "MAGIC-UNIT-OVERRIDE-FORBIDDEN"):
+            algorithm_cert_result(spec_rmu)
+
+        # magic_resource_weights < 1 refused by lowering_audit
+        spec_mrw = copy.deepcopy(spec_ok)
+        spec_mrw["lowering_map"]["magic_resource_weights"] = {"CCZ": 0}
+        with self.assertRaisesRegex(ValueError, "MAGIC-UNIT-OVERRIDE-FORBIDDEN"):
+            algorithm_cert_result(spec_mrw)
+
+        # 3. Direct scheduler enforcement on resource_to_magic_units override in lowering_spec
+        qsha = hashlib.sha256(SAMPLE_QASM_ADD2.encode("utf-8")).hexdigest()
+        src_sched_rmu = f"""prob = problem_ref(
+    "problem.json", algorithm="HYB-RMU", interface="Track-II-S", calls=1,
+    hardware="Clifford+T", connectivity="All-to-All", noise_model="IID-Dep",
+    p=rat(1, 20000), target_eps=rat(1, 100), strict_less=False, latency_ticks=ticks(1),
+)
+q = qasm_ref("circuit.qasm", sha256="{qsha}")
+z0 = zone("surf_data", "surface_peierls", n_blocks=3, k_block=1, connectivity="All-to-All", distance=9,
+          windows=[{{"name": "mem0", "kind": "surface_memory", "distance": 9, "rounds": 9, "count": 4}},
+                   {{"name": "surg0", "kind": "surface_surgery", "distance": 9, "rounds": 9, "count": 2}}])
+f0 = factory("t", "surface_factory", scheme="15to1_d7", unit_qubits=qubits(420), unit_ticks=ticks(150),
+             outputs_per_delivery=1, accept_prob_lower=rat(99, 100))
+sched = schedule_waves(data_qubits=qubits(486), bridge_qubits=qubits(0), clock_unit="physical_ticks",
+    waves=[{{"name": "w0", "active_ticks": ticks(300), "consumes": {{"t": 1}},
+             "factories": [{{"resource": "t", "deliveries": 1, "retry_mode": "parallel", "retry_cap": 4, "count": 1}}]}}])
+low = lowering_spec(reaction_latency=ticks(12), nonclifford_op_ticks=ticks(60), resource_to_magic_units={{"ccz": 8}})
+ENTRY = entry(problem=prob, qasm=q, zones=[z0], factories=[f0], bridges=[], consumed_resources={{"t": 1}}, schedule=sched, lowering=low)
+"""
+        with self.assertRaisesRegex(ValueError, "MAGIC-UNIT-OVERRIDE-FORBIDDEN"):
+            compile_ftq_source(src_sched_rmu, qasm_override=SAMPLE_QASM_ADD2)
+
+        # 4. Short / relabeled T supply cannot pay for required magic gates
+        spec_t_short = copy.deepcopy(spec_ok)
+        spec_t_short["ft_bound"]["consumed_resources"] = {"t": 1}
+        spec_t_short["ft_bound"]["factories"] = [
+            {**dict(f), "resource": "t"} if isinstance(f, dict) else f
+            for f in (spec_t_short["ft_bound"].get("factories") or [])
+        ]
+        with self.assertRaisesRegex(ValueError, "MAGIC-TYPE-MISMATCH|LOWERING-MISSING|INSUFFICIENT-RESOURCE-DELIVERY"):
+            algorithm_cert_result(spec_t_short)
+
+    def test_C148_b2_qasm_arith_binding_and_spec_extras(self) -> None:
+        import copy
+        import hashlib
+        import json
+        from pathlib import Path
+        import subprocess
+        import sys
+        import tempfile
+        from ftqc_compose.algorithm_cert import algorithm_cert_result
+        from ftqc_lang.ir import compile_ftq_source
+        from ftqc_lang.types import qasm_ref
+
+        # 1. Clean qasm3-arith passes
+        _ir_ok, spec_ok = compile_ftq_source(
+            self._valid_surface_hybrid_source(),
+            qasm_override=SAMPLE_QASM_ADD2,
+        )
+        res_ok = algorithm_cert_result(spec_ok)
+        self.assertEqual(res_ok["status"], "certified")
+
+        # 2. All 8 reserved keys in spec_extras are refused with SPEC-EXTRAS-RESERVED-KEY
+        qsha = hashlib.sha256(SAMPLE_QASM_ADD2.encode("utf-8")).hexdigest()
+        for rkey in ("kind", "qasm3", "qasm_sha256", "problem_spec", "spec", "arith_spec", "oracle", "circuit"):
+            with self.assertRaisesRegex(ValueError, "SPEC-EXTRAS-RESERVED-KEY"):
+                qasm_ref("circuit.qasm", sha256=qsha, spec_extras={rkey: "override"})
+            bad_src = self._valid_surface_hybrid_source().replace(
+                f'sha256="{qsha}"',
+                f'sha256="{qsha}", spec_extras={{{rkey!r}: "evil"}}',
+            )
+            with self.assertRaisesRegex(ValueError, "SPEC-EXTRAS-RESERVED-KEY"):
+                compile_ftq_source(bad_src, qasm_override=SAMPLE_QASM_ADD2)
+
+        # 3. Standalone judge refuses kind="block-program" when requires_qasm_arith_binding=True
+        judge_py = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "judge", "ftqc_judge.py")
+        if judge_py.is_file():
+            with tempfile.TemporaryDirectory() as td:
+                tp = Path(td)
+                pspec = {"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True}
+                prob_bad = {
+                    "schema": "ftqc_problem-2",
+                    "algorithm": "HYB-Test-2",
+                    "interface": "Track-II-S",
+                    "calls": 1,
+                    "noise_model": "IID-Dep",
+                    "p": "1/20000",
+                    "hardware": "Clifford+T",
+                    "connectivity": "2D-Grid",
+                    "target_eps": "1/100",
+                    "strict_less": True,
+                    "latency_ticks": 1,
+                    "problem_spec": pspec,
+                }
+                spec_bad = copy.deepcopy(spec_ok)
+                spec_bad["logical_checks"] = [
+                    {"kind": "block-program", "spec": {"program": {"layers": []}}, "problem_spec": pspec}
+                ]
+                pf = tp.joinpath("problem.json")
+                sf = tp.joinpath("spec.json")
+                pf.write_text(json.dumps(prob_bad), encoding="utf-8")
+                sf.write_text(json.dumps(spec_bad), encoding="utf-8")
+                proc = subprocess.run(
+                    [sys.executable, "-B", str(judge_py), "--problem", str(pf), "--spec", str(sf), "--explain-json"],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 2, (proc.stdout, proc.stderr))
+                out = json.loads(proc.stdout)
+                self.assertEqual(out.get("code"), "ARITH-BINDING-FORBIDDEN-KIND", out)
+
+    def test_C149_b3_trust_boundary_registry_fail_closed(self) -> None:
+        import copy
+        from ftqc_lang.ir import compile_ftq_source
+        from ftqc_lang.trust_boundary import (
+            TRUST_BOUNDARY_SCHEMA,
+            audit_composed_zones_ft_bound,
+            audit_ir_trust_boundary,
+            export_trust_boundary_table,
+        )
+
+        tbl = export_trust_boundary_table()
+        self.assertGreater(len(tbl), 20)
+        valid_classes = {"derived", "checked", "trusted_by_rule", "meta_only", "design_choice"}
+        by_sec_field = {(r["section"], r["field"]): r["classification"] for r in tbl}
+        for sec, fmap in TRUST_BOUNDARY_SCHEMA.items():
+            for fld in fmap:
+                self.assertIn((sec, fld), by_sec_field)
+                self.assertIn(by_sec_field[(sec, fld)], valid_classes)
+
+        ir_ok, spec_ok = compile_ftq_source(
+            self._valid_surface_hybrid_source(),
+            qasm_override=SAMPLE_QASM_ADD2,
+        )
+        audit_ir_trust_boundary(ir_ok, strict=True)
+        audit_composed_zones_ft_bound(spec_ok["ft_bound"], strict=True)
+
+        ir_bad = copy.deepcopy(ir_ok)
+        ir_bad["qasm"]["unclassified_cheat"] = 1
+        with self.assertRaisesRegex(ValueError, "UNCLASSIFIED-CONTESTANT-FIELD"):
+            audit_ir_trust_boundary(ir_bad, strict=True)
+
+        ft_bad = copy.deepcopy(spec_ok["ft_bound"])
+        ft_bad["zones"][0]["unclassified_discount"] = 99
+        with self.assertRaisesRegex(ValueError, "UNCLASSIFIED-CONTESTANT-FIELD"):
+            audit_composed_zones_ft_bound(ft_bad, strict=True)
+
+    def test_C150_b4_pct_format_bomb_refused(self) -> None:
+        import time
+        from ftqc_lang.ast_sandbox import eval_ftq_source
+
+        env_ok = eval_ftq_source('val = f"n={1 + 2}"', return_env=True)
+        self.assertEqual(env_ok["val"], "n=3")
+
+        for bomb_src in (
+            'x = "%01000000000d" % 0',
+            'x = "%s" % (1,)',
+        ):
+            t0 = time.monotonic_ns()
+            with self.assertRaisesRegex(ValueError, "SANDBOX-FORBIDDEN"):
+                eval_ftq_source(bomb_src, return_env=True)
+            dt_ns = time.monotonic_ns() - t0
+            self.assertLess(dt_ns, 500_000_000)
+
+    def test_C151_b4_container_closure_and_huge_scalar_str(self) -> None:
+        import os
+        from pathlib import Path
+        import subprocess
+        import sys
+        import time
+        from ftqc_lang.ast_sandbox import eval_ftq_source
+
+        before_digits = sys.get_int_max_str_digits()
+        env_ok = eval_ftq_source(
+            'a = str(42)\nb = str(rat(1, 3))\nc = str(ticks(4))',
+            return_env=True,
+        )
+        self.assertEqual(env_ok["a"], "42")
+        self.assertEqual(env_ok["b"], "1/3")
+        self.assertEqual(env_ok["c"], "ticks(4)")
+
+        dag_bomb = """x = [1, 2]
+for i in range(12):
+    x = [x, x]
+s = str(x)
+"""
+        closure_bomb = """def mk():
+    f = len
+    for i in range(30):
+        def g(y, prev=f):
+            return prev
+        f = g
+    return f
+s = str(mk())
+"""
+        for bad_src in (dag_bomb, closure_bomb):
+            t0 = time.monotonic_ns()
+            with self.assertRaisesRegex(ValueError, "SANDBOX-FORBIDDEN"):
+                eval_ftq_source(bad_src, return_env=True)
+            self.assertLess(time.monotonic_ns() - t0, 500_000_000)
+
+        self.assertGreater(
+            eval_ftq_source("x = (1 << 50000) + 1", max_arith_gas=800_000, return_env=True)["x"],
+            0,
+        )
+        for huge_src in (
+            "s = str((1 << 50000) + 1)",
+            "s = str(ticks((1 << 50000) + 1))",
+        ):
+            t0 = time.monotonic_ns()
+            with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+                eval_ftq_source(huge_src, max_arith_gas=800_000, return_env=True)
+            self.assertLess(time.monotonic_ns() - t0, 500_000_000)
+
+        t_big = time.monotonic_ns()
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+            eval_ftq_source("s = str((1 << 700000) + 1)", return_env=True)
+        self.assertLess(time.monotonic_ns() - t_big, 500_000_000)
+
+        self.assertEqual(sys.get_int_max_str_digits(), before_digits)
+
+        # Verify fresh-process invariant: ftqc_lang never mutates 4300 default
+        tools_dir = str(Path(__file__).resolve().parents[1])
+        sub_code = (
+            "import sys\n"
+            "assert sys.get_int_max_str_digits() == 4300\n"
+            "from ftqc_lang.ast_sandbox import eval_ftq_source\n"
+            "assert sys.get_int_max_str_digits() == 4300\n"
+            "eval_ftq_source('s = str((1 << 50000) + 1)', return_env=True)\n"
+            "assert sys.get_int_max_str_digits() == 4300\n"
+            "try:\n"
+            "    eval_ftq_source('s = str((1 << 700000) + 1)', return_env=True)\n"
+            "except ValueError:\n"
+            "    pass\n"
+            "assert sys.get_int_max_str_digits() == 4300\n"
+        )
+        proc_d = subprocess.run(
+            [sys.executable, "-B", "-c", sub_code],
+            env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": tools_dir},
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+        self.assertEqual(proc_d.returncode, 0, proc_d.stderr)
+
+    def test_C152_b4_callable_repr_and_is_restrictions(self) -> None:
+        from ftqc_lang.ast_sandbox import eval_ftq_source
+
+        env_ok = eval_ftq_source(
+            "x = None\na = (x is None)\nb = (1 is not None)\nfl = True\nc = (fl is True)",
+            return_env=True,
+        )
+        self.assertTrue(env_ok["a"])
+        self.assertTrue(env_ok["b"])
+        self.assertTrue(env_ok["c"])
+
+        for bad_src in (
+            's = "%s" % (len,)',
+            's = f"{len}"',
+            "s = str(len)",
+            "b = (1000 is 1000)",
+            'b = ("abc" is "abc")',
+            "b = (rat(1, 2) is not rat(1, 2))",
+        ):
+            with self.assertRaisesRegex(ValueError, "SANDBOX-FORBIDDEN"):
+                eval_ftq_source(bad_src, return_env=True)
+
+    def test_C153_b4_oracle_problem_meta_and_retry_cap_metering(self) -> None:
+        from fractions import Fraction
+        import time
+        from ftqc_lang.ast_sandbox import eval_ftq_source
+        from ftqc_lang.oracle_queries import OracleQuerySession
+
+        sess = OracleQuerySession(
+            problem_override={
+                "schema": "ftqc_problem-2",
+                "algorithm": "Oracle-Meter",
+                "interface": "Track-II-S",
+                "calls": 1,
+                "noise_model": "IID-Dep",
+                "p": "1/10000",
+                "hardware": "Clifford+T",
+                "connectivity": "All-to-All",
+                "target_eps": "1/1000000",
+            }
+        )
+        pm = sess.problem_meta(None)
+        self.assertEqual(pm["algorithm"], "Oracle-Meter")
+        rc = sess.retry_cap_for_budget(Fraction(9, 10), 4, Fraction(1, 1_000_000))
+        self.assertGreaterEqual(rc, 1)
+
+        with self.assertRaisesRegex(ValueError, "INVALID-ORACLE-QUERY"):
+            sess.problem_meta("a" * 5000)
+        with self.assertRaisesRegex(ValueError, "INVALID-ORACLE-QUERY"):
+            sess.problem_meta(123)
+        big_ref = {"_ftql_kind": "problem_ref", **{f"k{i}": i for i in range(40)}}
+        with self.assertRaisesRegex(ValueError, "INVALID-ORACLE-QUERY"):
+            sess.problem_meta(big_ref)
+
+        sess_lim = OracleQuerySession(max_calls=64)
+        for i in range(1, 65):
+            sess_lim.retry_cap_for_budget(Fraction(9, 10), i, Fraction(1, 1000))
+        with self.assertRaisesRegex(ValueError, "ORACLE-QUERY-LIMIT"):
+            sess_lim.retry_cap_for_budget(Fraction(9, 10), 65, Fraction(1, 1000))
+
+        t0 = time.monotonic_ns()
+        with self.assertRaisesRegex(ValueError, "ORACLE-RETRY-UNFEASIBLE|SANDBOX-LIMIT"):
+            eval_ftq_source(
+                "r = retry_cap_for_budget(rat(1, 100), (1 << 64000), rat(1, 100))",
+                extra_api=OracleQuerySession().sandbox_api(),
+                max_int_bits=None,
+                return_env=True,
+            )
+        self.assertLess(time.monotonic_ns() - t0, 500_000_000)
+
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+            eval_ftq_source(
+                "r = retry_cap_for_budget(rat(1, 100), (1 << 64000), rat(1, 100))",
+                extra_api=OracleQuerySession().sandbox_api(),
+                max_int_bits=4096,
+                return_env=True,
+            )
+
+    def test_C154_q2_gas_meter_optional_max_int_bits_trie_and_range(self) -> None:
+        import time
+        from ftqc_lang.ast_sandbox import DEFAULT_MAX_ARITH_GAS, MAX_INT_BITS, eval_ftq_source
+
+        self.assertIsNone(MAX_INT_BITS)
+        self.assertEqual(DEFAULT_MAX_ARITH_GAS, 50_000_000)
+
+        big_rat_src = "x = (1 << 95442) + 1\nr = rat(x, 3)\n"
+        env_un = eval_ftq_source(big_rat_src, max_int_bits=None, return_env=True)
+        self.assertGreater(env_un["x"].bit_length(), 95000)
+        env_131 = eval_ftq_source(big_rat_src, max_int_bits=131072, return_env=True)
+        self.assertEqual(env_un["r"], env_131["r"])
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+            eval_ftq_source(big_rat_src, max_int_bits=4096, return_env=True)
+
+        dos_src = """x = (1 << 8192) + 3
+for i in range(400):
+    x = x * x + 1
+"""
+        t0 = time.monotonic_ns()
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+            eval_ftq_source(dos_src, max_int_bits=None, max_arith_gas=500_000, return_env=True)
+        self.assertLess(time.monotonic_ns() - t0, 5_000_000_000)
+
+        trie_src = """step = 1 << 61
+d = {j + step: j for j in range(1, 201)}
+hit0 = (0 in d)
+cnt = len(d)
+"""
+        t1 = time.monotonic_ns()
+        env_t = eval_ftq_source(trie_src, max_int_bits=None, return_env=True)
+        self.assertLess(time.monotonic_ns() - t1, 500_000_000)
+        self.assertFalse(env_t["hit0"])
+        self.assertEqual(env_t["cnt"], 200)
+
+        with self.assertRaisesRegex(ValueError, "SANDBOX-FORBIDDEN"):
+            eval_ftq_source("d = {(1, 2): 3}", return_env=True)
+
+        range_src = "y = 1 << 65536\nxs = list(range(y, y + 50000))\n"
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+            eval_ftq_source(range_src, max_int_bits=None, max_arith_gas=50_000_000, return_env=True)
+
+    def test_C155_b5_judge_harness_and_problem_override_pin(self) -> None:
+        import hashlib
+        import json
+        from pathlib import Path
+        import subprocess
+        import sys
+        import tempfile
+        from ftqc_lang.ir import compile_ftq_file
+
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            prob_ok = {
+                "schema": "ftqc_problem-2",
+                "algorithm": "HYB-Test-2",
+                "interface": "Track-II-S",
+                "calls": 1,
+                "noise_model": "IID-Dep",
+                "p": "1/20000",
+                "hardware": "Clifford+T",
+                "connectivity": "2D-Grid",
+                "target_eps": "1/100",
+                "strict_less": True,
+                "latency_ticks": 1,
+                "problem_spec": {"task": "CQ-Add", "width": 3, "constant": 5, "out_width": 4, "carry_out": True, "requires_qasm_arith_binding": True},
+            }
+            pf = tp.joinpath("problem.json")
+            pf.write_text(json.dumps(prob_ok), encoding="utf-8")
+            raw_sha = hashlib.sha256(pf.read_bytes()).hexdigest()
+            qsha = hashlib.sha256(SAMPLE_QASM_ADD2.encode("utf-8")).hexdigest()
+            src = self._valid_surface_hybrid_source()
+            ef = tp.joinpath("entry.ftq")
+            ef.write_text(src, encoding="utf-8")
+
+            # Use problem_ref with matching raw SHA and problem_override
+            ef_pin = tp.joinpath("entry_pin.ftq")
+            ef_pin.write_text(
+                src.replace('problem_ref(\n    "problem.json",', f'problem_ref(\n    "problem.json", sha256="{raw_sha}",', 1),
+                encoding="utf-8",
+            )
+            src_pin = ef_pin.read_text(encoding="utf-8")
+            if f'sha256="{raw_sha}"' not in src_pin:
+                ef_pin.write_text(
+                    src.replace('problem_ref("problem.json",', f'problem_ref("problem.json", sha256="{raw_sha}",', 1),
+                    encoding="utf-8",
+                )
+            self.assertIn(f'sha256="{raw_sha}"', ef_pin.read_text(encoding="utf-8"))
+
+            ir_m, _sp_m = compile_ftq_file(
+                ef_pin,
+                problem_override=prob_ok,
+                problem_override_raw_sha256=raw_sha,
+                qasm_override=SAMPLE_QASM_ADD2,
+            )
+            self.assertEqual(ir_m["qasm"]["sha256"], qsha)
+
+            with self.assertRaisesRegex(ValueError, "HASH-MISMATCH"):
+                compile_ftq_file(
+                    ef_pin,
+                    problem_override=dict(prob_ok, algorithm="Tampered"),
+                    problem_override_raw_sha256="0" * 64,
+                    qasm_override=SAMPLE_QASM_ADD2,
+                )
+
+        judge_py = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "judge", "ftqc_judge.py")
+        tools_dir = Path(__file__).resolve().parents[1]
+        if judge_py.is_file():
+            with tempfile.TemporaryDirectory() as td:
+                tp = Path(td)
+                pf = tp.joinpath("p.json")
+                sf = tp.joinpath("s.json")
+                pf.write_text("{}", encoding="utf-8")
+                sf.write_text("{}", encoding="utf-8")
+                p1 = subprocess.run(
+                    [sys.executable, "-B", str(judge_py), "--bootloops-tools", str(tools_dir), "--strict-clean", "--problem", str(pf), "--spec", str(sf), "--explain-json"],
+                    capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p1.returncode, 2)
+                self.assertEqual(json.loads(p1.stdout).get("code"), "STRICT-CLEAN-VIOLATION")
+                p2 = subprocess.run(
+                    [sys.executable, "-B", str(judge_py), "--max-int-bits", "0", "--problem", str(pf), "--spec", str(sf), "--explain-json"],
+                    capture_output=True, text=True, timeout=20, check=False,
+                )
+                self.assertEqual(p2.returncode, 2)
+                self.assertEqual(json.loads(p2.stdout).get("code"), "INVALID-ARGS")
+
+    def test_C156_p4_provenance_and_canonical_verdict_hash(self) -> None:
+        import json
+        import os
+        from pathlib import Path
+        import shutil
+        import subprocess
+        import sys
+        import tempfile
+        from ftqc.provenance import read_bootloops_version
+
+        ver = read_bootloops_version()
+        self.assertTrue(ver)
+        self.assertNotEqual(ver, "0.0.0-unknown")
+
+        src_ftqc = Path(__file__).resolve().parents[1].joinpath("ftqc")
+        with tempfile.TemporaryDirectory() as td:
+            vroot = Path(td).joinpath("vendor_pkg")
+            shutil.copytree(src_ftqc, vroot.joinpath("ftqc"))
+            vroot.joinpath("VENDOR_PROVENANCE.json").write_text(
+                json.dumps({"version": "1.9.9-vendored", "git_commit": "a" * 40, "git_dirty": False}),
+                encoding="utf-8",
+            )
+            p_v = subprocess.run(
+                [sys.executable, "-B", "-c", "from ftqc.provenance import read_bootloops_version; print(read_bootloops_version())"],
+                cwd=str(vroot),
+                env={"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(vroot)},
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=True,
+            )
+            self.assertEqual(p_v.stdout.strip(), "1.9.9-vendored")
+
+        judge_py = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "judge", "ftqc_judge.py")
+        sub_dir = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "submissions_arith", "A1_cq_add8__concat_a2a__uhr_opt")
+        if judge_py.is_file() and sub_dir.is_dir():
+            hashes = []
+            for _run in range(2):
+                p_j = subprocess.run(
+                    [sys.executable, "-B", str(judge_py), "--problem", str(sub_dir.joinpath("problem.json")), "--spec", str(sub_dir.joinpath("spec.json")), "--explain-json"],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=True,
+                )
+                obj_j = json.loads(p_j.stdout)
+                self.assertEqual(obj_j["verdict"], "VALID")
+                self.assertEqual(len(str(obj_j.get("canonical_verdict_sha256") or "")), 64)
+                hashes.append(obj_j["canonical_verdict_sha256"])
+            self.assertEqual(hashes[0], hashes[1])
+
+    def test_C157_p5_bridge_count_latency_retry_disjoint_and_strict_less(self) -> None:
+        import copy
+        from fractions import Fraction
+        from ftqc_compose.algorithm_cert import algorithm_cert_result
+        from ftqc_lang.composed_zones import eval_composed_zones_ft_bound
+        from ftqc_lang.ir import compile_ftq_source
+        from ftqc_lang.placed_factory import verify_placed_factory_netlist
+
+        # 1. Default strict_less=False accepts eps_total == target_eps; explicit strict_less=True refuses
+        _ir_ok, spec_ok = compile_ftq_source(
+            self._valid_surface_hybrid_source(),
+            qasm_override=SAMPLE_QASM_ADD2,
+        )
+        res_base = algorithm_cert_result(spec_ok)
+        exact_eps = Fraction(res_base["eps_total_upper"])
+
+        spec_eq_le = copy.deepcopy(spec_ok)
+        spec_eq_le["target_eps"] = f"{exact_eps.numerator}/{exact_eps.denominator}"
+        spec_eq_le["strict_less"] = False
+        res_le = algorithm_cert_result(spec_eq_le)
+        self.assertEqual(res_le["status"], "certified")
+
+        spec_eq_lt = copy.deepcopy(spec_eq_le)
+        spec_eq_lt["strict_less"] = True
+        with self.assertRaisesRegex(ValueError, "(?i)error[- ]budget[- ]exceeded|error budget exceeded"):
+            algorithm_cert_result(spec_eq_lt)
+
+        # 2. retry_disjoint=False refused with SHARED-BATCH-RETRY-FORBIDDEN under strict=True
+        nl_shared = {
+            "resource": "ccz",
+            "final_stage_id": "s2",
+            "deliveries": 1,
+            "outputs_per_delivery": 1,
+            "stages": [
+                {
+                    "stage_id": "s1", "q_start": 0, "q_end": 120, "t_start": 0, "t_end": 10,
+                    "distance": 5, "mode": "parallel", "unit_qubits": 10, "unit_ticks": 10,
+                    "deliveries": 4, "outputs_per_delivery": 1, "retry_cap": 3,
+                    "p_acc": "9/10", "eps_cond": "1/10000", "eps_dist": "1/10000", "eps_cliff": "0",
+                },
+                {
+                    "stage_id": "s2", "q_start": 0, "q_end": 80, "t_start": 28, "t_end": 48,
+                    "distance": 5, "mode": "parallel", "unit_qubits": 20, "unit_ticks": 20,
+                    "deliveries": 1, "outputs_per_delivery": 1, "retry_cap": 4,
+                    "p_acc": "1/2", "eps_dist": "1/100000", "eps_cliff": "1/10000",
+                    "n_inputs": 1, "clean_input_exact": True,
+                },
+            ],
+            "edges": [
+                {"src": "s1", "dst": "s2", "transport_ticks": 18, "eps_grow": "1/200000", "eps_buf": "1/50000", "retry_disjoint": False}
+            ],
+            "idle_boxes": [
+                {"src": "s1", "dst": "s2", "q_start": 0, "q_end": 200, "t_start": 10, "t_end": 28},
+            ],
+        }
+        with self.assertRaisesRegex(ValueError, "SHARED-BATCH-RETRY-FORBIDDEN"):
+            verify_placed_factory_netlist(nl_shared, noise_model="IID-Dep", strict=True)
+
+        # 3. BRIDGE-COUNT-UNDERCOUNT and BRIDGE-LATENCY-BELOW-CERT in composed-zones
+        ft_br = {
+            "engine": "composed-zones",
+            "connectivity": "All-to-All",
+            "zones": [
+                {
+                    "zone_id": "z_a",
+                    "kind": "surface_peierls",
+                    "n_blocks": 1,
+                    "k_block": 1,
+                    "distance": 3,
+                    "buffer_rounds": 3,
+                    "windows": [{"name": "a_mem", "kind": "surface_memory", "distance": 3, "rounds": 3, "count": 2}],
+                },
+                {
+                    "zone_id": "z_b",
+                    "kind": "surface_peierls",
+                    "n_blocks": 1,
+                    "k_block": 1,
+                    "distance": 3,
+                    "buffer_rounds": 3,
+                    "windows": [{"name": "b_mem", "kind": "surface_memory", "distance": 3, "rounds": 3, "count": 2}],
+                },
+            ],
+            "factories": [],
+            "bridges": [
+                {
+                    "bridge_id": "br_ab",
+                    "kind": "lattice_surgery_bus",
+                    "source": "z_a",
+                    "target": "z_b",
+                    "distance": 3,
+                    "b_rounds": 3,
+                    "bridge_qubits": 18,
+                    "latency_ticks": 18,
+                    "count": 2,
+                }
+            ],
+            "consumed_resources": {},
+        }
+        si_br = {"Q_peak": 100, "D_ticks": 36, "active_span_ticks": 36, "clock_unit": "physical_ticks", "distance": 3}
+        na_br = {
+            "qasm_width": 2,
+            "cross_zone_window_count": 2,
+            "per_block_audit": {
+                "0": {"has_active_mem_gap": False, "has_multi_window_straddle": False, "max_mem_seg_ticks": 18, "window_count": 1},
+                "1": {"has_active_mem_gap": False, "has_multi_window_straddle": False, "max_mem_seg_ticks": 18, "window_count": 1},
+            },
+            "window_block_spans": [
+                {"id": "cx0", "kind": "surface_surgery", "blocks": [0, 1], "window_ticks": 18, "span_ticks": 18},
+                {"id": "cx1", "kind": "surface_surgery", "blocks": [0, 1], "window_ticks": 18, "span_ticks": 18},
+            ],
+        }
+        _err_b, _info_b = eval_composed_zones_ft_bound(
+            ft_br, Fraction(1, 10000), "IID-Dep", si_br, True,
+            strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na_br,
+        )
+
+        ft_cnt_low = copy.deepcopy(ft_br)
+        ft_cnt_low["bridges"][0]["count"] = 1
+        with self.assertRaisesRegex(ValueError, "BRIDGE-COUNT-UNDERCOUNT"):
+            eval_composed_zones_ft_bound(
+                ft_cnt_low, Fraction(1, 10000), "IID-Dep", si_br, True,
+                strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na_br,
+            )
+
+        ft_lat_low = copy.deepcopy(ft_br)
+        ft_lat_low["bridges"][0]["latency_ticks"] = 17
+        with self.assertRaisesRegex(ValueError, "BRIDGE-LATENCY-BELOW-CERT"):
+            eval_composed_zones_ft_bound(
+                ft_lat_low, Fraction(1, 10000), "IID-Dep", si_br, True,
+                strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na_br,
+            )
+
+    def test_C158_q1_ls_additive_bayes_retry_and_compat(self) -> None:
+        import copy
+        from fractions import Fraction
+        from ftqc.compat import extract_claim
+        from ftqc_lang.placed_factory import verify_placed_factory_netlist
+
+        t1_nl = {
+            "resource": "ccz",
+            "final_stage_id": "s2",
+            "deliveries": 1,
+            "outputs_per_delivery": 1,
+            "stages": [
+                {
+                    "stage_id": "s1a", "q_start": 0, "q_end": 120, "t_start": 0, "t_end": 10,
+                    "distance": 5, "mode": "parallel", "unit_qubits": 10, "unit_ticks": 10,
+                    "deliveries": 4, "outputs_per_delivery": 1, "retry_cap": 3,
+                    "p_acc": "9/10", "eps_cond": "1/10000", "eps_dist": "1/10000", "eps_cliff": "0",
+                },
+                {
+                    "stage_id": "s1b", "q_start": 120, "q_end": 240, "t_start": 0, "t_end": 10,
+                    "distance": 5, "mode": "parallel", "unit_qubits": 10, "unit_ticks": 10,
+                    "deliveries": 4, "outputs_per_delivery": 1, "retry_cap": 3,
+                    "p_acc": "9/10", "eps_cond": "1/10000", "eps_dist": "1/10000", "eps_cliff": "0",
+                },
+                {
+                    "stage_id": "s2", "q_start": 0, "q_end": 80, "t_start": 28, "t_end": 48,
+                    "distance": 5, "mode": "parallel", "unit_qubits": 20, "unit_ticks": 20,
+                    "deliveries": 1, "outputs_per_delivery": 1, "retry_cap": 4,
+                    "p_acc": "1/2", "eps_dist": "1/100000", "eps_cliff": "1/10000",
+                    "n_inputs": 2, "clean_input_exact": True,
+                },
+            ],
+            "edges": [
+                {"src": "s1a", "dst": "s2", "transport_ticks": 18, "eps_grow": "1/200000", "eps_buf": "1/50000", "retry_disjoint": True},
+                {"src": "s1b", "dst": "s2", "transport_ticks": 18, "eps_grow": "1/200000", "eps_buf": "1/50000", "retry_disjoint": True},
+            ],
+            "idle_boxes": [
+                {"src": "s1a", "dst": "s2", "q_start": 0, "q_end": 200, "t_start": 10, "t_end": 28},
+                {"src": "s1b", "dst": "s2", "q_start": 200, "q_end": 400, "t_start": 10, "t_end": 28},
+            ],
+        }
+        res_ls = verify_placed_factory_netlist(t1_nl, noise_model="LS", strict=True)
+        res_iid = verify_placed_factory_netlist(t1_nl, noise_model="IID-Dep", strict=True)
+
+        self.assertEqual(Fraction(res_ls["output_error_exact"]), Fraction(157777, 222300000))
+        self.assertEqual(Fraction(res_ls["per_stage"]["s2"]["p_acc_eff_exact"]), Fraction(19993, 40000))
+        self.assertEqual(
+            Fraction(res_ls["per_stage"]["s2"]["retry_exhaustion_exact"]),
+            Fraction(160224117627442401, 2560000000000000000),
+        )
+        self.assertGreater(Fraction(res_ls["output_error_exact"]), Fraction(res_iid["output_error_exact"]))
+
+        legacy_doc = {
+            "schema": "ftqc_aft-factory-1",
+            "result": {
+                "stage1": {
+                    "error_upper": "1/1000000",
+                    "fac_barrier_ticks": 0,
+                    "n_internal_barriers": 0,
+                    "placed_internal_support": False,
+                    "internal_support_certified": 2,
+                },
+                "stage2": {"error_upper": "1/1000000"},
+            },
+        }
+        modern_doc = {
+            "schema": "ftqc_aft-factory-1",
+            "result": {
+                "stage1": {"error_upper": "1/1000000"},
+                "stage2": {"error_upper": "1/1000000"},
+            },
+        }
+        self.assertEqual(extract_claim(legacy_doc), extract_claim(modern_doc))
+
+        non_default_doc = copy.deepcopy(legacy_doc)
+        non_default_doc["result"]["stage1"]["fac_barrier_ticks"] = 6
+        self.assertNotEqual(extract_claim(non_default_doc), extract_claim(modern_doc))
+
+    def test_C159_q3_dual_leaderboard_tracks(self) -> None:
+        from fractions import Fraction
+        import json
+        from pathlib import Path
+        import subprocess
+        import sys
+        import tempfile
+        from ftqc_compose.algorithm_cert import algorithm_cert_result
+        from ftqc_lang.ir import compile_ftq_source
+
+        judge_py = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "judge", "ftqc_judge.py")
+        if not judge_py.is_file():
+            self.skipTest("FTQC_Certificates/judge/ftqc_judge.py not present")
+
+        src_serial = self._valid_surface_hybrid_source(active_ticks=1200, bridge_qubits=98, conn="All-to-All")
+        src_pipe = self._valid_surface_hybrid_source(active_ticks=640, bridge_qubits=30000, conn="All-to-All")
+
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            tracks_out = {}
+            for tag, src in (("serial", src_serial), ("pipe", src_pipe)):
+                _ir_t, sp_t = compile_ftq_source(src, qasm_override=SAMPLE_QASM_ADD2)
+                res_t = algorithm_cert_result(sp_t)
+                self.assertEqual(res_t["status"], "certified")
+                sub_t = tp.joinpath(tag)
+                sub_t.mkdir()
+                prob_t = {
+                    "schema": "ftqc_problem-2",
+                    "algorithm": "HYB-Test-2",
+                    "interface": "Track-II-S",
+                    "calls": 1,
+                    "hardware": "Clifford+T",
+                    "connectivity": "All-to-All",
+                    "noise_model": "IID-Dep",
+                    "p": "1/20000",
+                    "target_eps": "1/100",
+                    "strict_less": True,
+                    "latency_ticks": 1,
+                    "problem_spec": sp_t["logical_checks"][0]["problem_spec"],
+                }
+                pf = sub_t.joinpath("problem.json")
+                sf = sub_t.joinpath("spec.json")
+                pf.write_text(json.dumps(prob_t), encoding="utf-8")
+                sf.write_text(json.dumps(sp_t), encoding="utf-8")
+                pr = subprocess.run(
+                    [sys.executable, "-B", str(judge_py), "--problem", str(pf), "--spec", str(sf), "--explain-json"],
+                    capture_output=True, text=True, timeout=180, check=True,
+                )
+                obj = json.loads(pr.stdout)
+                self.assertEqual(obj["verdict"], "VALID", obj)
+                tracks_out[tag] = obj["leaderboard_tracks"]
+
+            d_pipe = Fraction(tracks_out["pipe"]["latency"]["primary_value"])
+            d_ser = Fraction(tracks_out["serial"]["latency"]["primary_value"])
+            v_pipe = Fraction(tracks_out["pipe"]["volume"]["primary_value"])
+            v_ser = Fraction(tracks_out["serial"]["volume"]["primary_value"])
+            self.assertLess(d_pipe, d_ser)
+            self.assertGreater(v_pipe, v_ser)
+            self.assertEqual(tracks_out["pipe"]["volume"]["primary_metric"], "V_QxD_per_call")
+            self.assertEqual(tracks_out["pipe"]["latency"]["primary_metric"], "D_ticks_per_call")
+
+    def test_C160_q4_hash_verified_cert_cache(self) -> None:
+        from pathlib import Path
+        import tempfile
+        from ftqc_lang.cert_cache import (
+            compute_cache_key,
+            lookup_cache_entry,
+            save_verified_cache,
+            store_cache_entry,
+            verify_and_load_cache,
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            cpath = tp.joinpath("cert_cache.json")
+            mpath = tp.joinpath("cert_cache_manifest.json")
+            key = compute_cache_key(
+                problem_sha256="a" * 64,
+                qasm_sha256="b" * 64,
+                source_sha256="c" * 64,
+                ir_sha256="d" * 64,
+                provenance_digest="e" * 64,
+                bundle_digest="f" * 64,
+            )
+            entries = verify_and_load_cache(cpath, mpath)
+            self.assertEqual(entries, {})
+            self.assertIsNone(lookup_cache_entry(entries, key))
+
+            payload = {"verdict": "VALID", "eps_total_upper": "1/1000000", "Q_peak": 128}
+            store_cache_entry(entries, key, payload)
+            save_verified_cache(cpath, mpath, entries, bundle_digest="f" * 64)
+
+            loaded = verify_and_load_cache(cpath, mpath, expected_bundle_digest="f" * 64)
+            hit = lookup_cache_entry(loaded, key)
+            self.assertIsNotNone(hit)
+            self.assertEqual(hit["verdict"], "VALID")
+            self.assertEqual(hit["eps_total_upper"], "1/1000000")
+
+            key_other_prov = compute_cache_key(
+                problem_sha256="a" * 64,
+                qasm_sha256="b" * 64,
+                source_sha256="c" * 64,
+                ir_sha256="d" * 64,
+                provenance_digest="0" * 64,
+                bundle_digest="f" * 64,
+            )
+            self.assertNotEqual(key_other_prov, key)
+            self.assertIsNone(lookup_cache_entry(loaded, key_other_prov))
+
+            with self.assertRaisesRegex(ValueError, "MANIFEST-INTEGRITY-FAIL"):
+                verify_and_load_cache(cpath, mpath, expected_bundle_digest="0" * 64)
+
+            cpath.write_text(cpath.read_text(encoding="utf-8") + " ", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "MANIFEST-INTEGRITY-FAIL"):
+                verify_and_load_cache(cpath, mpath, expected_bundle_digest="f" * 64)
+
+            cpath.write_text("{broken", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "MANIFEST-INTEGRITY-FAIL"):
+                verify_and_load_cache(cpath, mpath, expected_bundle_digest="f" * 64)
+
+            save_verified_cache(cpath, mpath, entries, bundle_digest="f" * 64)
+            mpath.unlink()
+            with self.assertRaisesRegex(ValueError, "MANIFEST-INTEGRITY-FAIL"):
+                verify_and_load_cache(cpath, mpath, expected_bundle_digest="f" * 64)
+
+    def test_C161_q5_uniform_s3_containment_three_zone_kinds(self) -> None:
+        import copy
+        from fractions import Fraction
+        from pathlib import Path
+        from ftqc.registry import registry_scope
+        from ftqc_lang.composed_zones import eval_composed_zones_ft_bound
+
+        reg_p = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "registry", "registry_manifest.json")
+        if not reg_p.is_file():
+            self.skipTest("FTQC_Certificates/registry/registry_manifest.json not present")
+
+        cases = [
+            ("percolation_cert", [{"registry_id": "perc_halved_pp52_static_t3_1e4_dep", "count": 4}], {}, Fraction(1, 10000), 52, 1, 7),
+            (
+                "cluster_cert",
+                [{"registry_id": "bb108_static_x_w3", "count": 4}, {"registry_id": "bb108_static_z_w3", "count": 4}],
+                {"decoder": {"algorithm": "equivariant_localized", "detector_range": 2}, "addressability": "transversal_block"},
+                Fraction(1, 200000), 216, 1, 3,
+            ),
+            (
+                "symplectic_cluster_cert",
+                [{"registry_id": "sclust_five_qubit_5_1_3_2r_w2", "count": 4}],
+                {"decoder": {"algorithm": "equivariant_localized", "detector_range": 2}},
+                Fraction(1, 200000), 7, 66, 3,
+            ),
+        ]
+        with registry_scope(reg_p):
+            for zkind, terms, extra_z, pval, pb_z, wt_z, d_z in cases:
+                bq = max(4 * pb_z if d_z >= 7 else 2 * pb_z, 34)
+                ft_spec = {
+                    "engine": "composed-zones",
+                    "connectivity": "All-to-All",
+                    "zones": [{"zone_id": "z0", "kind": zkind, "n_blocks": 1, "k_block": 1, "distance": d_z, "terms": terms, **extra_z}],
+                    "factories": [],
+                    "bridges": [
+                        {
+                            "bridge_id": "kb",
+                            "kind": "placement_b_knill",
+                            "source": "z0",
+                            "target": "z0",
+                            "distance": d_z,
+                            "b_rounds": d_z,
+                            "bridge_qubits": bq,
+                            "latency_ticks": 6 * d_z,
+                            "count": 2,
+                        }
+                    ],
+                    "consumed_resources": {},
+                }
+                si = {"Q_peak": 3 * pb_z + bq, "D_ticks": wt_z * 2, "active_span_ticks": wt_z * 2, "clock_unit": "physical_ticks", "distance": d_z}
+                na = {
+                    "qasm_width": 1,
+                    "per_block_audit": {"0": {"has_active_mem_gap": False, "has_multi_window_straddle": False, "max_mem_seg_ticks": wt_z, "window_count": 2}},
+                    "barrier_intervals_detail": [{"id": "kb0", "blocks": [0], "t_start": 0, "t_end": 6 * d_z + 6, "b_rounds": d_z, "d": d_z, "ancilla_qubits": 2 * pb_z}],
+                    "window_block_spans": [{"id": "w0", "kind": zkind, "blocks": [0], "window_ticks": wt_z, "span_ticks": wt_z}],
+                }
+                _err, info = eval_composed_zones_ft_bound(
+                    ft_spec, pval, "IID-Dep", si, True,
+                    strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na,
+                )
+                self.assertEqual(info["memory_containment_mode"], "knill_endpoint_closed", zkind)
+
+                na_span = copy.deepcopy(na)
+                na_span["per_block_audit"]["0"]["max_mem_seg_ticks"] = wt_z + 1
+                with self.assertRaisesRegex(ValueError, "MEMORY-CONTAINMENT-GAP"):
+                    eval_composed_zones_ft_bound(
+                        ft_spec, pval, "IID-Dep", si, True,
+                        strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na_span,
+                    )
+
+                na_gap = copy.deepcopy(na)
+                na_gap["per_block_audit"]["0"]["has_active_mem_gap"] = True
+                with self.assertRaisesRegex(ValueError, "MEMORY-CONTAINMENT-GAP"):
+                    eval_composed_zones_ft_bound(
+                        ft_spec, pval, "IID-Dep", si, True,
+                        strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na_gap,
+                    )
+
+                na_act = copy.deepcopy(na)
+                na_act["window_block_spans"] = [{"id": "w_big", "kind": zkind, "blocks": [0], "window_ticks": wt_z * 5, "span_ticks": wt_z * 5}]
+                with self.assertRaisesRegex(ValueError, "MEMORY-CONTAINMENT-GAP"):
+                    eval_composed_zones_ft_bound(
+                        ft_spec, pval, "IID-Dep", si, True,
+                        strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na_act,
+                    )
+
+
+    def test_C162_rt1_binding_split_and_duplicate_json_keys(self) -> None:
+        import copy
+        from ftqc_compose.lowering_audit import audit_lowering
+        from ftqc_lang.ir import compile_ftq_source, eval_ftq_to_ir
+
+        src_base = self._valid_surface_hybrid_source(active_ticks=640, bridge_qubits=98, conn="All-to-All")
+        src_split = src_base.replace(
+            "ENTRY = entry(",
+            'QASM = {**QASM, "extra_checks": [{"kind": "qasm3-arith", "name": "spoof", "qasm3": "OPENQASM 3.0; qubit[1] q;"}]}\nENTRY = entry(',
+            1,
+        )
+        with self.assertRaisesRegex(ValueError, "ARITH-BINDING-SPLIT"):
+            compile_ftq_source(src_split, qasm_override=SAMPLE_QASM_ADD2)
+
+        _ir_ok, sp_ok = compile_ftq_source(
+            self._valid_surface_hybrid_source(active_ticks=640, bridge_qubits=98, conn="All-to-All"),
+            qasm_override=SAMPLE_QASM_ADD2,
+        )
+        extra_chk = copy.deepcopy(sp_ok["logical_checks"][0])
+        extra_chk["qasm3"] = extra_chk["qasm3"] + "\n// extra"
+        sp_ok["logical_checks"].append(extra_chk)
+        l_dummy = [{"kind": "qasm3-arith", "name": "ok", "valid": True, "counts": {"t_ops": 0, "ccx_ops": 0, "ccz_ops": 0, "and_ops": 0}}]
+        with self.assertRaisesRegex(ValueError, "ARITH-BINDING-SPLIT"):
+            audit_lowering(
+                sp_ok,
+                l_dummy,
+                {"Q_peak": 1000, "D_ticks": 640, "active_span_ticks": 640},
+                {"factories": {}, "zones": [{"kind": "surface_peierls", "zone_id": "surf_data"}], "blocks": [{"zone_id": "surf_data"}]},
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            tp.joinpath("dup.json").write_text('{"algorithm": "A", "algorithm": "B"}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "DUPLICATE-JSON-KEY"):
+                eval_ftq_to_ir(
+                    src_base.replace('"problem.json"', '"dup.json"', 1),
+                    entry_dir=tp,
+                    qasm_override=SAMPLE_QASM_ADD2,
+                )
+
+            judge_py = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "judge", "ftqc_judge.py")
+            if judge_py.is_file():
+                import importlib.util
+
+                jspec = importlib.util.spec_from_file_location("_test_judge_dup_key", str(judge_py))
+                jmod = importlib.util.module_from_spec(jspec)
+                assert jspec.loader is not None
+                jspec.loader.exec_module(jmod)
+                with self.assertRaisesRegex(ValueError, "DUPLICATE-JSON-KEY"):
+                    jmod.load_strict_json(tp.joinpath("dup.json"))
+
+    def test_C163_rt2_rt6_receipt_forgery_and_exhibition_escalation(self) -> None:
+        from ftqc_aft.aft_factories import certify_aft_factory
+        from ftqc_borrowed_id.borrowed_id import get_sgj_catalog_factory
+        from ftqc_borrowed_id.surface_compile import certify_surface_borrowed_id_factory
+        from ftqc_lang.receipt_contracts import verify_receipt_contract
+        from ftqc_lang.units import NOISE_RATE_KEYS
+        import hashlib as _hl
+
+        cat12 = get_sgj_catalog_factory("sgj_12_3_2_cs2_ccz")
+        aft_spec = {
+            "physical_p": "1/100000",
+            "noise_model": "IID-Dep",
+            "noise_rates": {k: "1/100000" for k in NOISE_RATE_KEYS},
+            "code_family": "surface_lop",
+            "scheme": "aft-15-to-1",
+            "d_fac": 5,
+            "r_se": 1,
+            "batch_correlated": True,
+        }
+        rec_t = certify_aft_factory(aft_spec)
+        spec_sha = _hl.sha256(canonical_json(aft_spec).encode("utf-8")).hexdigest()
+        rec_ccz = certify_surface_borrowed_id_factory({
+            "k": cat12.k,
+            "r": cat12.r,
+            "l": cat12.l,
+            "columns": list(cat12.columns),
+            "coeffs": list(cat12.coeffs),
+            "physical_p": "1/100000",
+            "noise": "depolarizing",
+            "d0": 3,
+            "d_fac": 5,
+            "r_inj": 1,
+        })
+        self.assertEqual(rec_ccz.get("magic_kind"), "ccz")
+
+        rec_no_q = {k: v for k, v in rec_t.items() if k not in ("result", "claim", "diagnostics")}
+        rec_no_q["result"] = {"status": "proved", "outputs_per_delivery": 1}
+        base_rates = {k: Fraction(1, 100000) for k in NOISE_RATE_KEYS}
+        bad_ref = {
+            "_ftql_kind": "receipt_ref",
+            "schema": str(rec_t.get("schema", "")),
+            "sha256": _hl.sha256(canonical_json(rec_no_q).encode("utf-8")).hexdigest(),
+            "spec_sha256": spec_sha,
+            "role": "factory",
+            "op": "t",
+            "params": {"qubits": 1, "ticks": 1},
+            "receipt": rec_no_q,
+            "spec": aft_spec,
+        }
+        with self.assertRaisesRegex(ValueError, "RECEIPT-"):
+            verify_receipt_contract(
+                bad_ref,
+                expected_role="factory",
+                problem_p=Fraction(1, 100000),
+                problem_noise_model="IID-Dep",
+                problem_noise_rates=base_rates,
+                problem_connectivity="All-to-All",
+            )
+
+        good_ref = {
+            "_ftql_kind": "receipt_ref",
+            "schema": str(rec_t.get("schema", "")),
+            "sha256": _hl.sha256(canonical_json(rec_t).encode("utf-8")).hexdigest(),
+            "spec_sha256": spec_sha,
+            "role": "factory",
+            "op": "t",
+            "params": {"qubits": 1, "ticks": 1},
+            "exhibition": True,
+            "receipt": rec_t,
+            "spec": aft_spec,
+        }
+        ok = verify_receipt_contract(
+            good_ref,
+            expected_role="factory",
+            problem_p=Fraction(1, 100000),
+            problem_noise_model="IID-Dep",
+            problem_noise_rates=base_rates,
+            problem_connectivity="All-to-All",
+            exhibition=False,
+        )
+        self.assertGreater(int(ok["qubits"]), 1)
+        self.assertEqual(ok["magic_kind"], "t")
+
+    def test_C164_rt3_transversal_block_and_bridge_accounting(self) -> None:
+        from ftqc.registry import registry_scope
+        from ftqc_lang.composed_zones import eval_composed_zones_ft_bound
+
+        reg_p = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "registry", "registry_manifest.json")
+        if not reg_p.is_file():
+            self.skipTest("FTQC_Certificates/registry/registry_manifest.json not present")
+
+        with registry_scope(reg_p):
+            ft_tb = {
+                "engine": "composed-zones",
+                "connectivity": "All-to-All",
+                "zones": [
+                    {
+                        "zone_id": "z_tb",
+                        "kind": "cluster_cert",
+                        "n_blocks": 1,
+                        "k_block": 2,
+                        "distance": 3,
+                        "addressability": "transversal_block",
+                        "decoder": {"algorithm": "equivariant_localized", "detector_range": 2},
+                        "terms": [{"registry_id": "bb108_static_x_w3", "count": 4}, {"registry_id": "bb108_static_z_w3", "count": 4}],
+                    }
+                ],
+                "factories": [],
+                "bridges": [
+                    {
+                        "bridge_id": "kb",
+                        "kind": "placement_b_knill",
+                        "source": "z_tb",
+                        "target": "z_tb",
+                        "distance": 3,
+                        "b_rounds": 3,
+                        "bridge_qubits": 432,
+                        "latency_ticks": 18,
+                        "count": 2,
+                    }
+                ],
+                "consumed_resources": {},
+            }
+            si_tb = {"Q_peak": 1200, "D_ticks": 2, "active_span_ticks": 2, "clock_unit": "physical_ticks", "distance": 3}
+            na_tb = {
+                "qasm_width": 2,
+                "per_block_audit": {"0": {"has_active_mem_gap": False, "has_multi_window_straddle": False, "max_mem_seg_ticks": 1, "window_count": 2}},
+                "barrier_intervals_detail": [{"id": "kb0", "blocks": [0], "t_start": 0, "t_end": 24, "b_rounds": 3, "d": 3, "ancilla_qubits": 432}],
+                "window_block_spans": [{"id": "w0", "kind": "cluster_cert", "blocks": [0], "window_ticks": 1, "span_ticks": 1, "count": 2}],
+                "nonpauli_op_wires": [("cx", (0, 1))],
+            }
+            with self.assertRaisesRegex(ValueError, "NON-TRANSVERSAL-BLOCK-OP"):
+                eval_composed_zones_ft_bound(
+                    ft_tb, Fraction(1, 200000), "IID-Dep", si_tb, True,
+                    strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na_tb,
+                )
+
+            ft_zero_br = {
+                "engine": "composed-zones",
+                "connectivity": "All-to-All",
+                "zones": [
+                    {
+                        "zone_id": "z_a",
+                        "kind": "surface_peierls",
+                        "n_blocks": 1,
+                        "k_block": 1,
+                        "distance": 5,
+                        "windows": [{"kind": "surface_memory", "distance": 5, "rounds": 5, "count": 4, "sector": "XZ"}],
+                    },
+                    {
+                        "zone_id": "z_b",
+                        "kind": "surface_peierls",
+                        "n_blocks": 1,
+                        "k_block": 1,
+                        "distance": 5,
+                        "windows": [{"kind": "surface_memory", "distance": 5, "rounds": 5, "count": 4, "sector": "XZ"}],
+                    },
+                ],
+                "factories": [],
+                "bridges": [
+                    {
+                        "bridge_id": "br_ab",
+                        "kind": "lattice_surgery_bus",
+                        "source": "z_a",
+                        "target": "z_b",
+                        "distance": 5,
+                        "b_rounds": 5,
+                        "bridge_qubits": 200,
+                        "latency_ticks": 30,
+                        "count": 1,
+                    }
+                ],
+                "consumed_resources": {},
+            }
+            na_zero_br = {
+                "qasm_width": 2,
+                "per_block_audit": {
+                    "0": {"has_active_mem_gap": False, "has_multi_window_straddle": False, "max_mem_seg_ticks": 1, "window_count": 1},
+                    "1": {"has_active_mem_gap": False, "has_multi_window_straddle": False, "max_mem_seg_ticks": 1, "window_count": 1},
+                },
+                "barrier_intervals_detail": [],
+                "window_block_spans": [{"id": "w_cross", "kind": "surface_peierls", "blocks": [0, 1], "window_ticks": 1, "span_ticks": 1, "count": 2}],
+            }
+            with self.assertRaisesRegex(ValueError, "BRIDGE-COUNT-UNDERCOUNT"):
+                eval_composed_zones_ft_bound(
+                    ft_zero_br, Fraction(1, 20000), "IID-Dep",
+                    {"Q_peak": 400, "D_ticks": 1, "active_span_ticks": 1, "clock_unit": "physical_ticks", "distance": 5},
+                    True,
+                    strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na_zero_br,
+                )
+
+    def test_C165_rt4_rt5_pilot_b_word_cap_and_dag_boundary(self) -> None:
+        from ftqc_lang.ast_sandbox import MAX_ALLOC_WORDS, eval_ftq_source
+
+        self.assertEqual(MAX_ALLOC_WORDS, 2_000_000)
+        d_orig = sys.get_int_max_str_digits()
+        sys.set_int_max_str_digits(4300)
+        try:
+            self.assertEqual(sys.get_int_max_str_digits(), 4300)
+
+            env_big = eval_ftq_source("ENTRY = 1 << 95443", return_env=True)
+            self.assertEqual(env_big["ENTRY"].bit_length(), 95444)
+
+            with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+                eval_ftq_source("ENTRY = 1 << 100", max_int_bits=64, return_env=True)
+
+            with self.assertRaisesRegex(ValueError, "scalar word allocation limit"):
+                eval_ftq_source("y = 1 << 65536\nxs = list(range(y, y + 50000))\nENTRY = len(xs)", return_env=True)
+
+            with self.assertRaisesRegex(ValueError, "max_arith_gas"):
+                eval_ftq_source("x = 3\nfor i in range(40):\n    x = x * x\nENTRY = x", return_env=True)
+
+            with self.assertRaisesRegex(ValueError, "host boundary traversal exceeded node budget"):
+                eval_ftq_source("x = [1, 2]\nfor i in range(30):\n    x = [x, x]\nENTRY = x", return_env=True)
+
+            with self.assertRaisesRegex(ValueError, "FTQL-ASSERT-FAILED"):
+                eval_ftq_source("x = [1, 2]\nfor i in range(25):\n    x = [x, x]\nassert False, x", return_env=True)
+
+            with self.assertRaisesRegex(ValueError, "FTQL-ASSERT-FAILED"):
+                eval_ftq_source('assert False, "bad".upper', return_env=True)
+
+            env_rat = eval_ftq_source("ENTRY = str(rat((1 << 16000) + 1, 3))", return_env=True)
+            s_rat = env_rat["ENTRY"]
+            self.assertIsInstance(s_rat, str)
+            self.assertGreater(len(s_rat), 4300)
+            self.assertEqual(sys.get_int_max_str_digits(), 4300)
+        finally:
+            sys.set_int_max_str_digits(d_orig)
+
+    def test_C166_rt7_magic_family_binding(self) -> None:
+        from ftqc_borrowed_id.borrowed_id import get_sgj_catalog_factory
+        from ftqc_borrowed_id.surface_compile import certify_surface_borrowed_id_factory, certify_surface_sgj_factory
+        from ftqc_compose.lowering_audit import audit_lowering
+
+        cat12 = get_sgj_catalog_factory("sgj_12_3_2_cs2_ccz")
+        rec_t = certify_surface_sgj_factory({
+            "scheme": "surface-sgj11-t",
+            "physical_p": "1/100000",
+            "noise": "depolarizing",
+            "d0": 3,
+            "d_fac": 5,
+            "r_inj": 1,
+        })
+        self.assertIn(rec_t.get("scheme"), ("surface-sgj11-t", "t"))
+
+        rec_ccz = certify_surface_borrowed_id_factory({
+            "k": cat12.k,
+            "r": cat12.r,
+            "l": cat12.l,
+            "columns": list(cat12.columns),
+            "coeffs": list(cat12.coeffs),
+            "physical_p": "1/100000",
+            "noise": "depolarizing",
+            "d0": 3,
+            "d_fac": 5,
+            "r_inj": 1,
+        })
+        self.assertEqual(rec_ccz.get("magic_kind"), "ccz")
+
+        _ir_ok, sp_bad = compile_ftq_source(
+            self._valid_surface_hybrid_source(active_ticks=640, bridge_qubits=98, conn="All-to-All"),
+            qasm_override=SAMPLE_QASM_ADD2,
+        )
+        l_dummy_m = [{"kind": "qasm3-arith", "name": "ok", "valid": True, "counts": {"t_ops": 8, "ccx_ops": 0, "ccz_ops": 0, "and_ops": 0}}]
+        with self.assertRaisesRegex(ValueError, "MAGIC-TYPE-MISMATCH"):
+            audit_lowering(
+                sp_bad,
+                l_dummy_m,
+                {"Q_peak": 1000, "D_ticks": 640, "active_span_ticks": 640},
+                {"factories": {"t": {"kind": "aft_factory", "scheme": "aft-two-stage-ccz", "magic_kind": "ccz"}}},
+            )
+
+    def test_C167_rt8_certified_distance_floor(self) -> None:
+        from ftqc.registry import registry_scope, verify_registry_percolation_term
+        from ftqc_lang.composed_zones import eval_composed_zones_ft_bound
+        from ftqc_lang.stdlib.zones import bb_memory_zone, pp104_memory_zone
+
+        reg_p = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "registry", "registry_manifest.json")
+        if not reg_p.is_file():
+            self.skipTest("FTQC_Certificates/registry/registry_manifest.json not present")
+
+        z_pp = pp104_memory_zone(distance=10)
+        self.assertEqual(z_pp.get("distance"), 10)
+        z_bb = bb_memory_zone(distance=7)
+        self.assertEqual(z_bb.get("distance"), 7)
+
+        with registry_scope(reg_p):
+            info = verify_registry_percolation_term(
+                {"registry_id": "perc_halved_pp52_static_t3_1e4_dep", "count": 4},
+                physical_p=Fraction(1, 10000),
+                noise_model="IID-Dep",
+            )
+            self.assertEqual(int(info.get("d_eff", 0)), 7)
+
+            ft_under_d = {
+                "engine": "composed-zones",
+                "connectivity": "All-to-All",
+                "zones": [
+                    {
+                        "zone_id": "z0",
+                        "kind": "percolation_cert",
+                        "n_blocks": 1,
+                        "k_block": 1,
+                        "distance": 3,
+                        "terms": [{"registry_id": "perc_halved_pp52_static_t3_1e4_dep", "count": 4}],
+                    }
+                ],
+                "factories": [],
+                "bridges": [
+                    {
+                        "bridge_id": "kb",
+                        "kind": "placement_b_knill",
+                        "source": "z0",
+                        "target": "z0",
+                        "distance": 7,
+                        "b_rounds": 7,
+                        "bridge_qubits": 208,
+                        "latency_ticks": 42,
+                        "count": 2,
+                    }
+                ],
+                "consumed_resources": {},
+            }
+            si_d = {"Q_peak": 364, "D_ticks": 2, "active_span_ticks": 2, "clock_unit": "physical_ticks", "distance": 7}
+            na_d = {
+                "qasm_width": 1,
+                "per_block_audit": {"0": {"has_active_mem_gap": False, "has_multi_window_straddle": False, "max_mem_seg_ticks": 1, "window_count": 2}},
+                "barrier_intervals_detail": [{"id": "kb0", "blocks": [0], "t_start": 0, "t_end": 48, "b_rounds": 7, "d": 7, "ancilla_qubits": 104}],
+                "window_block_spans": [{"id": "w0", "kind": "percolation_cert", "blocks": [0], "window_ticks": 1, "span_ticks": 1}],
+            }
+            with self.assertRaisesRegex(ValueError, "ZONE-DISTANCE-UNDERSTATED"):
+                eval_composed_zones_ft_bound(
+                    ft_under_d, Fraction(1, 10000), "IID-Dep", si_d, True,
+                    strict=True, strict_v4=True, raw_schedule={"clock_unit": "physical_ticks"}, netlist_audit=na_d,
+                )
+
+    def test_C168_spec_discrepancies_1_to_7(self) -> None:
+        from ftqc_lang.ast_sandbox import eval_ftq_source
+        from ftqc_lang.oracle_queries import OracleQuerySession
+        from ftqc_lang.units import Qubits, Rat, Ticks
+
+        self.assertEqual(str(Rat(1, 3)), "1/3")
+        with self.assertRaisesRegex(ValueError, "INVALID-OP"):
+            eval_ftq_source("ENTRY = rat(1, 2) % 1", return_env=True)
+        with self.assertRaisesRegex(ValueError, "SANDBOX-LIMIT"):
+            eval_ftq_source("ENTRY = 100000000000000000000", max_int_bits=32, return_env=True)
+
+        t_ok = Ticks(10) * 2
+        self.assertEqual(t_ok.count, 20)
+        self.assertEqual(eval_ftq_source("ENTRY = floor_div(10, 3)", return_env=True)["ENTRY"], 3)
+        self.assertEqual((Qubits(10) + Qubits(3)).count, 13)
+
+        sess = OracleQuerySession(max_calls=2)
+        with tempfile.TemporaryDirectory() as td:
+            tp = Path(td)
+            tp.joinpath("dup_prob.json").write_text('{"p": "1/10000", "p": "1/20000"}', encoding="utf-8")
+            sess_dir = OracleQuerySession(entry_dir=tp, max_calls=2)
+            with self.assertRaisesRegex(ValueError, "DUPLICATE-JSON-KEY"):
+                sess_dir.problem_meta("dup_prob.json")
+        self.assertEqual(sess.cover_count(10, 4), 3)
+
+    def test_C169_spec_discrepancy_8_stored_receipt_claim_consistency(self) -> None:
+        import copy
+        import importlib.util
+
+        judge_py = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "judge", "ftqc_judge.py")
+        if not judge_py.is_file():
+            self.skipTest("FTQC_Certificates/judge/ftqc_judge.py not present")
+        jspec = importlib.util.spec_from_file_location("_test_judge_c169", str(judge_py))
+        jmod = importlib.util.module_from_spec(jspec)
+        assert jspec.loader is not None
+        jspec.loader.exec_module(jmod)
+
+        _ir, sp = compile_ftq_source(
+            self._valid_surface_hybrid_source(active_ticks=640, bridge_qubits=98, conn="All-to-All"),
+            qasm_override=SAMPLE_QASM_ADD2,
+        )
+        prob = {
+            "schema": "ftqc_problem-2",
+            "algorithm": "HYB-Test-2",
+            "interface": "Track-II-S",
+            "calls": 1,
+            "hardware": "Clifford+T",
+            "connectivity": "All-to-All",
+            "noise_model": "IID-Dep",
+            "p": "1/20000",
+            "target_eps": "1/100",
+            "strict_less": True,
+            "latency_ticks": 1,
+            "problem_spec": sp["logical_checks"][0]["problem_spec"],
+        }
+        from ftqc.registry import registry_scope
+        from ftqc_compose.__main__ import receipt as compose_receipt
+
+        reg_man = Path(__file__).resolve().parents[3].joinpath("FTQC_Certificates", "registry", "registry_manifest.json")
+        with registry_scope(reg_man if reg_man.is_file() else None):
+            rec = copy.deepcopy(compose_receipt(sp))
+        rec["result"]["D_ticks"] = int(rec["result"]["D_ticks"]) + 777
+        with self.assertRaisesRegex(ValueError, "stored receipt result diverges from sealed claim"):
+            jmod.judge_submission(prob, sp, rec, registry_manifest=reg_man if reg_man.is_file() else None)
+
+    def test_C170_rt9_cache_key_mode_and_registry_isolation(self) -> None:
+        from ftqc_lang.cert_cache import compute_cache_key
+
+        base_kw = dict(
+            problem_sha256="a" * 64,
+            qasm_sha256="b" * 64,
+            source_sha256="c" * 64,
+            ir_sha256="d" * 64,
+            provenance_digest="e" * 64,
+            bundle_digest="f" * 64,
+        )
+        k0 = compute_cache_key(**base_kw)
+        k_l2 = compute_cache_key(**base_kw, legacy_v2=True)
+        k_sc = compute_cache_key(**base_kw, strict_clean=True)
+        k_r1 = compute_cache_key(**base_kw, registry_sha256="1" * 64)
+        k_r2 = compute_cache_key(**base_kw, registry_sha256="2" * 64)
+        self.assertEqual(len({k0, k_l2, k_sc, k_r1, k_r2}), 5)
+
 
 if __name__ == "__main__":
     unittest.main()

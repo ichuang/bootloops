@@ -67,12 +67,26 @@ def reject_floats(obj: Any, path: str = "root") -> None:
 
 @lru_cache(maxsize=1)
 def read_bootloops_version() -> str:
-    """Read the BootLoops SemVer string from `VERSION` at the repository root."""
-    vpath = REPO_ROOT / "VERSION"
+    """Read the BootLoops SemVer string from `VERSION` or vendored provenance metadata."""
+    vpath = REPO_ROOT.joinpath("VERSION")
     if vpath.is_file():
         txt = vpath.read_text(encoding="utf-8").strip()
         if txt:
             return txt
+    for cand in (
+        REPO_ROOT.joinpath("VENDOR_PROVENANCE.json"),
+        TOOLS_ROOT.joinpath("VENDOR_PROVENANCE.json"),
+        TOOLS_ROOT.parent.joinpath("VENDOR_PROVENANCE.json"),
+    ):
+        if cand.is_file():
+            try:
+                vp = parse_strict_json(cand.read_text(encoding="utf-8"))
+                if isinstance(vp, dict):
+                    ver = str(vp.get("version") or "").strip()
+                    if ver:
+                        return ver
+            except Exception:
+                pass
     return "0.0.0-unknown"
 
 
@@ -96,6 +110,18 @@ def compute_package_source_sha256(pkg_name: str) -> str:
 def _git_info_for_root(repo_root_str: str) -> dict[str, Any]:
     root = Path(repo_root_str)
     if not (root / ".git").exists():
+        for cand in (root.joinpath("VENDOR_PROVENANCE.json"), TOOLS_ROOT.joinpath("VENDOR_PROVENANCE.json"), TOOLS_ROOT.parent.joinpath("VENDOR_PROVENANCE.json")):
+            if cand.is_file():
+                try:
+                    vp = parse_strict_json(cand.read_text(encoding="utf-8"))
+                    if isinstance(vp, dict):
+                        return {
+                            "git_commit": vp.get("git_commit"),
+                            "git_branch": vp.get("git_branch"),
+                            "git_dirty": vp.get("git_dirty"),
+                        }
+                except Exception:
+                    pass
         return {"git_commit": None, "git_branch": None, "git_dirty": None}
 
     def _run_git(args: list[str]) -> tuple[int, str]:

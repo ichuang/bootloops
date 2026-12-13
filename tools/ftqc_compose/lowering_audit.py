@@ -25,6 +25,77 @@ def _pos_int(val: Any, where: str) -> int:
     return val
 
 
+_MAGIC_GATE_KEYS = ("T", "TDG", "AND", "CCX", "CCZ", "CSWAP")
+
+
+def _classify_magic_resource(
+    rkind: str,
+    fac_meta: dict[str, Any] | None,
+) -> str:
+    """Classify resource into 'T_FAMILY', 'CCZ_FAMILY', or 'NON_MAGIC' (`B1` / `P-FTQL-3'`).
+
+    Derived factory metadata (kind/scheme/magic_kind) takes strict precedence over
+    the contestant-chosen resource label so an ancilla factory or CCZ factory
+    cannot masquerade under a spoofed resource key like 't'.
+    """
+    rk = str(rkind or "").lower()
+    if isinstance(fac_meta, dict):
+        fk = str(fac_meta.get("kind") or fac_meta.get("factory_kind") or "").lower()
+        sch = str(fac_meta.get("scheme") or "").lower()
+        role = str(fac_meta.get("role") or "").lower()
+        mtype = str(fac_meta.get("magic_kind") or fac_meta.get("magic_type") or "").lower()
+        if (
+            fk == "ancilla_factory"
+            or "ancilla" in fk
+            or "ancilla" in sch
+            or "steane" in sch
+            or "knill" in sch
+            or "cat" in sch
+            or role == "ancilla"
+        ):
+            if rk in ("t", "tdg", "ccz", "ccx", "and"):
+                raise ValueError(
+                    f"MAGIC-TYPE-MISMATCH: non-magic ancilla factory ({fk}/{sch}) cannot supply magic resource {rkind!r}"
+                )
+            return "NON_MAGIC"
+        if mtype in ("ccz", "ccx", "and"):
+            if rk == "t" or rk == "tdg" or rk.startswith("t_"):
+                raise ValueError(
+                    f"MAGIC-TYPE-MISMATCH: CCZ-family factory (magic_kind={mtype!r}) cannot be declared under T resource {rkind!r}"
+                )
+            return "CCZ_FAMILY"
+        if mtype in ("t", "tdg"):
+            if rk in ("ccz", "ccx", "and") or rk.startswith(("ccz_", "ccx_", "and_")):
+                raise ValueError(
+                    f"MAGIC-TYPE-MISMATCH: T-family factory (magic_kind={mtype!r}) cannot declare resource {rkind!r} (declare as T-family)"
+                )
+            return "T_FAMILY"
+        if "ccz" in sch or "ccx" in sch or "tofoli" in sch or "and2" in sch:
+            if rk == "t" or rk == "tdg" or rk.startswith("t_"):
+                raise ValueError(
+                    f"MAGIC-TYPE-MISMATCH: CCZ-family factory ({sch}) cannot be declared under T resource {rkind!r}"
+                )
+            return "CCZ_FAMILY"
+        if any(
+            tok in sch for tok in ("15-to-1", "15to1", "jones", "litinski", "rm15", "surface-t", "bravyi", "distill-t")
+        ) or sch.endswith("-t"):
+            if rk in ("ccz", "ccx", "and") or rk.startswith(("ccz_", "ccx_", "and_")):
+                raise ValueError(
+                    f"MAGIC-TYPE-MISMATCH: T-family factory ({sch}) cannot declare resource {rkind!r} (declare as T-family)"
+                )
+            return "T_FAMILY"
+
+    if rk in ("std", "ancilla", "cat", "plus", "zero") or "ancilla" in rk or "steane" in rk or "knill" in rk:
+        return "NON_MAGIC"
+    if rk in ("ccz", "ccx", "and") or rk.startswith(("ccz_", "ccx_", "and_")) or "ccz" in rk:
+        return "CCZ_FAMILY"
+    if rk in ("t", "tdg", "magic") or rk.startswith(("t_", "tdg_")):
+        return "T_FAMILY"
+    if isinstance(fac_meta, dict):
+        return "T_FAMILY"
+    return "NON_MAGIC"
+
+
 def extract_required_logical_counts(logical_out: list[dict[str, Any]]) -> dict[str, int]:
     """Aggregate lower-bound logical operation counts verified across `logical_checks`."""
     req = {
@@ -203,7 +274,7 @@ def _audit_lowering_v4(
     min_d_v2 = 0
     if dag_summaries:
         dag0 = dag_summaries[0]
-        min_d_v2 = compute_min_active_depth(dag0, tau_op, delta_lat, k_pipe)
+        min_d_v2 = max(compute_min_active_depth(dg, tau_op, delta_lat, k_pipe) for dg in dag_summaries)
         if int(sched_info["D_ticks"]) < min_d_v2 or active_span < min_d_v2:
             raise ValueError(
                 f"DEPTH-BELOW-LOGICAL-DAG: schedule D_ticks={sched_info['D_ticks']} active_span={active_span} < D_v2={min_d_v2}"
@@ -262,7 +333,7 @@ def _audit_lowering_v4(
         req_k = _pos_int(bp["required_logical_qubits"], "block_packing.required_logical_qubits")
         k_blk = _pos_int(bp["k_block"], "block_packing.k_block")
         n_blk = _pos_int(bp["n_blocks"], "block_packing.n_blocks")
-        dag_w = int(dag_summaries[0]["width"]) if dag_summaries else 0
+        dag_w = max((int(dg.get("width", 0)) for dg in dag_summaries), default=0)
         if dag_w > 0 and req_k < dag_w:
             raise ValueError(f"LOWERING-PACKING-INSUFFICIENT: required_logical_qubits={req_k} < QASM width={dag_w}")
 
@@ -433,10 +504,33 @@ def audit_lowering(
             f"LOWERING-MISSING: schedule D_ticks={sched_info['D_ticks']} < lowering min_logical_depth_ticks={min_d_ticks}"
         )
 
-    # 2. Check magic-resource conservation (logical T/CCX/CCZ/AND -> ft_bound consumed_resources or cone ledger)
+    # 2. Check magic-resource conservation (directional typed conservation under v4 `B1`)
     ft_eng = ftb.get("engine", "")
-    # Cost weight per logical op: e.g. T=1 magic unit, CCX/CCZ/AND = 4 T or 1 ccz/and2, or explicit mapping
+    strict_v4_mode = bool(
+        strict_v4
+        or (int(spec.get("schema_version") or 0) >= 4)
+        or (spec.get("cert_schema") == "ftqc_algo_cert-4")
+        or (ft_eng == "composed-zones")
+    )
     magic_map = lmap.get("magic_resource_weights", {"T": 1, "TDG": 1, "AND": 1, "CCX": 1, "CCZ": 1})
+    res_equiv = lmap.get("resource_to_magic_units", {})
+
+    if strict and strict_v4_mode:
+        if isinstance(res_equiv, dict):
+            for rk_e, rv_e in res_equiv.items():
+                if type(rv_e) is not int or rv_e != 1:
+                    raise ValueError(
+                        f"MAGIC-UNIT-OVERRIDE-FORBIDDEN: resource_to_magic_units[{rk_e!r}]={rv_e!r} != 1 forbidden under ftqc_algo_cert-4"
+                    )
+        if isinstance(magic_map, dict):
+            for mk in _MAGIC_GATE_KEYS:
+                if mk in magic_map:
+                    mw = magic_map[mk]
+                    if type(mw) is not int or mw < 1:
+                        raise ValueError(
+                            f"MAGIC-UNIT-OVERRIDE-FORBIDDEN: cannot weaken magic_resource_weights[{mk!r}]={mw!r} < 1 under ftqc_algo_cert-4"
+                        )
+
     needed_magic_units = (
         int(magic_map.get("T", 1)) * req["t_ops"]
         + int(magic_map.get("AND", 1)) * req["and_ops"]
@@ -444,36 +538,101 @@ def audit_lowering(
         + int(magic_map.get("CCZ", 1)) * req["ccz_ops"]
     )
 
+    # Index factory metadata from both ft_bound.factories (list/dict) and derived ft_info.factories
+    fac_meta_by_res: dict[str, dict[str, Any]] = {}
+    raw_ftb_facs = ftb.get("factories")
+    if isinstance(raw_ftb_facs, list):
+        for fm in raw_ftb_facs:
+            if isinstance(fm, dict) and fm.get("resource") is not None:
+                fac_meta_by_res[str(fm["resource"])] = fm
+    elif isinstance(raw_ftb_facs, dict):
+        for rk_f, fm in raw_ftb_facs.items():
+            if isinstance(fm, dict):
+                fac_meta_by_res[str(rk_f)] = fm
+    raw_info_facs = ft_info.get("factories")
+    if isinstance(raw_info_facs, dict):
+        for rk_f, fm in raw_info_facs.items():
+            if isinstance(fm, dict):
+                merged_fm = dict(fac_meta_by_res.get(str(rk_f), {}))
+                merged_fm.update(fm)
+                fac_meta_by_res[str(rk_f)] = merged_fm
+
+    res_supply_map: dict[str, int] = {}
     covered_magic_units = 0
-    if ft_eng in ("windowed-matching-peierls", "windowed-cluster-cert", "windowed-percolation-cert", "windowed-symplectic-cluster-cert", "concat-rs-bb", "concat-rs-uhr", "concat-2d-grid", "aft-correlated-cert", "aft-correlated-cert-2", "composed-zones"):
+    if ft_eng in (
+        "windowed-matching-peierls",
+        "windowed-cluster-cert",
+        "windowed-percolation-cert",
+        "windowed-symplectic-cluster-cert",
+        "concat-rs-bb",
+        "concat-rs-uhr",
+        "concat-2d-grid",
+        "aft-correlated-cert",
+        "aft-correlated-cert-2",
+        "composed-zones",
+    ):
         cons_res = ftb.get("consumed_resources", {})
-        res_equiv = lmap.get("resource_to_magic_units", {})
         for rkind, rcnt in cons_res.items():
-            mult = int(res_equiv.get(rkind, 1))
-            covered_magic_units += int(rcnt) * mult
+            rc_i = int(rcnt)
+            res_supply_map[str(rkind)] = res_supply_map.get(str(rkind), 0) + rc_i
+            mult = 1 if strict_v4_mode else int(res_equiv.get(rkind, 1))
+            if strict_v4_mode:
+                fam_c = _classify_magic_resource(str(rkind), fac_meta_by_res.get(str(rkind)))
+                if fam_c != "NON_MAGIC":
+                    covered_magic_units += rc_i * mult
+            else:
+                covered_magic_units += rc_i * mult
     elif ft_eng == "cone-tail":
         led = ft_info.get("ledger", {})
         res_dict = led.get("resources", {})
-        res_equiv = lmap.get("resource_to_magic_units", {})
         for rkind, rcnt in res_dict.items():
             if rkind == "std":
                 continue
-            mult = int(res_equiv.get(rkind, 1))
-            covered_magic_units += int(rcnt) * mult
+            rc_i = int(rcnt)
+            res_supply_map[str(rkind)] = res_supply_map.get(str(rkind), 0) + rc_i
+            mult = 1 if strict_v4_mode else int(res_equiv.get(rkind, 1))
+            covered_magic_units += rc_i * mult
     elif ft_eng == "composed-cone-stages":
         agg = ft_info.get("aggregated_resources", {})
-        res_equiv = lmap.get("resource_to_magic_units", {})
         for rkind, rcnt in agg.items():
-            mult = int(res_equiv.get(rkind, 1))
-            covered_magic_units += int(rcnt) * mult
+            rc_i = int(rcnt)
+            res_supply_map[str(rkind)] = res_supply_map.get(str(rkind), 0) + rc_i
+            mult = 1 if strict_v4_mode else int(res_equiv.get(rkind, 1))
+            covered_magic_units += rc_i * mult
     elif ft_eng == "exrec-renorm":
         wl_counts = ftb.get("renorm_spec", {}).get("workload", {}).get("logical_counts", {})
-        covered_magic_units += int(wl_counts.get("magic", 0))
+        cov_ex = int(wl_counts.get("magic", 0))
+        covered_magic_units += cov_ex
+        res_supply_map["t"] = cov_ex
 
     if strict and needed_magic_units > 0 and covered_magic_units < needed_magic_units:
         raise ValueError(
             f"LOWERING-MISSING: ft_bound covers only {covered_magic_units} magic units < required logical {needed_magic_units}"
         )
+
+    if strict and strict_v4_mode and res_supply_map:
+        sup_t = 0
+        sup_ccz = 0
+        for rk_s, cnt_s in res_supply_map.items():
+            fam = _classify_magic_resource(rk_s, fac_meta_by_res.get(rk_s))
+            if fam == "T_FAMILY":
+                sup_t += cnt_s
+            elif fam == "CCZ_FAMILY":
+                sup_ccz += cnt_s
+        calls_n = max(1, int(spec.get("calls", 1)))
+        n_t_req = calls_n * int(req["t_ops"])
+        n_ccz_req = calls_n * (int(req["ccz_ops"]) + int(req["ccx_ops"]) + int(req["and_ops"]))
+        if n_t_req > sup_t:
+            raise ValueError(
+                f"MAGIC-TYPE-MISMATCH: required logical T/TDG gates ({n_t_req}) exceed T-family supply ({sup_t}); "
+                f"CCZ supply ({sup_ccz}) cannot pay for T/TDG gates"
+            )
+        surplus_t = sup_t - n_t_req
+        if n_ccz_req > sup_ccz + (surplus_t // 4):
+            raise ValueError(
+                f"MAGIC-TYPE-MISMATCH: required CCZ/CCX/AND gates ({n_ccz_req}) exceed "
+                f"CCZ-family supply ({sup_ccz}) + floor((T_sup - T_ops)/4) ({surplus_t // 4})"
+            )
 
     # 3. Check Clifford/window count coverage for windowed engines
     if strict and ft_eng == "windowed-matching-peierls":
@@ -627,7 +786,10 @@ def audit_lowering(
             raise ValueError(f"DIVISION-LABEL-MISMATCH: All-to-All incompatible with division {div_lbl!r}")
         if spec.get("connectivity") == "2D-Grid" and "all-to-all" in low_div:
             raise ValueError(f"DIVISION-LABEL-MISMATCH: 2D-Grid incompatible with division {div_lbl!r}")
-    q_chk_nl = next((c for c in spec.get("logical_checks", []) if isinstance(c, dict) and isinstance(c.get("qasm3"), str)), None)
+    qasm_chks_nl = [c for c in spec.get("logical_checks", []) if isinstance(c, dict) and isinstance(c.get("qasm3"), str)]
+    if strict and len({c["qasm3"] for c in qasm_chks_nl}) > 1:
+        raise ValueError("ARITH-BINDING-SPLIT: multiple distinct qasm3 logical_checks forbidden under strict lowering audit")
+    q_chk_nl = qasm_chks_nl[0] if qasm_chks_nl else None
     if need_nl_check and q_chk_nl is not None:
         from ftqc_lang.composed_zones import validate_netlist_against_composed_zones
         from ftqc_lang.netlist_checker import verify_placed_netlist

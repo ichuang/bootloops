@@ -776,7 +776,7 @@ def design_rs_over_bb_for_problem(
     p_val = Fraction(p_str)
     noise_model = str(problem.get("noise_model", "IID-Dep"))
     target_eps = Fraction(str(problem["target_eps"]))
-    strict_less = bool(problem.get("strict_less", True))
+    strict_less = bool(problem.get("strict_less", False))
     react_lat = int(problem.get("latency_ticks", problem.get("reaction_latency_ticks", 0)))
     use_calls = int(problem.get("calls", 1)) if calls is None else int(calls)
     program_qasm = _resolve_problem_qasm3(problem, qasm3=qasm3, cert_root=cert_root)

@@ -240,6 +240,59 @@ def _extract_receipt_model_scope(
     return "circuit"
 
 
+def _derive_receipt_magic_kind(
+    expected_role: str,
+    receipt_obj: dict[str, Any],
+    spec_obj: dict[str, Any] | None,
+    op_tok: str,
+) -> str:
+    """Derive certified magic family ('ccz', 't', 'ancilla', or '') strictly from receipt/spec."""
+    if expected_role != "factory":
+        return ""
+    res = receipt_obj.get("result") if isinstance(receipt_obj.get("result"), dict) else {}
+    claim = receipt_obj.get("claim") if isinstance(receipt_obj.get("claim"), dict) else {}
+    spec_d = spec_obj if isinstance(spec_obj, dict) else {}
+    for cand in (
+        res.get("target_kind"),
+        res.get("magic_kind"),
+        claim.get("target_kind"),
+        claim.get("magic_kind"),
+        spec_d.get("target_kind"),
+        spec_d.get("magic_kind"),
+    ):
+        if isinstance(cand, str) and cand.strip():
+            cl = cand.strip().lower()
+            if cl in ("ccz", "ccx", "and"):
+                return "ccz"
+            if cl in ("t", "tdg"):
+                return "t"
+            if cl in ("ancilla", "std"):
+                return "ancilla"
+    for cand in (
+        res.get("scheme"),
+        res.get("catalog_name"),
+        res.get("kind"),
+        spec_d.get("scheme"),
+        spec_d.get("kind"),
+        receipt_obj.get("kind"),
+        op_tok,
+    ):
+        if isinstance(cand, str) and cand.strip():
+            cl = cand.strip().lower()
+            if any(tok in cl for tok in ("ancilla", "steane", "knill", "cat")):
+                return "ancilla"
+            if any(tok in cl for tok in ("ccz", "ccx", "and2", "toffoli", "8_3_2", "cube_8")):
+                return "ccz"
+            if (
+                any(tok in cl for tok in ("15-to-1", "15to1", "15_1_3", "jones", "litinski", "rm15", "surface-t", "bravyi", "distill-t", "sgj11"))
+                or cl in ("t", "tdg")
+                or cl.endswith(("-t", "_t"))
+                or cl.startswith(("t_", "t-"))
+            ):
+                return "t"
+    return "t"
+
+
 def _extract_receipt_distance(
     receipt_obj: dict[str, Any],
     spec_obj: dict[str, Any] | None,
@@ -416,7 +469,7 @@ def verify_receipt_contract(
         )
 
     model_scope = _extract_receipt_model_scope(receipt_obj, spec_obj)
-    eff_exh = bool(exhibition or contract.get("exhibition", False))
+    eff_exh = bool(exhibition)
     if model_scope.lower() == "static" and not eff_exh:
         raise_refusal(
             "RECEIPT-STATIC-SCOPE-FORBIDDEN",
@@ -428,7 +481,6 @@ def verify_receipt_contract(
     claim = receipt_obj.get("claim") if isinstance(receipt_obj.get("claim"), dict) else {}
     diag = receipt_obj.get("diagnostics") if isinstance(receipt_obj.get("diagnostics"), dict) else {}
     smeta = diag.get("scope_meta") if isinstance(diag.get("scope_meta"), dict) else {}
-    params = contract.get("params") if isinstance(contract.get("params"), dict) else {}
 
     q_raw = None
     for cand in (
@@ -436,7 +488,6 @@ def verify_receipt_contract(
         res.get("physical_qubits_per_block"),
         claim.get("physical_qubits_per_block"),
         smeta.get("physical_qubits_per_block"),
-        params.get("qubits"),
     ):
         if cand is not None:
             q_raw = cand
@@ -454,7 +505,6 @@ def verify_receipt_contract(
         res.get("window_ticks"),
         claim.get("circuit_ticks"),
         smeta.get("circuit_ticks"),
-        params.get("ticks"),
     ):
         if cand is not None:
             t_raw = cand
@@ -507,12 +557,15 @@ def verify_receipt_contract(
             raise_refusal("RECEIPT-INVALID-ERROR", f"RECEIPT-INVALID-ERROR: accept_prob_lower={p_acc} not in (0, 1]")
         batch_corr = bool(out_per > 1 or res.get("batch_correlated", False))
 
+    magic_kind = _derive_receipt_magic_kind(expected_role, receipt_obj, spec_obj, op_tok)
+
     return {
         "verified": True,
         "schema": schema,
         "verdict": str(vres.get("verdict", "CLAIM-EQUIVALENT")),
         "role": expected_role,
         "op": op_tok,
+        "magic_kind": magic_kind,
         "sha256": str(sha_pin).lower(),
         "canonical_sha256": actual_canon,
         "model_scope": model_scope,

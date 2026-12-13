@@ -17,6 +17,7 @@ from .oracle_queries import OracleQuerySession
 from .receipt_contracts import verify_receipt_contract
 from .scheduler import compile_and_verify_schedule_and_lowering
 from .stdlib import STDLIB_API, STDLIB_FTQ_DIR
+from .trust_boundary import audit_ir_trust_boundary
 from .types import (
     barrier,
     borrowed_id_factory,
@@ -32,6 +33,7 @@ from .types import (
     placed_factory_edge,
     placed_factory_stage,
     placed_window,
+    RESERVED_SPEC_EXTRAS_KEYS,
     problem_ref,
     qasm_ref,
     receipt_ref,
@@ -43,11 +45,20 @@ from .types import (
     windows_from_netlist_spec,
     zone,
 )
-from .units import NOISE_RATE_KEYS, ceil_div, exact_fraction, rat_str, reject_floats
+from .units import DEFAULT_MAX_ARITH_GAS, MAX_INT_BITS, NOISE_RATE_KEYS, ceil_div, exact_fraction, rat_str, reject_floats
 
 
 def _no_float(tok: str):
     raise ValueError(f"FLOAT-FORBIDDEN: JSON float token {tok!r} is forbidden")
+
+
+def _unique_object_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in pairs:
+        if k in out:
+            raise ValueError(f"DUPLICATE-JSON-KEY: duplicate JSON key {k!r}")
+        out[k] = v
+    return out
 
 
 def canonical_json(obj: Any) -> str:
@@ -75,6 +86,7 @@ def _resolve_problem_and_qasm(
     *,
     entry_dir: Path | None,
     problem_override: dict[str, Any] | None,
+    problem_override_raw_sha256: str | None,
     qasm_override: str | None,
 ) -> tuple[dict[str, Any], str | None]:
     prob = dict(raw_entry["problem"])
@@ -89,7 +101,7 @@ def _resolve_problem_and_qasm(
         if ppath.is_file():
             raw_bytes = ppath.read_bytes()
             actual_sha = hashlib.sha256(raw_bytes).hexdigest()
-            loaded = json.loads(raw_bytes.decode("utf-8"), parse_float=_no_float)
+            loaded = json.loads(raw_bytes.decode("utf-8"), parse_float=_no_float, parse_constant=_no_float, object_pairs_hook=_unique_object_pairs)
             obj_sha = sha256_obj(loaded)
             if prob.get("sha256") and prob["sha256"] not in (actual_sha, obj_sha):
                 raise ValueError(f"HASH-MISMATCH: problem_ref sha256 {prob['sha256']!r} != file {actual_sha!r} / obj {obj_sha!r}")
@@ -102,9 +114,11 @@ def _resolve_problem_and_qasm(
     if prob_disk is not None:
         reject_floats(prob_disk, "problem")
         if prob.get("sha256") and problem_override is not None:
-            raw_obj_sha = sha256_obj(prob_disk)
-            if prob["sha256"] != raw_obj_sha and entry_dir is None:
-                raise ValueError(f"HASH-MISMATCH: problem sha256 {prob['sha256']!r} != {raw_obj_sha!r}")
+            ov_hashes = {sha256_obj(prob_disk).lower()}
+            if problem_override_raw_sha256:
+                ov_hashes.add(problem_override_raw_sha256.lower())
+            if str(prob["sha256"]).lower() not in ov_hashes:
+                raise ValueError(f"HASH-MISMATCH: problem sha256 {prob['sha256']!r} != override digest")
         for key in (
             "algorithm",
             "interface",
@@ -218,6 +232,17 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]], oracle_
                         pb_cand = info.get("physical_qubits_per_block")
                         if pb_cand is not None and int(pb_cand) > 0:
                             st_z = max(st_z, int(pb_cand))
+                        d_cand = info.get("d_eff") or info.get("d_lb")
+                        if d_cand is None and info.get("r_cert") is not None:
+                            d_cand = 2 * int(info["r_cert"]) + 1
+                        elif d_cand is None and info.get("t_core") is not None:
+                            d_cand = 2 * int(info["t_core"]) + 1
+                        elif d_cand is None and info.get("w_max") is not None:
+                            d_cand = 2 * int(info["w_max"]) + 1
+                        elif d_cand is None and info.get("distance") is not None:
+                            d_cand = 2 * int(info["distance"]) + 1
+                        if d_cand is not None and int(d_cand) > 0:
+                            d_z = max(d_z, int(d_cand))
                     except Exception:
                         pass
                 elif rid and reg_lookup is not None and reg_lookup.has_active_registry():
@@ -230,6 +255,15 @@ def _derive_netlist_oracle_constraints(zones_list: list[dict[str, Any]], oracle_
                         pb_cand = _ent_p.get("physical_qubits_per_block") or res_p.get("physical_qubits_per_block")
                         if pb_cand is not None:
                             st_z = max(st_z, int(pb_cand))
+                        d_cand = _ent_p.get("d_eff") or res_p.get("d_eff") or _ent_p.get("d_lb") or res_p.get("d_lb")
+                        if d_cand is None and res_p.get("certified_component_radius") is not None:
+                            d_cand = 2 * int(res_p["certified_component_radius"]) + 1
+                        elif d_cand is None and res_p.get("t_core") is not None:
+                            d_cand = 2 * int(res_p["t_core"]) + 1
+                        elif d_cand is None and res_p.get("w_max") is not None:
+                            d_cand = 2 * int(res_p["w_max"]) + 1
+                        if d_cand is not None and int(d_cand) > 0:
+                            d_z = max(d_z, int(d_cand))
                     except Exception:
                         pass
                 if wt_w is not None:
@@ -298,7 +332,7 @@ def _resolve_single_receipt_ref(ref: Any, *, entry_dir: Path | None) -> None:
         act_sha = hashlib.sha256(raw_bytes).hexdigest()
         if act_sha != exp_sha.lower():
             raise ValueError(f"RECEIPT-DIGEST-MISMATCH: receipt {rel_p!r} sha256 {act_sha} != {exp_sha.lower()}")
-        obj = json.loads(raw_bytes.decode("utf-8"), parse_float=_no_float)
+        obj = json.loads(raw_bytes.decode("utf-8"), parse_float=_no_float, parse_constant=_no_float, object_pairs_hook=_unique_object_pairs)
         if not isinstance(obj, dict):
             raise ValueError(f"RECEIPT-UNVERIFIED: receipt {rel_p!r} must be JSON object")
         reject_floats(obj, f"receipt_ref({rel_p})")
@@ -318,7 +352,7 @@ def _resolve_single_receipt_ref(ref: Any, *, entry_dir: Path | None) -> None:
         s_sha = hashlib.sha256(sbytes).hexdigest()
         if ref.get("spec_sha256") and s_sha != str(ref["spec_sha256"]).lower():
             raise ValueError(f"RECEIPT-DIGEST-MISMATCH: spec {rel_s!r} sha256 {s_sha} != {ref['spec_sha256']}")
-        sobj = json.loads(sbytes.decode("utf-8"), parse_float=_no_float)
+        sobj = json.loads(sbytes.decode("utf-8"), parse_float=_no_float, parse_constant=_no_float, object_pairs_hook=_unique_object_pairs)
         if not isinstance(sobj, dict):
             raise ValueError(f"RECEIPT-UNVERIFIED: spec {rel_s!r} must be JSON object")
         reject_floats(sobj, f"receipt_ref.spec({rel_s})")
@@ -556,6 +590,8 @@ def _auto_fill_schedule_and_bridges_A2(
             if br.get("bridge_qubits") is None and br.get("distance") is not None:
                 d_br = int(br["distance"])
                 br["bridge_qubits"] = 2 * (2 * d_br * d_br - 1)
+            if br.get("latency_ticks") is None:
+                br["latency_ticks"] = 6 * int(br.get("b_rounds") or br.get("distance") or 3)
         elif br.get("kind") == "receipt_contract" and isinstance(br.get("receipt"), dict) and prob.get("p") is not None:
             p_frac = exact_fraction(prob["p"], "problem.p")
             pnr = prob.get("noise_rates")
@@ -572,18 +608,40 @@ def _auto_fill_schedule_and_bridges_A2(
             )
             if br.get("bridge_qubits") is None:
                 br["bridge_qubits"] = int(rc_info["qubits"])
-            if not br.get("latency_ticks"):
+            if br.get("latency_ticks") is None:
                 br["latency_ticks"] = int(rc_info["ticks"])
             if br.get("count") is None:
                 br["count"] = 1
+        elif br.get("kind") in ("lattice_surgery_bus", "unpack_hallway"):
+            if br.get("distance") is None and z_dist_blk:
+                br["distance"] = max(z_dist_blk.values())
+            if br.get("b_rounds") is None and br.get("distance") is not None:
+                br["b_rounds"] = int(br["distance"])
+            if br.get("bridge_qubits") is None and br.get("distance") is not None:
+                d_br = int(br["distance"])
+                br["bridge_qubits"] = 2 * d_br * d_br
+            if br.get("latency_ticks") is None:
+                br["latency_ticks"] = 6 * int(br.get("b_rounds") or br.get("distance") or 3)
+            if br.get("bridge_qubits") is None:
+                raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: bridge {br.get('bridge_id')!r} missing bridge_qubits")
+            if br.get("count") is None:
+                br["count"] = 1
         else:
-            if br.get("bridge_qubits") is None and br.get("registry_id"):
+            zinfo: dict[str, Any] | None = None
+            if (br.get("bridge_qubits") is None or br.get("latency_ticks") is None) and br.get("registry_id"):
                 zinfo = oracle_sess.derive_zone_window(
                     str(br["registry_id"]),
                     registry_sha256=br.get("registry_sha256"),
                 )
-                if int(zinfo.get("physical_qubits_per_block", 0)) > 0:
+                if br.get("bridge_qubits") is None and int(zinfo.get("physical_qubits_per_block", 0)) > 0:
                     br["bridge_qubits"] = int(zinfo["physical_qubits_per_block"])
+            if br.get("latency_ticks") is None:
+                if zinfo is not None and int(zinfo.get("window_ticks") or 0) > 0:
+                    br["latency_ticks"] = int(zinfo["window_ticks"])
+                elif br.get("b_rounds") is not None or br.get("distance") is not None:
+                    br["latency_ticks"] = 6 * int(br.get("b_rounds") or br.get("distance") or 3)
+                else:
+                    raise ValueError(f"BRIDGE-LATENCY-BELOW-CERT: bridge {br.get('bridge_id')!r} missing certified latency")
             if br.get("bridge_qubits") is None:
                 raise ValueError(f"HYBRID-UNCOSTED-BRIDGE: bridge {br.get('bridge_id')!r} missing bridge_qubits")
             if br.get("count") is None:
@@ -718,19 +776,33 @@ def _auto_fill_post_schedule_A2(
                     continue
                 if item.get("count") in (None, "auto"):
                     role_i = str(item.get("role", ""))
+                    wt_i = item.get("window_ticks")
+                    if wt_i is None and item.get("registry_id"):
+                        try:
+                            info = oracle_sess.derive_zone_window(
+                                str(item["registry_id"]),
+                                registry_sha256=item.get("registry_sha256"),
+                            )
+                            wt_i = int(info.get("window_ticks", 0)) or None
+                        except Exception:
+                            wt_i = None
                     if role_i in ("cnot", "cx", "active") and audit_nl is not None:
-                        item["count"] = max(1, int(audit_nl.get("nontrivial_lop_window_count", 1)))
-                    else:
-                        wt_i = item.get("window_ticks")
-                        if wt_i is None and item.get("registry_id"):
-                            try:
-                                info = oracle_sess.derive_zone_window(
-                                    str(item["registry_id"]),
-                                    registry_sha256=item.get("registry_sha256"),
+                        base_cnt = max(1, int(audit_nl.get("nontrivial_lop_window_count", 1)))
+                        if wt_i is not None and int(wt_i) > 0:
+                            span_cnt = sum(
+                                ceil_div(
+                                    max(int(w.get("window_ticks", 0)), int(w.get("span_ticks", 0))),
+                                    int(wt_i),
                                 )
-                                wt_i = int(info.get("window_ticks", 0)) or None
-                            except Exception:
-                                wt_i = None
+                                for w in (audit_nl.get("window_block_spans") or [])
+                                if w.get("kind") == "surface_lop"
+                                and not w.get("is_pauli")
+                                and not w.get("is_meas")
+                                and max(int(w.get("window_ticks", 0)), int(w.get("span_ticks", 0))) > 0
+                            )
+                            base_cnt = max(base_cnt, span_cnt)
+                        item["count"] = base_cnt
+                    else:
                         if wt_i is None:
                             if item.get("kind") == "surface_cw_partition":
                                 wt_i = 6 * int(item.get("num_rounds", z.get("distance") or 3))
@@ -754,8 +826,11 @@ def eval_ftq_to_ir(
     *,
     entry_dir: Path | None = None,
     problem_override: dict[str, Any] | None = None,
+    problem_override_raw_sha256: str | None = None,
     qasm_override: str | None = None,
     registry_manifest: Path | None = None,
+    max_int_bits: int | None = MAX_INT_BITS,
+    max_arith_gas: int = DEFAULT_MAX_ARITH_GAS,
 ) -> tuple[dict[str, Any], str | None]:
     """Evaluate `.ftq` source in the AST sandbox and compile into canonical `ftqc_cert_ir-1`."""
     from . import FTQL_VERSION, IR_SCHEMA
@@ -763,6 +838,7 @@ def eval_ftq_to_ir(
     oracle_sess = OracleQuerySession(
         entry_dir=entry_dir,
         problem_override=problem_override,
+        problem_override_raw_sha256=problem_override_raw_sha256,
         registry_manifest=registry_manifest,
     )
 
@@ -837,17 +913,48 @@ def eval_ftq_to_ir(
     api.update(STDLIB_API)
     api.update(oracle_sess.sandbox_api())
 
-    raw_entry = eval_ftq_source(source_text, extra_api=api, include_resolver=_include_resolver)
+    raw_entry = eval_ftq_source(
+        source_text,
+        extra_api=api,
+        max_int_bits=max_int_bits,
+        max_arith_gas=max_arith_gas,
+        include_resolver=_include_resolver,
+    )
     # Track whether division label came from .ftq itself vs inherited sibling problem.json
     prob_explicit_div = raw_entry["problem"].get("division_name") is not None or raw_entry["problem"].get("division_id") is not None
     prob, qasm_text = _resolve_problem_and_qasm(
         raw_entry,
         entry_dir=entry_dir,
         problem_override=problem_override,
+        problem_override_raw_sha256=problem_override_raw_sha256,
         qasm_override=qasm_override,
     )
     if prob.get("problem_spec") is None and isinstance(raw_entry.get("qasm"), dict):
         prob["problem_spec"] = raw_entry["qasm"].get("problem_spec")
+    if (
+        isinstance(prob.get("problem_spec"), dict)
+        and prob["problem_spec"].get("requires_qasm_arith_binding", False)
+        and isinstance(raw_entry.get("qasm"), dict)
+    ):
+        q_ent = raw_entry["qasm"]
+        if q_ent.get("kind") != "qasm3-arith":
+            raise ValueError(
+                f"ARITH-BINDING-FORBIDDEN-KIND: primary qasm_ref kind={q_ent.get('kind')!r} is forbidden for requires_qasm_arith_binding; require 'qasm3-arith'"
+            )
+        if q_ent.get("problem_spec") is not None and normalize_exact(q_ent["problem_spec"], "qasm.problem_spec") != normalize_exact(prob["problem_spec"], "problem.problem_spec"):
+            raise ValueError(
+                "ARITH-BINDING-SPLIT: primary qasm_ref.problem_spec differs from pinned problem.problem_spec"
+            )
+        for idx_ec, ec in enumerate(q_ent.get("extra_checks") or []):
+            if (
+                not isinstance(ec, dict)
+                or ec.get("kind") in ("qasm3-arith", "block-program")
+                or "qasm3" in ec
+                or "problem_spec" in ec
+            ):
+                raise ValueError(
+                    f"ARITH-BINDING-SPLIT: qasm.extra_checks[{idx_ec}] cannot supply separate qasm3/problem_spec/block-program on requires_qasm_arith_binding problems"
+                )
 
     arch_mode = raw_entry["architecture"]["mode"]
     strict_nl = raw_entry.get("strict_netlist")
@@ -930,6 +1037,15 @@ def eval_ftq_to_ir(
                 lcfg_in["reserved_barrier_qubits"] = synth["reserved_barrier_qubits"]
             synth_min_active = int(synth["min_active_ticks"])
             synth_audit = synth["audit"]
+        elif (
+            lcfg_in is not None
+            and isinstance(lcfg_in.get("placed_windows"), dict)
+            and isinstance(lcfg_in["placed_windows"].get("placed_windows"), list)
+        ):
+            pw_dict = lcfg_in["placed_windows"]
+            lcfg_in["placed_windows"] = pw_dict["placed_windows"]
+            if lcfg_in.get("reserved_barrier_qubits") is None and pw_dict.get("reserved_barrier_qubits") is not None:
+                lcfg_in["reserved_barrier_qubits"] = pw_dict["reserved_barrier_qubits"]
 
         _auto_fill_schedule_and_bridges_A2(
             raw_entry,
@@ -1023,6 +1139,11 @@ def eval_ftq_to_ir(
     qasm_ir = None
     if raw_entry.get("qasm") is not None:
         qasm_ir = dict(raw_entry["qasm"])
+        se = qasm_ir.get("spec_extras") or {}
+        if isinstance(se, dict):
+            bad_reserved = sorted(k for k in se if str(k) in RESERVED_SPEC_EXTRAS_KEYS)
+            if bad_reserved:
+                raise ValueError(f"SPEC-EXTRAS-RESERVED-KEY: forbidden key(s) {bad_reserved!r} in qasm.spec_extras")
         if qasm_ir.get("problem_spec") is None and prob.get("problem_spec") is not None:
             qasm_ir["problem_spec"] = prob["problem_spec"]
 
@@ -1041,7 +1162,7 @@ def eval_ftq_to_ir(
             "p": prob.get("p"),
             "noise_rates": prob.get("noise_rates"),
             "target_eps": prob.get("target_eps"),
-            "strict_less": prob.get("strict_less", True),
+            "strict_less": prob.get("strict_less", False),
             "latency_ticks": prob.get("latency_ticks"),
             "schema_version": schema_ver,
             "strict_competition": raw_entry.get("strict_competition"),
@@ -1072,7 +1193,13 @@ def eval_ftq_to_ir(
     }
     if includes_recorded:
         ir_core["includes"] = normalize_exact(includes_recorded, "ir.includes")
+    if max_int_bits is not None or max_arith_gas != DEFAULT_MAX_ARITH_GAS:
+        ir_core["sandbox_limits"] = normalize_exact(
+            {"max_int_bits": max_int_bits, "max_arith_gas": max_arith_gas},
+            "ir.sandbox_limits",
+        )
     reject_floats(ir_core, "ir")
+    audit_ir_trust_boundary(ir_core, strict=True)
     ir_sha = sha256_obj(ir_core)
     ir_core["ir_sha256"] = ir_sha
     return ir_core, qasm_text
@@ -1083,8 +1210,11 @@ def compile_ftq_source(
     *,
     entry_dir: Path | None = None,
     problem_override: dict[str, Any] | None = None,
+    problem_override_raw_sha256: str | None = None,
     qasm_override: str | None = None,
     registry_manifest: Path | None = None,
+    max_int_bits: int | None = MAX_INT_BITS,
+    max_arith_gas: int = DEFAULT_MAX_ARITH_GAS,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Compile `.ftq` source text into `(ir_dict, algorithm_cert_spec_dict)`."""
     from .lower import lower_ir_to_spec
@@ -1093,8 +1223,11 @@ def compile_ftq_source(
         source_text,
         entry_dir=entry_dir,
         problem_override=problem_override,
+        problem_override_raw_sha256=problem_override_raw_sha256,
         qasm_override=qasm_override,
         registry_manifest=registry_manifest,
+        max_int_bits=max_int_bits,
+        max_arith_gas=max_arith_gas,
     )
     spec = lower_ir_to_spec(ir_doc, entry_dir=entry_dir, qasm_text=qasm_text)
     return ir_doc, spec
@@ -1104,8 +1237,11 @@ def compile_ftq_file(
     ftq_path: Path,
     *,
     problem_override: dict[str, Any] | None = None,
+    problem_override_raw_sha256: str | None = None,
     qasm_override: str | None = None,
     registry_manifest: Path | None = None,
+    max_int_bits: int | None = MAX_INT_BITS,
+    max_arith_gas: int = DEFAULT_MAX_ARITH_GAS,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Compile a `.ftq` file on disk into `(ir_dict, algorithm_cert_spec_dict)`."""
     ftq_p = Path(ftq_path).resolve()
@@ -1114,8 +1250,11 @@ def compile_ftq_file(
         src,
         entry_dir=ftq_p.parent,
         problem_override=problem_override,
+        problem_override_raw_sha256=problem_override_raw_sha256,
         qasm_override=qasm_override,
         registry_manifest=registry_manifest,
+        max_int_bits=max_int_bits,
+        max_arith_gas=max_arith_gas,
     )
 
 
@@ -1134,7 +1273,12 @@ def verify_ftq_ir_binding(ftq_path: Path, ir_doc: dict[str, Any], spec: dict[str
     calc_ir_sha = sha256_obj(core)
     if ir_doc.get("ir_sha256") != calc_ir_sha:
         raise ValueError(f"HASH-MISMATCH: ir.ir_sha256={ir_doc.get('ir_sha256')!r} != computed {calc_ir_sha!r}")
-    re_ir, re_spec = compile_ftq_file(ftq_p)
+    sl = ir_doc.get("sandbox_limits") if isinstance(ir_doc.get("sandbox_limits"), dict) else {}
+    re_ir, re_spec = compile_ftq_file(
+        ftq_p,
+        max_int_bits=sl.get("max_int_bits", MAX_INT_BITS),
+        max_arith_gas=int(sl.get("max_arith_gas", DEFAULT_MAX_ARITH_GAS)),
+    )
     if re_ir.get("ir_sha256") != ir_doc.get("ir_sha256"):
         raise ValueError(f"HASH-MISMATCH: recompiled ir_sha256={re_ir.get('ir_sha256')!r} != {ir_doc.get('ir_sha256')!r}")
     if spec is not None and canonical_json(spec) != canonical_json(re_spec):
