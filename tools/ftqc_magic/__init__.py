@@ -3,6 +3,20 @@
 100% Python standard library, MIT-licensed, zero floating-point literals or float()/complex() calls.
 """
 
+from .block_triorthogonal import (
+    BlockTriorthogonalCode,
+    build_mm_2x2x,
+    build_multi_tofsharp,
+    build_pp_3x,
+    certify_z_distance_mitm,
+    evaluate_cubic_phase_poly,
+    optimize_l1_column_split,
+    small_r_upper_bound_80d,
+    small_r_upper_bound_fraction,
+    solve_odd_weights_cz_free,
+    to_binary_factory,
+    verify_triorthogonality,
+)
 from .bridges import (
     audit_ppr_check_frame,
     to_compose_ancilla_contract,
@@ -196,4 +210,16 @@ __all__ = [
     "verify_receipt",
     "verify_tricycle_ccz_schedule",
     "verify_zx_clifford_frame",
+    "BlockTriorthogonalCode",
+    "build_mm_2x2x",
+    "build_multi_tofsharp",
+    "build_pp_3x",
+    "certify_z_distance_mitm",
+    "evaluate_cubic_phase_poly",
+    "optimize_l1_column_split",
+    "small_r_upper_bound_80d",
+    "small_r_upper_bound_fraction",
+    "solve_odd_weights_cz_free",
+    "to_binary_factory",
+    "verify_triorthogonality",
 ]
