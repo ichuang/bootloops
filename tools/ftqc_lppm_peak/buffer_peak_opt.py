@@ -87,6 +87,21 @@ def _topo_batches(batches: Dict[str, Any], out_links: Dict[str, List[Tuple[str, 
     return order
 
 
+def _is_buffer_causal(
+    batches: Dict[str, Dict[str, Any]],
+    top_edges: List[Tuple[str, int, int]],
+    inter_edges: List[Tuple[str, str, int, int, str]],
+) -> bool:
+    """Return True iff every top-level and inter-stage buffer edge satisfies t_use >= t_done + 1."""
+    for bid, t_use, _w_q in top_edges:
+        if t_use < int(batches[bid]["t_done"]) + 1:
+            return False
+    for fb, tb, offset, _w_q, _pfid in inter_edges:
+        if int(batches[tb]["t_done"]) - offset < int(batches[fb]["t_done"]) + 1:
+            return False
+    return True
+
+
 def _fast_buf_key(
     t_comp: int,
     batches: Dict[str, Dict[str, Any]],
@@ -141,6 +156,7 @@ def retime_dag_buffers(
     batches, top_uses, out_links, in_links, top_edges, inter_edges = _batch_graph(cand_dag, compute_doc)
     topo = _topo_batches(batches, out_links)
     orig_t = {bid: int(b["t_done"]) for bid, b in batches.items()}
+    orig_causal = _is_buffer_causal(batches, top_edges, inter_edges)
     orig_key = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac)
 
     t_star: Dict[str, int] = {}
@@ -156,7 +172,7 @@ def retime_dag_buffers(
         batches[bid]["t_done"] = t_star[bid]
 
     best_key = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac)
-    if orig_key < best_key:
+    if orig_causal and orig_key < best_key:
         for bid, ot in orig_t.items():
             batches[bid]["t_done"] = ot
         best_key = orig_key
@@ -200,7 +216,7 @@ def retime_dag_buffers(
                                 batches[fb]["t_done"] = req_ch
                                 stack.append((fb, req_ch))
                     tkey = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac)
-                    if tkey < best_key:
+                    if _is_buffer_causal(batches, top_edges, inter_edges) and tkey < best_key:
                         best_key = tkey
                         improved = True
                         continue
@@ -251,15 +267,17 @@ def joint_optimize_buffer_and_jit(
     def _score_cand(bx: Dict[str, Any]) -> Tuple[int, int, Decimal]:
         return (int(bx["V_box"]), int(bx["Q_box"]), Decimal(bx["V_total_80d"]))
 
+    b_orig, _tu0, _ol0, _il0, te_orig, ie_orig = _batch_graph(d_orig, c_orig)
+    orig_causal = _is_buffer_causal(b_orig, te_orig, ie_orig)
     best_dag = d_orig
     best_comp = c_orig
-    best_score = _score_cand(box_orig)
+    best_score: Optional[Tuple[int, int, Decimal]] = _score_cand(box_orig) if orig_causal else None
     best_meta = {"mode": "orig", "jit": {"changed": False, "delayed_wires": 0, "v_compute_saved": 0}, "buffer": {"changed": False, "before_Q_buf_peak": int(box_orig["Q_buf_peak"]), "after_Q_buf_peak": int(box_orig["Q_buf_peak"])}}
 
     d_r0, st_r0 = retime_dag_buffers(d_orig, c_orig, batch_errs=resolved_errs, comp_root=comp_root)
     bx_r0 = audit_box_decomposition(d_r0, c_orig, batch_errs=resolved_errs, comp_root=comp_root)
     sc_r0 = _score_cand(bx_r0)
-    if sc_r0 < best_score:
+    if best_score is None or sc_r0 < best_score:
         best_score = sc_r0
         best_dag = d_r0
         best_comp = c_orig
@@ -272,7 +290,7 @@ def joint_optimize_buffer_and_jit(
         d_rj, st_rj = retime_dag_buffers(d_orig, c_j, batch_errs=resolved_errs, comp_root=comp_root)
         bx_rj = audit_box_decomposition(d_rj, c_j, batch_errs=resolved_errs, comp_root=comp_root)
         sc_rj = _score_cand(bx_rj)
-        if sc_rj < best_score:
+        if best_score is None or sc_rj < best_score:
             best_score = sc_rj
             best_dag = d_rj
             best_comp = c_j
