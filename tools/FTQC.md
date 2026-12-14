@@ -1485,3 +1485,8 @@ MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
 code written by Claude (Anthropic) under his supervision. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+
+## 12. qLDPC and sparse L-PPM magic-state factories: `ftqc_qldpc_msd`
+
+See [`ftqc_qldpc_msd/GUIDE.md`](ftqc_qldpc_msd/GUIDE.md) for 3D abelian group-algebra cup-product search, binary/`GF(8)` `CCZ -> TOF` parity-projection compilation, arbitrary-rank sparse L-PPM scheduling, and Schur-square cultivation boundary checks.
