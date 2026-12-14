@@ -105,66 +105,56 @@ def _pack_demands_no_dilution(
     t_fn: Any,
     p_fn: Any,
 ) -> List[List[Any]]:
-    """Pack demands into ceil(|items| / m_cap) chronological batches preserving SPEC §4.3 distinct-parent constraint."""
+    """Pack demands chronologically into ceil(|items| / m_cap) batches with Hall-swap distinct-parent repair."""
     n_tot = len(items)
     if n_tot == 0:
         return []
     b_acc = _ceil_div_int(n_tot, m_cap)
-    # Fast contiguous chronological slicing when all demands are single-consumer compute slots (`p_fn(x) is None`)
-    if all(p_fn(it) is None for it in items):
-        sorted_items = sorted(items, key=t_fn)
+    sorted_items = sorted(items, key=lambda it: (t_fn(it), str(p_fn(it) or "")))
+    if all(p_fn(it) is None for it in sorted_items):
         return [sorted_items[i : i + m_cap] for i in range(0, n_tot, m_cap)]
-
-    # Group non-None parent batches by parent ID and place largest multiplicity parents first into least-loaded nearby buckets
-    t_vals = sorted(t_fn(it) for it in items)
-    t_min, t_span = t_vals[0], max(1, t_vals[-1] - t_vals[0])
-    by_parent: Dict[str, List[Any]] = {}
-    none_items: List[Any] = []
-    for it in items:
-        pid = p_fn(it)
-        if pid is None:
-            none_items.append(it)
-        else:
-            by_parent.setdefault(pid, []).append(it)
 
     groups: List[List[Any]] = [[] for _ in range(b_acc)]
     p_sets: List[set[str]] = [set() for _ in range(b_acc)]
-    # Target bucket sums to maintain chronological proximity per group
-    ranked_parents = sorted(
-        by_parent.items(),
-        key=lambda kv: (-len(kv[1]), min(t_fn(x) for x in kv[1])),
-    )
-    for pid, p_items in ranked_parents:
-        p_items_sorted = sorted(p_items, key=t_fn)
-        for it in p_items_sorted:
-            ti = t_fn(it)
-            pref_g = ((ti - t_min) * (b_acc - 1)) // t_span if b_acc > 1 else 0
-            best_g = -1
-            best_k: Tuple[int, int] | None = None
-            for g in range(b_acc):
-                if len(groups[g]) < m_cap and pid not in p_sets[g]:
-                    key = (len(groups[g]), abs(g - pref_g))
-                    if best_k is None or key < best_k:
-                        best_k = key
-                        best_g = g
-            if best_g >= 0:
-                groups[best_g].append(it)
-                p_sets[best_g].add(pid)
-            else:
-                groups.append([it])
-                p_sets.append({pid})
-    for it in sorted(none_items, key=t_fn):
-        ti = t_fn(it)
-        pref_g = ((ti - t_min) * (b_acc - 1)) // t_span if b_acc > 1 else 0
-        best_g = min(
-            (g for g in range(len(groups)) if len(groups[g]) < m_cap),
-            key=lambda g: (abs(g - pref_g), len(groups[g])),
-            default=-1,
-        )
-        if best_g >= 0:
-            groups[best_g].append(it)
-        else:
+    start_g = 0
+    for it in sorted_items:
+        pid = p_fn(it)
+        while start_g < b_acc and len(groups[start_g]) >= m_cap:
+            start_g += 1
+        placed = False
+        for g in range(start_g, b_acc):
+            if len(groups[g]) < m_cap and (pid is None or pid not in p_sets[g]):
+                groups[g].append(it)
+                if pid is not None:
+                    p_sets[g].add(pid)
+                placed = True
+                break
+        if placed:
+            continue
+        # Nearest-in-time 1-swap repair with an open batch in start_g .. b_acc - 1
+        open_batches = [g for g in range(start_g, b_acc) if len(groups[g]) < m_cap]
+        for g_old in range(b_acc - 1, -1, -1):
+            if pid is not None and pid in p_sets[g_old]:
+                continue
+            for idx_x, x_it in enumerate(groups[g_old]):
+                px = p_fn(x_it)
+                g_open = next((go for go in open_batches if px is None or px not in p_sets[go]), -1)
+                if g_open >= 0:
+                    groups[g_old][idx_x] = it
+                    if px is not None:
+                        p_sets[g_old].discard(px)
+                    if pid is not None:
+                        p_sets[g_old].add(pid)
+                    groups[g_open].append(x_it)
+                    if px is not None:
+                        p_sets[g_open].add(px)
+                    placed = True
+                    break
+            if placed:
+                break
+        if not placed:
             groups.append([it])
+            p_sets.append({pid} if pid is not None else set())
     return [g for g in groups if g]
 
 
