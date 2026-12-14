@@ -132,6 +132,181 @@ def _gf2_solve_right_inverse(h_rows: Sequence[int], n_cols: int, *, prefer_free:
     return c_exprs
 
 
+def _isd_low_weight_pool(
+    null_basis: Sequence[int],
+    n_bits: int,
+    *,
+    n_trials: int = 200,
+    max_wt: int = 8,
+    seed: int = 20261212,
+) -> List[int]:
+    """Collect a rich pool of low-weight nullspace vectors via randomized column-permutation RREF (ISD)."""
+    rng = random.Random(seed)
+    k = len(null_basis)
+    if k == 0:
+        return []
+    pool: set[int] = {int(v) for v in null_basis if v and int(v).bit_count() <= max_wt}
+    cols = list(range(n_bits))
+    for trial in range(max(1, n_trials)):
+        if trial > 0:
+            rng.shuffle(cols)
+        rows = [int(v) for v in null_basis]
+        r_idx = 0
+        for c in cols:
+            bit = 1 << c
+            found = -1
+            for i in range(r_idx, len(rows)):
+                if rows[i] & bit:
+                    found = i
+                    break
+            if found == -1:
+                continue
+            if found != r_idx:
+                rows[r_idx], rows[found] = rows[found], rows[r_idx]
+            piv = rows[r_idx]
+            for i in range(len(rows)):
+                if i != r_idx and (rows[i] & bit):
+                    rows[i] ^= piv
+            r_idx += 1
+            if r_idx == k:
+                break
+        for v in rows:
+            if v and v.bit_count() <= max_wt:
+                pool.add(v)
+        short = [v for v in rows if v and v.bit_count() <= max_wt + 2]
+        for i in range(len(short)):
+            vi = short[i]
+            for j in range(i + 1, len(short)):
+                x = vi ^ short[j]
+                if x and x.bit_count() <= max_wt:
+                    pool.add(x)
+    # Always include weight-reduced basis vectors as fallback span insurance
+    for p_i in range(min(3, max(1, n_trials // 40))):
+        rb = _reduce_basis_weights(null_basis, max_passes=10, rng=(None if p_i == 0 else rng))
+        for v in rb:
+            if v:
+                pool.add(int(v))
+    return sorted(pool, key=lambda v: (v.bit_count(), v))
+
+
+def _find_resolvable_hz_candidates(
+    null_basis: Sequence[int],
+    n_bits: int,
+    *,
+    n_isd_trials: int = 200,
+    max_wt: int = 8,
+    n_restarts: int = 12,
+    top_k: int = 3,
+    seed: int = 20261212,
+) -> List[Tuple[List[int], List[List[int]]]]:
+    """Build low-weight GF(2) bases of ker(H) directly as disjoint parallel cycles (resolvable-basis ISD)."""
+    target_dim = len(null_basis)
+    if target_dim == 0:
+        return [([], [])]
+    rng = random.Random(seed)
+    base_list = [int(v) for v in null_basis if v]
+    max_base_w = max((v.bit_count() for v in base_list), default=max_wt)
+    eff_max_wt = max(max_wt, min(14, max_base_w))
+    pool = _isd_low_weight_pool(base_list, n_bits, n_trials=n_isd_trials, max_wt=eff_max_wt, seed=seed)
+    all_cands: List[int] = list(pool)
+    seen_p = set(pool)
+    for v in base_list:
+        if v not in seen_p:
+            seen_p.add(v)
+            all_cands.append(v)
+
+    # Group pool into low-weight tier and fallback tier for fast cycle packing
+    min_w = min(v.bit_count() for v in all_cands)
+    low_tier = [v for v in all_cands if v.bit_count() <= min_w + 2]
+    results: List[Tuple[Tuple[int, int, int], List[int], List[List[int]]]] = []
+    seen_sigs: set[Tuple[int, int, int, int]] = set()
+
+    for r_i in range(max(1, n_restarts)):
+        echelon: Dict[int, int] = {}
+
+        def _is_indep(v: int) -> bool:
+            x = v
+            while x:
+                msb = x.bit_length() - 1
+                if msb in echelon:
+                    x ^= echelon[msb]
+                else:
+                    return True
+            return False
+
+        def _add_vec(v: int) -> None:
+            x = v
+            while x:
+                msb = x.bit_length() - 1
+                if msb in echelon:
+                    x ^= echelon[msb]
+                else:
+                    echelon[msb] = x
+                    return
+
+        chosen: List[int] = []
+        pack: List[List[int]] = []
+        deg = [0] * n_bits
+        rem_low = list(low_tier)
+        if r_i > 0:
+            rng.shuffle(rem_low)
+        rem_low.sort(key=lambda v: v.bit_count())
+        rem_all = list(all_cands)
+        if r_i > 0:
+            rng.shuffle(rem_all)
+        rem_all.sort(key=lambda v: v.bit_count())
+        use_full = False
+
+        while len(chosen) < target_dim:
+            cur_rem = rem_all if use_full else rem_low
+            cur_rem = [v for v in cur_rem if _is_indep(v)]
+            if not cur_rem:
+                if not use_full:
+                    use_full = True
+                    continue
+                break
+            if use_full:
+                rem_all = cur_rem
+            else:
+                rem_low = cur_rem
+
+            cyc_mask = 0
+            cyc_items: List[int] = []
+            for v in cur_rem:
+                if (v & cyc_mask) == 0 and _is_indep(v):
+                    idx = len(chosen)
+                    chosen.append(v)
+                    _add_vec(v)
+                    cyc_mask |= v
+                    cyc_items.append(idx)
+                    tmp = v
+                    while tmp:
+                        lsb = tmp & -tmp
+                        deg[lsb.bit_length() - 1] += 1
+                        tmp ^= lsb
+                    if len(chosen) == target_dim:
+                        break
+            if cyc_items:
+                pack.append(cyc_items)
+            elif not use_full:
+                use_full = True
+
+        if len(chosen) == target_dim:
+            max_d = max(deg) if deg else 0
+            sum_wt = sum(v.bit_count() for v in chosen)
+            sig = (len(pack), sum_wt, max_d, hash(tuple(sorted(chosen))) & 0xFFFFFFFF)
+            if sig not in seen_sigs:
+                seen_sigs.add(sig)
+                results.append(((len(pack), sum_wt, max_d), chosen, pack))
+
+    results.sort(key=lambda it: it[0])
+    out = [(ch, pk) for _, ch, pk in results[:max(1, top_k)]]
+    if not out:
+        fb = _reduce_basis_weights(base_list, max_passes=12, rng=None)
+        return [(fb, _pack_disjoint_ppms(fb))]
+    return out
+
+
 def _reduce_basis_weights(
     rows: Sequence[int],
     *,
@@ -366,6 +541,15 @@ def _as_css_spec(binary_factory: Any, state_type: str) -> Tuple[int, int, int, L
         name = str(getattr(binary_factory, "name", "binary_factory"))
         return n, len(g1), len(g0), g1, g0, gamma, name
 
+    # BlockTriorthogonalCode (`ftqc_magic.block_triorthogonal`)
+    if hasattr(binary_factory, "g1") and hasattr(binary_factory, "g0") and hasattr(binary_factory, "n"):
+        n = int(binary_factory.n)
+        g1 = [int(x) for x in binary_factory.g1]
+        g0 = [int(x) for x in binary_factory.g0]
+        gamma = [int(x) & 7 for x in getattr(binary_factory, "gamma", [1] * n)]
+        name = str(getattr(binary_factory, "name", "block_triorthogonal"))
+        return n, len(g1), len(g0), g1, g0, gamma, name
+
     # BorrowedIdentityFactory (`ftqc_borrowed_id.borrowed_id`) when borrowed_id checks decompose into CSS
     if hasattr(binary_factory, "columns") and hasattr(binary_factory, "coeffs") and hasattr(binary_factory, "r"):
         k = int(binary_factory.k)
@@ -466,6 +650,41 @@ def _extract_ideal_state_specs(
             if st_name == "TOF":
                 spec["post_local_cliffords"] = {"2": "H"}
             states.append({"state_type": st_name, "qubits": [f"o{b0}", f"o{b0 + 1}", f"o{b0 + 2}"], "ideal_state": spec})
+        return states, d1o_flips, d1c_flips
+
+    if state_type == "TOF#_H0":
+        if k % 5 != 0:
+            raise ValueError(f"TOF#_H0 requires k divisible by 5, got {k}")
+        d1o_flips = [0] * k
+        for i in range(k):
+            s = sum(gamma[c] for c in range(n) if (g1[i] >> c) & 1) & 7
+            if s not in (0, 4):
+                raise ValueError(f"TOF#_H0 output {i} has linear coeff {s} mod 8; expected 0 or 4")
+            d1o_flips[i] = s
+        for i in range(k):
+            for j in range(i + 1, k):
+                ov = g1[i] & g1[j]
+                s_ov = sum(gamma[c] for c in range(n) if (ov >> c) & 1) & 3
+                if s_ov != 0:
+                    raise ValueError(f"TOF#_H0 quadratic overlap nonzero at ({i}, {j}): {s_ov} mod 4")
+        states = []
+        for b_idx in range(k // 5):
+            b0 = 5 * b_idx
+            for t_a, t_b in ((1, 2), (3, 4)):
+                ov3 = g1[b0] & g1[b0 + t_a] & g1[b0 + t_b]
+                s3 = (4 * sum(gamma[col] for col in range(n) if (ov3 >> col) & 1)) & 7
+                if s3 != 4:
+                    raise ValueError(f"TOF#_H0 block {b_idx} lacks cubic term (0,{t_a},{t_b}) (got {s3} mod 8)")
+            spec = {
+                "kind": "phase_poly",
+                "denom_power": 3,
+                "terms": [{"qubits": [0, 1, 2], "coeff": 4}, {"qubits": [0, 3, 4], "coeff": 4}],
+            }
+            states.append({
+                "state_type": "TOF#_H0",
+                "qubits": [f"o{b0 + q_o}" for q_o in range(5)],
+                "ideal_state": spec,
+            })
         return states, d1o_flips, d1c_flips
 
     if state_type == "CS":
@@ -621,7 +840,7 @@ def compile_css_factory(
 
     # Optional active-qubit column compression using ftqc_magic.recycle if beneficial & pure BinaryFactory
     perm_candidates: List[List[int]] = [list(range(n))]
-    if not skip_recycle_reorder and n <= 165 and r <= 18:
+    if not skip_recycle_reorder and n <= 75 and r <= 18:
         try:
             from ftqc_magic.matrix import BinaryFactory
             from ftqc_magic.recycle import compress_active_qubits, minimize_generator_weights
@@ -634,7 +853,7 @@ def compile_css_factory(
         except Exception:
             pass
 
-    if state_type in ("T", "CCZ", "TOF", "CS"):
+    if state_type in ("T", "CCZ", "TOF", "CS", "TOF#_H0"):
         needs_cz_solve = False
         for a in range(r):
             if (sum(gamma[c] for c in range(n) if (g0[a] >> c) & 1) & 7) not in (0, 4):
@@ -714,11 +933,26 @@ def compile_css_factory(
                 if d1o_linear[i] == 4:
                     out_z_invert[i] = True
 
+        hz_candidates: List[Tuple[List[int], List[List[int]]]] = []
         for b_i in range(basis_tries):
-            h_ppm = _reduce_basis_weights(h_ppm_base, max_passes=14, rng=(None if b_i == 0 else rng_css))
-            pack = _pack_disjoint_ppms_best_order(h_ppm, n_tot, out_indices, restarts=restarts, seed=seed + 101 * p_idx + b_i)
+            hc = _reduce_basis_weights(h_ppm_base, max_passes=14, rng=(None if b_i == 0 else rng_css))
+            pk = _pack_disjoint_ppms_best_order(hc, n_tot, out_indices, restarts=restarts, seed=seed + 101 * p_idx + b_i)
+            hz_candidates.append((hc, pk))
+        if p_idx == 0 and n <= 185:
+            res_cands = _find_resolvable_hz_candidates(
+                h_ppm_base,
+                n_tot,
+                n_isd_trials=max(120, restarts * 6),
+                max_wt=max(6, min(12, n // 8 + 2)),
+                n_restarts=max(6, min(16, restarts // 2)),
+                top_k=3,
+                seed=seed + 17 * p_idx + 7,
+            )
+            hz_candidates.extend(res_cands)
+
+        for h_ppm, pack0 in hz_candidates:
             c_exprs = _gf2_solve_right_inverse(h_ppm, n_tot, prefer_free=out_indices)
-            pack = _optimize_css_cycle_order(pack, h_ppm, c_exprs, n, k, need_out_post)
+            pack = _optimize_css_cycle_order(pack0, h_ppm, c_exprs, n, k, need_out_post)
             v_c, t_c, w_c, r_alloc, r_fix, r_need, o_alloc = _css_schedule_metrics_for_pack(
                 pack, h_ppm, c_exprs, n, k, need_out_post
             )
@@ -818,16 +1052,18 @@ def compile_css_factory(
     }
     if err_method != "macwilliams_exact":
         # Exact d_z must be filled by caller or certifier if n large
-        err_model["max_exact_weight"] = 5
+        err_model["max_d"] = 5
 
     # Exact V_run & W_peak calculation already computed on winning build!
-
-    return {
+    outputs_obj: Dict[str, Any] = {"m_F": len(states_meta), "states": states_meta}
+    if state_type == "TOF#_H0":
+        outputs_obj["ccz_eq_per_batch"] = 2 * len(states_meta)
+    out_of_place = {
         "id": factory_id,
         "description": f"ftqc_lppm_factories compiled {raw_name} ({n}T->{k}x{state_type}, V={v_run}, T={t_run}, W={w_peak})",
         "code_type": "triorthogonal",
         "inputs": [{"source": source, "state_type": "T", "width": 1, "count": n}],
-        "outputs": {"m_F": len(states_meta), "states": states_meta},
+        "outputs": outputs_obj,
         "error_model": err_model,
         "schedule": {
             "T_run": t_run,
@@ -837,6 +1073,509 @@ def compile_css_factory(
             "syndrome_checks": syn_checks,
         },
     }
+
+    if not skip_recycle_reorder and k + r <= n:
+        inplace = compile_css_factory_inplace(
+            {"n": n, "g1": g1, "g0": g0, "gamma": gamma, "name": raw_name},
+            factory_id,
+            state_type=state_type,
+            source=source,
+            restarts=restarts,
+            seed=seed,
+        )
+        if inplace is not None and _schedule_volume(inplace) < _schedule_volume(out_of_place):
+            return inplace
+    return out_of_place
+
+
+def _find_inplace_ox_port_assignment(
+    g1: Sequence[int],
+    g0: Sequence[int],
+    n: int,
+    k: int,
+    r: int,
+    rng: random.Random,
+    *,
+    trials: int = 24,
+) -> List[Tuple[List[int], List[int], List[int]]]:
+    """Find compact in-place output/Z-teleport/X-PPM decompositions (O, Z_p, S_rows) of [G1; G0]."""
+    m_x = list(g1) + list(g0)
+    kr = k + r
+    col_vecs = [sum((((m_x[ri] >> j) & 1) << ri) for ri in range(kr)) for j in range(n)]
+    vec_to_cols: Dict[int, List[int]] = {}
+    for j, v in enumerate(col_vecs):
+        vec_to_cols.setdefault(v, []).append(j)
+
+    candidates: List[Tuple[List[int], List[int], List[int]]] = []
+    seen_oz: set[Tuple[Tuple[int, ...], Tuple[int, ...]]] = set()
+
+    def _solve_for_o(out_cols: Sequence[int]) -> Optional[Tuple[List[int], List[int], List[int]]]:
+        d_cols = [col_vecs[out_cols[i]] ^ (1 << i) for i in range(k)]
+        # Collect basis of colspan(D) and prefer raw columns in `rest` already matching spanning combinations!
+        used_o = set(out_cols)
+        rest = [j for j in range(n) if j not in used_o]
+        rref_d, _ = _gf2_rref(d_cols, kr)
+        rank_d = len(rref_d)
+
+        if rank_d == 0:
+            return list(out_cols), [], []
+
+        # Greedily select Z_p in `rest` overlapping colspan(D) first, then minimal spanning completion
+        def _in_d_span(v: int) -> bool:
+            x = v
+            for rd in rref_d:
+                lsb = rd & -rd
+                if x & lsb:
+                    x ^= rd
+            return x == 0
+
+        in_span_rest = [j for j in rest if col_vecs[j] and _in_d_span(col_vecs[j])]
+        out_span_rest = [j for j in rest if col_vecs[j] and not _in_d_span(col_vecs[j])]
+        rng.shuffle(in_span_rest)
+        rng.shuffle(out_span_rest)
+        z_p: List[int] = []
+        piv_vecs: List[int] = []
+        for j in in_span_rest + out_span_rest:
+            vj = col_vecs[j]
+            x = vj
+            for pv in piv_vecs:
+                lsb = pv & -pv
+                if x & lsb:
+                    x ^= pv
+            if x:
+                piv_vecs.append(x)
+                z_p.append(j)
+                # Check if colspan(D) is already inside span(piv_vecs)
+                all_covered = True
+                for dv in d_cols:
+                    t = dv
+                    for pv in piv_vecs:
+                        lsb = pv & -pv
+                        if t & lsb:
+                            t ^= pv
+                    if t:
+                        all_covered = False
+                        break
+                if all_covered:
+                    break
+        # Verify solvability of V * S = D (`kr x p` matrix V = col_vecs[Z_p])
+        p = len(z_p)
+        work = [
+            [(col_vecs[z_p[pi]] >> ri) & 1 for pi in range(p)] + [(d_cols[ci] >> ri) & 1 for ci in range(k)]
+            for ri in range(kr)
+        ]
+        piv_r_list: List[int] = []
+        r_cur = 0
+        for pi in range(p):
+            pr = next((rr for rr in range(r_cur, kr) if work[rr][pi]), None)
+            if pr is None:
+                return None
+            work[r_cur], work[pr] = work[pr], work[r_cur]
+            for rr in range(kr):
+                if rr != r_cur and work[rr][pi]:
+                    for cc in range(p + k):
+                        work[rr][cc] ^= work[r_cur][cc]
+            piv_r_list.append(r_cur)
+            r_cur += 1
+        for rr in range(r_cur, kr):
+            if any(work[rr][p:]):
+                return None
+        s_rows = [sum((work[pi][p + ci] << ci) for ci in range(k)) for pi in range(p)]
+        keep_p = [pi for pi in range(p) if s_rows[pi] != 0]
+        return list(out_cols), [z_p[pi] for pi in keep_p], [s_rows[pi] for pi in keep_p]
+
+    # Strategy 1: Bridge-anchor O via shared Z columns (`vec_to_cols[col_vecs[z] ^ (1 << i)]`)
+    if k % 3 == 0:
+        for z_mode in range(min(4, max(1, trials // 6))):
+            # Group triples by matching common Z column or pure identity col `1<<i`
+            chosen_o: List[int] = []
+            used_c: set[int] = set()
+            z_order = list(range(n))
+            if z_mode > 0:
+                rng.shuffle(z_order)
+            for b in range(k // 3):
+                trip = (3 * b, 3 * b + 1, 3 * b + 2)
+                matched = False
+                # Exact 3-bit pivot via single Z bridge `zv`
+                for zv in z_order:
+                    if zv in used_c:
+                        continue
+                    o_trio: List[int] = []
+                    for ti in trip:
+                        hits = [c for c in vec_to_cols.get(col_vecs[zv] ^ (1 << ti), ()) if c not in used_c and c != zv and c not in o_trio]
+                        if not hits:
+                            break
+                        o_trio.append(hits[0])
+                    if len(o_trio) == 3:
+                        chosen_o.extend(o_trio)
+                        used_c.update(o_trio)
+                        used_c.add(zv)
+                        matched = True
+                        break
+                if not matched:
+                    break
+            if len(chosen_o) == k:
+                sol = _solve_for_o(chosen_o)
+                if sol is not None:
+                    key = (tuple(sol[0]), tuple(sol[1]))
+                    if key not in seen_oz:
+                        seen_oz.add(key)
+                        candidates.append(sol)
+
+    # Strategy 2: Greedy low-residual `O` selection + random restarts
+    for t_i in range(max(4, trials)):
+        used_c = set()
+        chosen_o = []
+        order_j = list(range(n))
+        if t_i > 0:
+            rng.shuffle(order_j)
+        cur_span: List[int] = []
+        for i in range(k):
+            target_v = 1 << i
+            best_c = None
+            best_sc = (999999, 999999)
+            for c in order_j:
+                if c in used_c:
+                    continue
+                diff = col_vecs[c] ^ target_v
+                # Prefer exact match or residual already in current diff span
+                tmp = diff
+                for pv in cur_span:
+                    lsb = pv & -pv
+                    if tmp & lsb:
+                        tmp ^= pv
+                sc = (0 if tmp == 0 else 1, diff.bit_count())
+                if sc < best_sc:
+                    best_sc = sc
+                    best_c = c
+                    if sc == (0, 0):
+                        break
+            if best_c is None:
+                break
+            chosen_o.append(best_c)
+            used_c.add(best_c)
+            dv = col_vecs[best_c] ^ target_v
+            for pv in cur_span:
+                lsb = pv & -pv
+                if dv & lsb:
+                    dv ^= pv
+            if dv:
+                cur_span.append(dv)
+        if len(chosen_o) == k:
+            sol = _solve_for_o(chosen_o)
+            if sol is not None:
+                key = (tuple(sol[0]), tuple(sol[1]))
+                if key not in seen_oz:
+                    seen_oz.add(key)
+                    candidates.append(sol)
+        if len(candidates) >= 8:
+            break
+
+    candidates.sort(key=lambda item: (len(item[1]), sum(sr.bit_count() for sr in item[2])))
+    return candidates[:4]
+
+
+def compile_css_factory_inplace(
+    binary_factory: Any,
+    factory_id: str,
+    *,
+    state_type: str = "T",
+    source: str = "RAW_T",
+    restarts: int = 24,
+    seed: int = 20261212,
+) -> Optional[Dict[str, Any]]:
+    """Compile a CSS BinaryFactory in-place onto `n` RAW_T qubits (`0` extra output INIT ancillas) if smaller."""
+    n, k, r, g1, g0, gamma, raw_name = _as_css_spec(binary_factory, state_type)
+    if k < 1 or n < k + r:
+        return None
+    if state_type in ("T", "CCZ", "TOF", "CS", "TOF#_H0"):
+        needs_cz_solve = False
+        for a in range(r):
+            if (sum(gamma[c] for c in range(n) if (g0[a] >> c) & 1) & 7) not in (0, 4):
+                needs_cz_solve = True
+        for i in range(k):
+            lin_target = (1, 3, 5, 7) if state_type == "T" else (0, 4)
+            if (sum(gamma[c] for c in range(n) if (g1[i] >> c) & 1) & 7) not in lin_target:
+                needs_cz_solve = True
+            for j in range(i + 1, k):
+                if (sum(gamma[c] for c in range(n) if ((g1[i] & g1[j]) >> c) & 1) & 3) != 0:
+                    needs_cz_solve = True
+        if needs_cz_solve:
+            from ftqc_magic.block_triorthogonal import solve_odd_weights_cz_free
+
+            gamma = list(solve_odd_weights_cz_free(g1, g0, n, zero_linear=(state_type != "T"))["powers"])
+
+    states_meta, d1o_linear, d1c_flips = _extract_ideal_state_specs(g1, g0, n, gamma, state_type)
+    rng = random.Random(seed)
+    oz_cands = _find_inplace_ox_port_assignment(g1, g0, n, k, r, rng, trials=max(12, restarts))
+    if not oz_cands:
+        return None
+
+    h_z_base, _ = _gf2_nullspace(list(g1) + list(g0), n)
+    if len(h_z_base) != n - k - r:
+        return None
+
+    out_terminal_gates: Dict[int, str] = {}
+    out_z_invert: List[bool] = [False] * k
+    if state_type == "T":
+        for i in range(k):
+            lin = d1o_linear[i]
+            if lin == 3:
+                out_terminal_gates[i] = "Sdg"
+            elif lin == 5:
+                out_z_invert[i] = True
+            elif lin == 7:
+                out_terminal_gates[i] = "S"
+    elif state_type == "TOF":
+        for i in range(k):
+            if d1o_linear[i] == 4:
+                out_z_invert[i] = True
+            if (i % 3) == 2:
+                out_terminal_gates[i] = "H"
+    else:
+        for i in range(k):
+            if d1o_linear[i] == 4:
+                out_z_invert[i] = True
+
+    best_obj: Optional[Tuple[int, int, int]] = None
+    best_fac: Optional[Dict[str, Any]] = None
+    b_tries = max(2, min(5, restarts // 4))
+
+    for oz_idx, (out_cols, z_p, s_rows) in enumerate(oz_cands):
+        out_set = set(out_cols)
+        z_set = set(z_p)
+        a_x = [j for j in range(n) if j not in out_set and j not in z_set]
+        prefer = list(out_cols) + list(z_p)
+        qnames = [f"o{out_cols.index(j)}" if j in out_set else f"x{j}" for j in range(n)]
+        px_masks = [s_rows[pi] | (1 << (k + pi)) for pi in range(len(z_p))]
+        px_pack = (
+            _pack_disjoint_ppms_best_order(px_masks, k + len(z_p), list(range(k)), restarts=8, seed=seed + 19 * oz_idx)
+            if px_masks
+            else []
+        )
+
+        inplace_hz_cands: List[Tuple[List[int], List[List[int]]]] = []
+        for b_i in range(b_tries):
+            hz_c = _reduce_basis_weights(h_z_base, max_passes=14, rng=(None if (oz_idx == 0 and b_i == 0) else rng))
+            pk_c = _pack_disjoint_ppms_best_order(hz_c, n, prefer, restarts=max(8, restarts // 2), seed=seed + 41 * oz_idx + b_i)
+            inplace_hz_cands.append((hz_c, pk_c))
+        if oz_idx == 0 and n <= 185:
+            res_in = _find_resolvable_hz_candidates(
+                h_z_base,
+                n,
+                n_isd_trials=max(120, restarts * 6),
+                max_wt=max(6, min(12, n // 8 + 2)),
+                n_restarts=max(6, min(16, restarts // 2)),
+                top_k=3,
+                seed=seed + 53 + oz_idx,
+            )
+            inplace_hz_cands.extend(res_in)
+
+        for h_z, pack0 in inplace_hz_cands:
+            c_exp = _gf2_solve_right_inverse(h_z, n, prefer_free=prefer)
+
+            # Evaluate candidate cycle permutation minimizing V_run
+            c_cnt = len(pack0)
+            perms: Sequence[Sequence[int]] = (
+                list(permutations(range(c_cnt))) if c_cnt <= 5 else [tuple(range(c_cnt)), tuple(reversed(range(c_cnt)))]
+            )
+            for perm in perms:
+                pack = [pack0[idx] for idx in perm]
+                n_zc = len(pack)
+                m_z = len(h_z)
+                first_c = [n_zc + 1] * n
+                last_c = [0] * n
+                ppm_c = [0] * m_z
+                for ci, items in enumerate(pack):
+                    tc = ci + 1
+                    for m in items:
+                        ppm_c[m] = tc
+                        tmp = h_z[m]
+                        while tmp:
+                            lsb = tmp & -tmp
+                            q_i = lsb.bit_length() - 1
+                            if tc < first_c[q_i]:
+                                first_c[q_i] = tc
+                            if tc > last_c[q_i]:
+                                last_c[q_i] = tc
+                            tmp ^= lsb
+                raw_alloc = [first_c[j] if first_c[j] <= n_zc else 1 for j in range(n)]
+                raw_meas: List[int] = [0] * n
+                fix_t: List[int] = [1] * n
+                for j in range(n):
+                    if c_exp[j]:
+                        dep = 0
+                        tmp = c_exp[j]
+                        while tmp:
+                            lsb = tmp & -tmp
+                            dep = max(dep, ppm_c[lsb.bit_length() - 1])
+                            tmp ^= lsb
+                        fix_t[j] = max(last_c[j], dep) + 1
+                    else:
+                        fix_t[j] = max(1, last_c[j])
+
+                t_run = max(n_zc + 1, 2)
+                for a in a_x:
+                    if c_exp[a]:
+                        tm = fix_t[a]
+                        if tm > t_run:
+                            t_run = tm
+                        raw_meas[a] = tm
+                    else:
+                        raw_meas[a] = max(last_c[a], raw_alloc[a])
+
+                # Schedule overlapping X-PPMs (`px_pi`) into disjoint cycles strictly after Z-PPMs & fixups
+                wire_ready: List[int] = [
+                    (fix_t[j] if c_exp[j] else max(1, last_c[j] + 1)) if j < n else 1
+                    for j in range(n)
+                ]
+                px_cyc: List[int] = [t_run] * len(z_p)
+                prev_px_t = 0
+                for p_grp in px_pack:
+                    t_grp = prev_px_t + 1
+                    for pi in p_grp:
+                        zq = z_p[pi]
+                        if wire_ready[zq] > t_grp:
+                            t_grp = wire_ready[zq]
+                        sr_pi = s_rows[pi]
+                        tmp_s = sr_pi
+                        while tmp_s:
+                            lsb = tmp_s & -tmp_s
+                            oq = out_cols[lsb.bit_length() - 1]
+                            if wire_ready[oq] > t_grp:
+                                t_grp = wire_ready[oq]
+                            tmp_s ^= lsb
+                    for pi in p_grp:
+                        px_cyc[pi] = t_grp
+                        raw_meas[z_p[pi]] = t_grp
+                    prev_px_t = t_grp
+                if prev_px_t > t_run:
+                    t_run = prev_px_t
+                for oq in out_cols:
+                    if c_exp[oq] and fix_t[oq] > t_run:
+                        t_run = fix_t[oq]
+                    raw_meas[oq] = t_run
+
+                # Compute exact (V_run, T_run, W_peak)
+                active = [0] * (t_run + 1)
+                for j in range(n):
+                    for t in range(raw_alloc[j], raw_meas[j] + 1):
+                        active[t] += 1
+                v_c = sum(active[1:])
+                w_c = max(active[1:]) if t_run > 0 else 0
+                obj = (v_c, t_run, w_c)
+                if best_obj is not None and obj >= best_obj:
+                    continue
+
+                sz_names = [f"sz_{m}" for m in range(m_z)]
+                px_names = [f"px_{pi}" for pi in range(len(z_p))]
+                mz_names = [f"mz_{pi}" for pi in range(len(z_p))]
+                cycles_d: Dict[int, Dict[str, Any]] = {
+                    t: {"t": t, "alloc": [], "pre_clif": [], "ppms": [], "meas": [], "post_clif": []}
+                    for t in range(1, t_run + 1)
+                }
+                for j in range(n):
+                    t0 = raw_alloc[j]
+                    if source == "RAW_T":
+                        cycles_d[t0]["alloc"].append({"op": "RAW_T", "q": qnames[j], "input_port": 0, "input_idx": j})
+                    else:
+                        cycles_d[t0]["alloc"].append({"op": "MAGIC_IN", "qubits": [qnames[j]], "state_type": "T", "input_port": 0, "input_idx": j})
+                    for gt in _GAMMA_INIT_CLIF[gamma[j]]:
+                        cycles_d[t0]["pre_clif"].append({"op": "LOCAL_CLIF", "q": qnames[j], "gate": gt})
+                for ci, items in enumerate(pack):
+                    tc = ci + 1
+                    for m in items:
+                        cycles_d[tc]["ppms"].append({"op": "PPM", "pauli": {qnames[j]: "Z" for j in range(n) if (h_z[m] >> j) & 1}, "out": sz_names[m]})
+                for j in range(n):
+                    if c_exp[j]:
+                        cond = _xor_expr(_bits_to_names(c_exp[j], sz_names))
+                        tc_f = fix_t[j]
+                        for gt in _GAMMA_X_FIXUP[gamma[j]]:
+                            cycles_d[tc_f]["pre_clif"].append({"op": "LOCAL_CLIF", "q": qnames[j], "gate": gt, "cond": cond})
+                for a in a_x:
+                    cycles_d[raw_meas[a]]["meas"].append({"op": "MEAS_1Q", "q": qnames[a], "basis": "X", "out": f"mx_{a}"})
+                for pi, zq in enumerate(z_p):
+                    t_p = px_cyc[pi]
+                    pauli = {qnames[zq]: "X", **{f"o{i}": "X" for i in range(k) if (s_rows[pi] >> i) & 1}}
+                    cycles_d[t_p]["ppms"].append({"op": "PPM", "pauli": pauli, "out": px_names[pi]})
+                    cycles_d[t_p]["meas"].append({"op": "MEAS_1Q", "q": qnames[zq], "basis": "Z", "out": mz_names[pi]})
+                for i, gt in out_terminal_gates.items():
+                    cycles_d[t_run]["post_clif"].append({"op": "LOCAL_CLIF", "q": f"o{i}", "gate": gt})
+
+                cycles_list = []
+                for t in range(1, t_run + 1):
+                    cobj = {"t": t}
+                    for key in ("alloc", "pre_clif", "ppms", "meas", "post_clif"):
+                        if cycles_d[t][key]:
+                            cobj[key] = cycles_d[t][key]
+                    cycles_list.append(cobj)
+
+                frames: Dict[str, Dict[str, str]] = {}
+                for i in range(k):
+                    x_terms = [mz_names[pi] for pi in range(len(z_p)) if (s_rows[pi] >> i) & 1]
+                    adj = g1[i]
+                    z_terms: List[str] = []
+                    for pi, zq in enumerate(z_p):
+                        if (g1[i] >> zq) & 1:
+                            z_terms.append(px_names[pi])
+                            adj ^= (1 << zq) | sum((1 << out_cols[ii]) for ii in range(k) if (s_rows[pi] >> ii) & 1)
+                    for a in a_x:
+                        if (adj >> a) & 1:
+                            z_terms.append(f"mx_{a}")
+                    if out_terminal_gates.get(i) in ("S", "Sdg"):
+                        z_terms = z_terms + x_terms
+                    x_expr = _xor_expr(x_terms)
+                    z_expr = _xor_expr(z_terms, neg=out_z_invert[i])
+                    if out_terminal_gates.get(i) == "H":
+                        frames[f"o{i}"] = {"X": z_expr, "Z": x_expr}
+                    else:
+                        frames[f"o{i}"] = {"X": x_expr, "Z": z_expr}
+
+                syn_checks: List[Dict[str, str]] = []
+                for ai in range(r):
+                    ga = g0[ai]
+                    adj = ga
+                    terms: List[str] = []
+                    for pi, zq in enumerate(z_p):
+                        if (ga >> zq) & 1:
+                            terms.append(px_names[pi])
+                            adj ^= (1 << zq) | sum((1 << out_cols[ii]) for ii in range(k) if (s_rows[pi] >> ii) & 1)
+                    for a in a_x:
+                        if (adj >> a) & 1:
+                            terms.append(f"mx_{a}")
+                    syn_checks.append({"name": f"chk_{ai}", "expr": _xor_expr(terms, neg=bool(d1c_flips[ai]))})
+
+                g1_strs = ["".join("1" if (row >> j) & 1 else "0" for j in range(n)) for row in g1]
+                g0_strs = ["".join("1" if (row >> j) & 1 else "0" for j in range(n)) for row in g0]
+                err_method = "macwilliams_exact" if (k + r) <= 22 else ("accepted_tail_upper_bound" if r <= 22 else "binomial_tail_upper_bound")
+                err_model: Dict[str, Any] = {
+                    "method": err_method,
+                    "marginal_mode": "q_max",
+                    "generator_matrix": {"G1": g1_strs, "G0": g0_strs},
+                }
+                if err_method != "macwilliams_exact":
+                    err_model["max_d"] = 5
+
+                best_obj = obj
+                outputs_in: Dict[str, Any] = {"m_F": len(states_meta), "states": states_meta}
+                if state_type == "TOF#_H0":
+                    outputs_in["ccz_eq_per_batch"] = 2 * len(states_meta)
+                best_fac = {
+                    "id": factory_id,
+                    "description": f"ftqc_lppm_factories compiled-inplace {raw_name} ({n}T->{k}x{state_type}, V={v_c}, T={t_run}, W={w_c})",
+                    "code_type": "triorthogonal",
+                    "inputs": [{"source": source, "state_type": "T", "width": 1, "count": n}],
+                    "outputs": outputs_in,
+                    "error_model": err_model,
+                    "schedule": {
+                        "T_run": t_run,
+                        "output_qubits": [f"o{i}" for i in range(k)],
+                        "cycles": cycles_list,
+                        "output_pauli_frame": frames,
+                        "syndrome_checks": syn_checks,
+                    },
+                }
+    return best_fac
 
 
 def _gf2_mat_rows_to_ints(mat: Sequence[Any], n_cols: int) -> List[int]:
@@ -1233,11 +1972,29 @@ def compile_symbol_ccz_factory(
         best_sym_build: Tuple[Any, ...] | None = None
         best_sym_key: Tuple[int, int, int] | None = None
 
+        sym_cands: List[Tuple[List[int], List[List[int]]]] = []
         for b_i in range(basis_tries):
             h_z_cand = _reduce_basis_weights(h_z_base, max_passes=16, rng=(None if b_i == 0 else rng_sym))
-            s_ppm_c = len(h_z_cand)
             pack0 = _pack_disjoint_ppms_best_order(h_z_cand, n_tot, out_indices, restarts=restarts, seed=seed + 37 * b_i)
+            sym_cands.append((h_z_cand, pack0))
+        res_sym = _find_resolvable_hz_candidates(
+            h_z_base,
+            n_tot,
+            n_isd_trials=max(160, restarts * 8),
+            max_wt=8,
+            n_restarts=max(8, min(20, restarts)),
+            top_k=3,
+            seed=seed + 911,
+        )
+        sym_cands.extend(res_sym)
+
+        sa_steps = max(400, min(2500, restarts * 30))
+        for c_i, (h_z_cand, pack0) in enumerate(sym_cands):
+            s_ppm_c = len(h_z_cand)
             pack_c, v_run_c, t_run_c, w_peak_c = _optimize_symbol_cycle_order(pack0, h_z_cand, cold_t, m_in, n_tot)
+            pack_sa, v_sa, t_sa, w_sa = _sa_repack_symbol_ppms(pack_c, h_z_cand, cold_t, m_in, n_tot, rng_sym, steps=sa_steps)
+            if (v_sa, t_sa, w_sa) < (v_run_c, t_run_c, w_peak_c):
+                pack_c, v_run_c, t_run_c, w_peak_c = pack_sa, v_sa, t_sa, w_sa
             key = (v_run_c, t_run_c, w_peak_c)
             if best_sym_key is None or key < best_sym_key:
                 best_sym_key = key
@@ -1511,6 +2268,71 @@ def _delay_allocs_in_schedule(fac: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _extract_symbol_ab_from_generator_matrix(
+    factory_json: Dict[str, Any],
+) -> Tuple[List[int], List[int], Tuple[int, ...], int, int]:
+    """Extract standard form (A, B, cold_triples, m_in, m_out) directly from `error_model.generator_matrix`."""
+    gm = factory_json["error_model"]["generator_matrix"]
+    g0 = gm["G0"]
+    g1 = gm["G1"]
+    n_in = len(g0[0]) if g0 else len(g1[0])
+    n_out = len(g1)
+    m_in = n_in // 3
+    m_out = n_out // 3
+    r = len(g0)
+    a_rows = _gf2_mat_rows_to_ints(g1, n_in) + _gf2_mat_rows_to_ints(g0, n_in)
+    b_rows = [1 << i for i in range(n_out)] + [0] * r
+    rng = random.Random(20261212)
+    cold_t = _sample_valid_cold_triples(a_rows, m_in, n_out + r, rng)
+    if cold_t is None:
+        for _ in range(32):
+            cold_t = _sample_valid_cold_triples(a_rows, m_in, n_out + r, rng)
+            if cold_t is not None:
+                break
+    if cold_t is None:
+        raise ValueError("Unable to find valid cold_triples in _extract_symbol_ab_from_generator_matrix")
+    return a_rows, b_rows, cold_t, m_in, m_out
+
+
+def extract_klein_5cycle_hz_from_schedule(
+    klein_fac: Dict[str, Any],
+) -> Tuple[List[int], List[int], List[int], List[List[int]]]:
+    """Extract Klein_25CCZ_3TOF's full [84, 21] generator rows and exact 5-cycle 63-check (h_z, pack)."""
+    sch = klein_fac["schedule"]
+    wire_to_idx: Dict[str, int] = {}
+    for cyc in sch["cycles"]:
+        for op in cyc.get("alloc", []):
+            if op["op"] == "MAGIC_IN":
+                idx = int(op["input_idx"])
+                for j, q in enumerate(op["qubits"]):
+                    wire_to_idx[q] = 3 * idx + j
+    n_in = 3 * int(klein_fac["inputs"][0]["count"])
+    for j, q in enumerate(sch["output_qubits"]):
+        wire_to_idx[q] = n_in + j
+    h_z: List[int] = []
+    pack: List[List[int]] = []
+    for cyc in sch["cycles"]:
+        c_ppms: List[int] = []
+        for op in cyc.get("ppms", []):
+            if "cond" in op:
+                continue
+            pmap = op.get("pauli", {})
+            if isinstance(pmap, dict) and set(pmap.values()) == {"Z"} and len(pmap) > 1:
+                m = 0
+                for q in pmap:
+                    m |= 1 << wire_to_idx[q]
+                c_ppms.append(m)
+        if c_ppms:
+            base = len(h_z)
+            h_z.extend(c_ppms)
+            pack.append(list(range(base, len(h_z))))
+    gm = klein_fac["error_model"]["generator_matrix"]
+    g1 = _gf2_mat_rows_to_ints(gm["G1"], n_in)
+    g0 = _gf2_mat_rows_to_ints(gm["G0"], n_in)
+    g_full = [g1[i] | (1 << (n_in + i)) for i in range(len(g1))] + list(g0)
+    return g1, g0, h_z, pack
+
+
 def _extract_symbol_ab_from_schedule(
     factory_json: Dict[str, Any],
 ) -> Tuple[List[int], List[int], Tuple[int, ...], int, int, List[int], List[List[int]]]:
@@ -1600,6 +2422,425 @@ def _sample_valid_cold_triples(
     return None
 
 
+def _sa_repack_symbol_ppms(
+    pack_init: Sequence[Sequence[int]],
+    h_z: Sequence[int],
+    cold_t: Sequence[int],
+    m_in: int,
+    n_tot: int,
+    rng: random.Random,
+    *,
+    steps: int = 800,
+) -> Tuple[List[List[int]], int, int, int]:
+    """Simulated-annealing single-PPM moves & cross-cycle swaps for symbol_macwilliams minimizing (V_run, T_run, W_peak)."""
+    cur_pack: List[List[int]] = [list(c) for c in pack_init if c]
+    if len(cur_pack) <= 1:
+        bm = _symbol_schedule_metrics_for_pack(cur_pack, h_z, cold_t, m_in, n_tot)
+        return cur_pack, bm[0], bm[1], bm[2]
+
+    cur_pack, best_v, best_t, best_w = _optimize_symbol_cycle_order(cur_pack, h_z, cold_t, m_in, n_tot)
+    best_pack = [list(c) for c in cur_pack]
+    best_key = (best_v, best_t, best_w)
+    cur_v = best_v
+
+    cyc_masks = []
+    for cyc in cur_pack:
+        mk = 0
+        for m in cyc:
+            mk |= int(h_z[m])
+        cyc_masks.append(mk)
+
+    for st in range(max(1, steps)):
+        c_cnt = len(cur_pack)
+        if c_cnt < 2:
+            break
+        c1 = rng.randrange(c_cnt)
+        if not cur_pack[c1]:
+            continue
+        pos1 = rng.randrange(len(cur_pack[c1]))
+        m1 = cur_pack[c1][pos1]
+        hm1 = int(h_z[m1])
+        c2 = rng.randrange(c_cnt)
+        if c1 == c2:
+            continue
+
+        moved = False
+        old_m1, old_m2 = cyc_masks[c1], cyc_masks[c2]
+        if (old_m2 & hm1) == 0:
+            # Try moving m1 from c1 -> c2
+            cur_pack[c1].pop(pos1)
+            cur_pack[c2].append(m1)
+            cyc_masks[c1] = old_m1 ^ hm1
+            cyc_masks[c2] = old_m2 | hm1
+            drop_empty = (len(cur_pack[c1]) == 0)
+            eval_pack = [c for c in cur_pack if c] if drop_empty else cur_pack
+            bm = _symbol_schedule_metrics_for_pack(eval_pack, h_z, cold_t, m_in, n_tot)
+            key = (bm[0], bm[1], bm[2])
+            # Greedy or tiny uphill acceptance on exact integer difference (no floats!)
+            thresh = 2 if st * 3 < steps else (1 if st * 3 < 2 * steps else 0)
+            if key < best_key or bm[0] <= cur_v + thresh:
+                cur_v = bm[0]
+                if key < best_key:
+                    best_key = key
+                    best_pack = [list(c) for c in eval_pack]
+                if drop_empty:
+                    cur_pack = [list(c) for c in eval_pack]
+                    cyc_masks = [cyc_masks[i] for i in range(len(cyc_masks)) if i != c1]
+                moved = True
+            else:
+                cur_pack[c2].pop()
+                cur_pack[c1].insert(pos1, m1)
+                cyc_masks[c1] = old_m1
+                cyc_masks[c2] = old_m2
+        if not moved and cur_pack[c2]:
+            # Try pairwise swap m1 <-> m2
+            pos2 = rng.randrange(len(cur_pack[c2]))
+            m2 = cur_pack[c2][pos2]
+            hm2 = int(h_z[m2])
+            rem1 = old_m1 ^ hm1
+            rem2 = old_m2 ^ hm2
+            if (rem1 & hm2) == 0 and (rem2 & hm1) == 0:
+                cur_pack[c1][pos1] = m2
+                cur_pack[c2][pos2] = m1
+                cyc_masks[c1] = rem1 | hm2
+                cyc_masks[c2] = rem2 | hm1
+                bm = _symbol_schedule_metrics_for_pack(cur_pack, h_z, cold_t, m_in, n_tot)
+                key = (bm[0], bm[1], bm[2])
+                thresh = 2 if st * 3 < steps else 0
+                if key < best_key or bm[0] <= cur_v + thresh:
+                    cur_v = bm[0]
+                    if key < best_key:
+                        best_key = key
+                        best_pack = [list(c) for c in cur_pack]
+                else:
+                    cur_pack[c1][pos1] = m1
+                    cur_pack[c2][pos2] = m2
+                    cyc_masks[c1] = old_m1
+                    cyc_masks[c2] = old_m2
+
+    opt_pack, vo, to, wo = _optimize_symbol_cycle_order(best_pack, h_z, cold_t, m_in, n_tot)
+    if (vo, to, wo) < best_key:
+        return opt_pack, vo, to, wo
+    return best_pack, best_key[0], best_key[1], best_key[2]
+
+
+def _extract_cond_vars(expr: str) -> set[str]:
+    """Extract variable names (e.g. `sz_0`, `flip_1`) from a boolean XOR condition string."""
+    toks: set[str] = set()
+    cur: List[str] = []
+    for ch in expr:
+        if ch.isalnum() or ch == "_":
+            cur.append(ch)
+        else:
+            if cur:
+                toks.add("".join(cur))
+                cur = []
+    if cur:
+        toks.add("".join(cur))
+    return toks
+
+
+def _compress_css_schedule_retiming(
+    factory_json: Dict[str, Any],
+    *,
+    restarts: int = 32,
+    seed: int = 20261212,
+) -> Dict[str, Any]:
+    """Safely retime movable Z-PPMs & eager-measure/delay-alloc qubits on ANY existing CSS schedule preserving semantics."""
+    base = _delay_allocs_in_schedule(factory_json)
+    v_best, t_best, w_best = _schedule_volume(base)
+    sch = base["schedule"]
+    cycles = sch["cycles"]
+    t_run = int(sch["T_run"])
+    if t_run <= 2:
+        return base
+    out_set = set(sch.get("output_qubits", []))
+
+    # Gather all qubits and per-cycle events
+    all_qs: List[str] = []
+    q_alloc_op: Dict[str, Dict[str, Any]] = {}
+    q_init_pre: Dict[str, List[Dict[str, Any]]] = {}
+    q_meas_op: Dict[str, Dict[str, Any]] = {}
+    q_meas_c: Dict[str, int] = {}
+    q_cond_pre: Dict[str, List[Tuple[int, Dict[str, Any], set[str]]]] = {}
+    q_post: Dict[str, List[Tuple[int, Dict[str, Any]]]] = {}
+    pinned_ppms: List[Tuple[int, Dict[str, Any]]] = []
+    movable_ppms: List[Dict[str, Any]] = []
+    ppm_c_orig: Dict[str, int] = {}
+    q_cond_all_c: Dict[str, List[int]] = {}
+    q_non_z_or_post_c: Dict[str, List[int]] = {}
+
+    for ci, cyc in enumerate(cycles):
+        tc = int(cyc["t"])
+        for op in cyc.get("alloc", []):
+            qs = op["qubits"] if "qubits" in op else [op["q"]]
+            for q in qs:
+                if q not in q_alloc_op:
+                    all_qs.append(q)
+                    q_alloc_op[q] = op
+                    q_init_pre[q] = []
+        alloc_qs_here = {q for op in cyc.get("alloc", []) for q in (op["qubits"] if "qubits" in op else [op["q"]])}
+        for op in cyc.get("pre_clif", []) or []:
+            q = op["q"]
+            if "cond" not in op and q in alloc_qs_here:
+                q_init_pre[q].append(op)
+            else:
+                deps = _extract_cond_vars(op.get("cond", ""))
+                q_cond_pre.setdefault(q, []).append((tc, op, deps))
+                q_cond_all_c.setdefault(q, []).append(tc)
+        for op in cyc.get("ppms", []) or []:
+            pdict = op["pauli"]
+            is_z = all(b == "Z" for b in pdict.values())
+            if is_z:
+                idx = len(movable_ppms)
+                movable_ppms.append({"out": op["out"], "pauli": dict(pdict), "c_orig": tc, "op": op})
+                ppm_c_orig[op["out"]] = tc
+            else:
+                pinned_ppms.append((tc, op))
+                for q in pdict:
+                    q_non_z_or_post_c.setdefault(q, []).append(tc)
+        for op in cyc.get("meas", []) or []:
+            q = op["q"]
+            q_meas_op[q] = op
+            q_meas_c[q] = tc
+            if op.get("basis") != "X":
+                q_non_z_or_post_c.setdefault(q, []).append(tc)
+        for op in cyc.get("post_clif", []) or []:
+            q = op["q"]
+            q_post.setdefault(q, []).append((tc, op))
+            q_non_z_or_post_c.setdefault(q, []).append(tc)
+
+    if len(movable_ppms) <= 1 or len(q_alloc_op) != len(all_qs):
+        return base
+    # Bail safely if multi-qubit MAGIC_IN allocs exist in CSS
+    if any(len(op.get("qubits", [])) > 1 for op in q_alloc_op.values()):
+        return base
+
+    q_idx = {q: i for i, q in enumerate(all_qs)}
+    n_q = len(all_qs)
+    ppm_masks = [sum((1 << q_idx[q]) for q in p["pauli"] if q in q_idx) for p in movable_ppms]
+    # Compute safe [lo_c, hi_c] bounds (1-based) for each Z-PPM so relative order vs ALL pre_clif/post_clif/non-X meas & cond deps is strictly preserved!
+    dep_max_use: Dict[str, int] = {}
+    for q, clist in q_cond_pre.items():
+        for tc_op, _, deps in clist:
+            for d in deps:
+                if d in ppm_c_orig:
+                    prev = dep_max_use.get(d, t_run + 1)
+                    if tc_op < prev:
+                        dep_max_use[d] = tc_op
+
+    # Any cond_pre on `q` stays strictly BEFORE Z-PPMs originally at > tc_op, and strictly AFTER Z-PPMs originally at < tc_op; Z-PPMs at == tc_op stay pinned!
+    p_lo = [1] * len(movable_ppms)
+    p_hi = [t_run] * len(movable_ppms)
+    p_pinned = [False] * len(movable_ppms)
+    for m, pinfo in enumerate(movable_ppms):
+        tc0 = pinfo["c_orig"]
+        out_nm = pinfo["out"]
+        if out_nm in dep_max_use:
+            p_hi[m] = min(p_hi[m], dep_max_use[out_nm] - 1)
+        for q in pinfo["pauli"]:
+            for tc_f in q_cond_all_c.get(q, ()):
+                if tc0 == tc_f:
+                    p_pinned[m] = True
+                    p_lo[m] = tc0
+                    p_hi[m] = tc0
+                elif tc0 < tc_f:
+                    p_hi[m] = min(p_hi[m], tc_f - 1)
+                else:
+                    p_lo[m] = max(p_lo[m], tc_f + 1)
+            for tc_n in q_non_z_or_post_c.get(q, ()):
+                if tc0 == tc_n:
+                    p_pinned[m] = True
+                    p_lo[m] = tc0
+                    p_hi[m] = tc0
+                elif tc0 < tc_n:
+                    p_hi[m] = min(p_hi[m], tc_n - 1)
+                else:
+                    p_lo[m] = max(p_lo[m], tc_n + 1)
+        if p_lo[m] > p_hi[m]:
+            return base
+
+    cur_c = [p["c_orig"] for p in movable_ppms]
+    cyc_masks = [0] * (t_run + 1)
+    for tc_p, op in pinned_ppms:
+        for q in op["pauli"]:
+            if q in q_idx:
+                cyc_masks[tc_p] |= 1 << q_idx[q]
+    for m, tc_p in enumerate(cur_c):
+        if cyc_masks[tc_p] & ppm_masks[m]:
+            # Disjointness invariant check failed on original schedule -> abort safely
+            return base
+        cyc_masks[tc_p] |= ppm_masks[m]
+
+    # Exact volume evaluator from cur_c (`O(M)` bitmask pass + pinned ops + eager meas / delayed alloc)
+    # Note: for every qubit q NOT having any non-X meas or post_clif or cond_pre, meas[q] = max(last_ppm(q), 1);
+    # with cond_pre, keep original fixed cycle (or move down if all dep Z-PPMs & last Z-PPM moved earlier!).
+    pinned_q_first = [t_run + 1] * n_q
+    pinned_q_last = [0] * n_q
+    for q, i in q_idx.items():
+        if q in out_set:
+            pinned_q_last[i] = t_run
+        for tc_p, _ in q_post.get(q, ()):
+            pinned_q_first[i] = min(pinned_q_first[i], tc_p)
+            pinned_q_last[i] = max(pinned_q_last[i], tc_p)
+        for tc_f, _, _ in q_cond_pre.get(q, ()):
+            pinned_q_first[i] = min(pinned_q_first[i], tc_f)
+            pinned_q_last[i] = max(pinned_q_last[i], tc_f)
+        if q in q_meas_op and q_meas_op[q].get("basis") != "X":
+            pinned_q_first[i] = min(pinned_q_first[i], q_meas_c[q])
+            pinned_q_last[i] = max(pinned_q_last[i], q_meas_c[q])
+    for tc_p, op in pinned_ppms:
+        for q in op["pauli"]:
+            i = q_idx[q]
+            pinned_q_first[i] = min(pinned_q_first[i], tc_p)
+            pinned_q_last[i] = max(pinned_q_last[i], tc_p)
+
+    def _eval_c(c_arr: Sequence[int]) -> Tuple[int, int, int, List[int], List[int]]:
+        f_q = list(pinned_q_first)
+        l_q = list(pinned_q_last)
+        for m, tc_m in enumerate(c_arr):
+            tmp = ppm_masks[m]
+            while tmp:
+                lsb = tmp & -tmp
+                qi = lsb.bit_length() - 1
+                if tc_m < f_q[qi]:
+                    f_q[qi] = tc_m
+                if tc_m > l_q[qi]:
+                    l_q[qi] = tc_m
+                tmp ^= lsb
+        alloc_t = [1] * n_q
+        end_t = [1] * n_q
+        active = [0] * (t_run + 1)
+        for qi in range(n_q):
+            a_t = f_q[qi] if f_q[qi] <= t_run else 1
+            e_t = l_q[qi] if l_q[qi] > 0 else a_t
+            if e_t < a_t:
+                e_t = a_t
+            alloc_t[qi] = a_t
+            end_t[qi] = e_t
+            for t in range(a_t, e_t + 1):
+                active[t] += 1
+        v_r = sum(active[1:])
+        w_p = max(active[1:])
+        return v_r, t_run, w_p, alloc_t, end_t
+
+    best_v, best_t, best_w, best_alloc, best_end = _eval_c(cur_c)
+    best_key = (best_v, best_t, best_w)
+    best_c = list(cur_c)
+    cur_v = best_v
+
+    rng = random.Random(seed)
+    free_ms = [m for m in range(len(movable_ppms)) if not p_pinned[m] and p_lo[m] < p_hi[m]]
+    if not free_ms:
+        return base
+
+    steps = max(400, min(6000, restarts * 80))
+    cyc_items: List[List[int]] = [[] for _ in range(t_run + 1)]
+    for m, tc_m in enumerate(cur_c):
+        cyc_items[tc_m].append(m)
+
+    for st in range(steps):
+        m = free_ms[rng.randrange(len(free_ms))]
+        old_tc = cur_c[m]
+        new_tc = rng.randint(p_lo[m], p_hi[m])
+        if new_tc == old_tc:
+            continue
+        pm = ppm_masks[m]
+        moved = False
+        if (cyc_masks[new_tc] & pm) == 0:
+            cyc_masks[old_tc] ^= pm
+            cyc_masks[new_tc] |= pm
+            cyc_items[old_tc].remove(m)
+            cyc_items[new_tc].append(m)
+            cur_c[m] = new_tc
+            vr, tr, wp, alloc_t, end_t = _eval_c(cur_c)
+            thresh = 2 if st * 3 < steps else (1 if st * 3 < 2 * steps else 0)
+            if (vr, tr, wp) < best_key or vr <= cur_v + thresh:
+                cur_v = vr
+                if (vr, tr, wp) < best_key:
+                    best_key = (vr, tr, wp)
+                    best_c = list(cur_c)
+                    best_alloc = alloc_t
+                    best_end = end_t
+                moved = True
+            else:
+                cur_c[m] = old_tc
+                cyc_items[new_tc].remove(m)
+                cyc_items[old_tc].append(m)
+                cyc_masks[new_tc] ^= pm
+                cyc_masks[old_tc] |= pm
+        if not moved and cyc_items[new_tc]:
+            # Try pairwise PPM swap between cycles `old_tc` <-> `new_tc`
+            cand_m2s = [m2 for m2 in cyc_items[new_tc] if not p_pinned[m2] and p_lo[m2] <= old_tc <= p_hi[m2]]
+            if cand_m2s:
+                m2 = cand_m2s[rng.randrange(len(cand_m2s))]
+                pm2 = ppm_masks[m2]
+                rem_old = cyc_masks[old_tc] ^ pm
+                rem_new = cyc_masks[new_tc] ^ pm2
+                if (rem_old & pm2) == 0 and (rem_new & pm) == 0:
+                    cyc_masks[old_tc] = rem_old | pm2
+                    cyc_masks[new_tc] = rem_new | pm
+                    idx1 = cyc_items[old_tc].index(m)
+                    idx2 = cyc_items[new_tc].index(m2)
+                    cyc_items[old_tc][idx1] = m2
+                    cyc_items[new_tc][idx2] = m
+                    cur_c[m] = new_tc
+                    cur_c[m2] = old_tc
+                    vr, tr, wp, alloc_t, end_t = _eval_c(cur_c)
+                    thresh = 2 if st * 3 < steps else 0
+                    if (vr, tr, wp) < best_key or vr <= cur_v + thresh:
+                        cur_v = vr
+                        if (vr, tr, wp) < best_key:
+                            best_key = (vr, tr, wp)
+                            best_c = list(cur_c)
+                            best_alloc = alloc_t
+                            best_end = end_t
+                    else:
+                        cur_c[m] = old_tc
+                        cur_c[m2] = new_tc
+                        cyc_items[old_tc][idx1] = m
+                        cyc_items[new_tc][idx2] = m2
+                        cyc_masks[old_tc] = rem_old | pm
+                        cyc_masks[new_tc] = rem_new | pm2
+
+    if best_key >= (v_best, t_best, w_best):
+        return base
+
+    # Rebuild exact schedule from best_c, best_alloc, best_end
+    new_cycs: Dict[int, Dict[str, Any]] = {
+        t: {"t": t, "alloc": [], "pre_clif": [], "ppms": [], "meas": [], "post_clif": []}
+        for t in range(1, t_run + 1)
+    }
+    for qi, q in enumerate(all_qs):
+        t0 = best_alloc[qi]
+        new_cycs[t0]["alloc"].append(copy.deepcopy(q_alloc_op[q]))
+        for pop in q_init_pre[q]:
+            new_cycs[t0]["pre_clif"].append(copy.deepcopy(pop))
+        for tc_f, fop, _ in q_cond_pre.get(q, ()):
+            new_cycs[tc_f]["pre_clif"].append(copy.deepcopy(fop))
+        if q in q_meas_op:
+            tm = q_meas_c[q] if (q_meas_op[q].get("basis") != "X") else best_end[qi]
+            new_cycs[tm]["meas"].append(copy.deepcopy(q_meas_op[q]))
+        for tc_p, pop in q_post.get(q, ()):
+            new_cycs[tc_p]["post_clif"].append(copy.deepcopy(pop))
+    for tc_p, op in pinned_ppms:
+        new_cycs[tc_p]["ppms"].append(copy.deepcopy(op))
+    for m, tc_m in enumerate(best_c):
+        new_cycs[tc_m]["ppms"].append(copy.deepcopy(movable_ppms[m]["op"]))
+
+    cycles_out = []
+    for t in range(1, t_run + 1):
+        cobj: Dict[str, Any] = {"t": t}
+        for key in ("alloc", "pre_clif", "ppms", "meas", "post_clif"):
+            if new_cycs[t][key]:
+                cobj[key] = new_cycs[t][key]
+        cycles_out.append(cobj)
+
+    out_fac = copy.deepcopy(base)
+    out_fac["schedule"]["cycles"] = cycles_out
+    return out_fac
+
+
 def compress_lppm_schedule(
     factory_json: Dict[str, Any],
     *,
@@ -1615,7 +2856,13 @@ def compress_lppm_schedule(
     method = em.get("method", "")
 
     if method == "symbol_macwilliams":
-        a_rows, b_rows, orig_cold, m_in, m_out, h_z_orig, orig_pack = _extract_symbol_ab_from_schedule(factory_json)
+        try:
+            a_rows, b_rows, orig_cold, m_in, m_out, h_z_orig, orig_pack = _extract_symbol_ab_from_schedule(factory_json)
+            has_orig_pack = True
+        except Exception:
+            a_rows, b_rows, orig_cold, m_in, m_out = _extract_symbol_ab_from_generator_matrix(factory_json)
+            h_z_orig, orig_pack = [], []
+            has_orig_pack = False
         n_in = 3 * m_in
         n_out = 3 * m_out
         n_tot = n_in + n_out
@@ -1639,16 +2886,29 @@ def compress_lppm_schedule(
         best_meta: Tuple[List[int], List[List[int]], Tuple[int, ...]] | None = None
         best_score = (v_best, t_best, w_best)
 
-        # Stage 1: Evaluate exact original H_Z + original packing (and DSATUR packings) across all cold_pool & cycle permutations!
-        pack_seeds: List[Tuple[List[int], List[List[int]]]] = [(list(h_z_orig), orig_pack)]
-        pack_seeds.append((list(h_z_orig), _pack_disjoint_ppms_best_order(h_z_orig, n_tot, out_indices, restarts=max(16, restarts), seed=seed)))
+        pack_seeds: List[Tuple[List[int], List[List[int]]]] = []
+        if has_orig_pack:
+            pack_seeds.append((list(h_z_orig), orig_pack))
+            pack_seeds.append((list(h_z_orig), _pack_disjoint_ppms_best_order(h_z_orig, n_tot, out_indices, restarts=max(16, restarts), seed=seed)))
 
-        # Stage 2: Sparse XOR perturbations from h_z_orig (weight <= existing weight, reducing max wire degree) + reduced nullspace
-        b_trials = max(4, min(16, restarts // 3))
+        # Resolvable low-weight ISD H_Z bases
+        pack_seeds.extend(
+            _find_resolvable_hz_candidates(
+                h_z_null,
+                n_tot,
+                n_isd_trials=max(160, restarts * 8),
+                max_wt=8,
+                n_restarts=max(8, min(20, restarts)),
+                top_k=4,
+                seed=seed + 313,
+            )
+        )
+
+        # Stage 2: Sparse XOR perturbations from h_z_orig + reduced nullspace
+        b_trials = max(4, min(12, restarts // 4))
         for b_i in range(b_trials):
-            if b_i % 3 != 2:
+            if has_orig_pack and b_i % 3 != 2:
                 h_z = list(h_z_orig)
-                # Random weight-preserving/reducing XOR perturbations along conflict-heavy rows
                 for _ in range(len(h_z) * 2):
                     r_a = rng.randrange(len(h_z))
                     r_b = rng.randrange(len(h_z))
@@ -1662,14 +2922,26 @@ def compress_lppm_schedule(
             pack_c = _pack_disjoint_ppms_best_order(h_z, n_tot, out_indices, restarts=max(12, restarts // 2), seed=seed + 19 * b_i)
             pack_seeds.append((h_z, pack_c))
 
+        ranked_starts: List[Tuple[Tuple[int, int, int], List[int], List[List[int]], Tuple[int, ...]]] = []
         for h_z_c, pack_c in pack_seeds:
             if len(pack_c) + 1 > t_best + 1:
                 continue
             for ct in cold_pool:
                 pack_opt, vc, tc, wc = _optimize_symbol_cycle_order(pack_c, h_z_c, ct, m_in, n_tot)
-                if (vc, tc, wc) < best_score:
-                    best_score = (vc, tc, wc)
+                sc_c = (vc, tc, wc)
+                if sc_c < best_score:
+                    best_score = sc_c
                     best_meta = (h_z_c, pack_opt, ct)
+                ranked_starts.append((sc_c, h_z_c, pack_opt, ct))
+
+        # Stage 3: Simulated-annealing single-PPM moves & swaps on top seeds!
+        ranked_starts.sort(key=lambda item: item[0])
+        sa_steps = max(400, min(4000, restarts * 40))
+        for _, h_z_s, pack_s, ct_s in ranked_starts[:min(8, max(2, restarts // 8))]:
+            sa_pack, vc, tc, wc = _sa_repack_symbol_ppms(pack_s, h_z_s, ct_s, m_in, n_tot, rng, steps=sa_steps)
+            if (vc, tc, wc) < best_score:
+                best_score = (vc, tc, wc)
+                best_meta = (h_z_s, sa_pack, ct_s)
 
         if best_meta is not None:
             win_hz, win_pack, win_cold = best_meta
@@ -1694,7 +2966,14 @@ def compress_lppm_schedule(
                 v_best, t_best, w_best = vc, tc, wc
         return best
 
-    # Also test fresh sparse recompilation for affine CSS factories (`T`, `CCZ`, `TOF`)
+    # Stage A for CSS: Surgical retiming preserving semantics on existing schedule
+    retimed = _compress_css_schedule_retiming(best, restarts=restarts, seed=seed)
+    vr, tr, wr = _schedule_volume(retimed)
+    if (vr, tr, wr) < (v_best, t_best, w_best):
+        best = retimed
+        v_best, t_best, w_best = vr, tr, wr
+
+    # Stage B for CSS: Test fresh sparse + in-place recompilation for affine CSS factories (`T`, `CCZ`, `TOF`)
     css_methods = ("macwilliams_exact", "accepted_tail_upper_bound", "macwilliams_c0_tail_upper_bound")
     if method in css_methods and "G1" in gm and "G0" in gm and len(factory_json.get("inputs", [])) == 1:
         g1_strs = gm["G1"]
@@ -1716,7 +2995,7 @@ def compress_lppm_schedule(
                             source=src,
                             restarts=restarts,
                             seed=seed + r_i,
-                            skip_recycle_reorder=(r_i == 0),
+                            skip_recycle_reorder=False,
                         )
                         if method != "macwilliams_exact":
                             cand_em = dict(cand["error_model"])

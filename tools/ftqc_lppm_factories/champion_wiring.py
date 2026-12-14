@@ -122,7 +122,11 @@ def swap_factory_in_champion_dag(
 
     old_facs = {f["id"]: f for f in dag["factories"]}
     if target_factory_id not in old_facs:
-        raise ValueError(f"Target factory {target_factory_id!r} not in DAG (have {sorted(old_facs)})")
+        matches = [fid for fid in old_facs if target_factory_id in fid]
+        if len(matches) == 1:
+            target_factory_id = matches[0]
+        else:
+            raise ValueError(f"Target factory {target_factory_id!r} not in DAG (have {sorted(old_facs)})")
 
     # Determine which old factories can be retired (those exclusively feeding target_factory_id subtree)
     subtree = _find_descendants(dag["factories"], target_factory_id)
@@ -220,31 +224,32 @@ def swap_factory_in_champion_dag(
             if inp["source"] == target_factory_id:
                 inp["source"] = rep_top_id
 
-    # Allocate top batches respecting SPEC §4.3 (no parent batch may consume 2 slots from same child batch)
-    # and avoiding excessive V_buffer waits when demands span wide cycle gaps
-    w_top = max(1, len(new_out0["qubits"]))
-    est_batch_v = max(40, sum(int(inp["count"]) * int(inp["width"]) for inp in rep_top["inputs"]) * 5)
-    max_buf_wait_top = max(12, est_batch_v // (w_top * max(1, m_top)))
-    top_groups: List[List[Tuple[int, str, Any]]] = []
-    top_parent_sets: List[set[str]] = []
+    # Allocate top batches preserving SPEC §4.3 (no parent batch consumes 2 slots from same child batch)
+    # and strictly honoring B_sched <= B_acc = ceil(|demands| / m_top) (anti-dilution).
+    b_acc_top = _ceil_div_int(len(demands), m_top)
+    top_groups: List[List[Tuple[int, str, Any]]] = [[] for _ in range(b_acc_top)]
+    top_parent_sets: List[set[str]] = [set() for _ in range(b_acc_top)]
+    # Contiguous assignment keeps close demands together (minimizing V_buffer); repair parent collisions if any
+    cur_g = 0
     for item in demands:
         t_item, kind, payload = item
         p_bid = payload["to_batch"] if kind == "link" else None
         placed = False
-        for grp_i, grp in enumerate(top_groups):
-            if (
-                len(grp) < m_top
-                and (t_item - grp[0][0]) <= max_buf_wait_top
-                and (p_bid is None or p_bid not in top_parent_sets[grp_i])
-            ):
-                grp.append(item)
+        # Prefer contiguous block cur_g, then any batch < b_acc_top without p_bid collision
+        if len(top_groups[cur_g]) >= m_top:
+            cur_g = min(b_acc_top - 1, cur_g + 1)
+        for cand_g in ([cur_g] + [g_i for g_i in range(b_acc_top) if g_i != cur_g]):
+            if len(top_groups[cand_g]) < m_top and (p_bid is None or p_bid not in top_parent_sets[cand_g]):
+                top_groups[cand_g].append(item)
                 if p_bid is not None:
-                    top_parent_sets[grp_i].add(p_bid)
+                    top_parent_sets[cand_g].add(p_bid)
                 placed = True
                 break
         if not placed:
+            # Overflow only if link constraint strictly requires another batch (never happens for valid demands)
             top_groups.append([item])
             top_parent_sets.append({p_bid} if p_bid is not None else set())
+    top_groups = [g for g in top_groups if g]
 
     top_batches_info: List[Tuple[str, int]] = []
     for b_idx, grp in enumerate(top_groups):
@@ -286,29 +291,27 @@ def swap_factory_in_champion_dag(
         m_ch = int(lvl_fac["outputs"]["m_F"])
         tau_ch = _extract_input_tau(lvl_fac)
         T_ch = int(lvl_fac["schedule"]["T_run"])
-        # Sort by parent t_use (then parent bid, ip, ii) to keep buffer delays minimal!
+        # SPEC §4.3: one parent batch cannot consume two slots from the same child batch;
+        # Also keep len(ch_batches) <= ceil(len(slots) / m_ch) to guarantee B_sched <= B_acc!
         slots.sort(key=lambda item: (item[3], item[0], item[1], item[2]))
-        w_ch = max(1, len(lvl_fac["outputs"]["states"][0]["qubits"]))
-        est_ch_v = max(25, sum(int(inp["count"]) * int(inp["width"]) for inp in lvl_fac["inputs"]) * 4)
-        max_buf_wait_ch = max(10, est_ch_v // (w_ch * max(1, m_ch)))
-        ch_batches: List[List[Tuple[str, int, int, int]]] = []
-        ch_parents: List[set[str]] = []
+        b_acc_ch = _ceil_div_int(len(slots), m_ch)
+        ch_batches: List[List[Tuple[str, int, int, int]]] = [[] for _ in range(b_acc_ch)]
+        ch_parents: List[set[str]] = [set() for _ in range(b_acc_ch)]
+        cur_ci = 0
         for pb, ip, ii, t_use, _ in slots:
-            # SPEC §4.3: one parent batch cannot consume two slots from the same child batch!
+            if len(ch_batches[cur_ci]) >= m_ch:
+                cur_ci = min(b_acc_ch - 1, cur_ci + 1)
             placed = False
-            for c_i, grp in enumerate(ch_batches):
-                if (
-                    len(grp) < m_ch
-                    and (t_use - grp[0][3]) <= max_buf_wait_ch
-                    and pb not in ch_parents[c_i]
-                ):
-                    grp.append((pb, ip, ii, t_use))
-                    ch_parents[c_i].add(pb)
+            for cand_ci in ([cur_ci] + [g_i for g_i in range(b_acc_ch) if g_i != cur_ci]):
+                if len(ch_batches[cand_ci]) < m_ch and pb not in ch_parents[cand_ci]:
+                    ch_batches[cand_ci].append((pb, ip, ii, t_use))
+                    ch_parents[cand_ci].add(pb)
                     placed = True
                     break
             if not placed:
                 ch_batches.append([(pb, ip, ii, t_use)])
                 ch_parents.append({pb})
+        ch_batches = [g for g in ch_batches if g]
 
         for j, grp in enumerate(ch_batches):
             bid = f"{fid}_b{j}"

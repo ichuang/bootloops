@@ -127,8 +127,8 @@ def dump_json_strict(obj: Any, path: str | Path, *, gzip_out: bool = False) -> N
     p.parent.mkdir(parents=True, exist_ok=True)
     text = json.dumps(obj, indent=2, sort_keys=True, allow_nan=False) + "\n"
     if gzip_out or p.suffix == ".gz":
-        with gzip.open(p, "wt", encoding="utf-8", mtime=0) as fh:
-            fh.write(text)
+        with gzip.GzipFile(filename=str(p), mode="wb", mtime=0) as gz:
+            gz.write(text.encode("utf-8"))
     else:
         p.write_text(text, encoding="utf-8")
 

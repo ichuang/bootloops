@@ -349,8 +349,8 @@ def audit_clifford_check_factory(name: str, *, p_raw: Any = "1/1000") -> Dict[st
         from ftqc_magic.catalog import build_bh_3k_plus_8_t
         bh = build_bh_3k_plus_8_t(2)
         alg = bh.evaluate_at_p(pf)
-        p_acc_b = alg[0].acceptance_prob
-        p_blk_b = alg[0].logical_error_prob
+        p_acc_b = alg[0].acceptance_lower
+        p_blk_b = alg[0].conditional_infidelity_upper
         return {
             "name": name,
             "tier": "A (affine_proof proved, CSS-equivalent to [[14,2,2]])",
