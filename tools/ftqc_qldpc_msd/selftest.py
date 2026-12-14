@@ -32,6 +32,7 @@ from ftqc_qldpc_msd.cyclic_sym_search import (
     cyclic_shift_perm,
     punctured_rm_rows_cyclic,
 )
+from ftqc_qldpc_msd.ebch_triorth_builder import build_ebch256_ffm4, verify_ebch_triorthogonal
 from ftqc_qldpc_msd.pure_z_projection_compiler import compile_pure_z_projection_lppm
 from ftqc_qldpc_msd.rm2_exterior_packer import (
     RMExteriorEngine,
@@ -238,6 +239,13 @@ class TestFtqcQldpcMsd(unittest.TestCase):
     def test_p3_p4_p5_exterior_anf_invariance_and_schur(self) -> None:
         # P3: Exterior-algebra wedge vs 512-bit ANF parity + m=8 non-uniform w_j CCZ + FFM_3 x 2
         eng9 = RMExteriorEngine(9)
+        for sp_name, copies_cnt in (("CCZ_3STAR", 6), ("MM_3X3X3", 2), ("SYM_PP_8", 1)):
+            sp_u = multi_copy_spec(sp_name, copies_cnt)
+            rst_u = 64 if sp_name == "SYM_PP_8" else 16
+            r_u = pack_target_m9(eng9, sp_u, mode="auto", restarts=rst_u, seed=11)
+            self.assertIsNotNone(r_u, msg=f"Failed {sp_name}x{copies_cnt}")
+            ok_u, msg_u = eng9.verify_embedding_anf(r_u[0], sp_u)  # type: ignore[index]
+            self.assertTrue(ok_u, msg=msg_u)
         spec_ffm3x2 = multi_copy_spec("FFM_3", 2)
         res_ffm = pack_target_m9(eng9, spec_ffm3x2, mode="abc", restarts=16, seed=11)
         self.assertIsNotNone(res_ffm)
@@ -319,6 +327,27 @@ class TestFtqcQldpcMsd(unittest.TestCase):
         self.assertIsNotNone(res_comp8)
         fac8, _ = res_comp8  # type: ignore[misc]
 
+        # eBCH(256, 25) -> FFM_4 via GF(2^8) coord_map + regular_summand (fast compile + P2 check)
+        gf8, g1_eb, g0_eb, sp_f4, em_eb = build_ebch256_ffm4()
+        self.assertTrue(verify_ebch_triorthogonal(g1_eb, g0_eb, sp_f4.triples))
+        res_eb = compile_pure_z_projection_lppm(
+            "test_ebch256_ffm4",
+            "eBCH(256,25) FFM_4",
+            g1_eb,
+            g0_eb,
+            256,
+            sp_f4,
+            error_model_cfg=em_eb,
+            copies=1,
+            restarts=1,
+            seed=7,
+            run_retimer=False,
+            coord_map=gf8.coord_map,
+        )
+        self.assertIsNotNone(res_eb)
+        fac_eb, st_eb = res_eb  # type: ignore[misc]
+        self.assertGreater(st_eb["V_run"], 0)
+
         # P6 & P8: Live parity with competition verify_factory.py and factory_credit.py if present
         comp_root = _find_comp_root()
         if comp_root is not None:
@@ -328,6 +357,7 @@ class TestFtqcQldpcMsd(unittest.TestCase):
 
             self.assertEqual(output_group(fac9), "FFM_3")
             self.assertEqual(output_group(fac8), "CCZ")
+            self.assertEqual(output_group(fac_eb), "FFM_4")
             rep8 = vf.verify_standalone_factory(fac8, seed=20261212)
             self.assertTrue(rep8["passed"], msg=str(rep8.get("errors")))
             rep9 = vf.verify_standalone_factory(fac9, seed=20261212)

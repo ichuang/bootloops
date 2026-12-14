@@ -141,7 +141,7 @@ def build_target_catalog() -> Dict[str, TargetSpec]:
         False,
         54,
     )
-    # 2x4x6 matrix multiply (48 products, 68 wires)
+    # 2x4x6 matrix multiply (48 products, 44 wires)
     cat["MM_2X4X6"] = TargetSpec(
         "MM_2X4X6",
         8 + 24 + 12,
@@ -149,6 +149,24 @@ def build_target_catalog() -> Dict[str, TargetSpec]:
         (),
         False,
         48,
+    )
+    # 3x3x3 matrix multiply (27 products, 27 wires)
+    cat["MM_3X3X3"] = TargetSpec(
+        "MM_3X3X3",
+        27,
+        tuple(sorted((3 * i + k, 9 + 3 * k + j, 18 + 3 * i + j) for i in range(3) for k in range(3) for j in range(3))),
+        (),
+        False,
+        27,
+    )
+    # 2x3x6 matrix multiply (36 products, 36 wires)
+    cat["MM_2X3X6"] = TargetSpec(
+        "MM_2X3X6",
+        36,
+        tuple(sorted((3 * i + k, 6 + 6 * k + j, 24 + 6 * i + j) for i in range(2) for k in range(3) for j in range(6))),
+        (),
+        False,
+        36,
     )
     return cat
 
@@ -517,9 +535,13 @@ def pack_target_m9(
     else:
         modes = (mode,)
 
-    # Order wires by descending degree in triples (high-degree hubs placed first)
-    # Wait: first check exact sunflower monomial fastpath if bipartite PP-like structure applies
+    # First check exact graded-partition algebraic constructions (0.001s)
     if "monomial" in modes:
+        part_res = _try_graded_partition_monomial(eng, spec)
+        if part_res is not None:
+            ok, _ = eng.verify_embedding_anf(part_res, spec)
+            if ok:
+                return part_res, {"mode": "monomial_partition", "restart": 0, "m": 9}
         sf = _try_sunflower_bipartite_monomial(eng, spec)
         if sf is not None:
             ok, _ = eng.verify_embedding_anf(sf, spec)
@@ -564,6 +586,18 @@ def pack_target_m9(
         ord_pairs[pts[2]].add((pts[0], pts[1]))
 
     for cur_mode in modes:
+        if cur_mode == "monomial":
+            ils_res = _try_h84_ils_pack(eng, spec, rng, restarts=min(16, max(4, restarts // 4)), iters=max(300, node_budget // 8))
+            if ils_res is not None:
+                ok, _ = eng.verify_embedding_anf(ils_res, spec)
+                if ok:
+                    return ils_res, {"mode": "monomial_ils", "restart": 0, "m": 9}
+        elif cur_mode == "abc":
+            ab_res = _try_ab_bilinear_pack(eng, spec, rng, restarts=max(48, restarts))
+            if ab_res is not None:
+                ok, _ = eng.verify_embedding_anf(ab_res, spec)
+                if ok:
+                    return ab_res, {"mode": "ab_bilinear", "restart": 0, "m": 9}
         for r_idx in range(restarts):
             if cur_mode == "monomial":
                 res = _try_monomial_pack(eng, k, ord_pairs, order, rng, node_budget=node_budget)
@@ -1225,4 +1259,388 @@ def pack_target_m8_nonuniform(
         ok_anf, _ = eng.verify_embedding_anf(out_masks, spec, powers=powers)
         if ok_anf:
             return out_masks, powers, {"mode": "m8_nonuniform", "restart": r_idx, "m": 8}
+    return None
+
+
+def _try_graded_partition_monomial(eng: RMExteriorEngine, spec: TargetSpec) -> Optional[List[int]]:
+    """Exact graded-partition constructions in Lambda^3(F_2^9) for (3,3,3) and (2,3,4)."""
+    name = spec.name
+    if name in ("MM_3X3X3", "2xMM_3X3X3"):
+        copies = 1 if name == "MM_3X3X3" else 2
+        X = (0, 1, 2)
+        Y = (3, 4, 5)
+        Z = (6, 7, 8)
+        masks: List[int] = []
+        for c in range(copies):
+            px, py = (X, Y) if c == 0 else (Y, X)
+            for i in range(3):
+                for k in range(3):
+                    t = tuple(sorted((px[(i + 1) % 3], px[(i + 2) % 3], py[k])))
+                    masks.append(1 << eng.mon_idx[t])
+            for k in range(3):
+                for j in range(3):
+                    t = tuple(sorted((py[(k + 1) % 3], py[(k + 2) % 3], Z[j])))
+                    masks.append(1 << eng.mon_idx[t])
+            for i in range(3):
+                for j in range(3):
+                    t = tuple(sorted((px[i], Z[(j + 1) % 3], Z[(j + 2) % 3])))
+                    masks.append(1 << eng.mon_idx[t])
+        return masks
+
+    if name == "6xCCZ_3STAR":
+        X = (0, 1, 2)
+        Y = (3, 4, 5)
+        Z = (6, 7, 8)
+        masks = []
+        for c in range(2):
+            px, py = (X, Y) if c == 0 else (Y, X)
+            for r in range(3):
+                center = tuple(sorted((px[(r + 1) % 3], px[(r + 2) % 3], py[r])))
+                masks.append(1 << eng.mon_idx[center])
+                for j in range(3):
+                    b_t = tuple(sorted((py[(r + 1) % 3], py[(r + 2) % 3], Z[j])))
+                    c_t = tuple(sorted((px[r], Z[(j + 1) % 3], Z[(j + 2) % 3])))
+                    masks.append(1 << eng.mon_idx[b_t])
+                    masks.append(1 << eng.mon_idx[c_t])
+        return masks
+
+    if name in ("MM_2X2X6", "MM_2X3X6"):
+        X = (0, 1)
+        Y = (2, 3, 4)
+        Z = (5, 6, 7, 8)
+        z_pairs = list(combinations(Z, 2))
+        z_set = set(Z)
+        k_lim = 2 if name == "MM_2X2X6" else 3
+        masks = []
+        for i in range(2):
+            for k in range(k_lim):
+                y_comp = tuple(y for idx_y, y in enumerate(Y) if idx_y != k)
+                masks.append(1 << eng.mon_idx[tuple(sorted((X[i], y_comp[0], y_comp[1])))])
+        for k in range(k_lim):
+            for zp in z_pairs:
+                masks.append(1 << eng.mon_idx[tuple(sorted((Y[k], zp[0], zp[1])))])
+        for i in range(2):
+            for zp in z_pairs:
+                zc = tuple(sorted(z_set - set(zp)))
+                masks.append(1 << eng.mon_idx[tuple(sorted((X[1 - i], zc[0], zc[1])))])
+        return masks
+
+    return None
+
+
+def _try_ab_bilinear_pack(
+    eng: RMExteriorEngine,
+    spec: TargetSpec,
+    rng: random.Random,
+    *,
+    restarts: int = 32,
+) -> Optional[List[int]]:
+    """(4,5) bilinear-dual algebraic packer: B = U_4 x L^2(W_5) inputs, A = L^2(U_4) x W_5 linear outputs."""
+    k = spec.width
+    if not spec.triples or len(spec.triples) > 30:
+        return None
+    # Identify bipartite (L, R) output wires where each triple has two input wires and one degree-1 output wire!
+    deg = [0] * k
+    for a, b, c in spec.triples:
+        deg[a] += 1
+        deg[b] += 1
+        deg[c] += 1
+    out_of_pair: Dict[Tuple[int, int], int] = {}
+    out_wires: Set[int] = set()
+    for a, b, c in spec.triples:
+        cand_out = [w for w in (a, b, c) if deg[w] == 1]
+        if len(cand_out) != 1:
+            return None
+        ow = cand_out[0]
+        in_p = tuple(sorted(w for w in (a, b, c) if w != ow))
+        if in_p in out_of_pair:  # type: ignore[operator]
+            return None
+        out_of_pair[in_p] = ow  # type: ignore[index]
+        out_wires.add(ow)
+    in_wires = [w for w in range(k) if w not in out_wires]
+    if len(in_wires) > 40 or len(out_wires) != len(spec.triples) or len(out_wires) > 30:
+        return None
+
+    in_pos = {w: idx for idx, w in enumerate(in_wires)}
+    req_pairs = [(in_pos[a], in_pos[b]) for a, b in out_of_pair]
+    req_set = set(req_pairs)
+
+    U4 = (0, 1, 2, 3)
+    W5 = (4, 5, 6, 7, 8)
+    w_pairs = list(combinations(W5, 2))
+    u_pairs = list(combinations(U4, 2))
+    A_mons = [eng.mon_idx[tuple(sorted((u1, u2, w)))] for u1, u2 in u_pairs for w in W5]
+    # Decomposable lookup: (u_4bit, w_10bit) -> 84-bit mask in B = U4 x L^2(W5)
+    # And b_i ^ b_j in L^2(U4) x L^4(W5) dualized into 30-bit vector over A_mons!
+    # Wait: precompute pair_v30 directly from b_i and b_j!
+    A_map_bits = [(1 << m) for m in A_mons]
+
+    def make_decomposable(u_bits: int, w_bits: int) -> int:
+        mask = 0
+        for ui, u in enumerate(U4):
+            if (u_bits >> ui) & 1:
+                for wi, (w1, w2) in enumerate(w_pairs):
+                    if (w_bits >> wi) & 1:
+                        mask |= 1 << eng.mon_idx[(u, w1, w2)]
+        return mask
+
+    def wedge_to_A30(b1: int, b2: int) -> int:
+        acc = eng.pair_constraint_row(b1, b2)
+        res = 0
+        for ai, am in enumerate(A_mons):
+            if (acc >> am) & 1:
+                res |= 1 << ai
+        return res
+
+    p_in = len(in_wires)
+    for _att in range(restarts):
+        b_masks = [make_decomposable(rng.randrange(1, 16), rng.randrange(1, 1024)) for _ in range(p_in)]
+        if gf2_rank(b_masks) != p_in:
+            continue
+        unwanted: List[int] = []
+        wanted_v: List[int] = []
+        ok_vecs = True
+        for ia in range(p_in):
+            for ib in range(ia + 1, p_in):
+                v30 = wedge_to_A30(b_masks[ia], b_masks[ib])
+                if (ia, ib) in req_set:
+                    wanted_v.append(v30)
+                elif v30:
+                    cur = v30
+                    for bv in unwanted:
+                        hb = bv.bit_length() - 1
+                        if (cur >> hb) & 1:
+                            cur ^= bv
+                    if cur:
+                        unwanted.append(cur)
+                        unwanted.sort(reverse=True)
+        # Map req_pairs order to wanted_v
+        pair_to_v = {(ia, ib): wedge_to_A30(b_masks[ia], b_masks[ib]) for ia, ib in req_pairs}
+        all_b = list(unwanted)
+        for pair in req_pairs:
+            cur = pair_to_v[pair]
+            for bv in all_b:
+                hb = bv.bit_length() - 1
+                if (cur >> hb) & 1:
+                    cur ^= bv
+            if cur == 0:
+                ok_vecs = False
+                break
+            all_b.append(cur)
+            all_b.sort(reverse=True)
+        if not ok_vecs:
+            continue
+        eqs_unw = [(bv, 0) for bv in unwanted]
+        placed = [0] * k
+        for wi_idx, w in enumerate(in_wires):
+            placed[w] = b_masks[wi_idx]
+        ok_solve = True
+        for p_idx, pair in enumerate(req_pairs):
+            ow = out_of_pair[(in_wires[pair[0]], in_wires[pair[1]]) if in_wires[pair[0]] < in_wires[pair[1]] else (in_wires[pair[1]], in_wires[pair[0]])]
+            eqs = eqs_unw + [(pair_to_v[p2], 1 if idx2 == p_idx else 0) for idx2, p2 in enumerate(req_pairs)]
+            sol0, _ = _gf2_solve_with_nullspace(eqs, 30)
+            if sol0 is None:
+                ok_solve = False
+                break
+            v84 = 0
+            for ai, am in enumerate(A_mons):
+                if (sol0 >> ai) & 1:
+                    v84 |= 1 << am
+            placed[ow] = v84
+        if ok_solve:
+            return placed
+    return None
+
+
+def _try_h84_ils_pack(
+    eng: RMExteriorEngine,
+    spec: TargetSpec,
+    rng: random.Random,
+    *,
+    restarts: int = 8,
+    iters: int = 500,
+) -> Optional[List[int]]:
+    """84-bitmask ILS ruin-and-recreate multi-copy H_84 packer."""
+    # Only activate when spec consists of >= 2 identical disjoint components
+    k = spec.width
+    if k < 10 or not spec.triples:
+        return None
+    adj: List[Set[int]] = [set() for _ in range(k)]
+    tset = set(tuple(sorted(t)) for t in spec.triples)
+    for a, b, c in tset:
+        adj[a].update((b, c))
+        adj[b].update((a, c))
+        adj[c].update((a, b))
+    seen = [False] * k
+    comps: List[List[int]] = []
+    for i in range(k):
+        if not seen[i]:
+            comp: List[int] = []
+            q = [i]
+            seen[i] = True
+            while q:
+                u = q.pop()
+                comp.append(u)
+                for v in adj[u]:
+                    if not seen[v]:
+                        seen[v] = True
+                        q.append(v)
+            comps.append(sorted(comp))
+    if len(comps) < 2:
+        return None
+    uw = len(comps[0])
+    if any(len(c) != uw for c in comps):
+        return None
+    # Check all components have identical canonical edge pattern
+    base_map = {w: idx for idx, w in enumerate(comps[0])}
+    unit_triples = sorted(tuple(sorted((base_map[a], base_map[b], base_map[c]))) for a, b, c in tset if a in base_map)
+    for comp in comps[1:]:
+        cm = {w: idx for idx, w in enumerate(comp)}
+        ct = sorted(tuple(sorted((cm[a], cm[b], cm[c]))) for a, b, c in tset if a in cm)
+        if ct != unit_triples:
+            return None
+
+    # Precompute pair_third & v_edges over H_84
+    pair_third = [[-1] * 84 for _ in range(84)]
+    v_edges: List[List[Tuple[int, int]]] = [[] for _ in range(84)]
+    for i in range(84):
+        for j in range(i + 1, 84):
+            d = eng.pair_dual[i][j]
+            if d:
+                kv = d.bit_length() - 1
+                if kv > j:
+                    pair_third[i][j] = pair_third[j][i] = kv
+                    pair_third[i][kv] = pair_third[kv][i] = j
+                    pair_third[j][kv] = pair_third[kv][j] = i
+                    v_edges[i].append((j, kv))
+                    v_edges[j].append((i, kv))
+                    v_edges[kv].append((i, j))
+
+    deg_u = [0] * uw
+    for a, b, c in unit_triples:
+        deg_u[a] += 1
+        deg_u[b] += 1
+        deg_u[c] += 1
+    order_u = sorted(range(uw), key=lambda i: (-deg_u[i], i))
+    pos_u = {w: i for i, w in enumerate(order_u)}
+    ord_pairs_u: List[Set[Tuple[int, int]]] = [set() for _ in range(uw)]
+    for a, b, c in unit_triples:
+        pts = sorted((pos_u[a], pos_u[b], pos_u[c]))
+        ord_pairs_u[pts[2]].add((pts[0], pts[1]))  # type: ignore[arg-type]
+    fut_p_u: List[List[int]] = [[] for _ in range(uw)]
+    for fut in range(uw):
+        for i, s in ord_pairs_u[fut]:
+            fut_p_u[s].append(i)
+
+    def compute_forb(used_m: int) -> int:
+        forb = used_m
+        us = [idx for idx in range(84) if (used_m >> idx) & 1]
+        for ia in range(len(us)):
+            ra = pair_third[us[ia]]
+            for ib in range(ia + 1, len(us)):
+                t = ra[us[ib]]
+                if t >= 0:
+                    forb |= 1 << t
+        return forb
+
+    def find_one(used_m: int, forb_m: int, b_lim: int = 300) -> Optional[List[int]]:
+        placed_c: List[int] = []
+        b = [b_lim]
+
+        def dfs(step: int, loc_u: int) -> Optional[List[int]]:
+            if step == uw:
+                out = [0] * uw
+                for oi, wi in enumerate(order_u):
+                    out[wi] = placed_c[oi]
+                return out
+            if b[0] <= 0:
+                return None
+            b[0] -= 1
+            req = ord_pairs_u[step]
+            forced = -1
+            forb = forb_m | loc_u
+            for i in range(step):
+                ri = pair_third[placed_c[i]]
+                for j in range(i + 1, step):
+                    t = ri[placed_c[j]]
+                    want = (i, j) in req
+                    if t < 0:
+                        if want:
+                            return None
+                        continue
+                    if want:
+                        if ((forb_m | loc_u) >> t) & 1:
+                            return None
+                        if forced == -1:
+                            forced = t
+                        elif forced != t:
+                            return None
+                    else:
+                        forb |= 1 << t
+            for pi in placed_c:
+                for ev, ew in v_edges[pi]:
+                    if (used_m >> ev) & 1:
+                        forb |= 1 << ew
+                    if (used_m >> ew) & 1:
+                        forb |= 1 << ev
+            if forced != -1:
+                if (forb >> forced) & 1:
+                    return None
+                cands = [forced]
+            else:
+                cands = [m_i for m_i in range(84) if not ((forb >> m_i) & 1)]
+                rng.shuffle(cands)
+            ps = fut_p_u[step]
+            tried = 0
+            for m_i in cands:
+                ok_f = True
+                for p_s in ps:
+                    t = pair_third[placed_c[p_s]][m_i]
+                    if t < 0 or (((forb_m | loc_u) >> t) & 1) or t == m_i:
+                        ok_f = False
+                        break
+                if not ok_f:
+                    continue
+                placed_c.append(m_i)
+                res_c = dfs(step + 1, loc_u | (1 << m_i))
+                if res_c is not None:
+                    return res_c
+                placed_c.pop()
+                tried += 1
+                if tried >= 6:
+                    break
+            return None
+
+        return dfs(0, 0)
+
+    n_target = len(comps)
+    for _r in range(restarts):
+        cur_copies: List[List[int]] = []
+        cur_used = 0
+        for _it in range(iters):
+            while len(cur_copies) < n_target:
+                forb = compute_forb(cur_used)
+                if 84 - popcount(forb) < uw:
+                    break
+                c = find_one(cur_used, forb, b_lim=300)
+                if c is None:
+                    break
+                cur_copies.append(c)
+                for m_i in c:
+                    cur_used |= 1 << m_i
+            if len(cur_copies) == n_target:
+                out_masks = [0] * k
+                for c_idx, comp in enumerate(comps):
+                    for l_idx, w in enumerate(comp):
+                        out_masks[w] = 1 << cur_copies[c_idx][l_idx]
+                return out_masks
+            if not cur_copies or rng.randrange(12) == 0:
+                cur_copies = []
+                cur_used = 0
+            else:
+                drop = min(len(cur_copies), 1 if rng.randrange(3) else 2)
+                for _d in range(drop):
+                    rem = cur_copies.pop(rng.randrange(len(cur_copies)))
+                    for m_i in rem:
+                        cur_used ^= 1 << m_i
     return None

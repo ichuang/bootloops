@@ -23,6 +23,12 @@ from .cyclic_sym_search import (
     punctured_rm_rows_cyclic,
     search_symmetric_cyclic_codes,
 )
+from .ebch_triorth_builder import (
+    GF2Field,
+    build_ebch256_ffm4,
+    build_ebch_symmetry_cert,
+    verify_ebch_triorthogonal,
+)
 from .pure_z_projection_compiler import (
     compile_pure_z_projection_lppm,
 )
@@ -40,6 +46,7 @@ from .sparse_lppm_compiler import (
     evaluate_css_error_80d,
     make_target_meta,
     solve_cz_free_powers,
+    solve_stabilizer_cz_free_powers,
 )
 from .sparse_triorth import (
     generate_algebraic_triorthogonal_candidates,
@@ -63,6 +70,7 @@ from .tricycle_search import (
 
 __all__ = [
     "CCZProjectionSpec",
+    "GF2Field",
     "RMExteriorEngine",
     "TARGETS",
     "TargetSpec",
@@ -71,6 +79,8 @@ __all__ = [
     "audit_non_css_clifford_checks",
     "build_ccz_to_tof_stage",
     "build_cyclic_symmetry_cert",
+    "build_ebch256_ffm4",
+    "build_ebch_symmetry_cert",
     "build_multiblock_t_code",
     "build_rm2_symmetry_cert",
     "compile_ccz_projection_bundle",
@@ -102,6 +112,8 @@ __all__ = [
     "search_quasi_cyclic_triorthogonal",
     "search_symmetric_cyclic_codes",
     "solve_cz_free_powers",
+    "solve_stabilizer_cz_free_powers",
+    "verify_ebch_triorthogonal",
     "verify_generators",
     "verify_slot_transitivity",
 ]

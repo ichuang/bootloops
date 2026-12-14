@@ -218,6 +218,97 @@ def solve_cz_free_powers(
     return w, d1o
 
 
+def solve_stabilizer_cz_free_powers(
+    G1: Sequence[int],
+    G0: Sequence[int],
+    n: int,
+    powers: Optional[Sequence[int]] = None,
+) -> Optional[Tuple[Tuple[int, ...], Tuple[int, ...], Tuple[Tuple[int, int], ...]]]:
+    """Solve for odd input powers {1,3,5,7}^n that make `G0` CZ-free and `G0+G1` check-orthogonal.
+
+    Unlike `solve_cz_free_powers`, output-output pairs (i < j < k) are permitted to have
+    sum_{q in G1[i] & G1[j]} w_q == 2 (mod 4), returning those pairs as `output_cz_pairs`
+    for post-projection Clifford CZ cleanup via ancilla-PPM star gadgets.
+    """
+    k, r = len(G1), len(G0)
+    all_rows = [int(x) for x in G1] + [int(x) for x in G0]
+    if any(popcount(row) & 1 for row in G0):
+        return None
+    for i in range(k + r):
+        ri = all_rows[i]
+        for j in range(i + 1, k + r):
+            if popcount(ri & all_rows[j]) & 1:
+                return None
+            rij = ri & all_rows[j]
+            if not rij:
+                continue
+            for l_idx in range(max(j + 1, k), k + r):
+                if popcount(rij & all_rows[l_idx]) & 1:
+                    return None
+
+    if powers is not None:
+        w = tuple(int(x) & 7 for x in powers)
+        if len(w) != n or any((x & 1) == 0 for x in w):
+            return None
+    else:
+        # First check if fully CZ-free powers exist!
+        full_cz = solve_cz_free_powers(G1, G0, n, powers=None)
+        if full_cz is not None:
+            return full_cz[0], full_cz[1], ()
+        # Otherwise enforce mod-4 zero ONLY on pairs involving G0 (stabilizer-stabilizer and stab-logical)!
+        eqs_b: List[Tuple[int, int]] = []
+        for i in range(k + r):
+            ri = all_rows[i]
+            for j in range(max(i + 1, k), k + r):
+                ov = ri & all_rows[j]
+                rhs = (popcount(ov) >> 1) & 1
+                if ov or rhs:
+                    eqs_b.append((ov, rhs))
+        for a in range(r):
+            ra = all_rows[k + a]
+            eqs_b.append((ra, (popcount(ra) >> 1) & 1))
+        b_sol = gf2_solve(eqs_b, n)
+        if b_sol is None:
+            return None
+        w_mod4 = [1 + 2 * b for b in b_sol]
+        eqs_c: List[Tuple[int, int]] = []
+        for a in range(r):
+            ra = all_rows[k + a]
+            s = sum(w_mod4[q] for q in range(n) if (ra >> q) & 1) & 7
+            if (s & 3) != 0:
+                return None
+            eqs_c.append((ra, (s >> 2) & 1))
+        extra_c: List[Tuple[int, int]] = []
+        for i in range(k):
+            ri = all_rows[i]
+            s = sum(w_mod4[q] for q in range(n) if (ri >> q) & 1) & 7
+            if (s & 3) == 0:
+                extra_c.append((ri, (s >> 2) & 1))
+        c_sol = gf2_solve(eqs_c + extra_c, n)
+        if c_sol is None:
+            c_sol = gf2_solve(eqs_c, n)
+        if c_sol is None:
+            return None
+        w = tuple((w_mod4[q] + 4 * c_sol[q]) & 7 for q in range(n))
+
+    # Enforce ZERO CZ touching any G0 row (i or j >= k), and collect output CZ pairs (i < j < k)
+    out_cz: List[Tuple[int, int]] = []
+    for i in range(k + r):
+        for j in range(i + 1, k + r):
+            ov = sum(w[q] for q in range(n) if ((all_rows[i] & all_rows[j]) >> q) & 1) & 3
+            if ov != 0:
+                if i < k and j < k and ov == 2:
+                    out_cz.append((i, j))
+                else:
+                    return None
+    for row in G0:
+        lin = sum(w[q] for q in range(n) if (row >> q) & 1) & 7
+        if lin != 0:
+            return None
+    d1o = tuple(sum(w[q] for q in range(n) if (row >> q) & 1) & 7 for row in G1)
+    return w, d1o, tuple(out_cz)
+
+
 def make_target_meta(
     target_type: str,
     k: int,

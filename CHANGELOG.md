@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 — Symmetry-certified MSD factories, dense RM(2,9) exterior packing & eBCH builders
+
+Extended `tools/ftqc_qldpc_msd/` with extended-BCH triorthogonal builders (`ebch_triorth_builder.py` for `eBCH(256, 25)` and `eBCH(512, 28)`), dense `RM(2,9)` exterior packers (`MM_3X3X3`, `MM_2X3X6`, `SYM_PP_8`, graded partitions, `(A, B)` bilinear-dual, and 84-bit `H_84` ILS packing), output-CZ-tolerant stabilizer solvers (`solve_stabilizer_cz_free_powers` + proven `INIT "0"` star CZ cleanup), and Pure Z-Projection direct-readout optimizations (`_approx_pack_v` cycle swap polish, `coord_map` un-mapping, and exact 2-flat-over-`U` / 4-flat hole absorption). Verified via `P0`–`P8` `selftest.py` and dual-seed `verify_factory.py`.
+
 ## 2026-12-02 — Golay carry installation and contraction witness
 
 Added the optional all-to-all parity-bus research profile. It installs eight-bit CQ/QQ adders and refuses the physical error budget using the joint depolarizing channel. Existing profiles retain their interfaces. See tools/ftqc_compose/GOLAY_CARRY_REPAIR.md.
