@@ -105,7 +105,9 @@ def _pack_demands_no_dilution(
     t_fn: Any,
     p_fn: Any,
 ) -> List[List[Any]]:
-    """Pack demands chronologically into ceil(|items| / m_cap) batches with Hall-swap distinct-parent repair."""
+    """Pack demands into <= ceil(|items| / m_cap) min-span batches via König critical-parent wave scheduling."""
+    from collections import deque
+
     n_tot = len(items)
     if n_tot == 0:
         return []
@@ -114,48 +116,99 @@ def _pack_demands_no_dilution(
     if all(p_fn(it) is None for it in sorted_items):
         return [sorted_items[i : i + m_cap] for i in range(0, n_tot, m_cap)]
 
-    groups: List[List[Any]] = [[] for _ in range(b_acc)]
-    p_sets: List[set[str]] = [set() for _ in range(b_acc)]
-    start_g = 0
-    for it in sorted_items:
+    by_pid: Dict[str, deque[Any]] = {}
+    for idx, it in enumerate(sorted_items):
         pid = p_fn(it)
-        while start_g < b_acc and len(groups[start_g]) >= m_cap:
-            start_g += 1
-        placed = False
-        for g in range(start_g, b_acc):
-            if len(groups[g]) < m_cap and (pid is None or pid not in p_sets[g]):
-                groups[g].append(it)
-                if pid is not None:
-                    p_sets[g].add(pid)
-                placed = True
-                break
-        if placed:
-            continue
-        # Nearest-in-time 1-swap repair with an open batch in start_g .. b_acc - 1
-        open_batches = [g for g in range(start_g, b_acc) if len(groups[g]) < m_cap]
-        for g_old in range(b_acc - 1, -1, -1):
-            if pid is not None and pid in p_sets[g_old]:
+        key = str(pid) if pid is not None else f"__none_{idx:08d}"
+        if key not in by_pid:
+            by_pid[key] = deque()
+        by_pid[key].append(it)
+
+    max_mult = max(len(dq) for dq in by_pid.values())
+    if max_mult > b_acc:
+        raise ValueError(f"Hall condition violated: parent multiplicity {max_mult} > b_acc={b_acc}")
+
+    active_keys = sorted(by_pid.keys(), key=lambda k: (int(t_fn(by_pid[k][0])), k))
+    groups: List[List[Any]] = []
+    rem_items = n_tot
+
+    for g in range(b_acc):
+        if not active_keys:
+            break
+        rem_batches = b_acc - g
+        slack = rem_batches * m_cap - rem_items
+        sz = min(m_cap, len(active_keys))
+        t_0 = min(int(t_fn(by_pid[k][0])) for k in active_keys)
+        t_wave = t_0 + 4
+
+        crit: List[str] = []
+        non_crit: List[Tuple[int, int, int, str]] = []
+        for k in active_keys:
+            dq = by_pid[k]
+            if len(dq) >= rem_batches:
+                crit.append(k)
                 continue
-            for idx_x, x_it in enumerate(groups[g_old]):
-                px = p_fn(x_it)
-                g_open = next((go for go in open_batches if px is None or px not in p_sets[go]), -1)
-                if g_open >= 0:
-                    groups[g_old][idx_x] = it
-                    if px is not None:
-                        p_sets[g_old].discard(px)
-                    if pid is not None:
-                        p_sets[g_old].add(pid)
-                    groups[g_open].append(x_it)
-                    if px is not None:
-                        p_sets[g_open].add(px)
-                    placed = True
-                    break
-            if placed:
+            tf = int(t_fn(dq[0]))
+            dt = tf - t_0
+            tier = 0 if dt <= 1 else (1 if dt <= 4 else (2 if dt <= 10 else dt))
+            if dt <= 4:
+                wc = 0
+                for x in dq:
+                    if int(t_fn(x)) <= t_wave:
+                        wc += 1
+                    else:
+                        break
+            else:
+                wc = 0
+            non_crit.append((tier, -wc, tf, k))
+
+        if len(crit) > sz:
+            raise ValueError(f"Critical parent overflow: {len(crit)} > batch cap {sz}")
+        non_crit.sort()
+        need = sz - len(crit)
+        chosen = list(crit)
+        for item in non_crit[:need]:
+            if rem_batches > 1 and len(chosen) >= m_cap - slack and (item[2] - t_0) > 4:
                 break
-        if not placed:
-            groups.append([it])
-            p_sets.append({pid} if pid is not None else set())
-    return [g for g in groups if g]
+            chosen.append(item[3])
+        rem_items -= len(chosen)
+
+        grp: List[Any] = []
+        next_active: List[str] = []
+        chosen_set = set(chosen)
+        for k in chosen:
+            grp.append(by_pid[k].popleft())
+        for k in active_keys:
+            if len(by_pid[k]) > 0:
+                next_active.append(k)
+            else:
+                del by_pid[k]
+        groups.append(grp)
+        active_keys = next_active
+
+    if active_keys or len(groups) > b_acc:
+        raise ValueError(f"König packer invariant violated: leftover={len(active_keys)}, len(groups)={len(groups)} > b_acc={b_acc}")
+    return groups
+
+
+def _collect_comp_magic_demands(
+    comp: Dict[str, Any],
+    batch_ids: set[str],
+) -> List[Tuple[int, str, Any]]:
+    """Collect compute MAGIC_IN demands targeting `batch_ids`."""
+    magic_by_batch_slot: Dict[Tuple[str, int], List[Tuple[int, Dict[str, Any]]]] = {}
+    for cyc in comp["cycles"]:
+        tc = int(cyc["t"])
+        for op in cyc.get("alloc", []) + cyc.get("magic_in", []):
+            if op.get("op") == "MAGIC_IN" and op.get("batch_id") in batch_ids:
+                key = (op["batch_id"], int(op["state_idx"]))
+                magic_by_batch_slot.setdefault(key, []).append((tc, op))
+    demands: List[Tuple[int, str, Any]] = []
+    for (_, _), evs in magic_by_batch_slot.items():
+        t_use = min(tc for tc, _ in evs)
+        demands.append((t_use, "comp", [op for _, op in evs]))
+    demands.sort(key=lambda item: item[0])
+    return demands
 
 
 def swap_factory_in_champion_dag(
@@ -165,12 +218,13 @@ def swap_factory_in_champion_dag(
     replacement_stack: Sequence[Dict[str, Any]],
     *,
     track: str | None = None,
+    allow_fast_path: bool = True,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Replace `target_factory_id` (and exclusively-owned upstream stages) in a multi-stage champion DAG.
 
-    Preserves all unrelated factory stages and re-schedules replacement top & upstream batches
-    directly against compute `MAGIC_IN` deadlines (`t_done = min(t_use) - 1`, avoiding anti-dilution
-    `B_sched <= B_acc` violations and complying with SPECIFICATION §4.3 disjoint child-batch dealing).
+    Preserves all unrelated factory stages, uses a zero-overhead same-interface fast path when
+    replacing a factory with matching inputs/outputs, shares unchanged kept ancestors across
+    siblings, and re-schedules modified stages without anti-dilution or SPEC §4.3 violations.
     """
     if not replacement_stack:
         raise ValueError("replacement_stack cannot be empty")
@@ -187,6 +241,103 @@ def swap_factory_in_champion_dag(
         else:
             raise ValueError(f"Target factory {target_factory_id!r} not in DAG (have {sorted(old_facs)})")
 
+    old_top = old_facs[target_factory_id]
+    raw_stack = copy.deepcopy(list(replacement_stack))
+    raw_top = raw_stack[-1]
+
+    # Fast path: same-interface factory swap (identical inputs & output state types/widths/m_F)
+    def _in_sig(fac: Dict[str, Any]) -> List[Tuple[str, int, str, int]]:
+        return [
+            (str(inp["source"]), int(inp["count"]), str(inp["state_type"]), int(inp["width"]))
+            for inp in fac.get("inputs", [])
+        ]
+
+    def _out_sig(fac: Dict[str, Any]) -> Tuple[int, List[Tuple[str, int]]]:
+        outs = fac["outputs"]
+        return (
+            int(outs["m_F"]),
+            [(str(s["state_type"]), len(s["qubits"])) for s in outs["states"]],
+        )
+
+    upstream_match = all(
+        rf["id"] in old_facs
+        and rf["id"] != target_factory_id
+        and old_facs[rf["id"]]["inputs"] == rf["inputs"]
+        and old_facs[rf["id"]]["outputs"] == rf["outputs"]
+        and old_facs[rf["id"]]["schedule"] == rf["schedule"]
+        for rf in raw_stack[:-1]
+    )
+    if allow_fast_path and upstream_match and _in_sig(raw_top) == _in_sig(old_top) and _out_sig(raw_top) == _out_sig(old_top):
+        new_top_id = str(raw_top["id"])
+        if new_top_id in old_facs and new_top_id != target_factory_id:
+            new_top_id = f"{new_top_id}_rep"
+        raw_top["id"] = new_top_id
+        dag["factories"] = [
+            raw_top if f["id"] == target_factory_id else f
+            for f in dag["factories"]
+        ]
+        for f in dag["factories"]:
+            for inp in f.get("inputs", []):
+                if inp.get("source") == target_factory_id:
+                    inp["source"] = new_top_id
+        for b in dag.get("batches", []):
+            if b.get("factory_id") == target_factory_id:
+                b["factory_id"] = new_top_id
+        # Re-tighten t_done on strict ancestors in reverse topological order
+        subtree_fast = _find_descendants(dag["factories"], new_top_id)
+        strict_ancs = subtree_fast - {new_top_id}
+        if strict_ancs:
+            fac_map_fast = {f["id"]: f for f in dag["factories"]}
+            topo_ancs: List[str] = []
+            seen_ancs: set[str] = set()
+
+            def _visit_anc(afid: str) -> None:
+                if afid in seen_ancs or afid not in strict_ancs or afid not in fac_map_fast:
+                    return
+                seen_ancs.add(afid)
+                for inp in fac_map_fast[afid].get("inputs", []):
+                    src = inp.get("source", "RAW_T")
+                    if src != "RAW_T":
+                        _visit_anc(src)
+                topo_ancs.append(afid)
+
+            for afid in strict_ancs:
+                _visit_anc(afid)
+
+            comp_min_use: Dict[str, int] = {}
+            for cyc in comp.get("cycles", []):
+                tc = int(cyc["t"])
+                for op in cyc.get("alloc", []) + cyc.get("magic_in", []):
+                    if op.get("op") == "MAGIC_IN":
+                        bid_op = op.get("batch_id")
+                        if bid_op is not None and (bid_op not in comp_min_use or tc < comp_min_use[bid_op]):
+                            comp_min_use[bid_op] = tc
+            tau_fast = {f["id"]: _extract_input_tau(f) for f in dag["factories"]}
+            batch_fast = {b["batch_id"]: b for b in dag.get("batches", [])}
+            links_from_fast: Dict[str, List[Dict[str, Any]]] = {}
+            for lnk in dag.get("inter_stage_links", []):
+                links_from_fast.setdefault(lnk["from_batch"], []).append(lnk)
+
+            for afid in reversed(topo_ancs):
+                for b in dag.get("batches", []):
+                    if b.get("factory_id") != afid:
+                        continue
+                    bid = b["batch_id"]
+                    t_uses: List[int] = []
+                    if bid in comp_min_use:
+                        t_uses.append(comp_min_use[bid])
+                    for lnk in links_from_fast.get(bid, []):
+                        pb = batch_fast[lnk["to_batch"]]
+                        pfid = pb["factory_id"]
+                        pfac = fac_map_fast[pfid]
+                        tp, ti = int(lnk["to_input_port"]), int(lnk["to_input_idx"])
+                        t_par = int(pfac["schedule"]["T_run"])
+                        td_par = int(pb["t_done"])
+                        t_uses.append(td_par - t_par + tau_fast[pfid][(tp, ti)])
+                    if t_uses:
+                        b["t_done"] = min(t_uses) - 1
+        return dag, comp
+
     # Determine which old factories can be retired (those exclusively feeding target_factory_id subtree)
     subtree = _find_descendants(dag["factories"], target_factory_id)
     retained_facs = [f for f in dag["factories"] if f["id"] not in subtree]
@@ -198,33 +349,15 @@ def swap_factory_in_champion_dag(
                 used_by_retained.update(_find_descendants(dag["factories"], src))
     retired_ids = (subtree - used_by_retained) | {target_factory_id}
     kept_facs = [f for f in dag["factories"] if f["id"] not in retired_ids]
+    kept_fac_map = {f["id"]: f for f in kept_facs}
 
-    # Collect compute MAGIC_IN events targeting old `target_factory_id` batches (or via parent links!)
+    # Collect compute MAGIC_IN events and inter_stage_links targeting old `target_factory_id` batches
     old_batch_fac = {b["batch_id"]: b["factory_id"] for b in dag.get("batches", [])}
     target_batches = {bid for bid, fid in old_batch_fac.items() if fid == target_factory_id}
-
-    # Verify target_factory is top-level (feeds compute directly); if consumed by a parent factory, collect inter_stage_links too!
-    # Check both compute ops and inter-stage links referencing `target_batches`
     parent_links = [lnk for lnk in dag.get("inter_stage_links", []) if lnk["from_batch"] in target_batches]
-    comp_events: List[Tuple[int, str, int, Dict[str, Any]]] = []
-    # Scan compute schedule `cycles` for `MAGIC_IN` referencing `target_batches`:
-    magic_by_batch_slot: Dict[Tuple[str, int], List[Tuple[int, Dict[str, Any]]]] = {}
-    for cyc in comp["cycles"]:
-        tc = int(cyc["t"])
-        for op in cyc.get("alloc", []) + cyc.get("magic_in", []):
-            if op.get("op") == "MAGIC_IN" and op.get("batch_id") in target_batches:
-                key = (op["batch_id"], int(op["state_idx"]))
-                magic_by_batch_slot.setdefault(key, []).append((tc, op))
+    demands: List[Tuple[int, str, Any]] = _collect_comp_magic_demands(comp, target_batches)
 
-    # Build ordered list of demanded states `(deadline_t_use, kind='comp'|'link', payload)`:
-    demands: List[Tuple[int, str, Any]] = []
-    for (bid, si), evs in magic_by_batch_slot.items():
-        t_use = min(tc for tc, _ in evs)
-        demands.append((t_use, "comp", [op for _, op in evs]))
-
-    # For intermediate factory replacement (`parent_links` non-empty):
     kept_batch_map = {b["batch_id"]: b for b in dag.get("batches", []) if b["factory_id"] not in retired_ids}
-    kept_fac_map = {f["id"]: f for f in kept_facs}
     for lnk in parent_links:
         tb = lnk["to_batch"]
         pfid = kept_batch_map[tb]["factory_id"]
@@ -240,27 +373,35 @@ def swap_factory_in_champion_dag(
     if not demands:
         raise ValueError(f"No compute MAGIC_IN events or inter_stage_links consumed from {target_factory_id!r}")
 
-    # Assign unique replacement IDs (rewiring linear/multi-port sources matching replacement_stack order)
-    rep_facs = copy.deepcopy(list(replacement_stack))
-    rep_top = rep_facs[-1]
-    rep_top_id = rep_top["id"]
-    m_top = int(rep_top["outputs"]["m_F"])
+    # Assign replacement IDs; reuse identical kept shared feeders rather than forking private copies
     existing_ids = {f["id"] for f in kept_facs}
-    # Ensure no ID collision with kept factories (suffix if needed, except keep names clean)
+    identical_kept: set[str] = set()
     rename_map: Dict[str, str] = {}
-    for idx_r, rf in enumerate(rep_facs):
+    rep_facs: List[Dict[str, Any]] = []
+    for idx_r, rf in enumerate(raw_stack):
         base_id = rf["id"]
-        new_id = base_id
-        if new_id in existing_ids:
-            new_id = f"{base_id}_rep{idx_r}"
+        is_top = idx_r == len(raw_stack) - 1
+        if not is_top and base_id in kept_fac_map:
+            kf = kept_fac_map[base_id]
+            if (
+                kf["inputs"] == rf["inputs"]
+                and kf["outputs"] == rf["outputs"]
+                and kf["schedule"] == rf["schedule"]
+            ):
+                identical_kept.add(base_id)
+                rename_map[base_id] = base_id
+                continue
+        new_id = f"{base_id}_rep{idx_r}" if base_id in existing_ids else base_id
         rename_map[base_id] = new_id
+        rep_facs.append(rf)
     for rf in rep_facs:
         rf["id"] = rename_map[rf["id"]]
         for inp in rf["inputs"]:
             if inp["source"] in rename_map:
                 inp["source"] = rename_map[inp["source"]]
-    rep_top_id = rep_facs[-1]["id"]
-    rep_by_id = {rf["id"]: rf for rf in rep_facs}
+    rep_top = rep_facs[-1]
+    rep_top_id = rep_top["id"]
+    m_top = int(rep_top["outputs"]["m_F"])
 
     # Check if top output matches old target state_type/width
     old_top = old_facs[target_factory_id]
@@ -272,8 +413,30 @@ def swap_factory_in_champion_dag(
             f"{old_out0['state_type']} (w={len(old_out0['qubits'])})"
         )
 
-    # Filter out retired batches and links from kept DAG
+    # Identify shared kept ancestors that either fed retired batches or are consumed by `rep_facs`
     retired_batches = {bid for bid, fid in old_batch_fac.items() if fid in retired_ids}
+    touched_kept: set[str] = set()
+    for lnk in dag.get("inter_stage_links", []):
+        if lnk["to_batch"] in retired_batches:
+            sfid = old_batch_fac.get(lnk["from_batch"])
+            if sfid and sfid in kept_fac_map:
+                touched_kept.add(sfid)
+    for rf in rep_facs:
+        for inp in rf["inputs"]:
+            src = inp["source"]
+            if src in kept_fac_map:
+                touched_kept.add(src)
+    # Propagate upstream through kept ancestors so every feeding stage stays consistent
+    tk_queue = list(touched_kept)
+    while tk_queue:
+        cur = tk_queue.pop()
+        for inp in kept_fac_map[cur]["inputs"]:
+            src = inp["source"]
+            if src in kept_fac_map and src not in touched_kept:
+                touched_kept.add(src)
+                tk_queue.append(src)
+
+    # Filter out retired batches and links from kept DAG
     new_batches = [b for b in dag.get("batches", []) if b["batch_id"] not in retired_batches]
     new_links = [
         lnk for lnk in dag.get("inter_stage_links", [])
@@ -326,7 +489,7 @@ def swap_factory_in_champion_dag(
                 t_use = td - T_p + tau_p[(ip, ii)]
                 demands_by_fac.setdefault(src, []).append((bid, ip, ii, t_use, 0))
 
-    # Process remaining rep_facs in reverse order (excluding rep_top which is already scheduled)
+    # Process remaining NEW rep_facs in reverse order (excluding rep_top which is already scheduled)
     for lvl_fac in reversed(rep_facs[:-1]):
         fid = lvl_fac["id"]
         slots = demands_by_fac.get(fid, [])
@@ -335,8 +498,6 @@ def swap_factory_in_champion_dag(
         m_ch = int(lvl_fac["outputs"]["m_F"])
         tau_ch = _extract_input_tau(lvl_fac)
         T_ch = int(lvl_fac["schedule"]["T_run"])
-        # SPEC §4.3: one parent batch cannot consume two slots from the same child batch;
-        # Also keep len(ch_batches) <= ceil(len(slots) / m_ch) to guarantee B_sched <= B_acc!
         ch_batches = _pack_demands_no_dilution(
             [(pb, ip, ii, t_use) for pb, ip, ii, t_use, _ in slots],
             m_ch,
@@ -381,6 +542,65 @@ def swap_factory_in_champion_dag(
     for f in kept_facs + rep_facs:
         _visit_fac(f["id"])
 
+    # Re-schedule touched shared kept ancestors globally in reverse topological order
+    # so both untouched siblings and newly scheduled `rep_facs` share their pool cleanly.
+    tau_cache: Dict[str, Dict[Tuple[int, int], int]] = {}
+    empty_kept: set[str] = set()
+    for kfid in reversed([f["id"] for f in topo_facs]):
+        if kfid not in touched_kept:
+            continue
+        kfac = kept_fac_map[kfid]
+        old_k_batches = {b["batch_id"] for b in new_batches if b["factory_id"] == kfid}
+        k_demands: List[Tuple[int, str, Any]] = _collect_comp_magic_demands(comp, old_k_batches)
+        new_batches = [b for b in new_batches if b["factory_id"] != kfid]
+        new_links = [
+            lnk for lnk in new_links
+            if lnk["from_batch"] not in old_k_batches and lnk["to_batch"] not in old_k_batches
+        ]
+        # Gather demands from every remaining consumer batch in `new_batches` whose factory inputs reference `kfid`
+        for cb in new_batches:
+            cfid = cb["factory_id"]
+            cfac = all_facs_map[cfid]
+            ptau = tau_cache.setdefault(cfid, _extract_input_tau(cfac))
+            T_c = int(cfac["schedule"]["T_run"])
+            td_c = int(cb["t_done"])
+            cbid = cb["batch_id"]
+            for ip, inp in enumerate(cfac["inputs"]):
+                if inp["source"] == kfid:
+                    for ii in range(int(inp["count"])):
+                        t_use = td_c - T_c + ptau[(ip, ii)]
+                        k_demands.append((t_use, "link", (cbid, ip, ii)))
+        if not k_demands:
+            empty_kept.add(kfid)
+            continue
+        m_k = int(kfac["outputs"]["m_F"])
+        k_groups = _pack_demands_no_dilution(
+            k_demands,
+            m_k,
+            lambda item: item[0],
+            lambda item: item[2][0] if item[1] == "link" else None,
+        )
+        for j, grp in enumerate(k_groups):
+            bid = f"{kfid}_rb{j}"
+            td = min(item[0] for item in grp) - 1
+            new_batches.append({"batch_id": bid, "factory_id": kfid, "t_done": td})
+            for si, (_, kind, payload) in enumerate(grp):
+                if kind == "comp":
+                    for op in payload:
+                        op["batch_id"] = bid
+                        op["state_idx"] = si
+                else:
+                    cbid, ip, ii = payload
+                    new_links.append({
+                        "from_batch": bid,
+                        "from_state_idx": si,
+                        "to_batch": cbid,
+                        "to_input_port": ip,
+                        "to_input_idx": ii,
+                    })
+
+    if empty_kept:
+        topo_facs = [f for f in topo_facs if f["id"] not in empty_kept]
     dag["factories"] = topo_facs
     dag["batches"] = new_batches
     dag["inter_stage_links"] = new_links
@@ -432,7 +652,7 @@ def evaluate_on_competition_verifier(
     seeds: Sequence[int] = (20261212, 42),
     allow_single_shot_holdout: bool = False,
     quick: bool = False,
-    timeout: int = 580,
+    timeout: int = 1800,
 ) -> Dict[str, Any]:
     """Run untouched `verify.py` or `verify_factory.py` as subprocess and parse exact results."""
     croot = Path(comp_root)

@@ -17,6 +17,7 @@ from .compiler import (
     _sa_repack_symbol_ppms,
     _sample_valid_cold_triples,
     _schedule_volume,
+    _solve_odd_gamma_for_css,
     _symbol_schedule_metrics_for_pack,
     compile_css_factory,
     compile_symbol_ccz_factory,
@@ -256,7 +257,10 @@ def evaluate_ccz_code_exact(
         if len(symbol_spectra) != m_in:
             raise ValueError(f"Expected {m_in} symbol spectra, got {len(symbol_spectra)}")
         specs = list(symbol_spectra)
-        is_uniform = False
+        is_uniform = all(
+            sp == specs[0] and len({sp[b] for b in range(1, 8)}) == 1
+            for sp in specs
+        )
 
     mitm = _mitm_min_sym_distance(g0_ints, g1_ints, m_in, max_sym_w=4)
 
@@ -271,16 +275,18 @@ def evaluate_ccz_code_exact(
             **mitm,
         }
 
+    hist_c0: Optional[List[int]] = None
+    hist_call: Optional[List[int]] = None
     if is_uniform:
         lam = specs[0][1]
         pows = [Fraction(1, 1)]
         for _ in range(m_in):
             pows.append(pows[-1] * lam)
 
-        def _eval_uniform(basis: Sequence[int]) -> Fraction:
+        def _eval_uniform_hist(basis: Sequence[int]) -> Tuple[List[int], Fraction]:
             dim = len(basis)
             if dim == 0:
-                return Fraction(1, 1)
+                return [1] + [0] * m_in, Fraction(1, 1)
             hist = [0] * (m_in + 1)
             hist[0] = 1
             cur = 0
@@ -292,10 +298,10 @@ def evaluate_ccz_code_exact(
             for w, cnt in enumerate(hist):
                 if cnt:
                     acc += Fraction(cnt, 1) * pows[w]
-            return frac_div(acc, 1 << dim)
+            return hist, frac_div(acc, 1 << dim)
 
-        p_acc = _eval_uniform(c0_basis)
-        p_ok = _eval_uniform(c_all_basis)
+        hist_c0, p_acc = _eval_uniform_hist(c0_basis)
+        hist_call, p_ok = _eval_uniform_hist(c_all_basis)
     else:
         def _eval_hetero(basis: Sequence[int]) -> Fraction:
             dim = len(basis)
@@ -322,7 +328,7 @@ def evaluate_ccz_code_exact(
         p_ok = _eval_hetero(c_all_basis)
 
     p_blk = frac_div(p_acc - p_ok, p_acc) if p_acc > 0 else Fraction(1, 1)
-    return {
+    out_d: Dict[str, Any] = {
         "m_in": m_in,
         "m_out": m_out,
         "rank_g0": rank_g0,
@@ -334,6 +340,30 @@ def evaluate_ccz_code_exact(
         "P_block_frac": f"{p_blk.numerator}/{p_blk.denominator}",
         **mitm,
     }
+    if hist_c0 is not None and hist_call is not None:
+        out_d["hist_c0"] = hist_c0
+        out_d["hist_call"] = hist_call
+    return out_d
+
+
+def eval_uniform_spectrum_from_hist(
+    hist_c0: Sequence[int],
+    hist_call: Sequence[int],
+    dim_c0: int,
+    dim_call: int,
+    lam: Fraction,
+) -> Tuple[Fraction, Fraction]:
+    """Contract cached symbol weight histograms against isotropic L1 eigenvalue `lam` in O(m_in)."""
+    m_in = len(hist_c0) - 1
+    pows = [Fraction(1, 1)]
+    for _ in range(m_in):
+        pows.append(pows[-1] * lam)
+    acc0 = sum((Fraction(c, 1) * pows[w] for w, c in enumerate(hist_c0) if c), Fraction(0, 1))
+    accc = sum((Fraction(c, 1) * pows[w] for w, c in enumerate(hist_call) if c), Fraction(0, 1))
+    p_acc = frac_div(acc0, 1 << dim_c0)
+    p_ok = frac_div(accc, 1 << dim_call)
+    p_blk = frac_div(p_acc - p_ok, p_acc) if p_acc > 0 else Fraction(1, 1)
+    return p_acc, p_blk
 
 
 def _gf8_mul(a: int, b: int) -> int:
@@ -1214,6 +1244,7 @@ def search_open_box_r9(
     *,
     seed: int = 20261212,
     trials: int = 200,
+    l1_ccz_fac: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     """Search P-Thm-2 open Box 1 (r=9, m_out=4 or 3): PG(2,8), GL(3,2) twists, AND Frobenius-triorthogonal even-weight codes."""
     if (3 * m_out + 9) > 22:
@@ -1266,17 +1297,37 @@ def search_open_box_r9(
     compiled_hits: List[Dict[str, Any]] = []
     d8 = 3 + m_out
     m_tot = m_in + m_out
+    l1_src = l1_ccz_fac["id"] if l1_ccz_fac is not None else "RAW_T"
+    l1_spec: Optional[Dict[int, Fraction]] = None
+    l1_ev_per_ccz: Optional[Fraction] = None
+    if l1_ccz_fac is not None:
+        gm1 = l1_ccz_fac["error_model"]["generator_matrix"]
+        nq1 = len(gm1["G1"][0])
+        l1_spec, l1_acc = ccz_walsh_spectrum_from_css(
+            _gf2_mat_rows_to_ints(gm1["G1"], nq1),
+            _gf2_mat_rows_to_ints(gm1["G0"], nq1),
+            nq1,
+            "1/1000",
+        )
+        v1, _, _ = _schedule_volume(l1_ccz_fac)
+        l1_ev_per_ccz = frac_div(Fraction(v1, 1), l1_acc * int(l1_ccz_fac["outputs"]["m_F"]))
+
     f8_mats = _synthesize_f8_even_weight_matrices(d8, m_tot, seed=seed, trials=max(8, trials // 2))
+    split_pool: List[Dict[str, Any]] = []
     for mat_idx, fmat in enumerate(f8_mats):
-        sp = _split_symbol_matrix_to_ab(fmat, m_tot, m_out, rng, out_trials=max(8, trials // 8), max_sym_w=3)
-        if sp is None:
-            continue
+        sp = _split_symbol_matrix_to_ab(fmat, m_tot, m_out, rng, out_trials=max(12, trials // 6), max_sym_w=3)
+        if sp is not None:
+            sp["mat_idx"] = mat_idx
+            split_pool.append(sp)
+    split_pool.sort(key=lambda sp: (-sp["d_sym_harmful"], sp["a_d_harmful"], -sp["d_sym_ker_g0"]))
+    for sp in split_pool[:16]:
+        mat_idx = sp["mat_idx"]
         try:
             a_strs = ["".join("1" if (r >> j) & 1 else "0" for j in range(3 * m_in)) for r in sp["a_rows"]]
             b_strs = ["".join("1" if (r >> j) & 1 else "0" for j in range(3 * m_out)) for r in sp["b_rows"]]
-            sch = compile_symbol_ccz_factory(a_strs, b_strs, sp["cold_triples"], f"box1_r9_{m_in}_{m_out}_{mat_idx}", "RAW_T", restarts=8, seed=seed + mat_idx)
+            sch = compile_symbol_ccz_factory(a_strs, b_strs, sp["cold_triples"], f"box1_r9_{m_in}_{m_out}_{mat_idx}", l1_src, restarts=16, seed=seed + mat_idx)
             vc, tc, wc = _schedule_volume(sch)
-            compiled_hits.append({
+            rec: Dict[str, Any] = {
                 "tag": f"f8_frob_{mat_idx}",
                 "d_sym_harmful": sp["d_sym_harmful"],
                 "a_d_harmful": sp["a_d_harmful"],
@@ -1286,7 +1337,15 @@ def search_open_box_r9(
                 "T_run": tc,
                 "W_peak": wc,
                 "schedule": sch,
-            })
+            }
+            if len(compiled_hits) < 3 and l1_spec is not None and l1_ev_per_ccz is not None:
+                ev = evaluate_ccz_code_exact(sp["g0_rows"], sp["g1_rows"], m_in, m_out, symbol_spectra=[l1_spec] * m_in, max_exact_rank=21)
+                rec["L1_source"] = l1_src
+                rec["P_block_l1"] = ev.get("P_block", "")
+                if ev.get("exact_macwilliams_computed"):
+                    p2 = parse_exact_fraction(ev["p_acc"])
+                    rec["Direct_qc_per_state"] = frac_to_dec_str(frac_div(Fraction(vc, 1) + Fraction(m_in, 1) * l1_ev_per_ccz, p2 * m_out), 4)
+            compiled_hits.append(rec)
         except Exception:
             pass
     compiled_hits.sort(key=lambda it: (-it["d_sym_harmful"], it["a_d_harmful"], it["V_run"]))
@@ -1311,6 +1370,7 @@ def search_open_box_r12_even(
     *,
     seed: int = 20261212,
     trials: int = 200,
+    l1_ccz_fac: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     """Search P-Thm-2 open Box 2 (r=12, m_out=2, m_in in 16..25): PG(3,8) screen AND Frobenius-triorthogonal F_8 (d8=6) synthesis."""
     if m_in < 16 or m_in > 25:
@@ -1353,18 +1413,38 @@ def search_open_box_r12_even(
     # Synthesize compilable d8=6 (c=18, r=12, m_out=2) even-weight Frobenius-triorthogonal codes
     compiled_hits: List[Dict[str, Any]] = []
     m_tot = m_in + 2
+    l1_src = l1_ccz_fac["id"] if l1_ccz_fac is not None else "RAW_T"
+    l1_spec: Optional[Dict[int, Fraction]] = None
+    l1_ev_per_ccz: Optional[Fraction] = None
+    if l1_ccz_fac is not None:
+        gm1 = l1_ccz_fac["error_model"]["generator_matrix"]
+        nq1 = len(gm1["G1"][0])
+        l1_spec, l1_acc = ccz_walsh_spectrum_from_css(
+            _gf2_mat_rows_to_ints(gm1["G1"], nq1),
+            _gf2_mat_rows_to_ints(gm1["G0"], nq1),
+            nq1,
+            "1/1000",
+        )
+        v1, _, _ = _schedule_volume(l1_ccz_fac)
+        l1_ev_per_ccz = frac_div(Fraction(v1, 1), l1_acc * int(l1_ccz_fac["outputs"]["m_F"]))
+
     f8_mats = _synthesize_f8_even_weight_matrices(6, m_tot, seed=seed, trials=max(8, trials // 2))
+    split_pool_12: List[Dict[str, Any]] = []
     for mat_idx, fmat in enumerate(f8_mats):
-        sp = _split_symbol_matrix_to_ab(fmat, m_tot, 2, rng, out_trials=max(8, trials // 8), max_sym_w=4)
-        if sp is None:
-            continue
+        sp = _split_symbol_matrix_to_ab(fmat, m_tot, 2, rng, out_trials=max(12, trials // 6), max_sym_w=4)
+        if sp is not None:
+            sp["mat_idx"] = mat_idx
+            split_pool_12.append(sp)
+    split_pool_12.sort(key=lambda sp: (-sp["d_sym_harmful"], sp["a_d_harmful"], -sp["d_sym_ker_g0"]))
+    for sp in split_pool_12[:16]:
+        mat_idx = sp["mat_idx"]
         try:
             a_strs = ["".join("1" if (r >> j) & 1 else "0" for j in range(3 * m_in)) for r in sp["a_rows"]]
             b_strs = ["".join("1" if (r >> j) & 1 else "0" for j in range(6)) for r in sp["b_rows"]]
-            sch = compile_symbol_ccz_factory(a_strs, b_strs, sp["cold_triples"], f"box2_r12_{m_in}_2_{mat_idx}", "RAW_T", restarts=8, seed=seed + mat_idx)
+            sch = compile_symbol_ccz_factory(a_strs, b_strs, sp["cold_triples"], f"box2_r12_{m_in}_2_{mat_idx}", l1_src, restarts=16, seed=seed + mat_idx)
             vc, tc, wc = _schedule_volume(sch)
             ev = evaluate_ccz_code_exact(sp["g0_rows"], sp["g1_rows"], m_in, 2, p_ccz_frac="1/1000", max_exact_rank=18)
-            compiled_hits.append({
+            rec: Dict[str, Any] = {
                 "tag": f"f8_d6_{mat_idx}",
                 "d_sym_harmful": sp["d_sym_harmful"],
                 "a_d_harmful": sp["a_d_harmful"],
@@ -1373,7 +1453,15 @@ def search_open_box_r12_even(
                 "W_peak": wc,
                 "P_block_1e3": ev.get("P_block", ""),
                 "schedule": sch,
-            })
+            }
+            if l1_spec is not None and l1_ev_per_ccz is not None and ev.get("exact_macwilliams_computed") and "hist_c0" in ev:
+                p_acc_l1, p_blk_l1 = eval_uniform_spectrum_from_hist(
+                    ev["hist_c0"], ev["hist_call"], ev["rank_g0"], ev["rank_all"], l1_spec[1]
+                )
+                rec["L1_source"] = l1_src
+                rec["P_block_l1"] = frac_to_dec_str(p_blk_l1, 24)
+                rec["Direct_qc_per_state"] = frac_to_dec_str(frac_div(Fraction(vc, 1) + Fraction(m_in, 1) * l1_ev_per_ccz, p_acc_l1 * 2), 4)
+            compiled_hits.append(rec)
         except Exception:
             pass
     compiled_hits.sort(key=lambda it: (-it["d_sym_harmful"], it["a_d_harmful"], it["V_run"]))
@@ -1473,143 +1561,111 @@ def _generate_rm_flat_d4_candidates(
     results: List[Dict[str, Any]] = []
     seen: set[Tuple[int, int, int, int, int]] = set()
 
-    # 1. Include unmodified training-only champions / contrib schedules directly if within [n_min, n_max] (or extended)
-    for tag, bg1, bg0, nb in base_pools:
-        if n_min <= nb <= n_max and r_min <= len(bg0) <= r_max:
-            key = (nb, len(bg1), len(bg0), bg1[0], bg0[0])
-            if key not in seen:
-                seen.add(key)
-                dist = certify_z_distance_mitm(bg0, bg1, nb, max_w=4)
-                if int(dist["d_z"]) >= 4:
-                    results.append({
-                        "source_tag": tag,
-                        "n": nb,
-                        "k": len(bg1),
-                        "r": len(bg0),
-                        "d_z": int(dist["d_z"]),
-                        "a4": int(dist["a4_nontriv"]),
-                        "g1": bg1,
-                        "g0": bg0,
-                    })
+    def _drop_col_int(row: int, c: int) -> int:
+        lo = row & ((1 << c) - 1)
+        hi = (row >> (c + 1)) << c
+        return lo | hi
 
-    # 2. Algebraic RM(2, 7) affine-flat puncturings: drop an affine flat or complement-of-flat of size `nb - n_target`
-    # Selecting columns where a linear form / subspace quotient drops 0, 1, 2, 4, 8, 16 points preserves triorthogonality on G0!
-    flat_masks_7 = []
-    # Affine 1..4-flats in F_2^7 (cosets of 1..4 basis vectors)
-    for k_dim in range(1, 5):
-        for b_bits in combinations(range(7), k_dim):
-            for shift in (0, 1, 2, 3, 5, 7, 15, 31):
-                drop = [x for x in pts7 if all(((x >> b) & 1) == ((shift >> bi) & 1) for bi, b in enumerate(b_bits))]
-                flat_masks_7.append(drop)
-    for n_drop_t in range(max(1, min(len(flat_masks_7), trials))):
-        drop_list = flat_masks_7[n_drop_t % len(flat_masks_7)]
-        if len(drop_list) >= 128 - n_min + 1:
-            continue
-        target_n = 128 - len(drop_list)
+    def _shorten_or_promote(
+        g1_in: Sequence[int],
+        g0_in: Sequence[int],
+        n_in: int,
+        col: int,
+        *,
+        promote: bool = False,
+    ) -> Optional[Tuple[List[int], List[int], int]]:
+        piv_a = next((a for a, r in enumerate(g0_in) if (r >> col) & 1), -1)
+        if piv_a < 0:
+            return None
+        prow = g0_in[piv_a]
+        ng1 = [_drop_col_int(r ^ prow if (r >> col) & 1 else r, col) for r in g1_in]
+        ng0 = [
+            _drop_col_int(r ^ prow if (r >> col) & 1 else r, col)
+            for a, r in enumerate(g0_in)
+            if a != piv_a
+        ]
+        if promote:
+            ng1.append(_drop_col_int(prow, col))
+        if any(r == 0 or (r.bit_count() & 1) == 0 for r in ng1):
+            return None
+        if any(r == 0 or (r.bit_count() & 1) == 1 for r in ng0):
+            return None
+        return ng1, ng0, n_in - 1
+
+    def _add_candidate(tag_s: str, g1_c: List[int], g0_c: List[int], target_n: int) -> None:
+        if not g1_c or len(g0_c) < r_min or len(g0_c) > r_max:
+            return
         if not (n_min <= target_n <= n_max):
-            continue
-        drop_s = set(drop_list)
-        keep = [x for x in pts7 if x not in drop_s]
-        proj = _project_rows(rm27_all, keep)
-        proj_rref, _ = _gf2_rref(proj, target_n)
-        # Separate odd-weight output candidates vs even-weight check rows!
-        # In RM(2,7) punctured by a flat, any subset of odd-weight rows pairwise orthogonal can serve as G1;
-        # Wait: promote deg-1 + quadratic rows into maximal even checks G0 and odd disjoint rows as G1!
-        even_rows = [v for v in proj_rref if (v.bit_count() & 1) == 0]
-        odd_rows = [v for v in proj_rref if (v.bit_count() & 1) == 1]
-        if not odd_rows:
-            continue
-        # Test removing/shortening or promoting basis combinations of odd_rows & even_rows
-        for _ in range(3):
-            g1_c: List[int] = [odd_rows[0]]
-            cand_odds = list(odd_rows[1:])
-            rng.shuffle(cand_odds)
-            even_pool = list(even_rows)
-            for ov in cand_odds:
-                if _is_tri_ok(ov, g1_c):
-                    g1_c.append(ov)
-                else:
-                    even_pool.append(ov ^ g1_c[0])
-            # Reduce even_pool cleanly to find triorthogonal G0 checks
-            rng.shuffle(even_pool)
-            g0_c: List[int] = []
-            for ev in even_pool:
-                if len(g0_c) >= r_max:
-                    break
-                if (ev.bit_count() & 1) == 0 and _is_tri_ok(ev, g1_c + g0_c):
-                    g0_c.append(ev)
-            if len(g1_c) >= 10 and len(g0_c) >= r_min:
-                key = (target_n, len(g1_c), len(g0_c), g1_c[0], g0_c[0])
-                if key not in seen and len(_gf2_rref(g1_c + g0_c, target_n)[0]) == len(g1_c) + len(g0_c):
-                    seen.add(key)
-                    dist = certify_z_distance_mitm(g0_c, g1_c, target_n, max_w=4)
-                    if int(dist["d_z"]) >= 4:
-                        results.append({
-                            "source_tag": f"rm27_flat_n{target_n}",
-                            "n": target_n,
-                            "k": len(g1_c),
-                            "r": len(g0_c),
-                            "d_z": int(dist["d_z"]),
-                            "a4": int(dist["a4_nontriv"]),
-                            "g1": g1_c,
-                            "g0": g0_c,
-                        })
+            return
+        if len(_gf2_rref(g1_c + g0_c, target_n)[0]) != len(g1_c) + len(g0_c):
+            return
+        r1_c, _ = _gf2_rref(g1_c, target_n)
+        r0_c, _ = _gf2_rref(g0_c, target_n)
+        key = (target_n, len(g1_c), len(g0_c), tuple(r1_c), tuple(r0_c))
+        if key in seen:
+            return
+        if _solve_odd_gamma_for_css(g1_c, g0_c, target_n, zero_linear_g1=False) is None:
+            return
+        seen.add(key)
+        dist = certify_z_distance_mitm(g0_c, g1_c, target_n, max_w=4)
+        if int(dist["d_z"]) >= 4:
+            results.append({
+                "source_tag": tag_s,
+                "n": target_n,
+                "k": len(g1_c),
+                "r": len(g0_c),
+                "d_z": int(dist["d_z"]),
+                "a4": int(dist["a4_nontriv"]),
+                "g1": g1_c,
+                "g0": g0_c,
+            })
 
-    # 3. Algebraic quotient/promotion on high-rate Track-1 pools (`pivot_119T`, `quotient_121T`, `anc_161T`, `restored_162T`):
-    #    Drop `0, 1, 2, 3, 4` weight-3/sparse columns & promote/demote a G1 <-> G0 pair cleanly (fixing k=1..4 collapse!)
+    # 1. Include unmodified high-rate d=4 pools cleanly (with exact {1,3} gamma check!)
     for tag, bg1, bg0, nb in base_pools:
-        if not (n_min <= nb <= n_max or (nb - 8 <= n_max and nb >= n_min)):
-            continue
-        for t_i in range(max(4, min(trials // 4, 24))):
-            n_drop = t_i % min(5, max(1, nb - n_min + 1))
-            if nb - n_drop < n_min or nb - n_drop > n_max:
-                continue
-            target_n = nb - n_drop
-            if n_drop == 0:
-                p_g1, p_g0 = list(bg1), list(bg0)
-            else:
-                # Choose n_drop columns on a single check support or random sparse columns
-                drop_cols = set(rng.sample(range(nb), n_drop))
-                keep = [c for c in range(nb) if c not in drop_cols]
-                p_all = _project_rows(bg1 + bg0, keep)
-                p_g1 = [v for v in p_all[:len(bg1)] if v]
-                p_g0 = [v for v in p_all[len(bg1):] if v]
-            # Extract maximal triorthogonal (g1_c, g0_c) WITHOUT collapsing odd rows unnecessarily!
-            # Keep every row from p_g1 pairwise triorthogonal with prior kept rows; XOR conflicting pairs to p_g0 if needed
-            cand_g1 = list(p_g1)
-            if t_i > 0:
-                rng.shuffle(cand_g1)
-            g1_c: List[int] = []
-            extra_even: List[int] = list(p_g0)
-            for rv in cand_g1:
-                if (rv.bit_count() & 1) == 1 and _is_tri_ok(rv, g1_c):
-                    g1_c.append(rv)
-                elif g1_c and ((rv ^ g1_c[0]).bit_count() & 1) == 0:
-                    extra_even.append(rv ^ g1_c[0])
-            g0_c: List[int] = []
-            for ev in extra_even:
-                if len(g0_c) >= r_max:
-                    break
-                if (ev.bit_count() & 1) == 0 and _is_tri_ok(ev, g1_c + g0_c):
-                    g0_c.append(ev)
-            if len(g1_c) >= 10 and r_min <= len(g0_c) <= r_max:
-                key = (target_n, len(g1_c), len(g0_c), g1_c[0], g0_c[0])
-                if key not in seen and len(_gf2_rref(g1_c + g0_c, target_n)[0]) == len(g1_c) + len(g0_c):
-                    seen.add(key)
-                    dist = certify_z_distance_mitm(g0_c, g1_c, target_n, max_w=4)
-                    if int(dist["d_z"]) >= 4:
-                        results.append({
-                            "source_tag": f"alg_{tag}_n{target_n}",
-                            "n": target_n,
-                            "k": len(g1_c),
-                            "r": len(g0_c),
-                            "d_z": int(dist["d_z"]),
-                            "a4": int(dist["a4_nontriv"]),
-                            "g1": g1_c,
-                            "g0": g0_c,
-                        })
+        _add_candidate(tag, list(bg1), list(bg0), nb)
 
-    results.sort(key=lambda it: (Fraction(it["n"], it["k"]), it["r"], it["a4"]))
+    # 2. Exact algebraic iterated column-pivot promotion on RM(2, 7) (128, k=0, r=29 -> (128-m, m, 29-m), m in 13..18)
+    for m_piv_t in range(max(4, min(trials // 4, 48))):
+        m_piv = 13 + (m_piv_t % 6)
+        if not (n_min <= 128 - m_piv <= n_max):
+            continue
+        cur_g1: List[int] = []
+        cur_g0: List[int] = list(rm27_all)
+        cur_n = 128
+        ok_chain = True
+        for _step in range(m_piv):
+            c_idx = rng.randrange(cur_n)
+            sh = _shorten_or_promote(cur_g1, cur_g0, cur_n, c_idx, promote=True)
+            if sh is None:
+                ok_chain = False
+                break
+            cur_g1, cur_g0, cur_n = sh
+        if ok_chain:
+            # Trim excess G0 checks while keeping d_Z >= 4 (starting with highest-weight checks)
+            if len(cur_g0) > r_max:
+                cur_g0 = sorted(cur_g0, key=lambda v: v.bit_count())[:r_max]
+            _add_candidate(f"rm27_piv_n{cur_n}", cur_g1, cur_g0, cur_n)
+
+    # 3. Exact algebraic column shortening & pivot-promotion on high-rate Track-1 pools (pivot_119T, quotient_121T, anc_161T, restored_162T)
+    for tag, bg1, bg0, nb in base_pools:
+        short_tag = tag.split("_")[0] + "_" + str(nb)
+        # 1-step & 2-step greedy/sampled column shortening (kills A_4 while guaranteed d_Z >= d_orig >= 4!)
+        for trial_s in range(max(6, min(trials // 3, 28))):
+            n_steps = 1 + (trial_s % max(1, min(5, len(bg0) - r_min)))
+            cur_g1, cur_g0, cur_n = list(bg1), list(bg0), nb
+            ok_s = True
+            for _st in range(n_steps):
+                c_pick = rng.randrange(cur_n)
+                do_prom = (trial_s % 3 == 2) and (_st == 0)
+                sh = _shorten_or_promote(cur_g1, cur_g0, cur_n, c_pick, promote=do_prom)
+                if sh is None:
+                    ok_s = False
+                    break
+                cur_g1, cur_g0, cur_n = sh
+            if ok_s:
+                _add_candidate(f"short_{short_tag}_n{cur_n}", cur_g1, cur_g0, cur_n)
+
+    results.sort(key=lambda it: (Fraction(it["n"], it["k"]), it["a4"], it["r"]))
     return results
 
 
@@ -1683,8 +1739,12 @@ def search_track1_d4_t(
 
     rng = random.Random(seed)
     best_d4: List[Dict[str, Any]] = []
+    compile_errors: List[str] = []
     punc_hits = _generate_rm_flat_d4_candidates(n_min, n_max, r_min, r_max, rng, trials, comp_root=comp_root)
-    for h_i, ph in enumerate(punc_hits[:12]):
+    low_n = [ph for ph in punc_hits if ph["n"] <= 130][:12]
+    high_n = [ph for ph in punc_hits if ph["n"] > 130][:12]
+    compile_pool = low_n + high_n
+    for h_i, ph in enumerate(compile_pool):
         try:
             comp_d4 = compile_css_factory(
                 {"n": ph["n"], "g1": ph["g1"], "g0": ph["g0"], "gamma": [1] * ph["n"], "name": f"t1_d4_{h_i}"},
@@ -1711,19 +1771,24 @@ def search_track1_d4_t(
                 "qc_per_T_nom": frac_to_dec_str(frac_div(ph["n"] + vd, ph["k"]), 4),
                 "schedule": comp_d4,
             })
-        except Exception:
-            pass
+        except Exception as exc:
+            msg = str(exc)
+            if len(compile_errors) < 5 and msg not in compile_errors:
+                compile_errors.append(msg)
 
-    best_d4.sort(key=lambda it: (Fraction(it["V_run"] + it["n"], it["k"]), it["r"], -it["d_z"], -it["k"]))
+    best_d4.sort(key=lambda it: (Fraction(it["V_run"] + it["n"], it["k"]), it["a4"], it["r"], -it["d_z"], -it["k"]))
     target_ratio = Fraction(119, 13)
     return {
         "search": "track1_d4_t",
         "n_range": [n_min, n_max],
         "r_range": [r_min, r_max],
         "target_119T_ratio": frac_to_dec_str(target_ratio, 6),
+        "punc_hits_count": len(punc_hits),
+        "compile_errors_count": len(compile_errors),
+        "compile_errors_sample": compile_errors,
         "landmarks": landmarks,
-        "best_d4_candidates": [{k: v for k, v in it.items() if k != "schedule"} for it in best_d4[:12]],
-        "best_d4_schedules": [it["schedule"] for it in best_d4[:6]],
+        "best_d4_candidates": [{k: v for k, v in it.items() if k != "schedule"} for it in best_d4[:16]],
+        "best_d4_schedules": [it["schedule"] for it in best_d4[:8]],
         "trials": trials,
         "seed": seed,
     }
@@ -1734,6 +1799,7 @@ def search_klein_splits(
     *,
     heis_fac: Dict[str, Any] | None = None,
     l1_ccz_fac: Dict[str, Any] | None = None,
+    extra_l1_facs: Sequence[Dict[str, Any]] = (),
     m_out: int = 4,
     trials: int = 500,
     restarts: int = 24,
@@ -1815,7 +1881,7 @@ def search_klein_splits(
         g1_rows = [_apply_p(p_masks[i]) for i in range(n_out)]
         g0_rows = [_apply_p(p_masks[r]) for r in range(n_out, c_dim)]
         a_rows = g1_rows + g0_rows
-        mitm = _mitm_min_sym_distance(g0_rows, g1_rows, m_in, max_sym_w=(4 if m_out <= 2 else 3))
+        mitm = _mitm_min_sym_distance(g0_rows, g1_rows, m_in, max_sym_w=(4 if m_out <= 3 else 3))
         h_rem = [_remap_mask(h, tperm) for h in h_z_k]
         # Sample valid cold_triples and evaluate exact 5-cycle V_run across 5! cycle permutations
         best_v: Tuple[int, int, int] | None = None
@@ -1861,24 +1927,33 @@ def search_klein_splits(
             seen_out.add(it["out_ts"])
             pool_compile.append(it)
 
-    l1_src = l1_ccz_fac["id"] if l1_ccz_fac is not None else "RAW_T"
-    l1_spectra: Dict[str, Dict[int, Fraction]] = {}
+    l1_list: List[Dict[str, Any]] = []
     if l1_ccz_fac is not None:
-        gm1 = l1_ccz_fac["error_model"]["generator_matrix"]
+        l1_list.append(l1_ccz_fac)
+    for ef in extra_l1_facs:
+        if ef is not None and ef["id"] not in {x["id"] for x in l1_list}:
+            l1_list.append(ef)
+    l1_src = l1_ccz_fac["id"] if l1_ccz_fac is not None else (l1_list[0]["id"] if l1_list else "RAW_T")
+    l1_meta: Dict[str, Tuple[Dict[int, Fraction], bool, Fraction]] = {}
+    for l1f in l1_list:
+        gm1 = l1f["error_model"]["generator_matrix"]
         nq1 = len(gm1["G1"][0])
-        sp1, _ = ccz_walsh_spectrum_from_css(
+        sp1, acc1 = ccz_walsh_spectrum_from_css(
             _gf2_mat_rows_to_ints(gm1["G1"], nq1),
             _gf2_mat_rows_to_ints(gm1["G0"], nq1),
             nq1,
             "1/1000",
         )
-        l1_spectra[l1_src] = sp1
+        iso = len({sp1[b] for b in range(1, 8)}) == 1
+        v1, _, _ = _schedule_volume(l1f)
+        ev1 = frac_div(Fraction(v1, 1), acc1 * int(l1f["outputs"]["m_F"]))
+        l1_meta[l1f["id"]] = (sp1, iso, ev1)
 
     for idx, it in enumerate(pool_compile):
         a_s = ["".join("1" if (r >> j) & 1 else "0" for j in range(n_in)) for r in it["a_rows"]]
         b_s = ["".join("1" if (r >> j) & 1 else "0" for j in range(n_out)) for r in it["b_rows"]]
         # Compare 5-cycle Klein H_Z + SA repack vs fresh resolvable ISD H_Z
-        pk_sa, _, _, _ = _sa_repack_symbol_ppms(it["pack_c"], it["h_rem"], it["cold"], m_in, n_tot_bits, rng, steps=max(800, restarts * 40))
+        pk_sa, _, _, _ = _sa_repack_symbol_ppms(it["pack_c"], it["h_rem"], it["cold"], m_in, n_tot_bits, rng, steps=max(1200, min(6000, restarts * 80)))
         fid = f"Klein_{m_in}CCZ_{m_out}{state_type_out}_{idx}"
         sch_5 = compile_symbol_ccz_factory(
             a_s, b_s, it["cold"], fid, l1_src, restarts=1, seed=seed + idx, state_type_out=state_type_out, precomputed_hz_pack=(it["h_rem"], pk_sa)
@@ -1900,29 +1975,34 @@ def search_klein_splits(
             "W_peak": wo,
             "schedule": sch,
         }
-        if idx < 3:
+        if idx < min(5, len(pool_compile)):
             ev_raw = evaluate_ccz_code_exact(it["g0_rows"], it["g1_rows"], m_in, m_out, p_ccz_frac="1/1000", max_exact_rank=21)
             rec["p_acc_raw"] = ev_raw.get("p_acc", "")
             rec["P_block_raw"] = ev_raw.get("P_block", "")
-            if l1_ccz_fac is not None:
-                v1, _, _ = _schedule_volume(l1_ccz_fac)
-                m1_f = int(l1_ccz_fac["outputs"]["m_F"])
-                ev_l1 = evaluate_ccz_code_exact(it["g0_rows"], it["g1_rows"], m_in, m_out, symbol_spectra=[l1_spectra[l1_src]] * m_in, max_exact_rank=21)
-                rec["L1_source"] = l1_src
-                rec["p_acc_l1"] = ev_l1.get("p_acc", "")
-                rec["P_block_l1"] = ev_l1.get("P_block", "")
-                gm1 = l1_ccz_fac["error_model"]["generator_matrix"]
-                nq1 = len(gm1["G1"][0])
-                _, p1_acc_f = ccz_walsh_spectrum_from_css(
-                    _gf2_mat_rows_to_ints(gm1["G1"], nq1),
-                    _gf2_mat_rows_to_ints(gm1["G0"], nq1),
-                    nq1,
-                    "1/1000",
-                )
-                l1_ev_per_ccz = frac_div(Fraction(v1, 1), p1_acc_f * m1_f)
-                l2_acc = parse_exact_fraction(ev_l1["p_acc"])
-                tot_direct = frac_div(Fraction(vo, 1) + Fraction(m_in, 1) * l1_ev_per_ccz, l2_acc * m_out)
-                rec["Direct_qc_per_state"] = frac_to_dec_str(tot_direct, 4)
+            l1_evals: Dict[str, Dict[str, str]] = {}
+            for lid, (sp1, iso, ev1) in l1_meta.items():
+                if iso and ev_raw.get("exact_macwilliams_computed") and "hist_c0" in ev_raw:
+                    p_acc_f, p_blk_f = eval_uniform_spectrum_from_hist(
+                        ev_raw["hist_c0"], ev_raw["hist_call"], ev_raw["rank_g0"], ev_raw["rank_all"], sp1[1]
+                    )
+                    p_acc_str = frac_to_dec_str(p_acc_f, 24)
+                    p_blk_str = frac_to_dec_str(p_blk_f, 24)
+                else:
+                    ev_l1 = evaluate_ccz_code_exact(it["g0_rows"], it["g1_rows"], m_in, m_out, symbol_spectra=[sp1] * m_in, max_exact_rank=21)
+                    p_acc_str = ev_l1.get("p_acc", "")
+                    p_blk_str = ev_l1.get("P_block", "")
+                    p_acc_f = parse_exact_fraction(p_acc_str) if p_acc_str else Fraction(1, 1)
+                tot_direct = frac_div(Fraction(vo, 1) + Fraction(m_in, 1) * ev1, p_acc_f * m_out)
+                l1_evals[lid] = {
+                    "L1_source": lid,
+                    "p_acc_l1": p_acc_str,
+                    "P_block_l1": p_blk_str,
+                    "Direct_qc_per_state": frac_to_dec_str(tot_direct, 4),
+                }
+            if l1_evals:
+                rec["l1_evals"] = l1_evals
+                if l1_src in l1_evals:
+                    rec.update(l1_evals[l1_src])
         compiled.append(rec)
 
     heis_comp: Optional[Dict[str, Any]] = None

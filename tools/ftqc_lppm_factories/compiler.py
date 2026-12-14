@@ -522,6 +522,74 @@ def _bits_to_names(mask: int, names: Sequence[str]) -> List[str]:
     return out
 
 
+def _solve_odd_gamma_for_css(
+    g1: Sequence[int],
+    g0: Sequence[int],
+    n: int,
+    *,
+    zero_linear_g1: bool = False,
+) -> Optional[List[int]]:
+    """Solve gamma_c = 1 + 2*x_c in {1, 3} over GF(2) so checks & all pairwise overlaps are 0 mod 4."""
+    k = len(g1)
+    rows = list(g1) + list(g0)
+    eqs: List[Tuple[int, int]] = []
+    for a, row in enumerate(g0):
+        w = int(row).bit_count()
+        if w & 1:
+            return None
+        eqs.append((int(row), (w >> 1) & 1))
+    if zero_linear_g1:
+        for row in g1:
+            w = int(row).bit_count()
+            if w & 1:
+                return None
+            eqs.append((int(row), (w >> 1) & 1))
+    for i in range(len(rows)):
+        ri = int(rows[i])
+        for j in range(i + 1, len(rows)):
+            ov = ri & int(rows[j])
+            if not ov:
+                continue
+            w = ov.bit_count()
+            if w & 1:
+                return None
+            eqs.append((ov, (w >> 1) & 1))
+
+    pivots: List[Tuple[int, int, int]] = []
+    for mask, rhs in eqs:
+        m = mask
+        b = rhs & 1
+        for pcol, pm, pr in pivots:
+            if (m >> pcol) & 1:
+                m ^= pm
+                b ^= pr
+        if m == 0:
+            if b:
+                return None
+            continue
+        pcol = (m & -m).bit_length() - 1
+        new_pivs: List[Tuple[int, int, int]] = []
+        for oc, om, ob in pivots:
+            if (om >> pcol) & 1:
+                new_pivs.append((oc, om ^ m, ob ^ b))
+            else:
+                new_pivs.append((oc, om, ob))
+        new_pivs.append((pcol, m, b))
+        pivots = new_pivs
+
+    sol = [0] * n
+    for pcol, pm, pb in sorted(pivots, key=lambda it: -it[0]):
+        rest = pm ^ (1 << pcol)
+        val = pb
+        while rest:
+            lsb = rest & -rest
+            c = lsb.bit_length() - 1
+            val ^= sol[c]
+            rest ^= lsb
+        sol[pcol] = val
+    return [1 + 2 * sol[c] for c in range(n)]
+
+
 def _as_css_spec(binary_factory: Any, state_type: str) -> Tuple[int, int, int, List[int], List[int], List[int], str]:
     """Normalize BinaryFactory, BorrowedIdentityFactory, or raw dict into (n, k, r, g1, g0, gamma, name)."""
     if isinstance(binary_factory, dict):
@@ -546,7 +614,7 @@ def _as_css_spec(binary_factory: Any, state_type: str) -> Tuple[int, int, int, L
         n = int(binary_factory.n)
         g1 = [int(x) for x in binary_factory.g1]
         g0 = [int(x) for x in binary_factory.g0]
-        gamma = [int(x) & 7 for x in getattr(binary_factory, "gamma", [1] * n)]
+        gamma = [int(x) & 7 for x in getattr(binary_factory, "weights", getattr(binary_factory, "gamma", [1] * n))]
         name = str(getattr(binary_factory, "name", "block_triorthogonal"))
         return n, len(g1), len(g0), g1, g0, gamma, name
 
@@ -858,18 +926,26 @@ def compile_css_factory(
         for a in range(r):
             if (sum(gamma[c] for c in range(n) if (g0[a] >> c) & 1) & 7) not in (0, 4):
                 needs_cz_solve = True
+        all_rows_chk = list(g1) + list(g0)
+        lin_target = (1, 3, 5, 7) if state_type == "T" else (0, 4)
         for i in range(k):
-            lin_target = (1, 3, 5, 7) if state_type == "T" else (0, 4)
             if (sum(gamma[c] for c in range(n) if (g1[i] >> c) & 1) & 7) not in lin_target:
                 needs_cz_solve = True
-            for j in range(i + 1, k):
-                if (sum(gamma[c] for c in range(n) if ((g1[i] & g1[j]) >> c) & 1) & 3) != 0:
+        for i in range(k + r):
+            for j in range(i + 1, k + r):
+                if (sum(gamma[c] for c in range(n) if ((all_rows_chk[i] & all_rows_chk[j]) >> c) & 1) & 3) != 0:
                     needs_cz_solve = True
         if needs_cz_solve:
-            from ftqc_magic.block_triorthogonal import solve_odd_weights_cz_free
+            sol_g = _solve_odd_gamma_for_css(g1, g0, n, zero_linear_g1=(state_type != "T"))
+            if sol_g is not None:
+                gamma = sol_g
+            elif state_type != "T":
+                from ftqc_magic.block_triorthogonal import solve_odd_weights_cz_free
 
-            sol_cz = solve_odd_weights_cz_free(g1, g0, n, zero_linear=(state_type != "T"))
-            gamma = list(sol_cz["powers"])
+                sol_cz = solve_odd_weights_cz_free(g1, g0, n, zero_linear=True)
+                gamma = list(sol_cz["powers"])
+            else:
+                raise ValueError("Cannot solve mod-4 CZ-free odd gamma weights for T factory")
 
     n_tot = n + k
     out_indices = list(range(n, n_tot))
@@ -1293,17 +1369,25 @@ def compile_css_factory_inplace(
         for a in range(r):
             if (sum(gamma[c] for c in range(n) if (g0[a] >> c) & 1) & 7) not in (0, 4):
                 needs_cz_solve = True
+        all_rows_chk = list(g1) + list(g0)
+        lin_target = (1, 3, 5, 7) if state_type == "T" else (0, 4)
         for i in range(k):
-            lin_target = (1, 3, 5, 7) if state_type == "T" else (0, 4)
             if (sum(gamma[c] for c in range(n) if (g1[i] >> c) & 1) & 7) not in lin_target:
                 needs_cz_solve = True
-            for j in range(i + 1, k):
-                if (sum(gamma[c] for c in range(n) if ((g1[i] & g1[j]) >> c) & 1) & 3) != 0:
+        for i in range(k + r):
+            for j in range(i + 1, k + r):
+                if (sum(gamma[c] for c in range(n) if ((all_rows_chk[i] & all_rows_chk[j]) >> c) & 1) & 3) != 0:
                     needs_cz_solve = True
         if needs_cz_solve:
-            from ftqc_magic.block_triorthogonal import solve_odd_weights_cz_free
+            sol_g = _solve_odd_gamma_for_css(g1, g0, n, zero_linear_g1=(state_type != "T"))
+            if sol_g is not None:
+                gamma = sol_g
+            elif state_type != "T":
+                from ftqc_magic.block_triorthogonal import solve_odd_weights_cz_free
 
-            gamma = list(solve_odd_weights_cz_free(g1, g0, n, zero_linear=(state_type != "T"))["powers"])
+                gamma = list(solve_odd_weights_cz_free(g1, g0, n, zero_linear=True)["powers"])
+            else:
+                raise ValueError("Cannot solve mod-4 CZ-free odd gamma weights for T factory")
 
     states_meta, d1o_linear, d1c_flips = _extract_ideal_state_specs(g1, g0, n, gamma, state_type)
     rng = random.Random(seed)
@@ -2734,10 +2818,43 @@ def _compress_css_schedule_retiming(
     if not free_ms:
         return base
 
-    steps = max(400, min(6000, restarts * 80))
+    steps = max(1200, min(18000, restarts * 250))
     cyc_items: List[List[int]] = [[] for _ in range(t_run + 1)]
     for m, tc_m in enumerate(cur_c):
         cyc_items[tc_m].append(m)
+
+    # Deterministic greedy pass over movable PPMs before simulated annealing
+    for _pass in range(2):
+        improved_g = False
+        for m in sorted(free_ms, key=lambda idx_m: -ppm_masks[idx_m].bit_count()):
+            old_tc = cur_c[m]
+            pm = ppm_masks[m]
+            best_tc = old_tc
+            for cand_tc in range(p_lo[m], p_hi[m] + 1):
+                if cand_tc == old_tc or (cyc_masks[cand_tc] & pm):
+                    continue
+                cyc_masks[old_tc] ^= pm
+                cyc_masks[cand_tc] |= pm
+                cur_c[m] = cand_tc
+                vr, tr, wp, alloc_t, end_t = _eval_c(cur_c)
+                if (vr, tr, wp) < best_key:
+                    best_key = (vr, tr, wp)
+                    best_c = list(cur_c)
+                    best_alloc = alloc_t
+                    best_end = end_t
+                    cyc_items[old_tc].remove(m)
+                    cyc_items[cand_tc].append(m)
+                    old_tc = cand_tc
+                    cur_v = vr
+                    best_tc = cand_tc
+                    improved_g = True
+                else:
+                    cur_c[m] = old_tc
+                    cyc_masks[cand_tc] ^= pm
+                    cyc_masks[old_tc] |= pm
+        cur_c = list(best_c)
+        if not improved_g:
+            break
 
     for st in range(steps):
         m = free_ms[rng.randrange(len(free_ms))]
@@ -2973,8 +3090,8 @@ def compress_lppm_schedule(
         best = retimed
         v_best, t_best, w_best = vr, tr, wr
 
-    # Stage B for CSS: Test fresh sparse + in-place recompilation for affine CSS factories (`T`, `CCZ`, `TOF`)
-    css_methods = ("macwilliams_exact", "accepted_tail_upper_bound", "macwilliams_c0_tail_upper_bound")
+    # Stage B for CSS: Test fresh sparse + in-place recompilation (bounded inner restarts & exact error_model preservation)
+    css_methods = ("macwilliams_exact", "accepted_tail_upper_bound", "macwilliams_c0_tail_upper_bound", "small_r_upper_bound")
     if method in css_methods and "G1" in gm and "G0" in gm and len(factory_json.get("inputs", [])) == 1:
         g1_strs = gm["G1"]
         g0_strs = gm["G0"]
@@ -2983,33 +3100,34 @@ def compress_lppm_schedule(
             g1_ints = [sum((1 << j) for j, ch in enumerate(s) if ch == "1") for s in g1_strs]
             g0_ints = [sum((1 << j) for j, ch in enumerate(s) if ch == "1") for s in g0_strs]
             out_types = {st["state_type"] for st in factory_json["outputs"]["states"]}
-            if len(out_types) == 1:
+            if len(out_types) == 1 and len(g0_ints) <= 18:
                 stype = next(iter(out_types))
                 src = factory_json["inputs"][0]["source"]
-                for r_i in range(min(4, max(1, restarts // 8))):
+                n_stage_b = 1 if n > 120 else min(3, max(1, restarts // 16))
+                sb_restarts = min(24, max(8, restarts // 2))
+                for r_i in range(n_stage_b):
                     try:
                         cand = compile_css_factory(
                             {"n": n, "g1": g1_ints, "g0": g0_ints, "gamma": [1] * n, "name": factory_json["id"]},
                             factory_json["id"],
                             state_type=stype,
                             source=src,
-                            restarts=restarts,
+                            restarts=sb_restarts,
                             seed=seed + r_i,
                             skip_recycle_reorder=False,
                         )
                         if method != "macwilliams_exact":
                             cand_em = dict(cand["error_model"])
                             cand_em["method"] = method
-                            if "max_d" in em:
-                                cand_em["max_d"] = em["max_d"]
-                            if "d_Z" in em:
-                                cand_em["d_Z"] = em["d_Z"]
+                            for ek in ("max_d", "d_Z", "d_z", "A_d", "a4_nontriv"):
+                                if ek in em:
+                                    cand_em[ek] = em[ek]
                             cand["error_model"] = cand_em
                         vc, tc, wc = _schedule_volume(cand)
                         if (vc, tc, wc) < (v_best, t_best, w_best):
                             best = cand
                             v_best, t_best, w_best = vc, tc, wc
-                    except ValueError:
+                    except (ValueError, KeyError):
                         pass
     return best
 
