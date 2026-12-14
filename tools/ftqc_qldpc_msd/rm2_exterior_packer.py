@@ -492,6 +492,7 @@ def pack_target_m9(
     mode: str = "auto",
     restarts: int = 32,
     seed: int = 42,
+    node_budget: int = 12000,
 ) -> Optional[Tuple[List[int], Dict[str, Any]]]:
     """Pack `spec` into Lambda^3(F_2^9) with w_j=1 (`monomial`, `abc`, `general`, or `auto`).
 
@@ -526,11 +527,32 @@ def pack_target_m9(
                 return sf, {"mode": "monomial_sunflower", "restart": 0, "m": 9}
 
     deg = [0] * k
+    adj_w: List[Set[int]] = [set() for _ in range(k)]
     for a, b, c in spec.triples:
         deg[a] += 1
         deg[b] += 1
         deg[c] += 1
-    order = sorted(range(k), key=lambda i: (-deg[i], i))
+        adj_w[a].update((b, c))
+        adj_w[b].update((a, c))
+        adj_w[c].update((a, b))
+    # Keep connected components contiguous while ordering wires by descending degree inside each component
+    seen_w = [False] * k
+    comps_w: List[List[int]] = []
+    for u0 in sorted(range(k), key=lambda i: (-deg[i], i)):
+        if not seen_w[u0]:
+            comp_u: List[int] = []
+            q = [u0]
+            seen_w[u0] = True
+            while q:
+                cur_u = q.pop()
+                comp_u.append(cur_u)
+                for nxt in adj_w[cur_u]:
+                    if not seen_w[nxt]:
+                        seen_w[nxt] = True
+                        q.append(nxt)
+            comp_u.sort(key=lambda i: (-deg[i], i))
+            comps_w.append(comp_u)
+    order = [w for comp_u in comps_w for w in comp_u]
     pos_of = [0] * k
     for idx_o, w in enumerate(order):
         pos_of[w] = idx_o
@@ -544,7 +566,7 @@ def pack_target_m9(
     for cur_mode in modes:
         for r_idx in range(restarts):
             if cur_mode == "monomial":
-                res = _try_monomial_pack(eng, k, ord_pairs, order, rng)
+                res = _try_monomial_pack(eng, k, ord_pairs, order, rng, node_budget=node_budget)
             elif cur_mode == "abc":
                 res = _try_abc_pack(eng, k, ord_pairs, order, rng, r_idx)
             else:
@@ -606,6 +628,8 @@ def _try_monomial_pack(
     ord_pairs: Sequence[Set[Tuple[int, int]]],
     order: Sequence[int],
     rng: random.Random,
+    *,
+    node_budget: int = 12000,
 ) -> Optional[List[int]]:
     """Fast 84-bit induced-subhypergraph H_84 monomial packer with forward check."""
     # Precompute pair_third[u][v] in {-1, 0..83}
@@ -626,7 +650,7 @@ def _try_monomial_pack(
             fut_partners[s].append(i)
 
     placed: List[int] = []
-    budget = [60000]
+    budget = [node_budget]
 
     def _dfs_step(step: int, used_m: int) -> bool:
         if step == k:

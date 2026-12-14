@@ -366,6 +366,568 @@ def _pack_pure_z_cycles(
     return pure_cycles + readout_cycles
 
 
+def _fast_pack_score(
+    h_rows: Sequence[int],
+    pack: Sequence[Sequence[int]],
+    n: int,
+    k: int,
+) -> Optional[Tuple[Tuple[int, int], List[int]]]:
+    """Evaluate exact `(V_run, T_run)` for a candidate Pure-Z cycle packing."""
+    c_exprs = _solve_right_inverse_for_pack(h_rows, pack, n, k)
+    if c_exprs is None:
+        return None
+    m = len(h_rows)
+    n_tot = n + k
+    first_ppm = [0] * n_tot
+    last_ppm = [0] * n_tot
+    ppm_cyc = [0] * m
+    for tc, cyc in enumerate(pack, 1):
+        for r_idx in cyc:
+            ppm_cyc[r_idx] = tc
+            cur = h_rows[r_idx]
+            while cur:
+                lsb = (cur & -cur).bit_length() - 1
+                if first_ppm[lsb] == 0:
+                    first_ppm[lsb] = tc
+                last_ppm[lsb] = tc
+                cur ^= 1 << lsb
+    for q in range(n_tot):
+        if first_ppm[q] == 0:
+            first_ppm[q] = 1
+            last_ppm[q] = 1
+    fix_max = 0
+    in_v = 0
+    for q in range(n):
+        dep_mask = c_exprs[q]
+        if dep_mask:
+            max_dep = 0
+            cur_d = dep_mask
+            while cur_d:
+                sb = cur_d & -cur_d
+                s = sb.bit_length() - 1
+                if ppm_cyc[s] > max_dep:
+                    max_dep = ppm_cyc[s]
+                cur_d ^= sb
+            tf = last_ppm[q] if max_dep < last_ppm[q] else (max_dep + 1)
+        else:
+            tf = last_ppm[q]
+        if tf > fix_max:
+            fix_max = tf
+        in_v += tf - first_ppm[q] + 1
+    t_run = fix_max if fix_max > len(pack) else len(pack)
+    out_v = sum(t_run - first_ppm[n + i] + 1 for i in range(k))
+    return (in_v + out_v, t_run), c_exprs
+
+
+def _is_translation_invariant_span(rows: Sequence[int], m: int) -> bool:
+    """Return True iff span(rows) is invariant under unit translations e_0..e_{m-1}."""
+    n = 1 << m
+    basis = gf2_rref_rows(rows)
+    rk = len(basis)
+    for i in range(m):
+        mask = sum(1 << x for x in range(n) if (x >> i) & 1)
+        step = 1 << i
+        images = [((row & mask) >> step) | ((row & ~mask) << step) for row in basis]
+        if gf2_rank(basis + images) != rk:
+            return False
+    return True
+
+
+def _bsp_split_flats(
+    pts: List[int],
+    target_size: int,
+    n: int,
+    rng: random.Random,
+) -> List[List[int]]:
+    """Independently partition an affine flat into `target_size`-point flats via random hyperplanes."""
+    if len(pts) <= target_size:
+        return [pts]
+    p0 = pts[0]
+    while True:
+        h = rng.randrange(1, n)
+        b0: List[int] = []
+        b1: List[int] = []
+        for p in pts:
+            if popcount((p ^ p0) & h) & 1:
+                b1.append(p)
+            else:
+                b0.append(p)
+        if b0 and b1:
+            return _bsp_split_flats(b0, target_size, n, rng) + _bsp_split_flats(b1, target_size, n, rng)
+
+
+def _build_and_pack_rm_pure_z(
+    g1: Sequence[int],
+    g0: Sequence[int],
+    m: int,
+    rng: random.Random,
+    *,
+    precomputed_flats: Tuple[List[Tuple[int, int]], Dict[int, List[Tuple[int, Tuple[int, ...]]]]],
+) -> Tuple[List[int], List[List[int]], List[int]]:
+    """Online rank-growing cycle-by-cycle Pure-Z basis & hourglass packer for RM(2, m)."""
+    n = 1 << m
+    k = len(g1)
+    r = len(gf2_rref_rows(g0))
+    n_tot = n + k
+    c_perp_dim = n - r - k
+    if m < 5 or not _is_translation_invariant_span(list(g0) + list(g1), m):
+        h_rows, grps = _build_rm_pure_z_basis(g1, g0, m, rng, precomputed_flats=precomputed_flats)
+        pack = _pack_pure_z_cycles(h_rows, grps, n, k, rng, separate_readout_tail=True)
+        c_exprs = _solve_right_inverse_for_pack(h_rows, pack, n, k)
+        if c_exprs is None:
+            raise ValueError("Right inverse solve failed on fallback basis")
+        return h_rows, pack, c_exprs
+
+    harmless_orig, by_syn = precomputed_flats
+    harmless = list(harmless_orig)
+    rng.shuffle(harmless)
+
+    pivs: Dict[int, int] = {}
+    c_perp_rows: List[int] = []
+
+    def can_add_cperp(vec: int) -> bool:
+        cur = vec
+        while cur:
+            lsb = (cur & -cur).bit_length() - 1
+            if lsb in pivs:
+                cur ^= pivs[lsb]
+            else:
+                return True
+        return False
+
+    def add_cperp(vec: int) -> bool:
+        cur = vec
+        while cur:
+            lsb = (cur & -cur).bit_length() - 1
+            if lsb in pivs:
+                cur ^= pivs[lsb]
+            else:
+                pivs[lsb] = cur
+                c_perp_rows.append(vec)
+                return True
+        return False
+
+    # Phase A: Saturate ONE weight-8 cycle at a time up to max_w8_per_cyc (~6 cycles for m=9)
+    hl_vecs = [v0 for v0, _ in harmless]
+    hl_pts_map: Dict[int, List[int]] = {v0: [j for j in range(n) if (v0 >> j) & 1] for v0 in hl_vecs}
+    hl_blocks = [_all_coset_translates(v0, m, limit=(n >> 3)) for v0 in hl_vecs]
+    w8_cycles: List[List[Any]] = []  # [used_mask, row_indices]
+    max_w8_per_cyc = n >> 3
+    active_hl = list(range(len(hl_vecs)))
+
+    while len(c_perp_rows) < c_perp_dim and active_hl:
+        active_hl = [bi for bi in active_hl if any(can_add_cperp(tv) for tv in hl_blocks[bi])]
+        if not active_hl:
+            break
+
+        best_bi = active_hl[0]
+        best_gain = 0
+        sample_idxs = active_hl if len(active_hl) <= 24 else [active_hl[rng.randrange(len(active_hl))] for _ in range(24)]
+        for bi in sample_idxs:
+            tmp_p = dict(pivs)
+            gain = 0
+            for tv in hl_blocks[bi]:
+                cur = tv
+                while cur:
+                    lsb = (cur & -cur).bit_length() - 1
+                    if lsb in tmp_p:
+                        cur ^= tmp_p[lsb]
+                    else:
+                        tmp_p[lsb] = cur
+                        gain += 1
+                        break
+            if gain > best_gain:
+                best_gain = gain
+                best_bi = bi
+            if gain >= max_w8_per_cyc - 2:
+                break
+
+        cur_used = 0
+        cur_cyc: List[int] = []
+        for tv in hl_blocks[best_bi]:
+            if (tv & cur_used) == 0 and add_cperp(tv):
+                cur_used |= tv
+                cur_cyc.append(len(c_perp_rows) - 1)
+                if len(c_perp_rows) >= c_perp_dim:
+                    break
+
+        empty = [j for j in range(n) if not ((cur_used >> j) & 1)]
+        if len(empty) >= 8 and len(c_perp_rows) < c_perp_dim and len(cur_cyc) < max_w8_per_cyc:
+            scan_order = list(active_hl)
+            rng.shuffle(scan_order)
+            misses = 0
+            for bi in scan_order:
+                if len(empty) < 8 or len(c_perp_rows) >= c_perp_dim or len(cur_cyc) >= max_w8_per_cyc:
+                    break
+                if not any(can_add_cperp(tv) for tv in hl_blocks[bi]):
+                    continue
+                pts = hl_pts_map[hl_vecs[bi]]
+                p0 = pts[0]
+                added_here = False
+                for e in list(empty):
+                    if (cur_used >> e) & 1:
+                        continue
+                    sh = p0 ^ e
+                    ok_s = True
+                    for p in pts[1:]:
+                        if (cur_used >> (p ^ sh)) & 1:
+                            ok_s = False
+                            break
+                    if ok_s:
+                        tv2 = 0
+                        for p in pts:
+                            tv2 |= 1 << (p ^ sh)
+                        if add_cperp(tv2):
+                            cur_used |= tv2
+                            cur_cyc.append(len(c_perp_rows) - 1)
+                            empty = [j for j in empty if not ((tv2 >> j) & 1)]
+                            added_here = True
+                            if len(empty) < 8 or len(c_perp_rows) >= c_perp_dim or len(cur_cyc) >= max_w8_per_cyc:
+                                break
+                if added_here:
+                    misses = 0
+                else:
+                    misses += 1
+                    if len(cur_cyc) >= (max_w8_per_cyc - 2) and misses >= 40:
+                        break
+        if cur_cyc:
+            w8_cycles.append([cur_used, cur_cyc])
+
+    # Phase B: Weight-16 4-flats via Independent 5-flat BSP Tree (best of 10 trees per cycle)
+    w16_cycles: List[List[Any]] = []
+    all_pts = list(range(n))
+    for _cyc_i in range(8):
+        if len(c_perp_rows) >= c_perp_dim:
+            break
+        best_vecs: List[int] = []
+        p32 = [popcount(x) & 1 for x in range(32)]
+        for _tree in range(16):
+            flats5 = _bsp_split_flats(all_pts, 32, n, rng)
+            tmp_pivs = dict(pivs)
+            vecs: List[int] = []
+            for f5 in flats5:
+                p0 = f5[0]
+                bs: List[int] = []
+                for x in f5[1:]:
+                    cur = x ^ p0
+                    for b in bs:
+                        if cur & (b & -b):
+                            cur ^= b
+                    if cur:
+                        bs.append(cur)
+                        if len(bs) == 5:
+                            break
+                ord_pts = [p0]
+                for b in bs:
+                    ord_pts = ord_pts + [p ^ b for p in ord_pts]
+                best_pair: List[int] = []
+                best_g = 0
+                for l1 in range(1, 32):
+                    b0 = 0
+                    b1 = 0
+                    for idx in range(32):
+                        if p32[idx & l1]:
+                            b1 |= 1 << ord_pts[idx]
+                        else:
+                            b0 |= 1 << ord_pts[idx]
+                    t2p = dict(tmp_pivs)
+                    g = 0
+                    for cand_4 in (b0, b1):
+                        cur = cand_4
+                        while cur:
+                            lsb = (cur & -cur).bit_length() - 1
+                            if lsb in t2p:
+                                cur ^= t2p[lsb]
+                            else:
+                                t2p[lsb] = cur
+                                g += 1
+                                break
+                    if g > best_g:
+                        best_g = g
+                        best_pair = [b0, b1]
+                        if g == 2:
+                            break
+                for cand_4 in best_pair:
+                    cur = cand_4
+                    while cur:
+                        lsb = (cur & -cur).bit_length() - 1
+                        if lsb in tmp_pivs:
+                            cur ^= tmp_pivs[lsb]
+                        else:
+                            tmp_pivs[lsb] = cur
+                            vecs.append(cand_4)
+                            break
+            if len(vecs) > len(best_vecs):
+                best_vecs = vecs
+        if not best_vecs:
+            break
+        rem_needed = c_perp_dim - len(c_perp_rows)
+        if len(w16_cycles) >= 2 and len(best_vecs) <= 12 and rem_needed <= 12:
+            absorbed_vecs: List[int] = []
+            for tv in best_vecs:
+                pts_4 = [j for j in range(n) if (tv >> j) & 1]
+                p0_4 = pts_4[0]
+                placed_in_w8 = False
+                for ce in sorted(w8_cycles, key=lambda c_e: popcount(c_e[0])):
+                    u_c = ce[0]
+                    if popcount(u_c) > n - 16:
+                        continue
+                    for e in range(n):
+                        if (u_c >> e) & 1:
+                            continue
+                        sh = p0_4 ^ e
+                        ok_s = True
+                        for p in pts_4[1:]:
+                            if (u_c >> (p ^ sh)) & 1:
+                                ok_s = False
+                                break
+                        if ok_s:
+                            tv_sh = 0
+                            for p in pts_4:
+                                tv_sh |= 1 << (p ^ sh)
+                            if add_cperp(tv_sh):
+                                ce[0] |= tv_sh
+                                ce[1].append(len(c_perp_rows) - 1)
+                                placed_in_w8 = True
+                                break
+                    if placed_in_w8:
+                        break
+                if not placed_in_w8:
+                    absorbed_vecs.append(tv)
+                if len(c_perp_rows) >= c_perp_dim:
+                    break
+            best_vecs = absorbed_vecs
+        if best_vecs and len(c_perp_rows) < c_perp_dim:
+            cyc_u = 0
+            cyc_r: List[int] = []
+            for tv in best_vecs:
+                if add_cperp(tv):
+                    cyc_u |= tv
+                    cyc_r.append(len(c_perp_rows) - 1)
+                    if len(c_perp_rows) >= c_perp_dim:
+                        break
+            if cyc_r:
+                w16_cycles.append([cyc_u, cyc_r])
+
+    all_pure: List[Tuple[int, List[int]]] = [(e[0], list(e[1])) for e in w8_cycles + w16_cycles]
+
+    # Fallback RREF translate-insertion if any rank still missing (tries XOR-translates into existing cycles first)
+    if len(c_perp_rows) < c_perp_dim:
+        full_cperp = gf2_nullspace(list(g0) + list(g1), n)
+        shifts = list(range(n))
+        for v in sorted(full_cperp, key=popcount):
+            if not can_add_cperp(v):
+                continue
+            pts_v = [j for j in range(n) if (v >> j) & 1]
+            rng.shuffle(shifts)
+            placed_tr = False
+            for c in shifts[:64]:
+                tv = 0
+                for p in pts_v:
+                    tv |= 1 << (p ^ c)
+                for cyc_idx, (u_c, idxs_c) in enumerate(all_pure):
+                    if (u_c & tv) == 0 and add_cperp(tv):
+                        all_pure[cyc_idx] = (u_c | tv, idxs_c + [len(c_perp_rows) - 1])
+                        placed_tr = True
+                        break
+                if placed_tr:
+                    break
+            if not placed_tr and add_cperp(v):
+                all_pure.append((v, [len(c_perp_rows) - 1]))
+            if len(c_perp_rows) >= c_perp_dim:
+                break
+
+    # Merge any disjoint pure cycles (e.g. sparse tail cycles with zero overlap)
+    all_pure.sort(key=lambda item: -popcount(item[0]))
+    merged_pure: List[Tuple[int, List[int]]] = []
+    for u_c, idxs_c in all_pure:
+        placed_m = False
+        for mi, (u_m, idxs_m) in enumerate(merged_pure):
+            if (u_m & u_c) == 0:
+                merged_pure[mi] = (u_m | u_c, idxs_m + idxs_c)
+                placed_m = True
+                break
+        if not placed_m:
+            merged_pure.append((u_c, list(idxs_c)))
+    w8_cycles_out = merged_pure
+
+    # Phase C: Conflict-minimized weight-(8, 1) readout translates
+    g_ext = [g1[i] | (1 << (n + i)) for i in range(k)] + list(g0)
+    readout_rows: List[int] = []
+    h_full_ns: Optional[List[int]] = None
+    readout_fallback: Dict[int, int] = {}
+
+    # Separate pure cycles into dense (>= n-32 qubits covered) vs partial/sparse
+    sparse_pure: List[Tuple[int, List[int]]] = []
+    dense_pure: List[Tuple[int, List[int]]] = []
+    for u_mask, idxs in w8_cycles_out:
+        if popcount(u_mask) >= n - 32:
+            dense_pure.append((u_mask, list(idxs)))
+        else:
+            sparse_pure.append((u_mask, list(idxs)))
+    sparse_pure.sort(key=lambda item: popcount(item[0]))
+    dense_pure.sort(key=lambda item: -popcount(item[0]))
+
+    # Order outputs by fewest candidate flats first (MRV)
+    out_order = sorted(range(k), key=lambda i: (len(by_syn.get(1 << i, ())), rng.random()))
+    last_readout_cyc: List[int] = []
+    last_readout_used = 0
+    extra_readout_cycles: List[List[int]] = []
+    extra_readout_used: List[int] = []
+    # Allow overflow readouts to piggyback in the sparsest late pure cycle (preferring sparse_pure[-1], etc.)
+    late_absorb_used: List[int] = [u_mask for u_mask, _ in sparse_pure]
+    late_absorb_rows: List[List[int]] = [[] for _ in sparse_pure]
+    absorbed_flags = [False] * len(sparse_pure)
+
+    for i in out_order:
+        cands_i = by_syn.get(1 << i, [])
+        translates_pool: List[int] = []
+        if cands_i:
+            for vec0, _ in cands_i[:4]:
+                translates_pool.extend(_all_coset_translates(vec0, m, limit=(n >> 3)))
+            rng.shuffle(translates_pool)
+        placed_r = False
+        if translates_pool:
+            # 1) Try packing into final cycle `last_readout_cyc`
+            for tv in translates_pool:
+                if (tv & last_readout_used) == 0:
+                    r_idx = c_perp_dim + len(readout_rows)
+                    readout_rows.append(tv | (1 << (n + i)))
+                    last_readout_cyc.append(r_idx)
+                    last_readout_used |= tv
+                    placed_r = True
+                    break
+            # 2) Else try absorbing into a sparse pure cycle (with room on inputs)
+            if not placed_r:
+                # Prefer sparse cycle with highest overlap with last_readout_used or smallest current size
+                cand_sp = sorted(range(len(sparse_pure)), key=lambda si: (-absorbed_flags[si], -popcount(late_absorb_used[si])))
+                for si in cand_sp:
+                    u_si = late_absorb_used[si]
+                    best_tv = None
+                    for tv in translates_pool:
+                        if (tv & u_si) == 0:
+                            best_tv = tv
+                            break
+                    if best_tv is not None:
+                        r_idx = c_perp_dim + len(readout_rows)
+                        readout_rows.append(best_tv | (1 << (n + i)))
+                        late_absorb_rows[si].append(r_idx)
+                        late_absorb_used[si] |= best_tv
+                        absorbed_flags[si] = True
+                        placed_r = True
+                        break
+            # 3) Else place in extra readout cycle
+            if not placed_r:
+                for ei, u_ex in enumerate(extra_readout_used):
+                    for tv in translates_pool:
+                        if (tv & u_ex) == 0:
+                            r_idx = c_perp_dim + len(readout_rows)
+                            readout_rows.append(tv | (1 << (n + i)))
+                            extra_readout_cycles[ei].append(r_idx)
+                            extra_readout_used[ei] |= tv
+                            placed_r = True
+                            break
+                    if placed_r:
+                        break
+                if not placed_r:
+                    tv0 = translates_pool[0]
+                    r_idx = c_perp_dim + len(readout_rows)
+                    readout_rows.append(tv0 | (1 << (n + i)))
+                    extra_readout_cycles.append([r_idx])
+                    extra_readout_used.append(tv0)
+                    placed_r = True
+        else:
+            if h_full_ns is None:
+                h_full_ns = gf2_nullspace(g_ext, n_tot)
+                for row in sorted(h_full_ns, key=popcount):
+                    hi = row >> n
+                    if popcount(hi) == 1:
+                        oi = hi.bit_length() - 1
+                        if oi not in readout_fallback:
+                            readout_fallback[oi] = row
+            r_row = readout_fallback.get(i)
+            if r_row is None:
+                piv_h: Dict[int, int] = {}
+                for row in h_full_ns:
+                    cur = row
+                    while cur:
+                        msb = cur.bit_length() - 1
+                        if msb in piv_h:
+                            cur ^= piv_h[msb]
+                        else:
+                            piv_h[msb] = cur
+                            break
+                r_row = piv_h[n + i]
+                for cp in c_perp_rows:
+                    if popcount(r_row ^ cp) < popcount(r_row):
+                        r_row ^= cp
+            r_idx = c_perp_dim + len(readout_rows)
+            readout_rows.append(r_row)
+            in_mask = r_row & ((1 << n) - 1)
+            if (in_mask & last_readout_used) == 0:
+                last_readout_cyc.append(r_idx)
+                last_readout_used |= in_mask
+            else:
+                extra_readout_cycles.append([r_idx])
+                extra_readout_used.append(in_mask)
+
+    h_rows = c_perp_rows + readout_rows
+    if len(h_rows) != n - r or gf2_rank(h_rows) != n - r:
+        raise ValueError("Pure-Z basis H failed rank check")
+
+    # Phase D: Hourglass assembly + fast local search over outer-cycle ordering for minimum V_run
+    dense_list = [idxs for _, idxs in dense_pure]
+    pure_only_sparse = [sparse_pure[si][1] for si in range(len(sparse_pure)) if not absorbed_flags[si]]
+    late_absorbed = [
+        sparse_pure[si][1] + late_absorb_rows[si] for si in range(len(sparse_pure)) if absorbed_flags[si]
+    ]
+    tail_readout = extra_readout_cycles + ([last_readout_cyc] if last_readout_cyc else [])
+
+    # Candidate initial hourglass orderings: split `pure_only_sparse` across left & right wings
+    best_score: Optional[Tuple[int, int]] = None
+    best_pack: Optional[List[List[int]]] = None
+    best_cexpr: Optional[List[int]] = None
+
+    def try_cand(cand_pack: List[List[int]]) -> bool:
+        nonlocal best_score, best_pack, best_cexpr
+        ev = _fast_pack_score(h_rows, cand_pack, n, k)
+        if ev is None:
+            return False
+        sc, cx = ev
+        if best_score is None or sc < best_score:
+            best_score = sc
+            best_pack = [list(c) for c in cand_pack]
+            best_cexpr = cx
+            return True
+        return False
+
+    n_sp = len(pure_only_sparse)
+    for split in range(n_sp + 1):
+        left = pure_only_sparse[:split]
+        right = list(reversed(pure_only_sparse[split:]))
+        try_cand(left + dense_list + right + late_absorbed + tail_readout)
+        if n_sp >= 2:
+            try_cand(list(reversed(left)) + dense_list + right + late_absorbed + tail_readout)
+
+    # Local adjacent-swap polish on all cycles except final `last_readout_cyc`
+    if best_pack is not None and len(best_pack) > 2:
+        improved = True
+        passes = 0
+        while improved and passes < 3:
+            improved = False
+            passes += 1
+            limit_sw = len(best_pack) - (1 if last_readout_cyc else 0)
+            for idx_s in range(limit_sw - 1):
+                trial = [list(c) for c in best_pack]
+                trial[idx_s], trial[idx_s + 1] = trial[idx_s + 1], trial[idx_s]
+                if try_cand(trial):
+                    improved = True
+
+    if best_pack is None or best_cexpr is None:
+        raise ValueError("Failed to find valid Pure-Z packing with right inverse")
+    return h_rows, best_pack, best_cexpr
+
+
 def _solve_right_inverse_for_pack(
     h_rows: Sequence[int],
     pack: Sequence[Sequence[int]],
@@ -684,13 +1246,9 @@ def compile_pure_z_projection_lppm(
     if rm_m is not None:
         pre_flats = _enumerate_rm2_3flats_by_syndrome(g1, rm_m)
         for r_idx in range(restarts):
-            h_rows, coset_grps = _build_rm_pure_z_basis(g1, g0, rm_m, rng, precomputed_flats=pre_flats)
-            if r_idx % 2 == 1:
-                h_rows = _reduce_hz_rows(h_rows, rng, passes=2)
-            pack = _pack_pure_z_cycles(h_rows, coset_grps, n, k, rng, separate_readout_tail=(r_idx % 3 != 2))
-            c_exprs = _solve_right_inverse_for_pack(h_rows, pack, n, k)
-            if c_exprs is None:
-                continue
+            h_rows, pack, c_exprs = _build_and_pack_rm_pure_z(
+                g1, g0, rm_m, rng, precomputed_flats=pre_flats
+            )
             fac, st = _emit_pure_z_schedule(
                 fid, desc, g1, g0, n, spec, h_rows, pack, c_exprs, w_pow, input_source, error_model_cfg, copies=copies
             )
