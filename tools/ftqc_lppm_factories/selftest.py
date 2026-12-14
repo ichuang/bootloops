@@ -34,6 +34,7 @@ from ftqc_lppm_factories.champion_wiring import (  # noqa: E402
     inspect_champion_dag,
 )
 from ftqc_lppm_factories.compiler import (  # noqa: E402
+    _audit_schedule_causality_strict,
     compile_css_factory,
     compile_symbol_ccz_factory,
     compress_lppm_schedule,
@@ -70,14 +71,25 @@ def leg_p0_purity_and_red_trigger() -> str:
     res = ast_zero_float_div_audit(pkg_dir)
     # Red trigger 1: float literal and `/` ast.Div in temp copy must raise ValueError!
     with tempfile.TemporaryDirectory(prefix="lppm_p0_red_") as tmp:
-        bad_py = Path(tmp).joinpath("bad.py")
-        bad_py.write_text("x = 1.0\ny = 3 / 2\n", encoding="utf-8")
-        caught_py = False
+        sub_flt = Path(tmp).joinpath("sub_flt")
+        sub_flt.mkdir()
+        sub_flt.joinpath("bad_flt.py").write_text("x = 1.0\n", encoding="utf-8")
+        caught_flt = False
         try:
-            ast_zero_float_div_audit(tmp)
+            ast_zero_float_div_audit(sub_flt)
         except ValueError:
-            caught_py = True
-        assert caught_py, "P0 AST scanner failed to reject float literal and ast.Div"
+            caught_flt = True
+        assert caught_flt, "P0 AST scanner failed to reject float literal"
+
+        sub_div = Path(tmp).joinpath("sub_div")
+        sub_div.mkdir()
+        sub_div.joinpath("bad_div.py").write_text("y = 3 / 2\n", encoding="utf-8")
+        caught_div = False
+        try:
+            ast_zero_float_div_audit(sub_div)
+        except ValueError:
+            caught_div = True
+        assert caught_div, "P0 AST scanner failed to reject ast.Div"
 
         bad_json = Path(tmp).joinpath("bad.json")
         bad_json.write_text('{"p": 0.001}\n', encoding="utf-8")
@@ -103,6 +115,9 @@ def leg_p1_exact_analytic_recovery() -> str:
     from ftqc_magic.catalog import get_catalog_factory
 
     # 1. bk_15_1_3_t: exact 35 p^3 + ... at p = 1/1000
+    assert QOmega8.inv_sqrt2().norm_sq() == Fraction(1, 2)
+    assert QOmega8.omega(1) * QOmega8.omega(3) == -QOmega8.one()
+
     bk = get_catalog_factory("bk_15_1_3_t")
     cert_bk = bk.evaluate_at_p("1/1000")[0]
     assert cert_bk.distance == 3 and cert_bk.leading_order_coeff == 35
@@ -188,8 +203,30 @@ def leg_p2_corruption_refusals_and_twins() -> str:
         caught_cold = True
     assert caught_cold, "P2 failed to refuse singular cold triples"
 
-    # Holdout guard refusal
+    # Holdout guard refusal (both metadata count and active PermissionError gate)
     assert len(HOLDOUT_BENCHMARKS) == 4 and len(TRAINING_BENCHMARKS) == 11
+    caught_hold = False
+    try:
+        evaluate_on_competition_verifier(Path("/nonexistent"), "04_chemistry_thc_512", "track2", Path("/none"), Path("/none"))
+    except PermissionError:
+        caught_hold = True
+    assert caught_hold, "P2 holdout gate failed to raise PermissionError"
+
+    # Strict classical-bit causality (< t) check: same-cycle cond on just-defined bit must fail!
+    clean_caus = {
+        "schedule": {
+            "output_qubits": ["q0"],
+            "output_pauli_frame": {"q0": {"X": "0", "Z": "sz0"}},
+            "syndrome_checks": [],
+            "cycles": [
+                {"t": 1, "alloc": [{"op": "RAW_T", "q": "q0", "input_idx": 0}], "ppms": [{"op": "PPM", "pauli": {"q0": "Z"}, "out": "sz0"}]},
+            ],
+        }
+    }
+    assert _audit_schedule_causality_strict(clean_caus) is True
+    bad_caus = json.loads(json.dumps(clean_caus))
+    bad_caus["schedule"]["cycles"][0]["post_clif"] = [{"op": "Z", "q": "q0", "cond": "sz0"}]
+    assert _audit_schedule_causality_strict(bad_caus) is False
     return "P2 clean qLDPC/W1-EC twins pass; cubic-parity, singular-cold & holdout refusals caught"
 
 
