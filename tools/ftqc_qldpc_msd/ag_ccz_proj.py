@@ -782,7 +782,10 @@ def harvest_ftqc_magic_galois_and_blocks() -> List[Dict[str, Any]]:
         (build_gf8_reed_solomon_ccz_factory, "gf8_rs_8_1_2_ccz", "CCZ"),
     ):
         fac = builder()
-        cz = solve_cz_free_powers(fac.output_rows, fac.check_rows, fac.n, powers=fac.gamma)
+        if hasattr(fac, "binarize"):
+            fac = fac.binarize()
+        powers_hint = getattr(fac, "gamma", None)
+        cz = solve_cz_free_powers(fac.output_rows, fac.check_rows, fac.n, powers=powers_hint)
         if cz is None:
             cz = solve_cz_free_powers(fac.output_rows, fac.check_rows, fac.n, powers=None)
         if cz is not None:
