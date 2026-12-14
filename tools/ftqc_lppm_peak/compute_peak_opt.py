@@ -1123,14 +1123,15 @@ def stagger_independent_waves(
     *,
     n_waves: int = 2,
     preserve_t_comp: bool = False,
+    stagger_delta: int = 0,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Pass 3A (Thm 2.3 + Thm 2.2a): stagger independent components or fanout waves cleanly."""
     comp = copy.deepcopy(compute_doc)
     if n_waves < 2:
         return comp, {"changed": False, "mode": "noop"}
 
-    # Try Theorem 2.2a |+> fanout wave partitioning first if applicable
-    fan_cand = _partition_x_fanout_waves(comp, n_waves, preserve_t_comp)
+    # Try Theorem 2.2a |+> fanout wave partitioning first if applicable (when full fold or preserve_t_comp)
+    fan_cand = _partition_x_fanout_waves(comp, n_waves, preserve_t_comp) if stagger_delta == 0 else None
     if fan_cand is not None:
         from .box_audit import compute_schedule_profile
 
@@ -1245,10 +1246,11 @@ def stagger_independent_waves(
             loads[b_idx] += max(1, wt)
 
         span = (t_comp - t_suf + 1)
-        new_t_comp = t_suf - 1 + span * len(waves)
+        step = min(span, stagger_delta) if stagger_delta > 0 else span
+        new_t_comp = t_comp + step * (len(waves) - 1)
         shifts: Dict[int, int] = {}
         for w_idx, idxs in enumerate(waves):
-            sh = w_idx * span
+            sh = w_idx * step
             for i in idxs:
                 shifts[id(op_items[i][2])] = sh
 
@@ -1509,4 +1511,174 @@ def stream_pack_compute(
         "after_Q_comp_peak": after_q_peak,
         "before_T_comp": orig_t_comp,
         "after_T_comp": new_t_comp,
+    }
+
+
+def shave_peak_magic_bursts(
+    compute_doc: Dict[str, Any],
+    *,
+    split_k: int = 2,
+    max_passes: int = 3,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Split peak-cycle in-cycle connected components into `split_k` atomic sub-cycles to shave Q_comp_peak."""
+    from .box_audit import compute_schedule_profile
+
+    cur = copy.deepcopy(compute_doc)
+    prof0 = compute_schedule_profile(cur)
+    orig_q = int(prof0["Q_comp_peak"])
+    orig_t = int(prof0["T_comp"])
+    if split_k < 2 or max_passes < 1 or not cur.get("cycles"):
+        return cur, {
+            "changed": False,
+            "before_Q_comp_peak": orig_q,
+            "after_Q_comp_peak": orig_q,
+            "before_T_comp": orig_t,
+            "after_T_comp": orig_t,
+            "passes": 0,
+        }
+
+    passes_done = 0
+    for _pass in range(max_passes):
+        prof_cur = compute_schedule_profile(cur)
+        pk_cur = int(prof_cur["Q_comp_peak"])
+        peak_ts = prof_cur.get("peak_cycles", [])
+        if not peak_ts:
+            break
+        t_pk = int(peak_ts[0])
+        cycles = cur["cycles"]
+        if t_pk < 1 or t_pk > len(cycles):
+            break
+        cyc_pk = cycles[t_pk - 1]
+        if int(cyc_pk["t"]) != t_pk:
+            break
+
+        # Collect all ops in cycle `t_pk` and partition by shared qubits / classical bits
+        ops: List[Tuple[str, int, Dict[str, Any], Set[str], int, int]] = []
+        for stage in ("alloc", "pre_clif", "ppms", "post_clif", "meas"):
+            for idx_st, op in enumerate(cyc_pk.get(stage, []) or []):
+                qs: Set[str] = set()
+                n_a = 0
+                n_m = 0
+                if stage == "alloc":
+                    q_list = [str(x) for x in (op["qubits"] if "qubits" in op else [op["q"]])]
+                    qs.update(q_list)
+                    n_a = len(q_list)
+                elif stage == "ppms":
+                    qs.update(str(q) for q in (op.get("pauli") or {}))
+                    qs.update(str(q) for q in (op.get("cond_pauli") or {}))
+                else:
+                    qs.add(str(op["q"]))
+                    if stage == "meas":
+                        n_m = 1
+                ops.append((stage, idx_st, op, qs, n_a, n_m))
+
+        if len(ops) < 2:
+            break
+
+        par = list(range(len(ops)))
+
+        def _find(x: int) -> int:
+            while par[x] != x:
+                par[x] = par[par[x]]
+                x = par[x]
+            return x
+
+        def _union(a: int, b: int) -> None:
+            ra, rb = _find(a), _find(b)
+            if ra != rb:
+                par[rb] = ra
+
+        owner_q: Dict[str, int] = {}
+        for i, (_st, _is, _op, qs, _na, _nm) in enumerate(ops):
+            for q in qs:
+                if q in owner_q:
+                    _union(i, owner_q[q])
+                else:
+                    owner_q[q] = i
+
+        comps: Dict[int, List[int]] = {}
+        for i in range(len(ops)):
+            comps.setdefault(_find(i), []).append(i)
+        if len(comps) < 2:
+            break
+
+        # Classify components: net-free first (0), balanced transient/magic across 0..k-1, pure-alloc last (k-1)
+        bins: List[List[int]] = [[] for _ in range(split_k)]
+        net_free_list: List[List[int]] = []
+        pure_alloc_list: List[List[int]] = []
+        trans_list: List[Tuple[int, int, List[int]]] = []
+        neutral_list: List[List[int]] = []
+
+        for g in comps.values():
+            na_g = sum(ops[i][4] for i in g)
+            nm_g = sum(ops[i][5] for i in g)
+            if nm_g > na_g:
+                net_free_list.append(g)
+            elif na_g > 0 and nm_g == 0:
+                pure_alloc_list.append(g)
+            elif na_g > 0 and nm_g > 0:
+                trans_list.append((-na_g, g[0], g))
+            else:
+                neutral_list.append(g)
+
+        for g in net_free_list:
+            bins[0].extend(g)
+        for g in neutral_list:
+            bins[0].extend(g)
+        for g in pure_alloc_list:
+            bins[split_k - 1].extend(g)
+
+        # Balance transient components evenly by allocation size across 0..split_k-1
+        trans_list.sort()
+        bin_loads = [sum(ops[i][4] - ops[i][5] for i in b_ops) for b_ops in bins]
+        bin_allocs = [sum(ops[i][4] for i in b_ops) for b_ops in bins]
+        for _neg_na, _first_i, g in trans_list:
+            # Prefer bin with smallest alloc weight so transient allocs spread uniformly across sub-cycles
+            best_b = min(range(split_k), key=lambda b_idx: (bin_allocs[b_idx], bin_loads[b_idx], b_idx))
+            bins[best_b].extend(g)
+            na_g = sum(ops[i][4] for i in g)
+            nm_g = sum(ops[i][5] for i in g)
+            bin_allocs[best_b] += na_g
+            bin_loads[best_b] += (na_g - nm_g)
+
+        non_empty = [sorted(b_ops) for b_ops in bins if b_ops]
+        if len(non_empty) < 2:
+            break
+
+        sub_cycles: List[Dict[str, Any]] = []
+        for idx_sub, op_idxs in enumerate(non_empty):
+            sc: Dict[str, Any] = {"t": t_pk + idx_sub}
+            for i in op_idxs:
+                st, _is, op, _qs, _na, _nm = ops[i]
+                sc.setdefault(st, []).append(copy.deepcopy(op))
+            sub_cycles.append(sc)
+
+        delta_t = len(sub_cycles) - 1
+        new_cycles: List[Dict[str, Any]] = []
+        for c in cycles[: t_pk - 1]:
+            new_cycles.append(copy.deepcopy(c))
+        new_cycles.extend(sub_cycles)
+        for c in cycles[t_pk:]:
+            c2 = copy.deepcopy(c)
+            c2["t"] = int(c2["t"]) + delta_t
+            new_cycles.append(c2)
+
+        cand = copy.deepcopy(cur)
+        cand["T_comp"] = len(new_cycles)
+        cand["cycles"] = new_cycles
+        prof_cand = compute_schedule_profile(cand)
+        if int(prof_cand["Q_comp_peak"]) < pk_cur:
+            cur = cand
+            passes_done += 1
+        else:
+            break
+
+    prof_final = compute_schedule_profile(cur)
+    return cur, {
+        "changed": bool(passes_done > 0),
+        "before_Q_comp_peak": orig_q,
+        "after_Q_comp_peak": int(prof_final["Q_comp_peak"]),
+        "before_T_comp": orig_t,
+        "after_T_comp": int(prof_final["T_comp"]),
+        "passes": passes_done,
     }

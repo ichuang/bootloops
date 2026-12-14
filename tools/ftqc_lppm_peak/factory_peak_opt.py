@@ -884,3 +884,755 @@ def optimize_factory_for_dag(
                 if not res.get("ok"):
                     return copy.deepcopy(fac)
     return best
+
+
+def _op_axis_on_q(op: Dict[str, Any], stage: str, q: str) -> str:
+    """Return conservative commuting axis ('Z', 'X', 'Y', 'I', or 'NONCOMM') for `op` on qubit `q`."""
+    if stage == "ppms":
+        if op.get("cond") or op.get("cond_pauli"):
+            return "NONCOMM"
+        pauli = op.get("pauli") or {}
+        pchar = pauli.get(q)
+        return str(pchar) if pchar in ("X", "Y", "Z") else "NONCOMM"
+    if stage in ("pre_clif", "post_clif"):
+        if op.get("cond"):
+            return "NONCOMM"
+        gates = op.get("gate")
+        glist = [gates] if isinstance(gates, str) else list(gates or [])
+        if all(g == "I" for g in glist):
+            return "I"
+        if all(g in ("I", "Z", "S", "Sdg") for g in glist):
+            return "Z"
+        if all(g in ("I", "X") for g in glist):
+            return "X"
+    return "NONCOMM"
+
+
+def _axes_commute(a: str, b: str) -> bool:
+    if a == "NONCOMM" or b == "NONCOMM":
+        return False
+    return a == "I" or b == "I" or a == b
+
+
+def _greedy_commuting_pack(
+    n_nodes: int,
+    nodes: Sequence[Dict[str, Any]],
+    preds: Sequence[List[Tuple[int, int]]],
+    succs: Sequence[List[Tuple[int, int]]],
+    alloc_groups: Sequence[Dict[str, Any]],
+    alloc_gid_of: Dict[str, int],
+    out_set: Set[str],
+    w_cap: int,
+    t_cap: int,
+    sym_guard: bool,
+    rng: random.Random,
+) -> Optional[List[int]]:
+    """Fast commuting-aware list scheduler respecting non-commuting edges, cond bits, and PPM disjointness."""
+    rem_preds = [len(preds[i]) for i in range(n_nodes)]
+    earliest = [1] * n_nodes
+    ready = [i for i in range(n_nodes) if rem_preds[i] == 0]
+    t_of = [0] * n_nodes
+    live_gids: Set[int] = set()
+    live_q: Set[str] = set()
+    rem_ops_q: Dict[str, int] = {}
+    for nd in nodes:
+        for q in nd["qs"]:
+            rem_ops_q[q] = rem_ops_q.get(q, 0) + 1
+    used_gids = {alloc_gid_of[q] for nd in nodes for q in nd["qs"] if q in alloc_gid_of}
+    for gid in range(len(alloc_groups)):
+        if gid not in used_gids:
+            live_gids.add(gid)
+            live_q.update(alloc_groups[gid]["qs"])
+
+    unsched = n_nodes
+    cur_t = 1
+    while unsched > 0:
+        if cur_t > t_cap:
+            return None
+        used_ppm_q: Set[str] = set()
+        freed_q: Set[str] = set()
+        ops_at_t = 0
+        while True:
+            best_i = -1
+            best_key = None
+            best_need_g: Set[int] = set()
+            best_born: Set[str] = set()
+            for i in ready:
+                if earliest[i] > cur_t:
+                    continue
+                nd = nodes[i]
+                if nd["stage"] == "ppms" and (nd["qs"] & used_ppm_q):
+                    continue
+                need_g = {
+                    alloc_gid_of[q] for q in nd["qs"]
+                    if q in alloc_gid_of and alloc_gid_of[q] not in live_gids
+                }
+                if sym_guard and cur_t >= t_cap and any(alloc_groups[g]["is_magic"] for g in need_g):
+                    continue
+                born = {q for gid in need_g for q in alloc_groups[gid]["qs"]} - live_q
+                n_new = len(born)
+                if n_new > 0 and ops_at_t > 0 and (len(live_q) + n_new) > w_cap:
+                    continue
+                if n_new > 0 and (len(live_q) + n_new) > w_cap + 64 and cur_t < t_cap:
+                    pass
+                unlocks = sum(1 for q in nd["qs"] if rem_ops_q[q] == 1 and q not in out_set)
+                tier = 0 if (n_new == 0 and unlocks > 0) else (1 if n_new == 0 else 2)
+                tie = rng.randrange(1024)
+                key = (tier, -unlocks, n_new, nd["rank"], tie, i)
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best_i = i
+                    best_need_g = need_g
+                    best_born = born
+            if best_i < 0:
+                break
+            ready.remove(best_i)
+            t_of[best_i] = cur_t
+            ops_at_t += 1
+            unsched -= 1
+            nd = nodes[best_i]
+            for gid in best_need_g:
+                live_gids.add(gid)
+            live_q.update(best_born)
+            if nd["stage"] == "ppms":
+                used_ppm_q.update(nd["qs"])
+            for q in nd["qs"]:
+                rem_ops_q[q] -= 1
+                if rem_ops_q[q] == 0 and q not in out_set and not nd["term_q_set"] and q not in nd["cond_wait_qs"]:
+                    freed_q.add(q)
+            for nxt, gap in succs[best_i]:
+                if cur_t + gap > earliest[nxt]:
+                    earliest[nxt] = cur_t + gap
+                rem_preds[nxt] -= 1
+                if rem_preds[nxt] == 0:
+                    ready.append(nxt)
+        live_q.difference_update(freed_q)
+        cur_t += 1
+    return t_of
+
+
+def optimize_factory_commuting_pool(
+    fac: Dict[str, Any],
+    *,
+    seeds: Sequence[int] = (20261212, 20261213, 20261214, 20261215),
+    budget_iters: int = 1500,
+    v_cap_num: int = 125,
+    v_cap_den: int = 100,
+    t_max_extra: int = 4,
+    pinned_ids: Optional[Set[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Optimize commuting PPM/Clifford factory schedules cleanly using integer LAHC + commuting pack."""
+    if pinned_ids is None:
+        pinned_ids = set(PINNED_BUNDLE_IDS)
+    if str(fac["id"]) in pinned_ids:
+        return [copy.deepcopy(fac)]
+
+    sch = fac.get("schedule", {})
+    cycles = sch.get("cycles", [])
+    orig_t = int(sch.get("T_run", len(cycles)))
+    if orig_t < 1 or not cycles:
+        return [copy.deepcopy(fac)]
+    out_set = {str(q) for q in sch.get("output_qubits", [])}
+    sym_guard = fac.get("error_model", {}).get("method") == "symbol_macwilliams"
+    orig_v, _, orig_w = _schedule_volume(fac)
+
+    # Identify which meas output bits are read anywhere by active ops or endpoint frames
+    active_read_bits: Set[str] = set()
+    for cyc in cycles:
+        for stage in ("pre_clif", "ppms", "post_clif", "meas"):
+            for op in cyc.get(stage, []) or []:
+                _, rbits, _ = _op_qubits_and_bits(op)
+                active_read_bits.update(rbits)
+
+    # Collect alloc groups
+    alloc_groups: List[Dict[str, Any]] = []
+    alloc_gid_of: Dict[str, int] = {}
+    stage_ranks = {"pre_clif": 1, "ppms": 2, "post_clif": 3, "meas": 4}
+    raw_ops: List[Dict[str, Any]] = []
+    meas_by_q: Dict[str, Dict[str, Any]] = {}
+    last_ppm_t_on_q: Dict[str, int] = {}
+    max_rank_on_q: Dict[str, Tuple[int, int]] = {}
+    all_q_set: Set[str] = set()
+
+    for cyc in cycles:
+        tc = int(cyc["t"])
+        for op in cyc.get("alloc", []) or []:
+            qs = [str(q) for q in (op["qubits"] if "qubits" in op else [op["q"]])]
+            gid = len(alloc_groups)
+            alloc_groups.append({
+                "orig_t": tc,
+                "op": copy.deepcopy(op),
+                "qs": set(qs),
+                "is_magic": op.get("op") in ("RAW_T", "MAGIC_IN"),
+            })
+            for q in qs:
+                alloc_gid_of[q] = gid
+                all_q_set.add(q)
+        for stage in ("pre_clif", "ppms", "post_clif", "meas"):
+            rk = stage_ranks[stage]
+            for idx_in_st, op in enumerate(cyc.get(stage, []) or []):
+                qs, rbits, pbits = _op_qubits_and_bits(op)
+                all_q_set.update(qs)
+                for q in qs:
+                    cur_mr = max_rank_on_q.get(q, (0, 0))
+                    if (tc, rk) > cur_mr:
+                        max_rank_on_q[q] = (tc, rk)
+                if stage == "ppms":
+                    for q in qs:
+                        if tc > last_ppm_t_on_q.get(q, 0):
+                            last_ppm_t_on_q[q] = tc
+                raw_ops.append({
+                    "orig_t": tc,
+                    "rank": rk,
+                    "idx_in_st": idx_in_st,
+                    "stage": stage,
+                    "op": copy.deepcopy(op),
+                    "qs": qs,
+                    "rbits": rbits,
+                    "pbits": pbits,
+                })
+
+    if not raw_ops:
+        return [copy.deepcopy(fac)]
+
+    # Attach leading unconditional diagonal pre_clif (Z/S/Sdg/I with no prior ops on q and >=1 later op on q)
+    # and terminal post_clif + terminal meas onto qubit lifetime endpoints so they float JIT cleanly.
+    other_ops_by_q: Dict[str, List[Tuple[int, int]]] = {}
+    for item in raw_ops:
+        if item["stage"] not in ("alloc", "meas"):
+            for q in item["qs"]:
+                other_ops_by_q.setdefault(q, []).append((item["orig_t"], item["rank"]))
+    for q in other_ops_by_q:
+        other_ops_by_q[q].sort()
+
+    lead_pre_fixups: Dict[str, List[Dict[str, Any]]] = {}
+    term_fixups: Dict[str, List[Dict[str, Any]]] = {}
+    term_meas: Dict[str, Dict[str, Any]] = {}
+    nodes: List[Dict[str, Any]] = []
+    for item in raw_ops:
+        st = item["stage"]
+        op = item["op"]
+        if st == "pre_clif":
+            q = str(op["q"])
+            ax = _op_axis_on_q(op, "pre_clif", q)
+            q_evs = other_ops_by_q.get(q, [])
+            # First active op on q and has at least one subsequent PPM on q
+            has_later_ppm = any(
+                it2["stage"] == "ppms" and q in it2["qs"] and (it2["orig_t"], it2["rank"]) > (item["orig_t"], item["rank"])
+                for it2 in raw_ops
+            )
+            if ax in ("I", "Z") and not op.get("cond") and q_evs and q_evs[0] == (item["orig_t"], item["rank"]) and has_later_ppm:
+                lead_pre_fixups.setdefault(q, []).append(op)
+                continue
+        if st == "meas":
+            q = str(op["q"])
+            ob = str(op.get("out", ""))
+            if ob and ob not in active_read_bits and q not in out_set:
+                term_meas[q] = op
+                continue
+        if st == "post_clif":
+            q = str(op["q"])
+            # Terminal post_clif: at or after last PPM on q, with no subsequent non-meas ops on q,
+            # and same qubit's meas is terminal
+            if (
+                q not in out_set
+                and item["orig_t"] >= last_ppm_t_on_q.get(q, 0)
+                and item["orig_t"] == max_rank_on_q.get(q, (0, 0))[0]
+                and (not any(
+                    it2["stage"] == "ppms" and q in it2["qs"] and it2["orig_t"] > item["orig_t"]
+                    for it2 in raw_ops
+                ))
+            ):
+                # Also verify no cond bit is read elsewhere; post_clif has no out bit
+                term_fixups.setdefault(q, []).append(op)
+                continue
+        item_c = dict(item)
+        item_c["idx"] = len(nodes)
+        item_c["term_q_set"] = set()
+        item_c["cond_wait_qs"] = set()
+        nodes.append(item_c)
+
+    # Verify every non-out meas we skipped matched term_meas cleanly
+    # (If a terminal post_clif exists on q where meas WAS kept as active node, put it back to active nodes)
+    re_add_qs = [q for q in term_fixups if q not in term_meas]
+    if re_add_qs:
+        return [copy.deepcopy(fac)]
+
+    n_nodes = len(nodes)
+    if n_nodes == 0:
+        return [copy.deepcopy(fac)]
+
+    # Build exact commuting-aware precedence DAG
+    by_q_nodes: Dict[str, List[int]] = {}
+    prod_of_bit: Dict[str, int] = {}
+    for i, nd in enumerate(nodes):
+        for q in nd["qs"]:
+            by_q_nodes.setdefault(q, []).append(i)
+        for b in nd["pbits"]:
+            prod_of_bit[b] = i
+
+    edge_map: Dict[Tuple[int, int], int] = {}
+
+    def _add_edge(u: int, v: int, gap: int) -> None:
+        if u == v:
+            return
+        prev = edge_map.get((u, v))
+        if prev is None or gap > prev:
+            edge_map[(u, v)] = gap
+
+    for q, idxs in by_q_nodes.items():
+        # Preserve causal order between any pair on q that do NOT commute
+        m = len(idxs)
+        for a_i in range(m):
+            u = idxs[a_i]
+            nu = nodes[u]
+            ax_u = _op_axis_on_q(nu["op"], nu["stage"], q)
+            for b_i in range(a_i + 1, m):
+                v = idxs[b_i]
+                nv = nodes[v]
+                ax_v = _op_axis_on_q(nv["op"], nv["stage"], q)
+                if not _axes_commute(ax_u, ax_v):
+                    gap = 1 if (nu["stage"] == "ppms" and nv["stage"] == "ppms") or (nu["orig_t"] < nv["orig_t"] and nu["rank"] >= nv["rank"]) or (nu["stage"] == "post_clif" and nv["stage"] == "ppms") else 0
+                    _add_edge(u, v, gap)
+                elif nu["stage"] == "pre_clif" and nv["stage"] == "ppms" and a_i == 0:
+                    # Anchor diagonal init pre_clif before first PPM on q (gap=0 keeps it JIT in same cycle)
+                    pass
+
+    for v, nv in enumerate(nodes):
+        for b in nv["rbits"]:
+            if b in prod_of_bit:
+                _add_edge(prod_of_bit[b], v, 1)
+
+    preds: List[List[Tuple[int, int]]] = [[] for _ in range(n_nodes)]
+    succs: List[List[Tuple[int, int]]] = [[] for _ in range(n_nodes)]
+    for (u, v), gap in edge_map.items():
+        succs[u].append((v, gap))
+        preds[v].append((u, gap))
+
+    # Map terminal qubit rbits (bits needed by term_fixups[q] or term_meas[q]) -> list of q
+    term_rbits_by_q: Dict[str, Set[int]] = {}
+    term_readers_of_node: List[Set[str]] = [set() for _ in range(n_nodes)]
+    for q in all_q_set:
+        if q in out_set:
+            continue
+        rbs: Set[str] = set()
+        for fop in term_fixups.get(q, ()):
+            _, rb, _ = _op_qubits_and_bits(fop)
+            rbs.update(rb)
+        if q in term_meas:
+            _, rb, _ = _op_qubits_and_bits(term_meas[q])
+            rbs.update(rb)
+        pnodes = {prod_of_bit[b] for b in rbs if b in prod_of_bit}
+        if pnodes:
+            term_rbits_by_q[q] = pnodes
+            for pn in pnodes:
+                term_readers_of_node[pn].add(q)
+
+    # Precompute sibling qubits in the same alloc group for fast O(1) birth_t eval
+    alloc_peers: Dict[str, Set[str]] = {}
+    for g in alloc_groups:
+        qs_g = set(g["qs"])
+        for q in qs_g:
+            alloc_peers[q] = qs_g
+
+    all_qs_list = sorted(all_q_set)
+    ppm_idxs = [i for i, nd in enumerate(nodes) if nd["stage"] == "ppms"]
+    move_idxs = [i for i in range(n_nodes) if nodes[i]["stage"] == "ppms"]
+    if not move_idxs:
+        return [copy.deepcopy(fac)]
+    sym_banned_qs = {q for g in alloc_groups if sym_guard and g["is_magic"] for q in g["qs"]}
+
+    # Fast exact LAHC evaluator + reconstructor for target cycle horizon `T_target`
+    def _run_lahc(t_init: List[int], t_target: int, rng: random.Random, iters: int) -> Tuple[List[int], int, int, int]:
+        t_of = list(t_init)
+        # ppm_at[(q, t)] -> node idx or -1
+        ppm_at: Dict[str, List[int]] = {q: [-1] * (t_target + 1) for q in all_qs_list}
+        ops_ts_q: Dict[str, List[int]] = {q: [] for q in all_qs_list}
+        for i, tc in enumerate(t_of):
+            nd = nodes[i]
+            for q in nd["qs"]:
+                ops_ts_q[q].append(tc)
+                if nd["stage"] == "ppms":
+                    ppm_at[q][tc] = i
+
+        q_span: Dict[str, Tuple[int, int]] = {}
+        occ = [0] * (t_target + 2)
+
+        def _compute_q_interval(q: str) -> Tuple[int, int]:
+            peers = alloc_peers.get(q, (q,))
+            b_t = t_target + 1
+            for pq in peers:
+                ts_pq = ops_ts_q.get(pq)
+                if ts_pq:
+                    mn = min(ts_pq)
+                    if mn < b_t:
+                        b_t = mn
+            if b_t > t_target:
+                b_t = 1
+            if q in out_set:
+                d_t = t_target
+            else:
+                ts_q = ops_ts_q.get(q)
+                d_t = max(ts_q) if ts_q else b_t
+                pnodes = term_rbits_by_q.get(q)
+                if pnodes:
+                    for pn in pnodes:
+                        req = t_of[pn] + 1
+                        if req > d_t:
+                            d_t = req
+                if d_t > t_target:
+                    d_t = t_target
+                if d_t < b_t:
+                    d_t = b_t
+            return b_t, d_t
+
+        for q in all_qs_list:
+            bq, dq = _compute_q_interval(q)
+            q_span[q] = (bq, dq)
+            for t in range(bq, dq + 1):
+                occ[t] += 1
+
+        def _obj_from_occ(oc: List[int]) -> Tuple[int, int, int, int]:
+            wp = 0
+            vr = 0
+            sq = 0
+            for t in range(1, t_target + 1):
+                v = oc[t]
+                if v > wp:
+                    wp = v
+                vr += v
+                sq += v * v
+            v_over = max(0, vr * v_cap_den - orig_v * v_cap_num)
+            return (v_over, wp * t_target, wp, sq, vr)
+
+        cur_obj = _obj_from_occ(occ)
+        best_t = list(t_of)
+        best_obj = cur_obj
+        lahc_L = 32
+        lahc_buf = [cur_obj] * lahc_L
+
+        def _bounds(i: int, skip_idx: int = -1) -> Tuple[int, int]:
+            lb = 1
+            ub = t_target - 1 if (sym_guard and bool(nodes[i]["qs"] & sym_banned_qs) and len(alloc_peers[next(iter(nodes[i]["qs"] & sym_banned_qs))]) == 1) else t_target
+            for u, gap in preds[i]:
+                if u != skip_idx:
+                    cand_lb = t_of[u] + gap
+                    if cand_lb > lb:
+                        lb = cand_lb
+            for v, gap in succs[i]:
+                if v != skip_idx:
+                    cand_ub = t_of[v] - gap
+                    if cand_ub < ub:
+                        ub = cand_ub
+            if term_readers_of_node[i]:
+                # Terminal meas/post_clif on reader qubits cannot exceed t_target
+                if t_target - 1 < ub:
+                    ub = t_target - 1
+            return lb, ub
+
+        def _affected_qs(idxs_changed: Sequence[int]) -> Set[str]:
+            aff: Set[str] = set()
+            for ii in idxs_changed:
+                for q in nodes[ii]["qs"]:
+                    aff.update(alloc_peers.get(q, (q,)))
+                aff.update(term_readers_of_node[ii])
+            return aff
+
+        for step in range(iters):
+            # 60% peak-guided node pick, 40% uniform random PPM
+            if rng.randrange(10) < 6:
+                cur_wp = max(occ[1 : t_target + 1])
+                peak_ts = [t for t in range(1, t_target + 1) if occ[t] >= cur_wp - 1]
+                t_pick = peak_ts[rng.randrange(len(peak_ts))] if peak_ts else rng.randint(1, t_target)
+                cand_u = [
+                    u for u in move_idxs
+                    if any(q_span[q][0] <= t_pick <= q_span[q][1] for q in nodes[u]["qs"])
+                ]
+                u = cand_u[rng.randrange(len(cand_u))] if cand_u else move_idxs[rng.randrange(len(move_idxs))]
+            else:
+                u = move_idxs[rng.randrange(len(move_idxs))]
+
+            tu = t_of[u]
+            lb_u, ub_u = _bounds(u)
+            if lb_u > ub_u:
+                continue
+
+            # Try single move or commuting swap with a blocking PPM on u's qubits
+            t_try = rng.randint(lb_u, ub_u)
+            if t_try == tu:
+                continue
+
+            u_qs = nodes[u]["qs"]
+            blockers = {ppm_at[q][t_try] for q in u_qs if ppm_at[q][t_try] >= 0 and ppm_at[q][t_try] != u}
+            swap_v = -1
+            if not blockers:
+                moves = ((u, t_try),)
+            elif len(blockers) == 1:
+                v = next(iter(blockers))
+                if nodes[v]["stage"] != "ppms":
+                    continue
+                lb_v, ub_v = _bounds(v, skip_idx=u)
+                if tu < lb_v or tu > ub_v:
+                    continue
+                # Ensure u doesn't read/produce condition to v in wrong order if adjacent
+                bad_edge = False
+                for nxt, gap in succs[u]:
+                    if nxt == v and tu + gap > t_try:
+                        bad_edge = True
+                        break
+                for nxt, gap in succs[v]:
+                    if nxt == u and t_try + gap > tu:
+                        bad_edge = True
+                        break
+                if bad_edge:
+                    continue
+                v_qs = nodes[v]["qs"]
+                # Check disjointness of v at tu (excluding u) and u at t_try (excluding v)
+                ok_disjoint = True
+                for q in v_qs:
+                    occ_id = ppm_at[q][tu]
+                    if occ_id >= 0 and occ_id != u and occ_id != v:
+                        ok_disjoint = False
+                        break
+                if not ok_disjoint:
+                    continue
+                swap_v = v
+                moves = ((u, t_try), (v, tu))
+            else:
+                continue
+
+            # Apply tentative move
+            aff_qs = _affected_qs([m[0] for m in moves])
+            old_t_map = {m[0]: t_of[m[0]] for m in moves}
+            old_spans = {q: q_span[q] for q in aff_qs}
+            for mi, nt in moves:
+                ot = old_t_map[mi]
+                t_of[mi] = nt
+                for q in nodes[mi]["qs"]:
+                    ops_ts_q[q].remove(ot)
+                    ops_ts_q[q].append(nt)
+                    if nodes[mi]["stage"] == "ppms":
+                        ppm_at[q][ot] = -1
+            for mi, nt in moves:
+                if nodes[mi]["stage"] == "ppms":
+                    for q in nodes[mi]["qs"]:
+                        ppm_at[q][nt] = mi
+
+            sym_bad = False
+            if sym_guard:
+                for q in aff_qs:
+                    if q in sym_banned_qs:
+                        peers = alloc_peers[q]
+                        if min(min(ops_ts_q[pq]) for pq in peers if ops_ts_q[pq]) >= t_target:
+                            sym_bad = True
+                            break
+
+            if not sym_bad:
+                for q in aff_qs:
+                    bq_old, dq_old = old_spans[q]
+                    bq_new, dq_new = _compute_q_interval(q)
+                    q_span[q] = (bq_new, dq_new)
+                    for tt in range(bq_old, dq_old + 1):
+                        occ[tt] -= 1
+                    for tt in range(bq_new, dq_new + 1):
+                        occ[tt] += 1
+                new_obj = _obj_from_occ(occ)
+                h_idx = step % lahc_L
+                if new_obj <= cur_obj or new_obj <= lahc_buf[h_idx]:
+                    cur_obj = new_obj
+                    if new_obj < best_obj:
+                        best_obj = new_obj
+                        best_t = list(t_of)
+                    lahc_buf[h_idx] = cur_obj
+                    continue
+                # Revert occ & spans
+                for q in aff_qs:
+                    bq_new, dq_new = q_span[q]
+                    bq_old, dq_old = old_spans[q]
+                    for tt in range(bq_new, dq_new + 1):
+                        occ[tt] -= 1
+                    for tt in range(bq_old, dq_old + 1):
+                        occ[tt] += 1
+                    q_span[q] = old_spans[q]
+
+            # Revert moves
+            for mi, nt in moves:
+                if nodes[mi]["stage"] == "ppms":
+                    for q in nodes[mi]["qs"]:
+                        ppm_at[q][nt] = -1
+            for mi, ot in old_t_map.items():
+                nt = t_of[mi]
+                t_of[mi] = ot
+                for q in nodes[mi]["qs"]:
+                    ops_ts_q[q].remove(nt)
+                    ops_ts_q[q].append(ot)
+                    if nodes[mi]["stage"] == "ppms":
+                        ppm_at[q][ot] = mi
+
+        occ_b = [0] * (t_target + 2)
+        for q in all_qs_list:
+            peers = alloc_peers.get(q, (q,))
+            b_t = min(
+                (min(best_t[ii] for ii in range(n_nodes) if pq in nodes[ii]["qs"]) for pq in peers if any(pq in nodes[ii]["qs"] for ii in range(n_nodes))),
+                default=1,
+            )
+            if q in out_set:
+                d_t = t_target
+            else:
+                d_t = max((best_t[ii] for ii in range(n_nodes) if q in nodes[ii]["qs"]), default=b_t)
+                for pn in term_rbits_by_q.get(q, ()):
+                    if best_t[pn] + 1 > d_t:
+                        d_t = best_t[pn] + 1
+                d_t = min(t_target, max(b_t, d_t))
+            for tt in range(b_t, d_t + 1):
+                occ_b[tt] += 1
+        return best_t, max(occ_b[1 : t_target + 1]), t_target, sum(occ_b[1 : t_target + 1])
+
+    def _build_fac(t_of: List[int], t_target: int) -> Optional[Dict[str, Any]]:
+        new_cycles: List[Dict[str, Any]] = [{"t": t} for t in range(1, t_target + 1)]
+        first_op_q: Dict[str, int] = {}
+        last_op_q: Dict[str, int] = {}
+        bit_t: Dict[str, int] = {}
+
+        # Sort active nodes cleanly preserving original intra-cycle order on equal (t, rank)
+        for i in sorted(range(n_nodes), key=lambda k: (t_of[k], nodes[k]["rank"], nodes[k]["orig_t"], nodes[k]["idx_in_st"])):
+            nd = nodes[i]
+            tc = t_of[i]
+            new_cycles[tc - 1].setdefault(nd["stage"], []).append(copy.deepcopy(nd["op"]))
+            for q in nd["qs"]:
+                if q not in first_op_q or tc < first_op_q[q]:
+                    first_op_q[q] = tc
+                if q not in last_op_q or tc > last_op_q[q]:
+                    last_op_q[q] = tc
+            for b in nd["pbits"]:
+                bit_t[b] = tc
+
+        for g in alloc_groups:
+            bt = min((first_op_q[q] for q in g["qs"] if q in first_op_q), default=1)
+            new_cycles[bt - 1].setdefault("alloc", []).append(copy.deepcopy(g["op"]))
+        for q in sorted(lead_pre_fixups):
+            ft = first_op_q.get(q, 1)
+            for lpop in lead_pre_fixups[q]:
+                new_cycles[ft - 1].setdefault("pre_clif", []).append(copy.deepcopy(lpop))
+
+        for q in sorted(term_meas):
+            mop = copy.deepcopy(term_meas[q])
+            t_end = last_op_q.get(q, 1)
+            for fop in term_fixups.get(q, ()):
+                _, rb, _ = _op_qubits_and_bits(fop)
+                for b in rb:
+                    if b in bit_t and bit_t[b] + 1 > t_end:
+                        t_end = bit_t[b] + 1
+            _, rb_m, _ = _op_qubits_and_bits(mop)
+            for b in rb_m:
+                if b in bit_t and bit_t[b] + 1 > t_end:
+                    t_end = bit_t[b] + 1
+            if t_end > t_target:
+                return None
+            for fop in term_fixups.get(q, ()):
+                new_cycles[t_end - 1].setdefault("post_clif", []).append(copy.deepcopy(fop))
+            new_cycles[t_end - 1].setdefault("meas", []).append(mop)
+
+        cand = copy.deepcopy(fac)
+        cand["schedule"]["T_run"] = t_target
+        cand["schedule"]["cycles"] = new_cycles
+        cand = _normalize_endpoints(cand, pinned_ids=pinned_ids, sym_guard=sym_guard)
+        if _audit_schedule_causality_strict(cand) and (not sym_guard or _passes_symbol_late_alloc_guard(cand)):
+            return cand
+        return None
+
+    # Build starting schedules across feasible T_target values
+    max_q_deg = max((sum(1 for i in by_q_nodes[q] if nodes[i]["stage"] == "ppms") for q in by_q_nodes), default=1)
+    t_grid: List[int] = [orig_t]
+    if max_q_deg < orig_t:
+        t_grid.append(max_q_deg)
+        if max_q_deg + 1 < orig_t:
+            t_grid.append(max_q_deg + 1)
+    for dt in range(1, t_max_extra + 1):
+        if dt <= 4 or dt in (6, 8, 12, 16):
+            t_grid.append(orig_t + dt)
+    t_grid = list(dict.fromkeys(t_grid))
+
+    starts_by_t: Dict[int, List[List[int]]] = {orig_t: [[nd["orig_t"] for nd in nodes]]}
+    for t_tgt in t_grid:
+        if t_tgt > orig_t:
+            starts_by_t.setdefault(t_tgt, []).append([nd["orig_t"] for nd in nodes])
+
+    # Add greedy commuting list-packed starts
+    avg_w = max(1, (orig_v + orig_t - 1) // orig_t)
+    for w_try in sorted({max(1, (orig_w * pct) // 100) for pct in (60, 75, 85, 92)} | {avg_w, orig_w + 4}):
+        t_lim = orig_t + max(4, t_max_extra)
+        g_t = _greedy_commuting_pack(
+            n_nodes, nodes, preds, succs, alloc_groups, alloc_gid_of, out_set,
+            w_try, t_lim, sym_guard, random.Random(seeds[0] + w_try),
+        )
+        if g_t is not None:
+            actual_t = max(max(g_t), orig_t if sym_guard else 1)
+            # Check valid terminal post_clif/meas bound inside actual_t
+            max_end = actual_t
+            bit_prod_g = {b: g_t[nd["idx"]] for nd in nodes for b in nd["pbits"]}
+            for q in term_meas:
+                for fop in term_fixups.get(q, ()):
+                    _, rb, _ = _op_qubits_and_bits(fop)
+                    for b in rb:
+                        if b in bit_prod_g and bit_prod_g[b] + 1 > max_end:
+                            max_end = bit_prod_g[b] + 1
+            if sym_guard:
+                max_b_magic = max(
+                    (min(g_t[i] for q in g["qs"] for i in by_q_nodes.get(q, ()) if g_t[i] > 0) for g in alloc_groups if g["is_magic"] and any(q in by_q_nodes for q in g["qs"])),
+                    default=0,
+                )
+                if max_b_magic >= max_end:
+                    max_end = max_b_magic + 1
+            if max_end <= orig_t + max(8, t_max_extra):
+                starts_by_t.setdefault(max_end, []).append(g_t)
+
+    pool: Dict[Tuple[int, int, int], Dict[str, Any]] = {(orig_w, orig_t, orig_v): copy.deepcopy(fac)}
+    for t_tgt in sorted(starts_by_t):
+        inits = starts_by_t[t_tgt][:3]
+        for s_idx, t_init in enumerate(inits):
+            for sd in seeds[: (2 if len(starts_by_t) > 3 else len(seeds))]:
+                rng = random.Random(sd + 131 * t_tgt + 17 * s_idx)
+                bt, _bw, _bt, _bv = _run_lahc(t_init, t_tgt, rng, budget_iters)
+                cand = _build_fac(bt, t_tgt)
+                if cand is None:
+                    continue
+                cv, ct, cw = _schedule_volume(cand)
+                if cv * v_cap_den <= orig_v * v_cap_num:
+                    wtv = (cw, ct, cv)
+                    if wtv not in pool:
+                        pool[wtv] = cand
+
+    return list(pool.values())
+
+
+def optimize_factory_commuting_ppm(
+    fac: Dict[str, Any],
+    *,
+    seeds: Sequence[int] = (20261212, 20261213, 20261214, 20261215),
+    budget_iters: int = 1500,
+    mode: str = "wt",
+    v_cap_num: int = 115,
+    v_cap_den: int = 100,
+    t_max_extra: int = 0,
+    pinned_ids: Optional[Set[str]] = None,
+) -> Dict[str, Any]:
+    """Return best commuting-PPM factory schedule for `mode='wt'` (min W*T) or `mode='w_min'` (min W)."""
+    cands = optimize_factory_commuting_pool(
+        fac,
+        seeds=seeds,
+        budget_iters=budget_iters,
+        v_cap_num=v_cap_num,
+        v_cap_den=v_cap_den,
+        t_max_extra=t_max_extra,
+        pinned_ids=pinned_ids,
+    )
+    if mode == "w_min":
+        def _key_w(c: Dict[str, Any]) -> Tuple[int, int, int]:
+            v, t, w = _schedule_volume(c)
+            return (w, w * t, v)
+        return min(cands, key=_key_w)
+    def _key_wt(c: Dict[str, Any]) -> Tuple[int, int, int]:
+        v, t, w = _schedule_volume(c)
+        return (w * t, w, v)
+    return min(cands, key=_key_wt)

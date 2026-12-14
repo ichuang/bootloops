@@ -31,11 +31,14 @@ from ftqc_lppm_peak import (  # noqa: E402
     find_comp_root,
     jit_delay_allocs,
     joint_optimize_buffer_and_jit,
+    optimize_factory_commuting_ppm,
     optimize_factory_for_dag,
     optimize_factory_peak,
     pinned_factory_ids,
     refactor_xppm_accumulators,
     retime_dag_buffers,
+    rewire_dag_chronological,
+    shave_peak_magic_bursts,
     stagger_independent_waves,
     stream_pack_compute,
     stream_pack_factory,
@@ -579,7 +582,7 @@ def leg_p1_planted_recovery() -> str:
     b_j0 = audit_box_decomposition(dag_b, comp_b, batch_errs=berrs_b)
     b_j1 = audit_box_decomposition(jdag_b, jcomp_b, batch_errs=berrs_b)
     assert b_j1["V_box"] <= b_j0["V_box"] and b_j1["Q_box"] <= b_j0["Q_box"], f"JointBuf regressed: {b_j0} -> {b_j1}"
-    assert jmeta_b["mode"] in ("orig", "retime_only", "init_jit_retime", "all_jit_retime")
+    assert jmeta_b["mode"] in ("orig", "retime_only", "init_jit_retime", "all_jit_retime", "win_rewire", "orig_rewire")
     # 1i. Inter-stage causality repair when downstream L2 T_run grows (no rollback to invalid orig)
     f_l1_c = copy.deepcopy(f_l1)
     f_l2_c = copy.deepcopy(f_l2)
@@ -619,7 +622,176 @@ def leg_p1_planted_recovery() -> str:
     td_l1_j = next(int(b["t_done"]) for b in d_cj["batches"] if b["batch_id"] == "b_l1")
     td_l2_j = next(int(b["t_done"]) for b in d_cj["batches"] if b["batch_id"] == "b_l2")
     assert jm_cj["mode"] != "orig" and (td_l2_j - 4 + 1 >= td_l1_j + 1), f"joint_opt kept un-causal orig: mode={jm_cj['mode']} l1={td_l1_j} l2={td_l2_j}"
-    return f"P1 PASS: spiky {m0['W_peak_T_run']}->{m1['W_peak_T_run']}, pad L0={l0}, X-PPM 8->{st_x['new_acc']}, fanout Q_pk->{st_f['after_Q_comp_peak']}, dup K 2->1, buf 32->0, ad=ok, jit_pin=ok, buf_caus=ok"
+    # 1j. Interleaving-safe chronological rewiring eliminates scrambled buffer hold at depth 2 and depth 3
+    from ftqc_lppm_peak.buffer_peak_opt import _check_independent_inputs
+    f_ch_rw = {
+        "id": "ch_rw",
+        "inputs": [{"count": 2, "source": "RAW_T", "state_type": "T", "width": 1}],
+        "outputs": {"m_F": 2, "states": [{"qubits": ["o0"], "state_type": "T"}, {"qubits": ["o1"], "state_type": "T"}]},
+        "schedule": {
+            "T_run": 1,
+            "output_qubits": ["o0", "o1"],
+            "cycles": [{"t": 1, "alloc": [{"op": "RAW_T", "q": "o0", "input_port": 0, "input_idx": 0}, {"op": "RAW_T", "q": "o1", "input_port": 0, "input_idx": 1}]}],
+            "syndrome_checks": [],
+            "output_pauli_frame": {},
+        },
+        "error_model": {"method": "macwilliams_exact", "marginal_mode": "q_max", "generator_matrix": {"G0": [], "G1": ["10", "01"]}},
+    }
+    f_pa_rw = {
+        "id": "pa_rw",
+        "inputs": [{"count": 2, "source": "ch_rw", "state_type": "T", "width": 1}],
+        "outputs": {"m_F": 1, "states": [{"qubits": ["pout"], "state_type": "T"}]},
+        "schedule": {
+            "T_run": 1,
+            "output_qubits": ["pout"],
+            "cycles": [
+                {
+                    "t": 1,
+                    "alloc": [
+                        {"op": "MAGIC_IN", "q": "i0", "input_port": 0, "input_idx": 0},
+                        {"op": "MAGIC_IN", "q": "i1", "input_port": 0, "input_idx": 1},
+                        {"op": "INIT", "q": "pout", "basis": "+"},
+                    ],
+                    "ppms": [{"op": "PPM", "out": "p0", "pauli": {"pout": "Z", "i0": "Z", "i1": "Z"}}],
+                    "meas": [{"op": "MEAS_1Q", "q": "i0", "basis": "X", "out": "m0"}, {"op": "MEAS_1Q", "q": "i1", "basis": "X", "out": "m1"}],
+                },
+            ],
+            "syndrome_checks": [],
+            "output_pauli_frame": {},
+        },
+        "error_model": {"method": "macwilliams_exact", "marginal_mode": "q_max", "generator_matrix": {"G0": [], "G1": ["10", "01"]}},
+    }
+    comp_rw = {
+        "schema_version": "lppm-compute-v1",
+        "T_comp": 10,
+        "io_qubits": {"in": ["q"], "out": []},
+        "cycles": [{"t": t} for t in range(1, 11)],
+        "final_pauli_frame": {},
+    }
+    comp_rw["cycles"][1]["alloc"] = [
+        {"op": "MAGIC_IN", "batch_id": "p0", "state_idx": 0, "qubits": ["mp0"]},
+        {"op": "MAGIC_IN", "batch_id": "p1", "state_idx": 0, "qubits": ["mp1"]},
+    ]
+    comp_rw["cycles"][2]["meas"] = [
+        {"op": "MEAS_1Q", "q": "mp0", "basis": "Z", "out": "om0"},
+        {"op": "MEAS_1Q", "q": "mp1", "basis": "Z", "out": "om1"},
+    ]
+    comp_rw["cycles"][8]["alloc"] = [
+        {"op": "MAGIC_IN", "batch_id": "p2", "state_idx": 0, "qubits": ["mp2"]},
+        {"op": "MAGIC_IN", "batch_id": "p3", "state_idx": 0, "qubits": ["mp3"]},
+    ]
+    comp_rw["cycles"][9]["meas"] = [
+        {"op": "MEAS_1Q", "q": "mp2", "basis": "Z", "out": "om2"},
+        {"op": "MEAS_1Q", "q": "mp3", "basis": "Z", "out": "om3"},
+    ]
+    dag_rw = {
+        "schema_version": "lppm-dag-v1",
+        "track": "track2",
+        "factories": [f_ch_rw, f_pa_rw],
+        "batches": [
+            {"batch_id": "c0", "factory_id": "ch_rw", "t_done": 0},
+            {"batch_id": "c1", "factory_id": "ch_rw", "t_done": 0},
+            {"batch_id": "c2", "factory_id": "ch_rw", "t_done": 0},
+            {"batch_id": "c3", "factory_id": "ch_rw", "t_done": 0},
+            {"batch_id": "p0", "factory_id": "pa_rw", "t_done": 1},
+            {"batch_id": "p1", "factory_id": "pa_rw", "t_done": 1},
+            {"batch_id": "p2", "factory_id": "pa_rw", "t_done": 8},
+            {"batch_id": "p3", "factory_id": "pa_rw", "t_done": 8},
+        ],
+        "inter_stage_links": [
+            {"from_batch": "c0", "from_state_idx": 0, "to_batch": "p0", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "c1", "from_state_idx": 0, "to_batch": "p0", "to_input_port": 0, "to_input_idx": 1},
+            {"from_batch": "c2", "from_state_idx": 0, "to_batch": "p1", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "c3", "from_state_idx": 0, "to_batch": "p1", "to_input_port": 0, "to_input_idx": 1},
+            {"from_batch": "c0", "from_state_idx": 1, "to_batch": "p2", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "c1", "from_state_idx": 1, "to_batch": "p2", "to_input_port": 0, "to_input_idx": 1},
+            {"from_batch": "c2", "from_state_idx": 1, "to_batch": "p3", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "c3", "from_state_idx": 1, "to_batch": "p3", "to_input_port": 0, "to_input_idx": 1},
+        ],
+    }
+    berrs_rw = {bid: {"p_acc": "1", "P_block": "1/1000"} for bid in ("c0", "c1", "c2", "c3", "p0", "p1", "p2", "p3")}
+    d_rw_opt, c_rw_opt, st_rw = rewire_dag_chronological(dag_rw, comp_rw, batch_errs=berrs_rw)
+    assert st_rw["changed"] and st_rw["after_Q_buf_peak"] < st_rw["before_Q_buf_peak"], f"rewire failed: {st_rw}"
+    assert _check_independent_inputs(d_rw_opt) == [], f"depth-2 interleaving violation: {_check_independent_inputs(d_rw_opt)}"
+
+    # Depth-3 shared-branching-ancestor guard in rewire_dag_chronological
+    f_l3 = copy.deepcopy(f_ch_rw)
+    f_l3["id"] = "leaf3"
+    f_m3 = copy.deepcopy(f_pa_rw)
+    f_m3["id"] = "mid3"
+    f_m3["inputs"] = [{"count": 2, "source": "leaf3", "state_type": "T", "width": 1}]
+    f_m3["outputs"] = {"m_F": 2, "states": [{"qubits": ["mo0"], "state_type": "T"}, {"qubits": ["mo1"], "state_type": "T"}]}
+    f_m3["schedule"]["output_qubits"] = ["mo0", "mo1"]
+    f_m3["schedule"]["cycles"] = [
+        {"t": 1, "alloc": [
+            {"op": "MAGIC_IN", "q": "i0", "input_port": 0, "input_idx": 0},
+            {"op": "MAGIC_IN", "q": "i1", "input_port": 0, "input_idx": 1},
+            {"op": "INIT", "q": "mo0", "basis": "+"},
+            {"op": "INIT", "q": "mo1", "basis": "+"},
+        ], "ppms": [
+            {"op": "PPM", "out": "pm0", "pauli": {"mo0": "Z", "i0": "Z"}},
+            {"op": "PPM", "out": "pm1", "pauli": {"mo1": "Z", "i1": "Z"}},
+        ], "meas": [
+            {"op": "MEAS_1Q", "q": "i0", "basis": "X", "out": "m0"},
+            {"op": "MEAS_1Q", "q": "i1", "basis": "X", "out": "m1"},
+        ]}
+    ]
+    f_t3 = copy.deepcopy(f_pa_rw)
+    f_t3["id"] = "top3"
+    f_t3["inputs"] = [{"count": 2, "source": "mid3", "state_type": "T", "width": 1}]
+    comp_d3 = {
+        "schema_version": "lppm-compute-v1",
+        "T_comp": 10,
+        "io_qubits": {"in": ["q"], "out": []},
+        "cycles": [{"t": t} for t in range(1, 11)],
+        "final_pauli_frame": {},
+    }
+    comp_d3["cycles"][2]["alloc"] = [{"op": "MAGIC_IN", "batch_id": "t0", "state_idx": 0, "qubits": ["mt0"]}, {"op": "MAGIC_IN", "batch_id": "t1", "state_idx": 0, "qubits": ["mt1"]}]
+    comp_d3["cycles"][3]["meas"] = [{"op": "MEAS_1Q", "q": "mt0", "basis": "Z", "out": "ot0"}, {"op": "MEAS_1Q", "q": "mt1", "basis": "Z", "out": "ot1"}]
+    comp_d3["cycles"][8]["alloc"] = [{"op": "MAGIC_IN", "batch_id": "t2", "state_idx": 0, "qubits": ["mt2"]}, {"op": "MAGIC_IN", "batch_id": "t3", "state_idx": 0, "qubits": ["mt3"]}]
+    comp_d3["cycles"][9]["meas"] = [{"op": "MEAS_1Q", "q": "mt2", "basis": "Z", "out": "ot2"}, {"op": "MEAS_1Q", "q": "mt3", "basis": "Z", "out": "ot3"}]
+    dag_d3 = {
+        "schema_version": "lppm-dag-v1",
+        "track": "track2",
+        "factories": [f_l3, f_m3, f_t3],
+        "batches": [
+            {"batch_id": "l0", "factory_id": "leaf3", "t_done": 0},
+            {"batch_id": "l1", "factory_id": "leaf3", "t_done": 0},
+            {"batch_id": "l2", "factory_id": "leaf3", "t_done": 0},
+            {"batch_id": "l3", "factory_id": "leaf3", "t_done": 0},
+            {"batch_id": "m0", "factory_id": "mid3", "t_done": 1},
+            {"batch_id": "m1", "factory_id": "mid3", "t_done": 1},
+            {"batch_id": "m2", "factory_id": "mid3", "t_done": 1},
+            {"batch_id": "m3", "factory_id": "mid3", "t_done": 1},
+            {"batch_id": "t0", "factory_id": "top3", "t_done": 2},
+            {"batch_id": "t1", "factory_id": "top3", "t_done": 2},
+            {"batch_id": "t2", "factory_id": "top3", "t_done": 8},
+            {"batch_id": "t3", "factory_id": "top3", "t_done": 8},
+        ],
+        "inter_stage_links": [
+            {"from_batch": "l0", "from_state_idx": 0, "to_batch": "m0", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "l1", "from_state_idx": 0, "to_batch": "m0", "to_input_port": 0, "to_input_idx": 1},
+            {"from_batch": "l0", "from_state_idx": 1, "to_batch": "m1", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "l1", "from_state_idx": 1, "to_batch": "m1", "to_input_port": 0, "to_input_idx": 1},
+            {"from_batch": "l2", "from_state_idx": 0, "to_batch": "m2", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "l3", "from_state_idx": 0, "to_batch": "m2", "to_input_port": 0, "to_input_idx": 1},
+            {"from_batch": "l2", "from_state_idx": 1, "to_batch": "m3", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "l3", "from_state_idx": 1, "to_batch": "m3", "to_input_port": 0, "to_input_idx": 1},
+            {"from_batch": "m0", "from_state_idx": 0, "to_batch": "t0", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "m2", "from_state_idx": 0, "to_batch": "t0", "to_input_port": 0, "to_input_idx": 1},
+            {"from_batch": "m1", "from_state_idx": 0, "to_batch": "t1", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "m3", "from_state_idx": 0, "to_batch": "t1", "to_input_port": 0, "to_input_idx": 1},
+            {"from_batch": "m0", "from_state_idx": 1, "to_batch": "t2", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "m2", "from_state_idx": 1, "to_batch": "t2", "to_input_port": 0, "to_input_idx": 1},
+            {"from_batch": "m1", "from_state_idx": 1, "to_batch": "t3", "to_input_port": 0, "to_input_idx": 0},
+            {"from_batch": "m3", "from_state_idx": 1, "to_batch": "t3", "to_input_port": 0, "to_input_idx": 1},
+        ],
+    }
+    berrs_d3 = {b["batch_id"]: {"p_acc": "1", "P_block": "1/1000"} for b in dag_d3["batches"]}
+    assert _check_independent_inputs(dag_d3) == []
+    d_d3_opt, _c_d3_opt, st_d3 = rewire_dag_chronological(dag_d3, comp_d3, batch_errs=berrs_d3)
+    assert _check_independent_inputs(d_d3_opt) == [], f"depth-3 interleaving violation: {_check_independent_inputs(d_d3_opt)}"
+    return f"P1 PASS: spiky {m0['W_peak_T_run']}->{m1['W_peak_T_run']}, pad L0={l0}, X-PPM 8->{st_x['new_acc']}, fanout Q_pk->{st_f['after_Q_comp_peak']}, dup K 2->1, buf 32->0, ad=ok, jit_pin=ok, buf_caus=ok, rewire={st_rw['before_Q_buf_peak']}->{st_rw['after_Q_buf_peak']}"
 
 
 def leg_p2_loud_corruptions() -> str:
@@ -652,7 +824,10 @@ def leg_p2_loud_corruptions() -> str:
     except ValueError:
         raised = True
     assert raised
-    return "P2 PASS: symbol G3 late-alloc, unfreed ancilla, non-linear rewrite, & residual checks caught loudly"
+    # 2e. Commuting-PPM red guard: non-commuting X vs Z axes must NOT be flagged commuting
+    from ftqc_lppm_peak.factory_peak_opt import _axes_commute
+    assert _axes_commute("Z", "Z") is True and _axes_commute("X", "Z") is False and _axes_commute("NONCOMM", "Z") is False
+    return "P2 PASS: symbol G3 late-alloc, unfreed ancilla, non-linear rewrite, commuting guards & residual checks caught loudly"
 
 
 def leg_p3_disjoint_oracle() -> str:
@@ -733,7 +908,49 @@ def leg_p3_disjoint_oracle() -> str:
     assert st_fsp["changed"] is True and st_fsp["after_Q_comp_peak"] == 7
     sv_f1, _ = _eval_exact_compute_kraus(c_fsp, {"x0": 1, "x1": 0}, {})
     assert _sv_proportional(sv_f0, sv_f1), "stream_pack_compute fanout Q(omega_8) mismatch"
-    return "P3 PASS: exact Q(omega_8) Kraus/statevector parity on Pass 3B, stream packing, & optimized factory (+1-bit red flip caught)"
+    # 3e. Wave 1.5: optimize_factory_commuting_ppm, stagger_delta, and shave_peak_magic_bursts Q(omega_8) parity
+    f_cm3 = optimize_factory_commuting_ppm(f_tail, seeds=(7, 8), budget_iters=200, mode="wt")
+    assert _audit_schedule_causality_strict(f_cm3)
+    r_sv_cm3 = statevector_verify_lppm(f_cm3, max_qubits=6, branches=4, seed=11)
+    assert parse_exact_fraction(str(r_sv_cm3.get("max_accept_err", "0"))) == Fraction(0, 1)
+    c_sd, st_sd = stagger_independent_waves(c_fan, n_waves=2, stagger_delta=1)
+    assert st_sd["changed"] is True and st_sd["after_T_comp"] == c_fan["T_comp"] + 1
+    sv_sd, _ = _eval_exact_compute_kraus(c_sd, {"x0": 1, "x1": 0}, {})
+    assert _sv_proportional(sv_f0, sv_sd), "stagger_delta Q(omega_8) mismatch"
+    c_burst = {
+        "schema_version": "lppm-compute-v1",
+        "T_comp": 2,
+        "io_qubits": {"in": ["x0"], "out": ["x1"]},
+        "cycles": [
+            {
+                "t": 1,
+                "alloc": [
+                    {"op": "INIT", "q": "a0", "basis": "+"},
+                    {"op": "INIT", "q": "a1", "basis": "+"},
+                    {"op": "INIT", "q": "b0", "basis": "0"},
+                    {"op": "INIT", "q": "b1", "basis": "0"},
+                ],
+                "ppms": [
+                    {"op": "PPM", "pauli": {"x0": "Z", "a0": "Z", "b0": "Z"}, "out": "pa0"},
+                    {"op": "PPM", "pauli": {"x1": "Z", "a1": "Z", "b1": "Z"}, "out": "pa1"},
+                ],
+                "meas": [
+                    {"op": "MEAS_1Q", "q": "a0", "basis": "X", "out": "ma0"},
+                    {"op": "MEAS_1Q", "q": "b0", "basis": "X", "out": "mb0"},
+                    {"op": "MEAS_1Q", "q": "a1", "basis": "X", "out": "ma1"},
+                    {"op": "MEAS_1Q", "q": "b1", "basis": "X", "out": "mb1"},
+                ],
+            },
+            {"t": 2},
+        ],
+        "final_pauli_frame": {"x0": {"X": "0", "Z": "ma0 ^ mb0"}, "x1": {"X": "0", "Z": "ma1 ^ mb1"}},
+    }
+    sv_b0, _ = _eval_exact_compute_kraus(c_burst, {"x0": 1, "x1": 0}, {})
+    c_shv, st_shv = shave_peak_magic_bursts(c_burst, split_k=2, max_passes=1)
+    assert st_shv["changed"] is True and st_shv["after_Q_comp_peak"] < st_shv["before_Q_comp_peak"]
+    sv_b1, _ = _eval_exact_compute_kraus(c_shv, {"x0": 1, "x1": 0}, {})
+    assert _sv_proportional(sv_b0, sv_b1), "shave_peak_magic_bursts Q(omega_8) mismatch"
+    return "P3 PASS: exact Q(omega_8) Kraus/statevector parity on Pass 3B, stream/commuting/burst packing, & staggered waves"
 
 
 def leg_p4_comp_verifier_parity() -> str:
