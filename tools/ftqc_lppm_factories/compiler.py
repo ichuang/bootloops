@@ -2624,6 +2624,90 @@ def _extract_cond_vars(expr: str) -> set[str]:
     return toks
 
 
+_COND_RESERVED = frozenset({"0", "1", "and", "or", "not", "xor", "true", "false", "True", "False"})
+
+
+def _audit_schedule_causality_strict(fac: Dict[str, Any]) -> bool:
+    """Strictly verify cycle-by-cycle qubit liveness, classical-bit causality (< t), and endpoint frame refs."""
+    sch = fac.get("schedule", {})
+    cycles = sch.get("cycles", [])
+    out_set = set(sch.get("output_qubits", []))
+    alive: set[str] = set()
+    bit_cycle: Dict[str, int] = {}
+
+    def _cond_ok(expr: Any, t_cur: int) -> bool:
+        if expr is None:
+            return True
+        for v in _extract_cond_vars(str(expr)):
+            if v in _COND_RESERVED or v.isdigit():
+                continue
+            if v not in bit_cycle or bit_cycle[v] >= t_cur:
+                return False
+        return True
+
+    for cyc in cycles:
+        tc = int(cyc["t"])
+        for op in cyc.get("alloc", []):
+            qs = op["qubits"] if "qubits" in op else [op["q"]]
+            for q in qs:
+                if q in alive:
+                    return False
+                alive.add(q)
+        for op in cyc.get("pre_clif", []) or []:
+            if op.get("q") not in alive or not _cond_ok(op.get("cond"), tc):
+                return False
+        new_bits: List[str] = []
+        seen_uncond_supp: set[str] = set()
+        for op in cyc.get("ppms", []) or []:
+            pdict = op.get("pauli", {})
+            for q in pdict:
+                if q not in alive:
+                    return False
+            if not _cond_ok(op.get("cond"), tc):
+                return False
+            if not op.get("cond"):
+                for q in pdict:
+                    if q in seen_uncond_supp:
+                        return False
+                    seen_uncond_supp.add(q)
+            ob = op.get("out")
+            if ob:
+                if ob in bit_cycle or ob in new_bits:
+                    return False
+                new_bits.append(ob)
+        for op in cyc.get("post_clif", []) or []:
+            if op.get("q") not in alive or not _cond_ok(op.get("cond"), tc):
+                return False
+        freed: List[str] = []
+        for op in cyc.get("meas", []) or []:
+            q = op.get("q")
+            if q not in alive or q in out_set or not _cond_ok(op.get("cond"), tc):
+                return False
+            ob = op.get("out")
+            if ob:
+                if ob in bit_cycle or ob in new_bits:
+                    return False
+                new_bits.append(ob)
+            freed.append(q)
+        for b in new_bits:
+            bit_cycle[b] = tc
+        for q in freed:
+            alive.discard(q)
+
+    if alive != out_set:
+        return False
+    for sc in sch.get("syndrome_checks", []) or []:
+        if not _cond_ok(sc.get("expr"), len(cycles) + 2):
+            return False
+    pframe = sch.get("output_pauli_frame") or {}
+    for q_f in pframe.values():
+        if isinstance(q_f, dict):
+            for pk in ("X", "Z"):
+                if not _cond_ok(q_f.get(pk), len(cycles) + 2):
+                    return False
+    return True
+
+
 def _compress_css_schedule_retiming(
     factory_json: Dict[str, Any],
     *,
@@ -2646,6 +2730,7 @@ def _compress_css_schedule_retiming(
     q_init_pre: Dict[str, List[Dict[str, Any]]] = {}
     q_meas_op: Dict[str, Dict[str, Any]] = {}
     q_meas_c: Dict[str, int] = {}
+    meas_out_to_q: Dict[str, str] = {}
     q_cond_pre: Dict[str, List[Tuple[int, Dict[str, Any], set[str]]]] = {}
     q_post: Dict[str, List[Tuple[int, Dict[str, Any]]]] = {}
     pinned_ppms: List[Tuple[int, Dict[str, Any]]] = []
@@ -2653,6 +2738,7 @@ def _compress_css_schedule_retiming(
     ppm_c_orig: Dict[str, int] = {}
     q_cond_all_c: Dict[str, List[int]] = {}
     q_non_z_or_post_c: Dict[str, List[int]] = {}
+    all_cond_uses: List[Tuple[int, set[str]]] = []
 
     for ci, cyc in enumerate(cycles):
         tc = int(cyc["t"])
@@ -2666,6 +2752,8 @@ def _compress_css_schedule_retiming(
         alloc_qs_here = {q for op in cyc.get("alloc", []) for q in (op["qubits"] if "qubits" in op else [op["q"]])}
         for op in cyc.get("pre_clif", []) or []:
             q = op["q"]
+            if op.get("cond"):
+                all_cond_uses.append((tc, _extract_cond_vars(str(op["cond"]))))
             if "cond" not in op and q in alloc_qs_here:
                 q_init_pre[q].append(op)
             else:
@@ -2674,7 +2762,9 @@ def _compress_css_schedule_retiming(
                 q_cond_all_c.setdefault(q, []).append(tc)
         for op in cyc.get("ppms", []) or []:
             pdict = op["pauli"]
-            is_z = all(b == "Z" for b in pdict.values())
+            if op.get("cond"):
+                all_cond_uses.append((tc, _extract_cond_vars(str(op["cond"]))))
+            is_z = all(b == "Z" for b in pdict.values()) and not op.get("cond")
             if is_z:
                 idx = len(movable_ppms)
                 movable_ppms.append({"out": op["out"], "pauli": dict(pdict), "c_orig": tc, "op": op})
@@ -2687,10 +2777,16 @@ def _compress_css_schedule_retiming(
             q = op["q"]
             q_meas_op[q] = op
             q_meas_c[q] = tc
-            if op.get("basis") != "X":
+            if op.get("out"):
+                meas_out_to_q[op["out"]] = q
+            if op.get("cond"):
+                all_cond_uses.append((tc, _extract_cond_vars(str(op["cond"]))))
+            if op.get("basis") != "X" or op.get("cond"):
                 q_non_z_or_post_c.setdefault(q, []).append(tc)
         for op in cyc.get("post_clif", []) or []:
             q = op["q"]
+            if op.get("cond"):
+                all_cond_uses.append((tc, _extract_cond_vars(str(op["cond"]))))
             q_post.setdefault(q, []).append((tc, op))
             q_non_z_or_post_c.setdefault(q, []).append(tc)
 
@@ -2703,15 +2799,22 @@ def _compress_css_schedule_retiming(
     q_idx = {q: i for i, q in enumerate(all_qs)}
     n_q = len(all_qs)
     ppm_masks = [sum((1 << q_idx[q]) for q in p["pauli"] if q in q_idx) for p in movable_ppms]
-    # Compute safe [lo_c, hi_c] bounds (1-based) for each Z-PPM so relative order vs ALL pre_clif/post_clif/non-X meas & cond deps is strictly preserved!
+    # Compute safe [lo_c, hi_c] bounds (1-based) for each Z-PPM so relative order vs ALL pre_clif/post_clif/meas & ALL cond deps is strictly preserved!
     dep_max_use: Dict[str, int] = {}
-    for q, clist in q_cond_pre.items():
-        for tc_op, _, deps in clist:
-            for d in deps:
-                if d in ppm_c_orig:
-                    prev = dep_max_use.get(d, t_run + 1)
-                    if tc_op < prev:
-                        dep_max_use[d] = tc_op
+    meas_q_max_use: Dict[str, int] = {}
+    for tc_op, deps in all_cond_uses:
+        for d in deps:
+            if d in _COND_RESERVED or d.isdigit():
+                continue
+            if d in ppm_c_orig:
+                prev = dep_max_use.get(d, t_run + 1)
+                if tc_op < prev:
+                    dep_max_use[d] = tc_op
+            if d in meas_out_to_q:
+                q_src = meas_out_to_q[d]
+                prev_q = meas_q_max_use.get(q_src, t_run + 1)
+                if tc_op < prev_q:
+                    meas_q_max_use[q_src] = tc_op
 
     # Any cond_pre on `q` stays strictly BEFORE Z-PPMs originally at > tc_op, and strictly AFTER Z-PPMs originally at < tc_op; Z-PPMs at == tc_op stay pinned!
     p_lo = [1] * len(movable_ppms)
@@ -2723,6 +2826,8 @@ def _compress_css_schedule_retiming(
         if out_nm in dep_max_use:
             p_hi[m] = min(p_hi[m], dep_max_use[out_nm] - 1)
         for q in pinfo["pauli"]:
+            if q in meas_q_max_use:
+                p_hi[m] = min(p_hi[m], meas_q_max_use[q] - 1)
             for tc_f in q_cond_all_c.get(q, ()):
                 if tc0 == tc_f:
                     p_pinned[m] = True
@@ -2770,7 +2875,7 @@ def _compress_css_schedule_retiming(
         for tc_f, _, _ in q_cond_pre.get(q, ()):
             pinned_q_first[i] = min(pinned_q_first[i], tc_f)
             pinned_q_last[i] = max(pinned_q_last[i], tc_f)
-        if q in q_meas_op and q_meas_op[q].get("basis") != "X":
+        if q in q_meas_op and (q_meas_op[q].get("basis") != "X" or bool(q_meas_op[q].get("cond"))):
             pinned_q_first[i] = min(pinned_q_first[i], q_meas_c[q])
             pinned_q_last[i] = max(pinned_q_last[i], q_meas_c[q])
     for tc_p, op in pinned_ppms:
@@ -2936,7 +3041,7 @@ def _compress_css_schedule_retiming(
         for tc_f, fop, _ in q_cond_pre.get(q, ()):
             new_cycs[tc_f]["pre_clif"].append(copy.deepcopy(fop))
         if q in q_meas_op:
-            tm = q_meas_c[q] if (q_meas_op[q].get("basis") != "X") else best_end[qi]
+            tm = q_meas_c[q] if (q_meas_op[q].get("basis") != "X" or bool(q_meas_op[q].get("cond"))) else best_end[qi]
             new_cycs[tm]["meas"].append(copy.deepcopy(q_meas_op[q]))
         for tc_p, pop in q_post.get(q, ()):
             new_cycs[tc_p]["post_clif"].append(copy.deepcopy(pop))
@@ -2955,6 +3060,8 @@ def _compress_css_schedule_retiming(
 
     out_fac = copy.deepcopy(base)
     out_fac["schedule"]["cycles"] = cycles_out
+    if not _audit_schedule_causality_strict(out_fac):
+        return base
     return out_fac
 
 
