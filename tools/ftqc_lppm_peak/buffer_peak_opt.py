@@ -140,6 +140,8 @@ def retime_dag_buffers(
 
     batches, top_uses, out_links, in_links, top_edges, inter_edges = _batch_graph(cand_dag, compute_doc)
     topo = _topo_batches(batches, out_links)
+    orig_t = {bid: int(b["t_done"]) for bid, b in batches.items()}
+    orig_key = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac)
 
     t_star: Dict[str, int] = {}
     for bid in reversed(topo):
@@ -154,6 +156,10 @@ def retime_dag_buffers(
         batches[bid]["t_done"] = t_star[bid]
 
     best_key = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac)
+    if orig_key < best_key:
+        for bid, ot in orig_t.items():
+            batches[bid]["t_done"] = ot
+        best_key = orig_key
 
     if allow_pull and inter_edges:
         for _ in range(max_pull_passes):
