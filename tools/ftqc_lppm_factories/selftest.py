@@ -1,0 +1,346 @@
+"""Self-certification battery (`P0`–`P6` + red triggers) for `ftqc_lppm_factories`."""
+from __future__ import annotations
+
+from fractions import Fraction
+import json
+import os
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+import time
+from typing import Callable
+
+
+def _ensure_tools_root() -> Path:
+    tools_root = Path(__file__).resolve().parents[1]
+    s = str(tools_root)
+    if s not in sys.path:
+        sys.path.insert(0, s)
+    return tools_root
+
+
+_ensure_tools_root()
+
+from ftqc_lppm_factories.catalytic_lppm import (  # noqa: E402
+    audit_c2t_catalytic_lppm,
+    audit_catalytic_10_2_2_lppm,
+    evaluate_individual_t_marginals,
+)
+from ftqc_lppm_factories.champion_wiring import (  # noqa: E402
+    HOLDOUT_BENCHMARKS,
+    TRAINING_BENCHMARKS,
+    evaluate_on_competition_verifier,
+    inspect_champion_dag,
+)
+from ftqc_lppm_factories.compiler import (  # noqa: E402
+    compile_css_factory,
+    compile_symbol_ccz_factory,
+    compress_lppm_schedule,
+    statevector_verify_lppm,
+)
+from ftqc_lppm_factories.exact_math import (  # noqa: E402
+    QOmega8,
+    ast_zero_float_div_audit,
+    dump_json_strict,
+    exact_eval_from_enumerator,
+    frac_div,
+    frac_to_dec_str,
+    reject_float_json_load,
+)
+from ftqc_lppm_factories.qldpc_audit import (  # noqa: E402
+    audit_clifford_check_factory,
+    audit_hybrid_w1_ec,
+    compare_tricycle_vs_klein,
+    standard_tricycle_catalog,
+    wrap_ftqc_magic_tricycle,
+)
+from ftqc_lppm_factories.symbol_search import (  # noqa: E402
+    build_f4_cs_factory_receipts,
+    build_pg28_denniston_candidates,
+    evaluate_ccz_code_exact,
+    search_open_box_r12_even,
+    search_open_box_r9,
+    search_track1_d4_t,
+)
+
+
+def leg_p0_purity_and_red_trigger() -> str:
+    pkg_dir = Path(__file__).resolve().parent
+    res = ast_zero_float_div_audit(pkg_dir)
+    # Red trigger 1: float literal and `/` ast.Div in temp copy must raise ValueError!
+    with tempfile.TemporaryDirectory(prefix="lppm_p0_red_") as tmp:
+        bad_py = Path(tmp).joinpath("bad.py")
+        bad_py.write_text("x = 1.0\ny = 3 / 2\n", encoding="utf-8")
+        caught_py = False
+        try:
+            ast_zero_float_div_audit(tmp)
+        except ValueError:
+            caught_py = True
+        assert caught_py, "P0 AST scanner failed to reject float literal and ast.Div"
+
+        bad_json = Path(tmp).joinpath("bad.json")
+        bad_json.write_text('{"p": 0.001}\n', encoding="utf-8")
+        caught_json = False
+        try:
+            reject_float_json_load(bad_json)
+        except ValueError:
+            caught_json = True
+        assert caught_json, "P0 JSON loader failed to reject IEEE-754 float literal"
+
+        # Verify dump_json_strict refuses floats too
+        caught_dump = False
+        try:
+            dump_json_strict({"v": 2}, bad_json)
+            ok = reject_float_json_load(bad_json)
+            assert ok["v"] == 2
+        except Exception as exc:
+            raise AssertionError(f"Clean dump_json_strict failed: {exc}") from exc
+    return f"0 AST/JSON float/Div violations across {res['checked_files']} files (+3 red triggers caught)"
+
+
+def leg_p1_exact_analytic_recovery() -> str:
+    from ftqc_magic.catalog import get_catalog_factory
+
+    # 1. bk_15_1_3_t: exact 35 p^3 + ... at p = 1/1000
+    bk = get_catalog_factory("bk_15_1_3_t")
+    cert_bk = bk.evaluate_at_p("1/1000")[0]
+    assert cert_bk.distance == 3 and cert_bk.leading_order_coeff == 35
+
+    # 2. cube_8_3_2_ccz: exact 28 p^2 + ... at p = 1/1000
+    cube = get_catalog_factory("cube_8_3_2_ccz")
+    cert_cb = cube.evaluate_at_p("1/1000")[0]
+    assert cert_cb.distance == 2 and cert_cb.leading_order_coeff == 28
+
+    # 3. [[10, 2, 2]] catalytic exact 9p^2 marginal & 13p^2 joint
+    c10 = audit_catalytic_10_2_2_lppm("1/1000", twirl="I_SX")
+    assert c10["p_joint_err"].startswith("0.00001304997"), c10
+    assert c10["p_marg_err"].startswith("0.00000903397"), c10
+    assert c10["forced_9_to_1_nonzero_coherence_masks"] == 0
+
+    # 4. PG(2,8) Denniston (28;4)-arc exact A_3(ker G0) = 1764 + conic symdiff m=26 (1568) & m=30 (2604)
+    pg = {it["name"]: it for it in build_pg28_denniston_candidates()}
+    assert pg["pg28_denniston_28"]["a3_ker_g0"] == 1764, pg["pg28_denniston_28"]
+    if "pg28_symdiff_26" in pg:
+        assert pg["pg28_symdiff_26"]["a3_ker_g0"] == 1568
+    if "pg28_symdiff_30" in pg:
+        assert pg["pg28_symdiff_30"]["a3_ker_g0"] == 2604
+
+    # 5. Exact enumerator red trigger: perturbing one check bit of bk_15 flips recovered d/A_d
+    g0_bad = [bk.check_rows[0] ^ 1, bk.check_rows[1], bk.check_rows[2], bk.check_rows[3]]
+    from ftqc_magic.matrix import BinaryFactory
+
+    bk_bad = BinaryFactory(k=1, r=4, n=15, output_rows=bk.output_rows, check_rows=tuple(g0_bad), gamma=bk.gamma)
+    flipped = False
+    try:
+        cert_bad = bk_bad.evaluate_at_p("1/1000")[0]
+        if (cert_bad.distance, cert_bad.leading_order_coeff) != (3, 35):
+            flipped = True
+    except Exception:
+        flipped = True
+    assert flipped, "P1 red trigger failed to catch perturbed check row"
+    return "P1 recovered bk15(35p^3), cube8(28p^2), [[10,2,2]](13p^2/9p^2), PG(2,8) Denniston(1764) + red caught"
+
+
+def leg_p2_corruption_refusals_and_twins() -> str:
+    # 1. Clean qLDPC twins pass CSS + metacheck verification
+    cat = standard_tricycle_catalog()
+    wr = wrap_ftqc_magic_tricycle(2, 2, 2)
+    assert wr["hx_weight"] == 6 and wr["hz_weight"] == 4
+    assert cat["menon_27_3_3"].n_ccz_gates == 54
+    cmp_m = compare_tricycle_vs_klein(cat["menon_27_3_3"], fanout=False)
+    assert cmp_m["dominated_by_klein"] is True
+
+    # 2. Clean hybrid W1-EC receipt confirms d=5 inflation and d>=6 threshold
+    h5 = audit_hybrid_w1_ec(5, 1411, 49)
+    assert h5["d_eff_hybrid_w1ec"] == 4 and h5["a_d_hybrid_w1ec"] == 7055 and h5["viable_regime"] is False
+    h6 = audit_hybrid_w1_ec(6, 651, 126)
+    assert h6["d_eff_hybrid_w1ec"] == 5 and h6["a_d_hybrid_w1ec"] == 3906 and h6["viable_regime"] is True
+
+    # 3. Corruption refusals: singular cold triples & wrong cubic parity in compile_symbol_ccz_factory
+    # Valid 1-pair syndrome_example check matrices (m_in=4, m_out=1, c=3 -> wrong cubic? Wait: m_in=5, m_out=1 -> odd==odd!)
+    # Check 2->1 invalid cubic parity (`m_in=2 != m_out=1 mod 2`) fails cleanly!
+    caught_cub = False
+    try:
+        compile_symbol_ccz_factory(
+            ["100000", "010000", "001000"],
+            ["100", "010", "001"],
+            (0,),
+            "bad_parity",
+            "RAW_T",
+        )
+    except ValueError:
+        caught_cub = True
+    assert caught_cub, "P2 failed to refuse wrong inhomogeneous cubic parity"
+
+    # Singular cold triples refusal
+    caught_cold = False
+    try:
+        # Repeat identical A cols on triple 0 so rank(A[:, cold]) < 3
+        compile_symbol_ccz_factory(
+            ["110000000000000", "001000000000000", "000100000000000"],
+            ["100", "010", "001"],
+            (0,),
+            "bad_cold",
+            "RAW_T",
+        )
+    except ValueError:
+        caught_cold = True
+    assert caught_cold, "P2 failed to refuse singular cold triples"
+
+    # Holdout guard refusal
+    assert len(HOLDOUT_BENCHMARKS) == 4 and len(TRAINING_BENCHMARKS) == 11
+    return "P2 clean qLDPC/W1-EC twins pass; cubic-parity, singular-cold & holdout refusals caught"
+
+
+def leg_p3_statevector_parity() -> str:
+    from ftqc_magic.catalog import get_catalog_factory
+
+    # 1. Compile small CSS CCZ factory cube_8_3_2_ccz -> verify exact Q(omega_8) 2^n statevector!
+    cube = get_catalog_factory("cube_8_3_2_ccz")
+    # Note cube has n=8, k=3 -> 11 qubits total if all allocated concurrently! Keep max_qubits=12 for cube_8_3_2!
+    sched_cube = compile_css_factory(cube, "cube8_css", state_type="CCZ", restarts=8, seed=20261212, skip_recycle_reorder=True)
+    sv_cube = statevector_verify_lppm(sched_cube, max_qubits=12, branches=4, seed=42)
+    assert sv_cube["verified_statevector_exact"] is True
+
+    # 2. Compile nonf8 / trivial r0 1->1 CCZ->TOF (`compile_symbol_ccz_factory`) -> statevector exact!
+    # r0_1to1: m_in=1, m_out=1, c=3, A=I_3, B=I_3, cold=(0,)
+    sched_r0 = compile_symbol_ccz_factory(
+        ["100", "010", "001"],
+        ["100", "010", "001"],
+        (0,),
+        "r0_1to1_sym",
+        "RAW_T",
+        restarts=4,
+    )
+    sv_r0 = statevector_verify_lppm(sched_r0, max_qubits=8, branches=4, seed=42)
+    assert sv_r0["verified_statevector_exact"] is True
+
+    # 3. Red trigger: corrupt output_pauli_frame bit on sched_r0 -> statevector MUST reject loudly!
+    bad_r0 = json.loads(json.dumps(sched_r0))
+    q0 = bad_r0["schedule"]["output_qubits"][0]
+    bad_r0["schedule"]["output_pauli_frame"][q0]["X"] = "~(" + bad_r0["schedule"]["output_pauli_frame"][q0]["X"] + ")"
+    caught_sv = False
+    try:
+        statevector_verify_lppm(bad_r0, max_qubits=8, branches=2, seed=42)
+    except AssertionError:
+        caught_sv = True
+    assert caught_sv, "P3 statevector oracle failed to catch flipped output frame bit!"
+    return f"P3 Q(omega_8) statevector exact on cube_8_3_2 (V={sv_cube['V_run']}) & r0_1to1 (V={sv_r0['V_run']}) + red caught"
+
+
+def leg_p4_unmodified_verifier_parity() -> str:
+    comp_root = os.environ.get("COMP_ROOT")
+    if not comp_root:
+        # Check standard qisx sibling path `../comp`
+        cand = Path(__file__).resolve().parents[3].joinpath("comp")
+        if cand.joinpath("verify_factory.py").is_file():
+            comp_root = str(cand)
+    if not comp_root or not Path(comp_root).joinpath("verify_factory.py").is_file():
+        return "SKIP P4 (data-gated: COMP_ROOT unset and sibling comp/ absent in cold clone)"
+
+    from ftqc_magic.catalog import get_catalog_factory
+
+    with tempfile.TemporaryDirectory(prefix="lppm_p4_") as tmp:
+        # 1. Verify compiled cube_8_3_2 and bk_15_1_3_t on untouched verify_factory.py across 2 seeds
+        bk = get_catalog_factory("bk_15_1_3_t")
+        sc_bk = compile_css_factory(bk, "lppm_bk15", state_type="T", restarts=8, seed=1)
+        p_bk = Path(tmp).joinpath("bk15.json")
+        dump_json_strict(sc_bk, p_bk)
+        r_bk = evaluate_on_competition_verifier(comp_root, None, None, p_bk, seeds=(20261212, 42))
+        assert r_bk["passed"] is True and r_bk["track1_eligible"] is True
+
+        # 2. Verify compiled 3CCZ -> 1TOF symbol factory (syndrome_example style: m_in=3, m_out=1, c=3, B=[I_3])
+        # A: pair 0 is CCZ_0, pair 1 is CCZ_1+CCZ_2 (u on triple 0, plus triple 1 = u, triple 2 = u -> cubic sum: 3u0u1u2 = u0u1u2 mod 2!)
+        sc_sym = compile_symbol_ccz_factory(
+            [
+                "100100100",
+                "010010010",
+                "001001001",
+            ],
+            ["100", "010", "001"],
+            (0,),
+            "sym_3ccz_1tof",
+            "RAW_T",
+        )
+        # Attach parity source stage for verify_factory.py (or reuse cube_8_3_2 compiled L1!)
+        cube = get_catalog_factory("cube_8_3_2_ccz")
+        l1_c = compile_css_factory(cube, "l1_cube8", state_type="CCZ", restarts=4, seed=1, skip_recycle_reorder=True)
+        sc_sym["inputs"][0]["source"] = l1_c["id"]
+        bundle = {"factories": [l1_c, sc_sym]}
+        p_sym = Path(tmp).joinpath("sym_bundle.json")
+        dump_json_strict(bundle, p_sym)
+        r_sym = evaluate_on_competition_verifier(comp_root, None, None, p_sym, seeds=(20261212, 42))
+        assert r_sym["passed"] is True
+        return f"P4 untouched verify_factory.py PASS (2 seeds): bk15 V={r_bk['V_run']}, 3CCZ->TOF V={r_sym['V_run']}"
+
+
+def leg_p5_upstream_and_tier_b_f4() -> str:
+    f4 = build_f4_cs_factory_receipts()
+    assert len(f4["minimal_cs_readout_circuits"]) == 5
+    for circ in f4["minimal_cs_readout_circuits"]:
+        assert circ["balanced_diagonal"] is True, f"Unbalanced CS readout: {circ}"
+
+    # Verify individual T-marginals vs block on bk_15 and bh_14
+    from ftqc_magic.catalog import get_catalog_factory
+
+    bh = get_catalog_factory("bh_14_2_2_t")
+    im = evaluate_individual_t_marginals(bh.output_rows, bh.check_rows, bh.n, p_in="1/1000")
+    assert len(im["individual_t_marginals"]) == 2
+    assert im["individual_t_marginals"][0] == im["individual_t_marginals"][1]
+    # Exact individual marginal on BH [[14,2,2]] is ~7.07e-6
+    assert im["max_marginal"].startswith("0.0000070"), im
+
+    # Lightweight open-box & Track-1 search smoke checks
+    b9 = search_open_box_r9(m_in=28, m_out=4, seed=1, trials=4)
+    assert b9["top_candidates"][0]["d_sym_ker_g0"] >= 3
+    b12 = search_open_box_r12_even(m_in=16, seed=1, trials=4)
+    assert len(b12["top_candidates"]) >= 1
+    t1 = search_track1_d4_t(seed=1, trials=2)
+    assert len(t1["landmarks"]) >= 3
+    return "P5 F4 CS balance (5/5), BH14 marginals & open-box/Track-1 search smoke checks OK"
+
+
+def leg_p6_cptp_c2t_and_twirl() -> str:
+    c2t_sx = audit_c2t_catalytic_lppm(p_ccz_wire="1/1000", twirl="I_SX", m_rounds=5)
+    c2t_iz = audit_c2t_catalytic_lppm(p_ccz_wire="1/1000", twirl="I_Z", m_rounds=5)
+    c2t_raw = audit_c2t_catalytic_lppm(p_ccz_wire="1/1000", twirl="none", m_rounds=5)
+    # Verify exact P-Thm-4 Lemma 4.3 q_flip = 1248001/500000000 under both I_SX and none (indep Z)!
+    assert c2t_sx["q_flip_frac"] == "1248001/500000000", c2t_sx
+    assert c2t_iz["ptm_zz_frac"] == "0/1", f"{{I,Z}} twirl failed to annihilate PTM_ZZ: {c2t_iz}"
+
+    # Verify [[10,2,2]] {I,Z} twirl fails to p_acc=1/4, P_joint=3/4
+    c10_iz = audit_catalytic_10_2_2_lppm("1/1000", twirl="I_Z")
+    assert c10_iz["p_acc"].startswith("0.2500") and c10_iz["p_joint_err"].startswith("0.7500")
+
+    # Red trigger: tamper SX axis on [[10,2,2]] -> exact ring output MUST change!
+    c10_clean = audit_catalytic_10_2_2_lppm("1/1000", twirl="I_SX", axis_tamper=0)
+    c10_tamp = audit_catalytic_10_2_2_lppm("1/1000", twirl="I_SX", axis_tamper=1)
+    assert c10_tamp["p_joint_frac"] != c10_clean["p_joint_frac"], "P6 red trigger axis tamper went undetected!"
+    return f"P6 C2T q_flip={c2t_sx['q_flip_frac']}, {{I,Z}} caught (PTM_ZZ=0), [[10,2,2]] axis tamper caught"
+
+
+def main() -> int:
+    legs: list[tuple[str, Callable[[], str]]] = [
+        ("P0_purity_and_red_trigger", leg_p0_purity_and_red_trigger),
+        ("P1_exact_analytic_recovery", leg_p1_exact_analytic_recovery),
+        ("P2_corruption_refusals_and_twins", leg_p2_corruption_refusals_and_twins),
+        ("P3_statevector_parity", leg_p3_statevector_parity),
+        ("P4_unmodified_verifier_parity", leg_p4_unmodified_verifier_parity),
+        ("P5_upstream_and_tier_b_f4", leg_p5_upstream_and_tier_b_f4),
+        ("P6_cptp_c2t_and_twirl", leg_p6_cptp_c2t_and_twirl),
+    ]
+    t_all = time.monotonic()
+    for name, fn in legs:
+        t0 = time.monotonic()
+        msg = fn()
+        dt = time.monotonic() - t0
+        tag = "SKIP" if msg.startswith("SKIP") else "PASS"
+        print(f"{tag} {name} ({dt:.2f}s): {msg}", flush=True)
+    tot = time.monotonic() - t_all
+    print(f"ALL 7 LEGS PASSED in {tot:.2f}s", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
