@@ -99,6 +99,75 @@ def _extract_input_tau(fac: Dict[str, Any]) -> Dict[Tuple[int, int], int]:
     return tau
 
 
+def _pack_demands_no_dilution(
+    items: Sequence[Any],
+    m_cap: int,
+    t_fn: Any,
+    p_fn: Any,
+) -> List[List[Any]]:
+    """Pack demands into ceil(|items| / m_cap) chronological batches preserving SPEC §4.3 distinct-parent constraint."""
+    n_tot = len(items)
+    if n_tot == 0:
+        return []
+    b_acc = _ceil_div_int(n_tot, m_cap)
+    # Fast contiguous chronological slicing when all demands are single-consumer compute slots (`p_fn(x) is None`)
+    if all(p_fn(it) is None for it in items):
+        sorted_items = sorted(items, key=t_fn)
+        return [sorted_items[i : i + m_cap] for i in range(0, n_tot, m_cap)]
+
+    # Group non-None parent batches by parent ID and place largest multiplicity parents first into least-loaded nearby buckets
+    t_vals = sorted(t_fn(it) for it in items)
+    t_min, t_span = t_vals[0], max(1, t_vals[-1] - t_vals[0])
+    by_parent: Dict[str, List[Any]] = {}
+    none_items: List[Any] = []
+    for it in items:
+        pid = p_fn(it)
+        if pid is None:
+            none_items.append(it)
+        else:
+            by_parent.setdefault(pid, []).append(it)
+
+    groups: List[List[Any]] = [[] for _ in range(b_acc)]
+    p_sets: List[set[str]] = [set() for _ in range(b_acc)]
+    # Target bucket sums to maintain chronological proximity per group
+    ranked_parents = sorted(
+        by_parent.items(),
+        key=lambda kv: (-len(kv[1]), min(t_fn(x) for x in kv[1])),
+    )
+    for pid, p_items in ranked_parents:
+        p_items_sorted = sorted(p_items, key=t_fn)
+        for it in p_items_sorted:
+            ti = t_fn(it)
+            pref_g = ((ti - t_min) * (b_acc - 1)) // t_span if b_acc > 1 else 0
+            best_g = -1
+            best_k: Tuple[int, int] | None = None
+            for g in range(b_acc):
+                if len(groups[g]) < m_cap and pid not in p_sets[g]:
+                    key = (len(groups[g]), abs(g - pref_g))
+                    if best_k is None or key < best_k:
+                        best_k = key
+                        best_g = g
+            if best_g >= 0:
+                groups[best_g].append(it)
+                p_sets[best_g].add(pid)
+            else:
+                groups.append([it])
+                p_sets.append({pid})
+    for it in sorted(none_items, key=t_fn):
+        ti = t_fn(it)
+        pref_g = ((ti - t_min) * (b_acc - 1)) // t_span if b_acc > 1 else 0
+        best_g = min(
+            (g for g in range(len(groups)) if len(groups[g]) < m_cap),
+            key=lambda g: (abs(g - pref_g), len(groups[g])),
+            default=-1,
+        )
+        if best_g >= 0:
+            groups[best_g].append(it)
+        else:
+            groups.append([it])
+    return [g for g in groups if g]
+
+
 def swap_factory_in_champion_dag(
     champion_dag: Dict[str, Any],
     compute_sched: Dict[str, Any],
@@ -133,8 +202,11 @@ def swap_factory_in_champion_dag(
     retained_facs = [f for f in dag["factories"] if f["id"] not in subtree]
     used_by_retained: set[str] = set()
     for f in retained_facs:
-        used_by_retained.update(_find_descendants(dag["factories"], f["id"]))
-    retired_ids = subtree - used_by_retained
+        for inp in f["inputs"]:
+            src = inp["source"]
+            if src != "RAW_T" and src != target_factory_id:
+                used_by_retained.update(_find_descendants(dag["factories"], src))
+    retired_ids = (subtree - used_by_retained) | {target_factory_id}
     kept_facs = [f for f in dag["factories"] if f["id"] not in retired_ids]
 
     # Collect compute MAGIC_IN events targeting old `target_factory_id` batches (or via parent links!)
@@ -226,30 +298,12 @@ def swap_factory_in_champion_dag(
 
     # Allocate top batches preserving SPEC §4.3 (no parent batch consumes 2 slots from same child batch)
     # and strictly honoring B_sched <= B_acc = ceil(|demands| / m_top) (anti-dilution).
-    b_acc_top = _ceil_div_int(len(demands), m_top)
-    top_groups: List[List[Tuple[int, str, Any]]] = [[] for _ in range(b_acc_top)]
-    top_parent_sets: List[set[str]] = [set() for _ in range(b_acc_top)]
-    # Contiguous assignment keeps close demands together (minimizing V_buffer); repair parent collisions if any
-    cur_g = 0
-    for item in demands:
-        t_item, kind, payload = item
-        p_bid = payload["to_batch"] if kind == "link" else None
-        placed = False
-        # Prefer contiguous block cur_g, then any batch < b_acc_top without p_bid collision
-        if len(top_groups[cur_g]) >= m_top:
-            cur_g = min(b_acc_top - 1, cur_g + 1)
-        for cand_g in ([cur_g] + [g_i for g_i in range(b_acc_top) if g_i != cur_g]):
-            if len(top_groups[cand_g]) < m_top and (p_bid is None or p_bid not in top_parent_sets[cand_g]):
-                top_groups[cand_g].append(item)
-                if p_bid is not None:
-                    top_parent_sets[cand_g].add(p_bid)
-                placed = True
-                break
-        if not placed:
-            # Overflow only if link constraint strictly requires another batch (never happens for valid demands)
-            top_groups.append([item])
-            top_parent_sets.append({p_bid} if p_bid is not None else set())
-    top_groups = [g for g in top_groups if g]
+    top_groups = _pack_demands_no_dilution(
+        demands,
+        m_top,
+        lambda item: item[0],
+        lambda item: item[2]["to_batch"] if item[1] == "link" else None,
+    )
 
     top_batches_info: List[Tuple[str, int]] = []
     for b_idx, grp in enumerate(top_groups):
@@ -293,25 +347,12 @@ def swap_factory_in_champion_dag(
         T_ch = int(lvl_fac["schedule"]["T_run"])
         # SPEC §4.3: one parent batch cannot consume two slots from the same child batch;
         # Also keep len(ch_batches) <= ceil(len(slots) / m_ch) to guarantee B_sched <= B_acc!
-        slots.sort(key=lambda item: (item[3], item[0], item[1], item[2]))
-        b_acc_ch = _ceil_div_int(len(slots), m_ch)
-        ch_batches: List[List[Tuple[str, int, int, int]]] = [[] for _ in range(b_acc_ch)]
-        ch_parents: List[set[str]] = [set() for _ in range(b_acc_ch)]
-        cur_ci = 0
-        for pb, ip, ii, t_use, _ in slots:
-            if len(ch_batches[cur_ci]) >= m_ch:
-                cur_ci = min(b_acc_ch - 1, cur_ci + 1)
-            placed = False
-            for cand_ci in ([cur_ci] + [g_i for g_i in range(b_acc_ch) if g_i != cur_ci]):
-                if len(ch_batches[cand_ci]) < m_ch and pb not in ch_parents[cand_ci]:
-                    ch_batches[cand_ci].append((pb, ip, ii, t_use))
-                    ch_parents[cand_ci].add(pb)
-                    placed = True
-                    break
-            if not placed:
-                ch_batches.append([(pb, ip, ii, t_use)])
-                ch_parents.append({pb})
-        ch_batches = [g for g in ch_batches if g]
+        ch_batches = _pack_demands_no_dilution(
+            [(pb, ip, ii, t_use) for pb, ip, ii, t_use, _ in slots],
+            m_ch,
+            lambda item: item[3],
+            lambda item: item[0],
+        )
 
         for j, grp in enumerate(ch_batches):
             bid = f"{fid}_b{j}"
