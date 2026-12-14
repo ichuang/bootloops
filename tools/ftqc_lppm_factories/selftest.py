@@ -199,9 +199,9 @@ def leg_p2_corruption_refusals_and_twins() -> str:
             "bad_cold",
             "RAW_T",
         )
-    except ValueError:
-        caught_cold = True
-    assert caught_cold, "P2 failed to refuse singular cold triples"
+    except ValueError as exc:
+        caught_cold = "invertible" in str(exc)
+    assert caught_cold, "P2 failed to refuse singular cold triples at cold-rank guard"
 
     # Holdout guard refusal (both metadata count and active PermissionError gate)
     assert len(HOLDOUT_BENCHMARKS) == 4 and len(TRAINING_BENCHMARKS) == 11
@@ -227,6 +227,18 @@ def leg_p2_corruption_refusals_and_twins() -> str:
     bad_caus = json.loads(json.dumps(clean_caus))
     bad_caus["schedule"]["cycles"][0]["post_clif"] = [{"op": "Z", "q": "q0", "cond": "sz0"}]
     assert _audit_schedule_causality_strict(bad_caus) is False
+    bad_caus_eq = {
+        "schedule": {
+            "output_qubits": ["q0"],
+            "output_pauli_frame": {"q0": {"X": "0", "Z": "sz0"}},
+            "syndrome_checks": [],
+            "cycles": [
+                {"t": 1, "alloc": [{"op": "RAW_T", "q": "q0", "input_idx": 0}], "ppms": [{"op": "PPM", "pauli": {"q0": "Z"}, "out": "sz0"}]},
+                {"t": 1, "post_clif": [{"op": "Z", "q": "q0", "cond": "sz0"}]},
+            ],
+        }
+    }
+    assert _audit_schedule_causality_strict(bad_caus_eq) is False, "P2 failed to refuse equal-timestamp classical bit reuse"
     return "P2 clean qLDPC/W1-EC twins pass; cubic-parity, singular-cold & holdout refusals caught"
 
 
