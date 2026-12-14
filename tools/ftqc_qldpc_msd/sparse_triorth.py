@@ -436,11 +436,22 @@ def generate_algebraic_triorthogonal_candidates(
                 sub_vecs.add(v)
             rem = [c for c in full_cols if c not in sub_vecs]
             col_subsets.append((f"punc_sub_d{s_dim}", rem))
-        # Also test random complement-symmetric / Hamming-weight-filtered subsets
+        # Also test Hamming-weight filters AND randomized coset/hyperplane punctures for seed diversity
         for wt_cut in (2, 3):
             rem_w = [c for c in full_cols if popcount(c) >= wt_cut]
             if len(rem_w) > r + 4:
                 col_subsets.append((f"wt_ge_{wt_cut}", rem_w))
+        if r >= 5:
+            for p_try in range(min(8, max_per_r)):
+                h_mask1 = rng.randrange(1, 1 << r)
+                h_mask2 = rng.randrange(1, 1 << r)
+                drop_parity = rng.randrange(0, 2)
+                rem_h = [
+                    c for c in full_cols
+                    if (popcount(c & h_mask1) & 1) == drop_parity or (popcount(c & h_mask2) & 1) == 0
+                ]
+                if r + 8 <= len(rem_h) < len(full_cols):
+                    col_subsets.append((f"rand_coset_{seed}_{p_try}", rem_h))
 
         added_r = 0
         for tag, cols in col_subsets:
