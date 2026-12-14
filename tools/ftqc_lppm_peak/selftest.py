@@ -505,6 +505,50 @@ def leg_p1_planted_recovery() -> str:
         "op": "MEAS_1Q", "q": "q_ad", "cond": "sa0", "basis_if_0": "X", "basis_if_1": "Z", "out": "u_ad",
     })
     _c_ad_f2, _st_af = stagger_independent_waves(c_ad_fan, n_waves=2)
+    # 1g. L2 factory rollback regression (L_0 > 0 preserved with comp_root w/ and w/o upstreams)
+    f_l1 = {
+        "id": "l1_up",
+        "inputs": [{"count": 1, "source": "RAW_T", "state_type": "T", "width": 1}],
+        "outputs": {"m_F": 1, "states": [{"qubits": ["qout"], "state_type": "T"}]},
+        "schedule": {
+            "T_run": 3,
+            "output_qubits": ["qout"],
+            "cycles": [
+                {"t": 1, "alloc": [{"op": "RAW_T", "q": "t0", "input_port": 0, "input_idx": 0}, {"op": "INIT", "q": "qout", "basis": "+"}]},
+                {"t": 2, "ppms": [{"op": "PPM", "out": "p0", "pauli": {"qout": "Z", "t0": "Z"}}], "meas": [{"op": "MEAS_1Q", "q": "t0", "basis": "X", "out": "mx0"}]},
+                {"t": 3, "pre_clif": [{"op": "LOCAL_CLIF", "q": "qout", "gate": "Z", "cond": "mx0"}]},
+            ],
+            "syndrome_checks": [],
+            "output_pauli_frame": {"qout": {"X": "p0", "Z": "0"}},
+        },
+        "error_model": {"method": "macwilliams_exact", "marginal_mode": "q_max", "generator_matrix": {"G0": [], "G1": ["1"]}},
+    }
+    f_l2 = {
+        "id": "l2_child",
+        "inputs": [{"count": 1, "source": "l1_up", "state_type": "T", "width": 1}],
+        "outputs": {"m_F": 1, "states": [{"qubits": ["qout"], "state_type": "T"}]},
+        "schedule": {
+            "T_run": 5,
+            "output_qubits": ["qout"],
+            "cycles": [
+                {"t": 1},
+                {"t": 2},
+                {"t": 3, "alloc": [{"op": "MAGIC_IN", "qubits": ["t0"], "input_port": 0, "input_idx": 0}, {"op": "INIT", "q": "qout", "basis": "+"}]},
+                {"t": 4, "ppms": [{"op": "PPM", "out": "p0", "pauli": {"qout": "Z", "t0": "Z"}}], "meas": [{"op": "MEAS_1Q", "q": "t0", "basis": "X", "out": "mx0"}]},
+                {"t": 5, "pre_clif": [{"op": "LOCAL_CLIF", "q": "qout", "gate": "Z", "cond": "mx0"}]},
+            ],
+            "syndrome_checks": [],
+            "output_pauli_frame": {"qout": {"X": "p0", "Z": "0"}},
+        },
+        "error_model": {"method": "macwilliams_exact", "marginal_mode": "q_max", "generator_matrix": {"G0": [], "G1": ["1"]}},
+    }
+    croot_opt = find_comp_root()
+    opt_no_up = optimize_factory_peak(f_l2, sa_steps=16, seed=5, comp_root=croot_opt)
+    assert opt_no_up["schedule"]["T_run"] <= f_l2["schedule"]["T_run"] - 2, "L_0 trim rolled back without upstreams"
+    opt_with_up = optimize_factory_peak(
+        f_l2, sa_steps=16, seed=5, comp_root=croot_opt, upstream_factories={"l1_up": f_l1}
+    )
+    assert opt_with_up["schedule"]["T_run"] <= f_l2["schedule"]["T_run"] - 2, "L_0 trim failed with upstreams"
     return f"P1 PASS: spiky {m0['W_peak_T_run']}->{m1['W_peak_T_run']}, pad L0={l0}, X-PPM 8->{st_x['new_acc']}, fanout Q_pk->{st_f['after_Q_comp_peak']}, dup K 2->1, buf 32->0, ad=ok"
 
 
@@ -577,6 +621,27 @@ def leg_p3_disjoint_oracle() -> str:
     f_t_opt = optimize_factory_peak(f_t, sa_steps=32, seed=1)
     r_sv = statevector_verify_lppm(f_t_opt, max_qubits=6, branches=4, seed=11)
     assert parse_exact_fraction(str(r_sv.get("max_accept_err", "0"))) == Fraction(0, 1)
+    # 3c. Trailing-meas / thin-boundary compaction + Q(omega_8) statevector parity
+    f_tail = _make_trivial_t_factory("f_tail_p3", lead_zero=0)
+    f_tail["schedule"]["cycles"][0]["alloc"].extend([
+        {"op": "INIT", "q": "sp0", "state": "+"},
+        {"op": "INIT", "q": "sp1", "state": "+"},
+    ])
+    f_tail["schedule"]["cycles"][0].setdefault("ppms", []).append(
+        {"op": "PPM", "out": "psp", "pauli": {"sp0": "Z", "sp1": "Z"}}
+    )
+    f_tail["schedule"]["cycles"].append({
+        "t": 4,
+        "meas": [
+            {"op": "MEAS_1Q", "q": "sp0", "basis": "X", "out": "msp0"},
+            {"op": "MEAS_1Q", "q": "sp1", "basis": "X", "out": "msp1"},
+        ],
+    })
+    f_tail["schedule"]["T_run"] = 4
+    f_tail_opt = optimize_factory_peak(f_tail, sa_steps=32, seed=7)
+    assert f_tail_opt["schedule"]["T_run"] == 3, f"Expected T_run=3 after tail pull, got {f_tail_opt['schedule']['T_run']}"
+    r_sv_tail = statevector_verify_lppm(f_tail_opt, max_qubits=6, branches=4, seed=11)
+    assert parse_exact_fraction(str(r_sv_tail.get("max_accept_err", "0"))) == Fraction(0, 1)
     return "P3 PASS: exact Q(omega_8) Kraus/statevector parity on Pass 3B & optimized factory (+1-bit red flip caught)"
 
 
