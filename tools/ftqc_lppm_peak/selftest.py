@@ -580,7 +580,46 @@ def leg_p1_planted_recovery() -> str:
     b_j1 = audit_box_decomposition(jdag_b, jcomp_b, batch_errs=berrs_b)
     assert b_j1["V_box"] <= b_j0["V_box"] and b_j1["Q_box"] <= b_j0["Q_box"], f"JointBuf regressed: {b_j0} -> {b_j1}"
     assert jmeta_b["mode"] in ("orig", "retime_only", "init_jit_retime", "all_jit_retime")
-    return f"P1 PASS: spiky {m0['W_peak_T_run']}->{m1['W_peak_T_run']}, pad L0={l0}, X-PPM 8->{st_x['new_acc']}, fanout Q_pk->{st_f['after_Q_comp_peak']}, dup K 2->1, buf 32->0, ad=ok, jit_pin=ok"
+    # 1i. Inter-stage causality repair when downstream L2 T_run grows (no rollback to invalid orig)
+    f_l1_c = copy.deepcopy(f_l1)
+    f_l2_c = copy.deepcopy(f_l2)
+    f_l2_c["schedule"]["cycles"] = [
+        {"t": 1, "alloc": [{"op": "MAGIC_IN", "qubits": ["t0"], "input_port": 0, "input_idx": 0}, {"op": "INIT", "q": "qout", "basis": "+"}]},
+        {"t": 2},
+        {"t": 3, "ppms": [{"op": "PPM", "out": "p0", "pauli": {"qout": "Z", "t0": "Z"}}], "meas": [{"op": "MEAS_1Q", "q": "t0", "basis": "X", "out": "mx0"}]},
+        {"t": 4, "pre_clif": [{"op": "LOCAL_CLIF", "q": "qout", "gate": "Z", "cond": "mx0"}]},
+    ]
+    f_l2_c["schedule"]["T_run"] = 4
+    comp_caus = {
+        "schema_version": "lppm-compute-v1",
+        "T_comp": 4,
+        "io_qubits": {"in": ["q"], "out": []},
+        "cycles": [
+            {"t": 1},
+            {"t": 2, "alloc": [{"op": "MAGIC_IN", "batch_id": "b_l2", "state_idx": 0, "qubits": ["m_top"]}]},
+            {"t": 3, "meas": [{"op": "MEAS_1Q", "q": "m_top", "basis": "Z", "out": "m_o"}]},
+            {"t": 4},
+        ],
+        "final_pauli_frame": {},
+    }
+    dag_caus = {
+        "schema_version": "lppm-dag-v1",
+        "track": "track2",
+        "factories": [f_l1_c, f_l2_c],
+        "batches": [{"batch_id": "b_l1", "factory_id": "l1_up", "t_done": -2}, {"batch_id": "b_l2", "factory_id": "l2_child", "t_done": 1}],
+        "inter_stage_links": [{"from_batch": "b_l1", "from_state_idx": 0, "to_batch": "b_l2", "to_input_port": 0, "to_input_idx": 0}],
+        "top_batches": ["b_l2"],
+    }
+    berrs_caus = {"b_l1": {"p_acc": "1", "P_block": "1/1000"}, "b_l2": {"p_acc": "1", "P_block": "1/1000"}}
+    d_cretime, _st_cr = retime_dag_buffers(dag_caus, comp_caus, batch_errs=berrs_caus)
+    td_l1_r = next(int(b["t_done"]) for b in d_cretime["batches"] if b["batch_id"] == "b_l1")
+    td_l2_r = next(int(b["t_done"]) for b in d_cretime["batches"] if b["batch_id"] == "b_l2")
+    assert td_l2_r - 4 + 1 >= td_l1_r + 1, f"retime failed to repair invalid inter-stage causality: l1={td_l1_r}, l2={td_l2_r}"
+    d_cj, _c_cj, jm_cj = joint_optimize_buffer_and_jit(dag_caus, comp_caus, batch_errs=berrs_caus)
+    td_l1_j = next(int(b["t_done"]) for b in d_cj["batches"] if b["batch_id"] == "b_l1")
+    td_l2_j = next(int(b["t_done"]) for b in d_cj["batches"] if b["batch_id"] == "b_l2")
+    assert jm_cj["mode"] != "orig" and (td_l2_j - 4 + 1 >= td_l1_j + 1), f"joint_opt kept un-causal orig: mode={jm_cj['mode']} l1={td_l1_j} l2={td_l2_j}"
+    return f"P1 PASS: spiky {m0['W_peak_T_run']}->{m1['W_peak_T_run']}, pad L0={l0}, X-PPM 8->{st_x['new_acc']}, fanout Q_pk->{st_f['after_Q_comp_peak']}, dup K 2->1, buf 32->0, ad=ok, jit_pin=ok, buf_caus=ok"
 
 
 def leg_p2_loud_corruptions() -> str:
