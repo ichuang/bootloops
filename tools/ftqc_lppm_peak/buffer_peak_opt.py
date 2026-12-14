@@ -210,10 +210,11 @@ def retime_dag_buffers(
             if not improved:
                 break
 
-    after_q, _, _ = best_key
     _, after_q, after_v = best_key
+    changed_t = any(int(b["t_done"]) != orig_t[bid] for bid, b in batches.items())
     from ftqc_lppm_factories.exact_math import frac_to_dec_str
     return cand_dag, {
+        "changed": changed_t,
         "before_Q_buf_peak": int(base_box["Q_buf_peak"]),
         "after_Q_buf_peak": after_q,
         "before_V_buffer": base_box["V_buffer"],
@@ -228,9 +229,53 @@ def joint_optimize_buffer_and_jit(
     batch_errs: Optional[Dict[str, Dict[str, Any]]] = None,
     comp_root: str | Path | None = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
-    """Run Pass 3C JIT alloc delay followed by Pass 2B DAG buffer retiming."""
+    """Monotonically select min-(V_box, Q_box, V_total) over {orig, retime(orig), init-JIT+retime, all-JIT+retime}."""
+    from decimal import Decimal
+    from .box_audit import _ensure_comp_imports, find_comp_root
     from .compute_peak_opt import jit_delay_allocs
 
-    new_comp, jit_stats = jit_delay_allocs(compute_doc)
-    new_dag, buf_stats = retime_dag_buffers(dag_doc, new_comp, batch_errs=batch_errs, comp_root=comp_root)
-    return new_dag, new_comp, {"jit": jit_stats, "buffer": buf_stats}
+    resolved_errs = batch_errs
+    if resolved_errs is None:
+        croot = find_comp_root(comp_root)
+        if croot is not None:
+            _ensure_comp_imports(croot)
+            from factory_audit import eval_dag_errors_80d  # type: ignore
+
+            trk = str(dag_doc.get("track", "track1"))
+            resolved_errs = eval_dag_errors_80d(dag_doc, trk)["batch_errs"]
+
+    c_orig = copy.deepcopy(compute_doc)
+    d_orig = copy.deepcopy(dag_doc)
+    box_orig = audit_box_decomposition(d_orig, c_orig, batch_errs=resolved_errs, comp_root=comp_root)
+
+    def _score_cand(bx: Dict[str, Any]) -> Tuple[int, int, Decimal]:
+        return (int(bx["V_box"]), int(bx["Q_box"]), Decimal(bx["V_total_80d"]))
+
+    best_dag = d_orig
+    best_comp = c_orig
+    best_score = _score_cand(box_orig)
+    best_meta = {"mode": "orig", "jit": {"changed": False, "delayed_wires": 0, "v_compute_saved": 0}, "buffer": {"changed": False, "before_Q_buf_peak": int(box_orig["Q_buf_peak"]), "after_Q_buf_peak": int(box_orig["Q_buf_peak"])}}
+
+    d_r0, st_r0 = retime_dag_buffers(d_orig, c_orig, batch_errs=resolved_errs, comp_root=comp_root)
+    bx_r0 = audit_box_decomposition(d_r0, c_orig, batch_errs=resolved_errs, comp_root=comp_root)
+    sc_r0 = _score_cand(bx_r0)
+    if sc_r0 < best_score:
+        best_score = sc_r0
+        best_dag = d_r0
+        best_comp = c_orig
+        best_meta = {"mode": "retime_only", "jit": {"changed": False, "delayed_wires": 0, "v_compute_saved": 0}, "buffer": st_r0}
+
+    for mode_lbl, d_magic in (("init_jit_retime", False), ("all_jit_retime", True)):
+        c_j, st_j = jit_delay_allocs(c_orig, delay_magic_in=d_magic)
+        if not st_j.get("changed"):
+            continue
+        d_rj, st_rj = retime_dag_buffers(d_orig, c_j, batch_errs=resolved_errs, comp_root=comp_root)
+        bx_rj = audit_box_decomposition(d_rj, c_j, batch_errs=resolved_errs, comp_root=comp_root)
+        sc_rj = _score_cand(bx_rj)
+        if sc_rj < best_score:
+            best_score = sc_rj
+            best_dag = d_rj
+            best_comp = c_j
+            best_meta = {"mode": mode_lbl, "jit": st_j, "buffer": st_rj}
+
+    return best_dag, best_comp, best_meta

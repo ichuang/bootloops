@@ -1,11 +1,12 @@
-"""Pass 1A/1B: SHA-pinned empty-cycle trimming and peak-box (W_peak * T_run) optimization."""
+"""Pass 1A/1B: SHA-pinned empty-cycle trimming, streaming list packing, and peak-box (W_peak * T_run) optimization."""
 from __future__ import annotations
 
 import copy
 import random
 import sys
+from fractions import Fraction
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 _TOOLS_ROOT = str(Path(__file__).resolve().parent.parent)
 if _TOOLS_ROOT not in sys.path:
@@ -373,7 +374,6 @@ def _compact_thin_boundary_cycles(
         return cur
     cur_score = _peak_score(cur)
 
-    # Head collapse loop: shift t=1 events into t=2 and re-normalize
     while int(cur["schedule"]["T_run"]) >= 2:
         t_run, events = _collect_schedule_events(cur)
         head_exists = any(ev["t"] == 1 for ev in events)
@@ -394,7 +394,6 @@ def _compact_thin_boundary_cycles(
                     continue
         break
 
-    # Tail collapse loop: pull thin tail cycles into t=T_run-1 when valid
     while int(cur["schedule"]["T_run"]) >= 2:
         t_run, events = _collect_schedule_events(cur)
         n_ppms = sum(1 for ev in events if ev["stage"] == "ppms")
@@ -485,6 +484,191 @@ def _split_peak_cycle(fac: Dict[str, Any], *, sym_guard: bool) -> Optional[Dict[
     return best
 
 
+def stream_pack_factory(
+    fac: Dict[str, Any],
+    w_cap: int,
+    *,
+    pinned_ids: Optional[Set[str]] = None,
+) -> Dict[str, Any]:
+    """Bounded-width dependency-preserving O(|E| log |E|) list scheduler for factory schedules."""
+    if pinned_ids is None:
+        pinned_ids = set(PINNED_BUNDLE_IDS)
+    if w_cap < 1 or str(fac["id"]) in pinned_ids:
+        return copy.deepcopy(fac)
+
+    sch = fac["schedule"]
+    cycles = sch["cycles"]
+    out_set = {str(q) for q in sch.get("output_qubits", [])}
+    sym_guard = fac.get("error_model", {}).get("method") == "symbol_macwilliams"
+
+    alloc_groups: List[Dict[str, Any]] = []
+    alloc_gid_of: Dict[str, int] = {}
+    stage_ranks = {"pre_clif": 1, "ppms": 2, "post_clif": 3, "meas": 4}
+    nodes: List[Dict[str, Any]] = []
+
+    for cyc in cycles:
+        tc = int(cyc["t"])
+        for op in cyc.get("alloc", []) or []:
+            qs = [str(q) for q in (op["qubits"] if "qubits" in op else [op["q"]])]
+            gid = len(alloc_groups)
+            alloc_groups.append({"orig_t": tc, "op": copy.deepcopy(op), "qs": set(qs)})
+            for q in qs:
+                alloc_gid_of[q] = gid
+        for stage in ("pre_clif", "ppms", "post_clif", "meas"):
+            rk = stage_ranks[stage]
+            for op in cyc.get(stage, []) or []:
+                qs, rbits, pbits = _op_qubits_and_bits(op)
+                nodes.append({
+                    "idx": len(nodes),
+                    "orig_t": tc,
+                    "rank": rk,
+                    "stage": stage,
+                    "op": copy.deepcopy(op),
+                    "qs": qs,
+                    "rbits": rbits,
+                    "pbits": pbits,
+                })
+
+    if not nodes:
+        return copy.deepcopy(fac)
+
+    n_nodes = len(nodes)
+    adj: List[List[Tuple[int, int]]] = [[] for _ in range(n_nodes)]
+    rem_preds = [0] * n_nodes
+    last_on_q: Dict[str, int] = {}
+    prod_of_bit: Dict[str, int] = {}
+    rem_q_ops: Dict[str, int] = {}
+
+    for i, nd in enumerate(nodes):
+        for q in nd["qs"]:
+            rem_q_ops[q] = rem_q_ops.get(q, 0) + 1
+            if q in last_on_q:
+                u = last_on_q[q]
+                nu = nodes[u]
+                if nu["stage"] == "ppms" and nd["stage"] == "ppms":
+                    gap = 1
+                elif nu["orig_t"] < nd["orig_t"] and nu["rank"] >= nd["rank"]:
+                    gap = 1
+                else:
+                    gap = 0
+                adj[u].append((i, gap))
+                rem_preds[i] += 1
+            last_on_q[q] = i
+        for b in nd["pbits"]:
+            prod_of_bit[b] = i
+
+    for i, nd in enumerate(nodes):
+        for b in nd["rbits"]:
+            if b in prod_of_bit:
+                u = prod_of_bit[b]
+                if u != i:
+                    nu = nodes[u]
+                    gap = 1 if nu["orig_t"] < nd["orig_t"] else 0
+                    adj[u].append((i, gap))
+                    rem_preds[i] += 1
+
+    used_gids = {alloc_gid_of[q] for nd in nodes for q in nd["qs"] if q in alloc_gid_of}
+    unused_gids = [gid for gid in range(len(alloc_groups)) if gid not in used_gids]
+
+    live_q: Set[str] = set()
+    live_gids: Set[int] = set()
+    sched_allocs: Dict[int, List[Dict[str, Any]]] = {}
+    for gid in unused_gids:
+        live_gids.add(gid)
+        live_q.update(alloc_groups[gid]["qs"])
+        sched_allocs.setdefault(1, []).append(alloc_groups[gid]["op"])
+
+    earliest_t = [1] * n_nodes
+    ready: List[int] = [i for i in range(n_nodes) if rem_preds[i] == 0]
+    sched_nodes: Dict[int, List[Dict[str, Any]]] = {}
+
+    unsched = n_nodes
+    cur_t = 1
+    while unsched > 0:
+        used_ppm_q: Set[str] = set()
+        freed_q: Set[str] = set()
+        ops_this_t = 0
+        while True:
+            cand_best = None
+            cand_key = None
+            for i in ready:
+                if earliest_t[i] > cur_t:
+                    continue
+                nd = nodes[i]
+                if nd["stage"] == "ppms" and (nd["qs"] & used_ppm_q):
+                    continue
+                need_g = {
+                    alloc_gid_of[q] for q in nd["qs"]
+                    if q in alloc_gid_of and alloc_gid_of[q] not in live_gids
+                }
+                born_qs = {q for gid in need_g for q in alloc_groups[gid]["qs"]} - live_q
+                new_alloc = len(born_qs)
+                if new_alloc > 0 and ops_this_t > 0 and (len(live_q) + new_alloc) > w_cap:
+                    continue
+                if nd["stage"] == "meas":
+                    tier = 0
+                elif new_alloc == 0:
+                    tier = 1
+                else:
+                    tier = 2
+                unlocks = sum(1 for q in nd["qs"] if rem_q_ops[q] == 1 and q not in out_set)
+                k = (tier, -unlocks, new_alloc, nd["orig_t"], nd["rank"], i)
+                if cand_key is None or k < cand_key:
+                    cand_key = k
+                    cand_best = (i, need_g, born_qs)
+            if cand_best is None:
+                break
+            i, need_g, born_qs = cand_best
+            ready.remove(i)
+            nd = nodes[i]
+            ops_this_t += 1
+            unsched -= 1
+            for gid in sorted(need_g):
+                live_gids.add(gid)
+                sched_allocs.setdefault(cur_t, []).append(alloc_groups[gid]["op"])
+            live_q.update(born_qs)
+            if nd["stage"] == "ppms":
+                used_ppm_q.update(nd["qs"])
+            if nd["stage"] == "meas":
+                for q in nd["qs"]:
+                    if q not in out_set:
+                        freed_q.add(q)
+            for q in nd["qs"]:
+                rem_q_ops[q] -= 1
+            sched_nodes.setdefault(cur_t, []).append(nd)
+            for nxt, gap in adj[i]:
+                if cur_t + gap > earliest_t[nxt]:
+                    earliest_t[nxt] = cur_t + gap
+                rem_preds[nxt] -= 1
+                if rem_preds[nxt] == 0:
+                    ready.append(nxt)
+        live_q.difference_update(freed_q)
+        cur_t += 1
+
+    new_t_run = max(1, cur_t - 1)
+    new_cycles: List[Dict[str, Any]] = []
+    for t in range(1, new_t_run + 1):
+        cyc: Dict[str, Any] = {"t": t}
+        if sched_allocs.get(t):
+            cyc["alloc"] = sched_allocs[t]
+        ns_at_t = sorted(sched_nodes.get(t, ()), key=lambda nd: (nd["rank"], nd["idx"]))
+        for nd in ns_at_t:
+            cyc.setdefault(nd["stage"], []).append(nd["op"])
+        new_cycles.append(cyc)
+
+    out_cand = copy.deepcopy(fac)
+    out_cand["schedule"]["T_run"] = new_t_run
+    out_cand["schedule"]["cycles"] = new_cycles
+    if sym_guard and not _passes_symbol_late_alloc_guard(out_cand):
+        new_t_run += 1
+        out_cand["schedule"]["T_run"] = new_t_run
+        out_cand["schedule"]["cycles"].append({"t": new_t_run})
+    out_cand = _normalize_endpoints(out_cand, pinned_ids=pinned_ids, sym_guard=sym_guard)
+    if _audit_schedule_causality_strict(out_cand) and _passes_symbol_late_alloc_guard(out_cand):
+        return out_cand
+    return copy.deepcopy(fac)
+
+
 def optimize_factory_peak(
     fac: Dict[str, Any],
     *,
@@ -502,16 +686,31 @@ def optimize_factory_peak(
     if str(fac["id"]) in pinned_ids:
         return copy.deepcopy(fac)
 
-    best, _ = trim_leading_empty_cycles(fac, pinned_ids=pinned_ids)
+    best = copy.deepcopy(fac)
+    best, _ = trim_leading_empty_cycles(best, pinned_ids=pinned_ids)
     sym_guard = best.get("error_model", {}).get("method") == "symbol_macwilliams"
     norm = _normalize_endpoints(best, pinned_ids=pinned_ids, sym_guard=sym_guard)
     if _audit_schedule_causality_strict(norm) and _passes_symbol_late_alloc_guard(norm):
-        if _peak_score(norm) <= _peak_score(best):
+        if _peak_score(norm) < _peak_score(best):
             best = norm
     compact = _compact_thin_boundary_cycles(best, pinned_ids=pinned_ids, sym_guard=sym_guard)
     if _peak_score(compact) < _peak_score(best):
         best = compact
     best_score = _peak_score(best)
+
+    # Bounded-width streaming sweep targeting minimal W_peak * T_run
+    out_len = len(best["schedule"].get("output_qubits", []))
+    seen_caps: Set[int] = set()
+    for pct in (50, 60, 70, 80, 90, 95):
+        w_try = max(out_len + 2, (best_score[1] * pct) // 100)
+        if w_try >= best_score[1] or w_try in seen_caps:
+            continue
+        seen_caps.add(w_try)
+        sp_cand = stream_pack_factory(best, w_try, pinned_ids=pinned_ids)
+        sp_sc = _peak_score(sp_cand)
+        if sp_sc < best_score:
+            best = sp_cand
+            best_score = sp_sc
 
     rng = random.Random(seed)
     cur = copy.deepcopy(best)
@@ -586,8 +785,87 @@ def optimize_factory_peak(
         sym_guard=sym_guard,
     )
     if _audit_schedule_causality_strict(final_cand) and _passes_symbol_late_alloc_guard(final_cand):
-        if _peak_score(final_cand) <= best_score:
+        if _peak_score(final_cand) < best_score:
             best = final_cand
+
+    if comp_root is not None:
+        croot = find_comp_root(comp_root)
+        if croot is not None:
+            facs_by_id: Dict[str, Dict[str, Any]] = dict(upstream_factories or {})
+            facs_by_id[str(best["id"])] = best
+            has_all_inputs = all(
+                str(inp["source"]) == "RAW_T" or str(inp["source"]) in facs_by_id
+                for inp in best.get("inputs", [])
+            )
+            if has_all_inputs:
+                _ensure_comp_imports(croot)
+                from factory_audit import audit_one_factory  # type: ignore
+
+                res = audit_one_factory(best["id"], facs_by_id, seed=seed)
+                if not res.get("ok"):
+                    return copy.deepcopy(fac)
+    return best
+
+
+def optimize_factory_for_dag(
+    fac: Dict[str, Any],
+    *,
+    e_a_frac: Fraction,
+    t_comp: int,
+    max_v_run_inc: Optional[int] = None,
+    pinned_ids: Optional[Set[str]] = None,
+    comp_root: str | Path | None = None,
+    upstream_factories: Optional[Dict[str, Dict[str, Any]]] = None,
+    seed: int = 20261212,
+) -> Dict[str, Any]:
+    """Optimize one factory targeting exact DAG ceiling allocation ceil(E[A]*T_run/T_comp)*W_peak."""
+    if pinned_ids is None:
+        pinned_ids = set(PINNED_BUNDLE_IDS)
+    if str(fac["id"]) in pinned_ids or t_comp < 1:
+        return copy.deepcopy(fac)
+
+    orig_v, orig_t, orig_w = _schedule_volume(fac)
+    sym_guard = fac.get("error_model", {}).get("method") == "symbol_macwilliams"
+    out_len = len(fac["schedule"].get("output_qubits", []))
+
+    def _dag_score(cand: Dict[str, Any]) -> Tuple[int, int, int, int]:
+        v_r, t_r, w_p = _schedule_volume(cand)
+        f_val = e_a_frac * Fraction(t_r, t_comp)
+        num = f_val.numerator
+        den = f_val.denominator
+        copies = (num + den - 1) // den if num > 0 else 0
+        return (copies * w_p, v_r, w_p, t_r)
+
+    best = copy.deepcopy(fac)
+    best_sc = _dag_score(best)
+
+    candidates: List[Dict[str, Any]] = [
+        optimize_factory_peak(
+            fac,
+            seed=seed,
+            sa_steps=64,
+            try_compress=False,
+            pinned_ids=pinned_ids,
+        )
+    ]
+    seen_caps: Set[int] = set()
+    for pct in (20, 25, 30, 35, 40, 45, 50, 60, 70, 80, 90, 95):
+        w_try = max(out_len + 8, (orig_w * pct) // 100)
+        if w_try >= orig_w or w_try in seen_caps:
+            continue
+        seen_caps.add(w_try)
+        candidates.append(stream_pack_factory(fac, w_try, pinned_ids=pinned_ids))
+
+    for cand in candidates:
+        if not (_audit_schedule_causality_strict(cand) and _passes_symbol_late_alloc_guard(cand)):
+            continue
+        v_r, _t_r, _w_p = _schedule_volume(cand)
+        if max_v_run_inc is not None and v_r > orig_v + max_v_run_inc:
+            continue
+        sc = _dag_score(cand)
+        if sc < best_sc:
+            best = copy.deepcopy(cand)
+            best_sc = sc
 
     if comp_root is not None:
         croot = find_comp_root(comp_root)
