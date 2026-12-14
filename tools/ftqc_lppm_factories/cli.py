@@ -10,7 +10,7 @@ from typing import Any, Dict, List
 from .catalytic_lppm import audit_c2t_catalytic_lppm, audit_catalytic_10_2_2_lppm, evaluate_individual_t_marginals
 from .champion_wiring import evaluate_on_competition_verifier, inspect_champion_dag
 from .compiler import compress_lppm_schedule
-from .exact_math import ast_zero_float_div_audit, dump_json_strict, reject_float_json_load
+from .exact_math import ast_zero_float_div_audit, dump_json_strict, frac_div, reject_float_json_load
 from .qldpc_audit import (
     audit_clifford_check_factory,
     audit_hybrid_w1_ec,
@@ -126,7 +126,20 @@ def main(argv: List[str] | None = None) -> int:
             },
             "catalytic_10_2_2_I_SX": audit_catalytic_10_2_2_lppm("1/1000", twirl="I_SX"),
             "catalytic_10_2_2_I_Z": audit_catalytic_10_2_2_lppm("1/1000", twirl="I_Z"),
-            "c2t_klein_50rounds_I_SX": audit_c2t_catalytic_lppm(p_ccz_wire="1/100000000000000000", m_rounds=50, twirl="I_SX"),
+            "c2t_klein_50rounds_I_SX": audit_c2t_catalytic_lppm(
+                ccz_z_probs=[Fraction(1, 1) - Fraction(59291, 10**21)] + [frac_div(Fraction(59291, 10**21), 7)] * 7,
+                seed_err="1/100000000000000000",
+                m_rounds=50,
+                v_ccz_eff_qc="31956/100",
+                twirl="I_SX",
+            ),
+            "c2t_raw_1e3_50rounds_I_SX": audit_c2t_catalytic_lppm(
+                p_ccz_wire="1/1000",
+                seed_err="1/1000",
+                m_rounds=50,
+                v_ccz_eff_qc="31956/100",
+                twirl="I_SX",
+            ),
             "f4_cs_tier_b": build_f4_cs_factory_receipts(),
         }
         dump_json_strict(receipt, args.out)

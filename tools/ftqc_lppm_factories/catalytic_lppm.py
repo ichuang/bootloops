@@ -378,7 +378,7 @@ def audit_c2t_catalytic_lppm(
     p_ccz_wire: Any = "1/1000",
     seed_err: Any = "1/1000000000000000",
     m_rounds: int = 50,
-    v_ccz_eff_qc: Any = "95868/100",  # e.g., Klein ~319.56 qc/TOF * 3 = 958.68 / 3? Using per-CCZ cost
+    v_ccz_eff_qc: Any = "31956/100",  # Klein_25CCZ_3TOF_twins per-CCZ/TOF cost (319.56 qc/TOF)
     v_c2t_round_qc: int = 24,
     twirl: str = "I_SX",
 ) -> Dict[str, Any]:

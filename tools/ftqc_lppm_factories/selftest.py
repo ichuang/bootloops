@@ -162,9 +162,15 @@ def leg_p2_corruption_refusals_and_twins() -> str:
     cat = standard_tricycle_catalog()
     wr = wrap_ftqc_magic_tricycle(2, 2, 2)
     assert wr["hx_weight"] == 6 and wr["hz_weight"] == 4
+    assert cat["menon_27_3_3"].group_orders == (3, 3) and cat["menon_36_3_4"].group_orders == (3, 4)
     assert cat["menon_27_3_3"].n_ccz_gates == 54
+    cmp_h = compare_tricycle_vs_klein(cat["hirasaki_21_3_3"], fanout=False)
     cmp_m = compare_tricycle_vs_klein(cat["menon_27_3_3"], fanout=False)
+    cmp_36 = compare_tricycle_vs_klein(cat["menon_36_3_4"], fanout=True)
+    assert cmp_h["ccz_inputs_per_out_ccz"] == 21 and cmp_m["ccz_inputs_per_out_ccz"] == 27 and cmp_36["ccz_inputs_per_out_ccz"] == 36
     assert cmp_m["dominated_by_klein"] is True
+    kg = audit_clifford_check_factory("kg_21_3_5_2layer")
+    assert kg["p_acc"].startswith("0.91663719") and kg["tier"].startswith("A ("), kg
 
     # 2. Clean hybrid W1-EC receipt confirms d=5 inflation and d>=6 threshold
     h5 = audit_hybrid_w1_ec(5, 1411, 49)
@@ -337,8 +343,9 @@ def leg_p5_upstream_and_tier_b_f4() -> str:
     im = evaluate_individual_t_marginals(bh.output_rows, bh.check_rows, bh.n, p_in="1/1000")
     assert len(im["individual_t_marginals"]) == 2
     assert im["individual_t_marginals"][0] == im["individual_t_marginals"][1]
-    # Exact individual marginal on BH [[14,2,2]] is ~7.07e-6
-    assert im["max_marginal"].startswith("0.0000070"), im
+    # Exact individual marginal on BH [[14,2,2]] is ~7.042e-6; P_block is ~7.070e-6
+    assert im["max_marginal"].startswith("0.000007042"), im
+    assert im["p_block_exact"].startswith("0.000007070"), im
 
     # Lightweight open-box & Track-1 search smoke checks
     b9 = search_open_box_r9(m_in=28, m_out=4, seed=1, trials=4)
@@ -366,6 +373,8 @@ def leg_p6_cptp_c2t_and_twirl() -> str:
     c10_clean = audit_catalytic_10_2_2_lppm("1/1000", twirl="I_SX", axis_tamper=0)
     c10_tamp = audit_catalytic_10_2_2_lppm("1/1000", twirl="I_SX", axis_tamper=1)
     assert c10_tamp["p_joint_frac"] != c10_clean["p_joint_frac"], "P6 red trigger axis tamper went undetected!"
+    assert c2t_sx["c2t_cost_qc_per_t"] == "171.7800", c2t_sx
+    assert c2t_sx["feeder_breakeven_qc_per_ccz"] == "253.1200", c2t_sx
     return f"P6 C2T q_flip={c2t_sx['q_flip_frac']}, {{I,Z}} caught (PTM_ZZ=0), [[10,2,2]] axis tamper caught"
 
 
@@ -380,14 +389,22 @@ def main() -> int:
         ("P6_cptp_c2t_and_twirl", leg_p6_cptp_c2t_and_twirl),
     ]
     t_all = time.monotonic()
+    n_skip = 0
     for name, fn in legs:
         t0 = time.monotonic()
         msg = fn()
         dt = time.monotonic() - t0
-        tag = "SKIP" if msg.startswith("SKIP") else "PASS"
+        if msg.startswith("SKIP"):
+            tag = "SKIP"
+            n_skip += 1
+        else:
+            tag = "PASS"
         print(f"{tag} {name} ({dt:.2f}s): {msg}", flush=True)
     tot = time.monotonic() - t_all
-    print(f"ALL 7 LEGS PASSED in {tot:.2f}s", flush=True)
+    if n_skip > 0:
+        print(f"{len(legs) - n_skip} ACTIVE LEGS PASSED ({n_skip} SKIPPED) in {tot:.2f}s", flush=True)
+    else:
+        print(f"ALL {len(legs)} LEGS PASSED in {tot:.2f}s", flush=True)
     return 0
 
 
