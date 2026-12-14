@@ -274,8 +274,9 @@ def jit_delay_allocs(
     compute_doc: Dict[str, Any],
     *,
     min_magic_cycle: Optional[Dict[str, int]] = None,
-) -> Tuple[Dict[str, Any], Dict[str, int]]:
-    """Pass 3C (Thm 2.1): bundled JIT delay of INIT & whole-state MAGIC_IN allocations."""
+    delay_magic_in: bool = False,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Pass 3C (Thm 2.1): bundled JIT delay of INIT (and optionally MAGIC_IN) allocations."""
     out = copy.deepcopy(compute_doc)
     cycles = out["cycles"]
     cyc_by_t = {int(cyc["t"]): cyc for cyc in cycles}
@@ -328,11 +329,14 @@ def jit_delay_allocs(
     v_saved = 0
     for old_tc, op, init_pre in alloc_groups:
         qs = [str(q) for q in (op["qubits"] if "qubits" in op else [op["q"]])]
-        new_tc = min(first_use.get(q, old_tc) for q in qs)
-        if min_magic_cycle and op.get("op") == "MAGIC_IN":
-            bid = str(op["batch_id"])
-            if bid in min_magic_cycle:
-                new_tc = max(new_tc, min_magic_cycle[bid])
+        if op.get("op") == "MAGIC_IN" and not delay_magic_in and min_magic_cycle is None:
+            new_tc = old_tc
+        else:
+            new_tc = min(first_use.get(q, old_tc) for q in qs)
+            if min_magic_cycle and op.get("op") == "MAGIC_IN":
+                bid = str(op["batch_id"])
+                if bid in min_magic_cycle:
+                    new_tc = max(new_tc, min_magic_cycle[bid])
         if new_tc < old_tc:
             new_tc = old_tc
         if new_tc > old_tc:
@@ -347,7 +351,7 @@ def jit_delay_allocs(
             if not cyc.get(key):
                 cyc.pop(key, None)
 
-    return out, {"delayed_wires": delayed_wires, "v_compute_saved": v_saved}
+    return out, {"changed": bool(delayed_wires > 0), "delayed_wires": delayed_wires, "v_compute_saved": v_saved}
 
 
 def _ceildiv(a: int, b: int) -> int:
@@ -1277,3 +1281,232 @@ def stagger_independent_waves(
             return best_res
 
     return comp, {"changed": False, "mode": "none"}
+
+
+def stream_pack_compute(
+    compute_doc: Dict[str, Any],
+    w_cap: int,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Bounded-width dependency-preserving O(|E| log |E|) list scheduler for compute schedules."""
+    if w_cap < 1:
+        raise ValueError("w_cap must be >= 1")
+    from .box_audit import _io_qubit_set, compute_schedule_profile
+
+    prof0 = compute_schedule_profile(compute_doc)
+    orig_t_comp = int(prof0["T_comp"])
+    orig_q_peak = int(prof0["Q_comp_peak"])
+    if orig_q_peak <= w_cap:
+        return copy.deepcopy(compute_doc), {
+            "changed": False,
+            "before_Q_comp_peak": orig_q_peak,
+            "after_Q_comp_peak": orig_q_peak,
+            "before_T_comp": orig_t_comp,
+            "after_T_comp": orig_t_comp,
+        }
+
+    cycles = compute_doc["cycles"]
+    io_set = _io_qubit_set(compute_doc)
+    alloc_groups: List[Dict[str, Any]] = []
+    alloc_gid_of: Dict[str, int] = {}
+    out_set: Set[str] = set(io_set)
+
+    # Collect alloc groups and work nodes (pre_clif, ppms, post_clif, meas)
+    stage_ranks = {"pre_clif": 1, "ppms": 2, "post_clif": 3, "meas": 4}
+    nodes: List[Dict[str, Any]] = []
+    for cyc in cycles:
+        tc = int(cyc["t"])
+        for op in cyc.get("alloc", []) or []:
+            qs = [str(q) for q in (op["qubits"] if "qubits" in op else [op["q"]])]
+            gid = len(alloc_groups)
+            alloc_groups.append({"orig_t": tc, "op": copy.deepcopy(op), "qs": set(qs)})
+            for q in qs:
+                alloc_gid_of[q] = gid
+        for stage in ("pre_clif", "ppms", "post_clif", "meas"):
+            rk = stage_ranks[stage]
+            for op in cyc.get(stage, []) or []:
+                qs: Set[str] = set()
+                is_uncond_ppm = False
+                if "pauli" in op:
+                    qs.update(str(q) for q in op["pauli"].keys())
+                    if isinstance(op.get("cond_pauli"), dict):
+                        qs.update(str(q) for q in op["cond_pauli"].keys())
+                    is_uncond_ppm = not op.get("cond")
+                elif "q" in op:
+                    qs.add(str(op["q"]))
+                rbits: Set[str] = set()
+                if op.get("cond"):
+                    rbits.update(_extract_cond_var_set(op["cond"]))
+                if isinstance(op.get("cond_pauli"), dict):
+                    for sp in op["cond_pauli"].values():
+                        if isinstance(sp, dict) and sp.get("cond"):
+                            rbits.update(_extract_cond_var_set(sp["cond"]))
+                pbits: Set[str] = {str(op["out"])} if op.get("out") else set()
+                nodes.append({
+                    "idx": len(nodes),
+                    "orig_t": tc,
+                    "rank": rk,
+                    "stage": stage,
+                    "op": copy.deepcopy(op),
+                    "qs": qs,
+                    "rbits": rbits,
+                    "pbits": pbits,
+                    "is_uncond_ppm": is_uncond_ppm,
+                })
+
+    if not nodes:
+        return copy.deepcopy(compute_doc), {
+            "changed": False,
+            "before_Q_comp_peak": orig_q_peak,
+            "after_Q_comp_peak": orig_q_peak,
+            "before_T_comp": orig_t_comp,
+            "after_T_comp": orig_t_comp,
+        }
+
+    n_nodes = len(nodes)
+    adj: List[List[Tuple[int, int]]] = [[] for _ in range(n_nodes)]
+    rem_preds = [0] * n_nodes
+    last_on_q: Dict[str, int] = {}
+    prod_of_bit: Dict[str, int] = {}
+    rem_q_ops: Dict[str, int] = {}
+
+    for i, nd in enumerate(nodes):
+        for q in nd["qs"]:
+            rem_q_ops[q] = rem_q_ops.get(q, 0) + 1
+            if q in last_on_q:
+                u = last_on_q[q]
+                nu, nv = nodes[u], nd
+                if nu["stage"] == "ppms" and nv["stage"] == "ppms":
+                    gap = 1
+                elif nu["orig_t"] < nv["orig_t"] and nu["rank"] >= nv["rank"]:
+                    gap = 1
+                else:
+                    gap = 0
+                adj[u].append((i, gap))
+                rem_preds[i] += 1
+            last_on_q[q] = i
+        for b in nd["pbits"]:
+            prod_of_bit[b] = i
+
+    for i, nd in enumerate(nodes):
+        for b in nd["rbits"]:
+            if b in prod_of_bit:
+                u = prod_of_bit[b]
+                if u != i:
+                    nu = nodes[u]
+                    gap = 1 if nu["orig_t"] < nd["orig_t"] else 0
+                    adj[u].append((i, gap))
+                    rem_preds[i] += 1
+
+    # Track alloc groups with 0 middle/meas uses (placed at t=1)
+    used_gids = {alloc_gid_of[q] for nd in nodes for q in nd["qs"] if q in alloc_gid_of}
+    unused_gids = [gid for gid in range(len(alloc_groups)) if gid not in used_gids]
+
+    live_q: Set[str] = set(io_set)
+    live_gids: Set[int] = set()
+    for gid in unused_gids:
+        live_gids.add(gid)
+        live_q.update(alloc_groups[gid]["qs"])
+
+    earliest_t = [1] * n_nodes
+    ready: List[int] = [i for i in range(n_nodes) if rem_preds[i] == 0]
+    sched_allocs: Dict[int, List[Dict[str, Any]]] = {}
+    for gid in unused_gids:
+        sched_allocs.setdefault(1, []).append(alloc_groups[gid]["op"])
+    sched_nodes: Dict[int, List[Dict[str, Any]]] = {}
+
+    unsched = n_nodes
+    cur_t = 1
+    while unsched > 0:
+        used_ppm_q: Set[str] = set()
+        freed_q: Set[str] = set()
+        ops_this_t = 0
+        while True:
+            cand_best = None
+            cand_key = None
+            for i in ready:
+                if earliest_t[i] > cur_t:
+                    continue
+                nd = nodes[i]
+                if nd["stage"] == "ppms" and (nd["qs"] & used_ppm_q):
+                    continue
+                need_g = {
+                    alloc_gid_of[q] for q in nd["qs"]
+                    if q in alloc_gid_of and alloc_gid_of[q] not in live_gids
+                }
+                born_qs = {q for gid in need_g for q in alloc_groups[gid]["qs"]} - live_q
+                new_alloc = len(born_qs)
+                if new_alloc > 0 and ops_this_t > 0 and (len(live_q) + new_alloc) > w_cap:
+                    continue
+                if nd["stage"] == "meas":
+                    tier = 0
+                elif new_alloc == 0:
+                    tier = 1
+                else:
+                    tier = 2
+                unlocks = sum(1 for q in nd["qs"] if rem_q_ops[q] == 1 and q not in out_set)
+                k = (tier, -unlocks, new_alloc, nd["orig_t"], nd["rank"], i)
+                if cand_key is None or k < cand_key:
+                    cand_key = k
+                    cand_best = (i, need_g, born_qs)
+            if cand_best is None:
+                break
+            i, need_g, born_qs = cand_best
+            ready.remove(i)
+            nd = nodes[i]
+            ops_this_t += 1
+            unsched -= 1
+            for gid in sorted(need_g):
+                live_gids.add(gid)
+                sched_allocs.setdefault(cur_t, []).append(alloc_groups[gid]["op"])
+            live_q.update(born_qs)
+            if nd["stage"] == "ppms":
+                used_ppm_q.update(nd["qs"])
+            if nd["stage"] == "meas":
+                for q in nd["qs"]:
+                    if q not in out_set:
+                        freed_q.add(q)
+            for q in nd["qs"]:
+                rem_q_ops[q] -= 1
+            sched_nodes.setdefault(cur_t, []).append(nd)
+            for nxt, gap in adj[i]:
+                if cur_t + gap > earliest_t[nxt]:
+                    earliest_t[nxt] = cur_t + gap
+                rem_preds[nxt] -= 1
+                if rem_preds[nxt] == 0:
+                    ready.append(nxt)
+        live_q.difference_update(freed_q)
+        cur_t += 1
+
+    new_t_comp = max(1, cur_t - 1)
+    # Append 1 cycle if any qubit was freed only implicitly or T needs matching
+    new_cycles: List[Dict[str, Any]] = []
+    for t in range(1, new_t_comp + 1):
+        cyc: Dict[str, Any] = {"t": t}
+        if sched_allocs.get(t):
+            cyc["alloc"] = sched_allocs[t]
+        ns_at_t = sorted(sched_nodes.get(t, ()), key=lambda nd: (nd["rank"], nd["idx"]))
+        for nd in ns_at_t:
+            cyc.setdefault(nd["stage"], []).append(nd["op"])
+        new_cycles.append(cyc)
+
+    out = copy.deepcopy(compute_doc)
+    out["T_comp"] = new_t_comp
+    out["cycles"] = new_cycles
+    prof1 = compute_schedule_profile(out)
+    after_q_peak = int(prof1["Q_comp_peak"])
+    if after_q_peak >= orig_q_peak:
+        return copy.deepcopy(compute_doc), {
+            "changed": False,
+            "before_Q_comp_peak": orig_q_peak,
+            "after_Q_comp_peak": orig_q_peak,
+            "before_T_comp": orig_t_comp,
+            "after_T_comp": orig_t_comp,
+        }
+    return out, {
+        "changed": True,
+        "w_cap": w_cap,
+        "before_Q_comp_peak": orig_q_peak,
+        "after_Q_comp_peak": after_q_peak,
+        "before_T_comp": orig_t_comp,
+        "after_T_comp": new_t_comp,
+    }

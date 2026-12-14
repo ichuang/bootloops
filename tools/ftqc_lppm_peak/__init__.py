@@ -24,11 +24,14 @@ from .compute_peak_opt import (
     jit_delay_allocs,
     refactor_xppm_accumulators,
     stagger_independent_waves,
+    stream_pack_compute,
 )
 from .dag_consolidate import consolidate_identical_factories
 from .factory_peak_opt import (
+    optimize_factory_for_dag,
     optimize_factory_peak,
     pinned_factory_ids,
+    stream_pack_factory,
     trim_leading_empty_cycles,
 )
 
@@ -40,11 +43,14 @@ __all__ = [
     "find_comp_root",
     "jit_delay_allocs",
     "joint_optimize_buffer_and_jit",
+    "optimize_factory_for_dag",
     "optimize_factory_peak",
     "pinned_factory_ids",
     "refactor_xppm_accumulators",
     "retime_dag_buffers",
     "stagger_independent_waves",
+    "stream_pack_compute",
+    "stream_pack_factory",
     "trim_leading_empty_cycles",
     "verify_submission_with_comp",
 ]

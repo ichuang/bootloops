@@ -31,11 +31,14 @@ from ftqc_lppm_peak import (  # noqa: E402
     find_comp_root,
     jit_delay_allocs,
     joint_optimize_buffer_and_jit,
+    optimize_factory_for_dag,
     optimize_factory_peak,
     pinned_factory_ids,
     refactor_xppm_accumulators,
     retime_dag_buffers,
     stagger_independent_waves,
+    stream_pack_compute,
+    stream_pack_factory,
     trim_leading_empty_cycles,
     verify_submission_with_comp,
 )
@@ -549,7 +552,35 @@ def leg_p1_planted_recovery() -> str:
         f_l2, sa_steps=16, seed=5, comp_root=croot_opt, upstream_factories={"l1_up": f_l1}
     )
     assert opt_with_up["schedule"]["T_run"] <= f_l2["schedule"]["T_run"] - 2, "L_0 trim failed with upstreams"
-    return f"P1 PASS: spiky {m0['W_peak_T_run']}->{m1['W_peak_T_run']}, pad L0={l0}, X-PPM 8->{st_x['new_acc']}, fanout Q_pk->{st_f['after_Q_comp_peak']}, dup K 2->1, buf 32->0, ad=ok"
+    # 1h. Stage B: MAGIC_IN default pin in jit_delay_allocs + monotonic joint buffer+JIT
+    comp_jm = {
+        "schema_version": "lppm-compute-v1",
+        "T_comp": 10,
+        "io_qubits": {"in": ["q"], "out": []},
+        "cycles": [{"t": t} for t in range(1, 11)],
+        "final_pauli_frame": {},
+    }
+    comp_jm["cycles"][0]["alloc"] = [
+        {"op": "MAGIC_IN", "batch_id": "bb0", "state_idx": 0, "qubits": ["m0"]},
+        {"op": "INIT", "q": "a_early", "state": "+"},
+    ]
+    comp_jm["cycles"][7]["ppms"] = [{"op": "PPM", "out": "p_jm", "pauli": {"m0": "Z", "a_early": "Z"}}]
+    comp_jm["cycles"][8]["meas"] = [
+        {"op": "MEAS_1Q", "q": "m0", "basis": "Z", "out": "mo0"},
+        {"op": "MEAS_1Q", "q": "a_early", "basis": "X", "out": "mao0"},
+    ]
+    c_jm_nom, st_jm0 = jit_delay_allocs(comp_jm, delay_magic_in=False)
+    assert st_jm0["changed"] is True
+    m0_t = [int(cyc["t"]) for cyc in c_jm_nom["cycles"] for op in cyc.get("alloc", []) if op.get("op") == "MAGIC_IN"]
+    ae_t = [int(cyc["t"]) for cyc in c_jm_nom["cycles"] for op in cyc.get("alloc", []) if op.get("q") == "a_early"]
+    assert m0_t == [1], f"Expected MAGIC_IN pinned at t=1 when delay_magic_in=False, got {m0_t}"
+    assert ae_t == [8], f"Expected INIT delayed to t=8, got {ae_t}"
+    jdag_b, jcomp_b, jmeta_b = joint_optimize_buffer_and_jit(dag_b, comp_b, batch_errs=berrs_b)
+    b_j0 = audit_box_decomposition(dag_b, comp_b, batch_errs=berrs_b)
+    b_j1 = audit_box_decomposition(jdag_b, jcomp_b, batch_errs=berrs_b)
+    assert b_j1["V_box"] <= b_j0["V_box"] and b_j1["Q_box"] <= b_j0["Q_box"], f"JointBuf regressed: {b_j0} -> {b_j1}"
+    assert jmeta_b["mode"] in ("orig", "retime_only", "init_jit_retime", "all_jit_retime")
+    return f"P1 PASS: spiky {m0['W_peak_T_run']}->{m1['W_peak_T_run']}, pad L0={l0}, X-PPM 8->{st_x['new_acc']}, fanout Q_pk->{st_f['after_Q_comp_peak']}, dup K 2->1, buf 32->0, ad=ok, jit_pin=ok"
 
 
 def leg_p2_loud_corruptions() -> str:
@@ -642,7 +673,28 @@ def leg_p3_disjoint_oracle() -> str:
     assert f_tail_opt["schedule"]["T_run"] == 3, f"Expected T_run=3 after tail pull, got {f_tail_opt['schedule']['T_run']}"
     r_sv_tail = statevector_verify_lppm(f_tail_opt, max_qubits=6, branches=4, seed=11)
     assert parse_exact_fraction(str(r_sv_tail.get("max_accept_err", "0"))) == Fraction(0, 1)
-    return "P3 PASS: exact Q(omega_8) Kraus/statevector parity on Pass 3B & optimized factory (+1-bit red flip caught)"
+    # 3d. Stage B: stream_pack_factory, optimize_factory_for_dag, and stream_pack_compute Q(omega_8) parity
+    f_sp3 = stream_pack_factory(f_tail, w_cap=3)
+    m_sp3 = audit_factory_peak_metrics(f_sp3)
+    assert m_sp3["W_peak"] == 2 and m_sp3["T_run"] == 3, f"Unexpected stream_pack_factory metrics: {m_sp3}"
+    r_sv_sp3 = statevector_verify_lppm(f_sp3, max_qubits=6, branches=4, seed=11)
+    assert parse_exact_fraction(str(r_sv_sp3.get("max_accept_err", "0"))) == Fraction(0, 1)
+    f_dag3 = optimize_factory_for_dag(f_tail, e_a_frac=Fraction(1, 5), t_comp=20, seed=7)
+    m_dag3 = audit_factory_peak_metrics(f_dag3)
+    assert m_dag3["W_peak"] <= audit_factory_peak_metrics(f_tail)["W_peak"]
+    r_sv_dag3 = statevector_verify_lppm(f_dag3, max_qubits=6, branches=4, seed=11)
+    assert parse_exact_fraction(str(r_sv_dag3.get("max_accept_err", "0"))) == Fraction(0, 1)
+    c_spc, st_spc = stream_pack_compute(c_orig, w_cap=11)
+    assert st_spc["changed"] is True and st_spc["after_Q_comp_peak"] < st_spc["before_Q_comp_peak"]
+    sv_spc, _ = _eval_exact_compute_kraus(c_spc, z_in, {})
+    assert _sv_proportional(sv0, sv_spc), "stream_pack_compute Q(omega_8) Kraus statevector mismatch"
+    c_fan = _make_fanout_comp()
+    sv_f0, _ = _eval_exact_compute_kraus(c_fan, {"x0": 1, "x1": 0}, {})
+    c_fsp, st_fsp = stream_pack_compute(c_fan, w_cap=7)
+    assert st_fsp["changed"] is True and st_fsp["after_Q_comp_peak"] == 7
+    sv_f1, _ = _eval_exact_compute_kraus(c_fsp, {"x0": 1, "x1": 0}, {})
+    assert _sv_proportional(sv_f0, sv_f1), "stream_pack_compute fanout Q(omega_8) mismatch"
+    return "P3 PASS: exact Q(omega_8) Kraus/statevector parity on Pass 3B, stream packing, & optimized factory (+1-bit red flip caught)"
 
 
 def leg_p4_comp_verifier_parity() -> str:
