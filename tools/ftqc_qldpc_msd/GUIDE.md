@@ -3,57 +3,69 @@
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
 
 KIND: package (100% Python standard library; zero floating-point literals or
-`ast.Div`; imports exact primitives from `ftqc_magic` without modifying any
-`ftqc_magic/*.py` source file). Battery class: selftest.
+`ast.Div`; imports exact primitives from `ftqc_magic` and `ftqc_lppm_factories.exact_math`
+without modifying any `ftqc_magic/*.py` source file). Battery class: selftest.
 
 ## PURPOSE
 
 `ftqc_qldpc_msd` searches, audits, and compiles qLDPC, abelian group-algebra,
-binary-extension-field (`GF(2^s)`), quasi-cyclic/doubled triorthogonal, and
-parity-projection (`CCZ -> TOF`) magic-state factories into zero-float
-discrete-time L-PPM schedules compatible with `custom_msd_arithmetic_competition`
-(`affine_proof.py` and `symbol_proof.py`) and audits high-rate cultivation /
-single-shot qLDPC boundaries (`parent_capacity`, `SignedStabilizerFactory`).
+binary-extension-field (`GF(2^s)`), quasi-cyclic/doubled triorthogonal,
+symmetry-certified Reed--Muller (`RM(2,9)` and non-uniform `RM(2,8)`), cyclic
+regular-summand (`regular_orbit_macwilliams`, `slot_marginals`), and parity-projection
+(`CCZ -> TOF`) magic-state factories into zero-float discrete-time L-PPM schedules
+compatible with `custom_msd_arithmetic_competition` (`affine_proof.py`, `symbol_proof.py`,
+and `symmetry.py`) and audits high-rate cultivation / single-shot qLDPC boundaries.
 
 ## WHEN TO REACH FOR IT
 
+- You want to pack single or multi-copy cubic magic-state targets (`PP_aXb`,
+  `CCZ_kSTAR`, `TOF#_H0`, `SYM_PP_k`, `CHI_k`, `FFM_k`, `MM_*`, `TOF`/`CCZ`) into
+  `RM(2,9)` (`n=512, r=46, d_Z=8, w_j=1`) via `rm2_exterior_packer.py` or into
+  `RM(2,8)` (`n=256, r=37, d_Z=8`) via non-uniform `w_j in {1,3,5,7}`.
+- You want to search cyclic / multi-block-cyclic triorthogonal `T`/`CCZ` codes with
+  verified multiplicity-1 `regular_orbit_macwilliams` and `slot_marginals`
+  certificates (`cyclic_sym_search.py`, `sym_cert_builder.py`).
+- You want to compile any CZ-free CSS `(G1, G0)` factory (including `r >= 24`
+  `RM(2,9)` / `RM(2,8)` codes) into a Pure Z-Projection direct-readout schedule
+  (`pure_z_projection_compiler.py`) or a sparse check-ancilla schedule (`sparse_lppm_compiler.py`).
 - You want to search 3D abelian group-algebra cup-product CSS factories,
-  quasi-cyclic/doubled high-rate triorthogonal codes (`d >= 3..6`), or
-  binary / `GF(8)` `CCZ -> TOF` parity projections.
-- You want to compile any CZ-free CSS `(G1, G0)` factory (including arbitrary
-  check rank `r >= 14`) into a sparse-basis, early-retiring L-PPM schedule
-  minimizing spacetime volume `V_run`.
-- You want to audit whether a bicycle-chain, bivariate-bicycle, or Steane-like
-  cultivation check matrix has nonzero Schur-square capacity and non-Clifford
-  moments.
-- Reach for `ftqc_magic` directly for exact single-factory `Z[omega_8]`
-  collapse, `Caliper` escape bounds, or `ftqc_magic-receipt-1` receipts; reach
-  for `ftqc_borrowed_id` for catalytic (`[[10,2,2]]`) or surface-compiled
-  borrowed-identity factories.
+  quasi-cyclic/doubled triorthogonal codes, `GF(8)` `CCZ -> TOF` projections, or
+  Schur-square cultivation boundaries.
 
 ## WHAT ITS OUTPUT MEANS
 
-- `compile_sparse_css_lppm` returns `(factory_dict, {"V_run", "T_run", "W_peak", "z_layers"})`
-  where `V_run` is exact inclusive qubit-cycles (`sum_q (t_free(q) - t_alloc(q) + 1)`)
-  and `factory_dict["error_model"]["method"]` is automatically chosen as the
-  tightest rigorous method (`macwilliams_exact` for `k+r <= 22`,
-  `accepted_tail_upper_bound` for `r <= 24`, or `binomial_tail_upper_bound` for `r > 24`).
-- `build_ccz_to_tof_stage` returns a `symbol_proof.py`-compliant Track 2 stage
-  (`symbol_macwilliams`) or `None` if the phase identity or rank fails.
-- All probabilities and bounds emitted by `evaluate_css_error_80d` and
-  `evaluate_symbol_macwilliams_80d` are exact 80-digit `Decimal` strings (never
-  IEEE-754 floats). Failure returns `None` or raises `ValueError`/`AssertionError`.
+- `compile_pure_z_projection_lppm` and `compile_sparse_css_lppm` return
+  `(factory_dict, {"V_run", "T_run", "W_peak", "z_layers"})` where `V_run` is exact
+  inclusive qubit-cycles and `factory_dict["error_model"]` carries the tightest
+  rigorous 80-digit method (including `symmetric_tail_upper_bound`,
+  `regular_orbit_macwilliams`, and `RM2` certificates).
+- `pack_target_m9` and `pack_target_m8_nonuniform` return exterior-algebra `G1`
+  bitmasks (and `w_j` powers for `m=8`) independently verified by `2^m`-bit ANF.
+- All probabilities and bounds emitted by `evaluate_symmetric_error_80d`,
+  `evaluate_css_error_80d`, and `evaluate_symbol_macwilliams_80d` are exact 80-digit
+  `Decimal` strings (never IEEE-754 floats). Failure returns `None` or raises
+  `ValueError`/`AssertionError`.
 
 ## WHAT TEST ITS ANSWER MUST PASS
 
 Run from the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 
 ```bash
-python3 tools/ftqc_qldpc_msd/selftest.py
+python3 -B tools/ftqc_qldpc_msd/selftest.py
 ```
 
 The battery enforces `P0` (zero float literals and zero `/` AST nodes),
-`P1` (landmark recovery including `r=16 > 14`), `P2` (loud failure on
-planted weight-3 check leaks and corrupted `CCZ -> TOF` phase identities),
-`P3`–`P4` (basis invariance and live parity against `verify_factory.py` when
-present), and `P5` (Schur-square capacity and non-CSS Clifford-check bounds).
+`P1` (landmark recovery including `r=16`, `[[127,1,7]]` QRM `1.189401e-17`, and `PP_4X10`
+`A_8=50,364,800, P_blk <= 5.076954e-17`), `P2` (loud failure on symmetry certificate
+corruptions, planted weight-3 check leaks, and corrupted `CCZ -> TOF` phases),
+`P3`–`P5` (exterior-algebra vs ANF parity, basis/column permutation invariance, Schur
+capacity), `P6` (canonical wire-order target credit check), `P7` (`PP_4X10` Pure
+Z-Projection compilation & schedule integrity), and `P8` (live parity against
+`custom_msd_arithmetic_competition/verify_factory.py` when present).
+
+## CHANGELOG (2026-12-14)
+
+- Added `sym_cert_builder.py`, `rm2_exterior_packer.py`, `cyclic_sym_search.py`, and
+  `pure_z_projection_compiler.py` supporting symmetry-certified judging (`RM(2,9)`,
+  non-uniform `RM(2,8)`, cyclic `regular_orbit_macwilliams`, and `slot_marginals`) and
+  Pure Z-Projection direct-readout compilation; expanded `selftest.py` to `P0`–`P8`.

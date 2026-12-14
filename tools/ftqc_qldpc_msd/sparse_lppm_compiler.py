@@ -1421,3 +1421,39 @@ def compile_sparse_css_lppm(
                 if best_res is None or key_s < best_res[0]:
                     best_res = (key_s, fac, st)
     return (best_res[1], best_res[2]) if best_res else None
+
+
+def compile_symmetric_pure_z_lppm(
+    fid: str,
+    desc: str,
+    G1: Sequence[int],
+    G0: Sequence[int],
+    n: int,
+    target_name: str,
+    *,
+    copies: int = 1,
+    powers: Optional[Sequence[int]] = None,
+    input_source: str = "RAW_T",
+    error_model_cfg: Optional[Dict[str, Any]] = None,
+    restarts: int = 16,
+    seed: int = 42,
+) -> Optional[Tuple[Dict[str, Any], Dict[str, int]]]:
+    """Thin dispatch hook routing symmetry-certified CSS factories to Pure Z-Projection."""
+    from ftqc_qldpc_msd.pure_z_projection_compiler import compile_pure_z_projection_lppm
+    from ftqc_qldpc_msd.rm2_exterior_packer import multi_copy_spec
+
+    spec = multi_copy_spec(target_name, copies)
+    return compile_pure_z_projection_lppm(
+        fid,
+        desc,
+        G1,
+        G0,
+        n,
+        spec,
+        powers=powers,
+        input_source=input_source,
+        error_model_cfg=error_model_cfg,
+        copies=copies,
+        restarts=restarts,
+        seed=seed,
+    )
