@@ -988,6 +988,26 @@ def _build_and_pack_rm_pure_z(
                                 break
                 w16_cycles.append([cyc_u, cyc_r])
 
+    if len(w16_cycles) >= 3:
+        for src_i in range(len(w16_cycles)):
+            if len(w16_cycles[src_i][1]) <= 25:
+                continue
+            for dst_i in range(len(w16_cycles)):
+                if src_i == dst_i or len(w16_cycles[dst_i][1]) >= 22:
+                    continue
+                moved = True
+                while moved and len(w16_cycles[src_i][1]) > 25 and len(w16_cycles[dst_i][1]) < 22:
+                    moved = False
+                    for pos_m, r_m in enumerate(list(w16_cycles[src_i][1])):
+                        row_m = c_perp_rows[r_m]
+                        if (w16_cycles[dst_i][0] & row_m) == 0:
+                            w16_cycles[src_i][1].pop(pos_m)
+                            w16_cycles[src_i][0] ^= row_m
+                            w16_cycles[dst_i][1].append(r_m)
+                            w16_cycles[dst_i][0] |= row_m
+                            moved = True
+                            break
+
     all_pure: List[Tuple[int, List[int]]] = [(e[0], list(e[1])) for e in w8_cycles + w16_cycles]
 
     # Fallback RREF translate-insertion if any rank still missing (tries XOR-translates into existing cycles first)
