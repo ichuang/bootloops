@@ -97,13 +97,20 @@ def _op_qubits_and_bits(op: Dict[str, Any]) -> Tuple[Set[str], Set[str], Set[str
     qs: Set[str] = set()
     if "pauli" in op:
         qs.update(str(q) for q in op["pauli"].keys())
+        if isinstance(op.get("cond_pauli"), dict):
+            qs.update(str(q) for q in op["cond_pauli"].keys())
     elif "qubits" in op:
         qs.update(str(q) for q in op["qubits"])
     elif "q" in op:
         qs.add(str(op["q"]))
     read_bits: Set[str] = set()
-    if op.get("cond"):
-        for v in _extract_cond_vars(str(op["cond"])):
+    conds_list = [op["cond"]] if op.get("cond") else []
+    if isinstance(op.get("cond_pauli"), dict):
+        for spec in op["cond_pauli"].values():
+            if isinstance(spec, dict) and spec.get("cond"):
+                conds_list.append(spec["cond"])
+    for c_ex in conds_list:
+        for v in _extract_cond_vars(str(c_ex)):
             if v not in _COND_RESERVED and not v.isdigit():
                 read_bits.add(v)
     prod_bits: Set[str] = set()

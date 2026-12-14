@@ -242,7 +242,7 @@ def _eval_exact_compute_kraus(comp: Dict[str, Any], z_in_bits: Dict[str, int], m
     for cyc in comp["cycles"]:
         for op in cyc.get("alloc", []):
             qb = q_bit[str(op["q"])]
-            st_s = str(op.get("state", "0"))
+            st_s = str(op.get("basis", op.get("state", "0")))
             nsv = [QOmega8.zero() for _ in range(1 << n_q)]
             for idx, amp in enumerate(sv):
                 if amp == QOmega8.zero():
@@ -290,7 +290,9 @@ def _eval_exact_compute_kraus(comp: Dict[str, Any], z_in_bits: Dict[str, int], m
         for op in cyc.get("meas", []):
             q = str(op["q"])
             qb = q_bit[q]
-            b = str(op["basis"])
+            b = str(op.get("basis", ""))
+            if not b and "basis_if_0" in op:
+                b = str(op["basis_if_1"] if _eval_cond(op.get("cond"), bits) else op["basis_if_0"])
             ob = str(op["out"])
             m = bits.setdefault(ob, 0)
             nsv = [QOmega8.zero() for _ in range(1 << n_q)]
@@ -318,6 +320,86 @@ def _eval_exact_compute_kraus(comp: Dict[str, Any], z_in_bits: Dict[str, int], m
                         nsv[idx] = -amp if ((idx >> qb) & 1) else amp
                 sv = nsv
     return sv, bits
+
+
+
+def _make_dirty_barrier_synth_compute() -> Dict[str, Any]:
+    """Synthetic dirty-accumulator circuit with non-commuting Z-PPM barrier at t=2."""
+    return {
+        "schema_version": "lppm-compute-v1",
+        "T_comp": 5,
+        "io_qubits": {"in": ["q_in"], "out": ["y0"]},
+        "cycles": [
+            {
+                "t": 1,
+                "alloc": (
+                    [{"op": "INIT", "q": f"c{i}", "basis": "0"} for i in range(4)]
+                    + [{"op": "INIT", "q": "d0", "basis": "0"}]
+                    + [{"op": "INIT", "q": f"s{i}", "basis": "+"} for i in range(4)]
+                ),
+                "ppms": [{"op": "PPM", "pauli": {"s0": "X", "c0": "X", "d0": "X"}, "out": "ps0"}],
+                "meas": [{"op": "MEAS_1Q", "q": "s0", "basis": "Z", "out": "us0"}],
+            },
+            {
+                "t": 2,
+                "ppms": [
+                    {"op": "PPM", "pauli": {"d0": "Z", "q_in": "Z"}, "out": "pbar"},
+                    {"op": "PPM", "pauli": {"s1": "X", "c1": "X"}, "out": "ps1"},
+                ],
+                "meas": [{"op": "MEAS_1Q", "q": "s1", "basis": "Z", "out": "us1"}],
+            },
+            {
+                "t": 3,
+                "ppms": [
+                    {"op": "PPM", "pauli": {"s2": "X", "c2": "X"}, "out": "ps2"},
+                    {"op": "PPM", "pauli": {"s3": "X", "c3": "X"}, "out": "ps3"},
+                ],
+                "meas": [
+                    {"op": "MEAS_1Q", "q": "s2", "basis": "Z", "out": "us2"},
+                    {"op": "MEAS_1Q", "q": "s3", "basis": "Z", "out": "us3"},
+                ],
+            },
+            {
+                "t": 4,
+                "pre_clif": [
+                    {"op": "LOCAL_CLIF", "q": "c0", "gate": "X", "cond": "us0"},
+                    {"op": "LOCAL_CLIF", "q": "d0", "gate": "X", "cond": "us0"},
+                    {"op": "LOCAL_CLIF", "q": "c1", "gate": "X", "cond": "us1"},
+                    {"op": "LOCAL_CLIF", "q": "c2", "gate": "X", "cond": "us2"},
+                    {"op": "LOCAL_CLIF", "q": "c3", "gate": "X", "cond": "us3"},
+                ],
+                "ppms": [
+                    {
+                        "op": "PPM",
+                        "pauli": {"y0": "Z", "c0": "Z", "c1": "Z", "c2": "Z", "c3": "Z", "d0": "Z"},
+                        "out": "py0",
+                    }
+                ],
+                "meas": (
+                    [{"op": "MEAS_1Q", "q": f"c{i}", "basis": "X", "out": f"uc{i}"} for i in range(4)]
+                    + [{"op": "MEAS_1Q", "q": "d0", "basis": "X", "out": "ud0"}]
+                ),
+            },
+            {"t": 5},
+        ],
+        "final_pauli_frame": {
+            "y0": {"X": "py0", "Z": "ps0 ^ ps1 ^ ps2 ^ ps3 ^ uc0 ^ uc1 ^ uc2 ^ uc3 ^ ud0"},
+            "q_in": {"X": "0", "Z": "0"},
+        },
+    }
+
+
+def _sv_proportional(sv_a: List[QOmega8], sv_b: List[QOmega8]) -> bool:
+    nz_a = next((i for i, a in enumerate(sv_a) if a != QOmega8.zero()), -1)
+    nz_b = next((i for i, b in enumerate(sv_b) if b != QOmega8.zero()), -1)
+    if nz_a < 0 or nz_a != nz_b:
+        return False
+    ref_a = sv_a[nz_a]
+    ref_b = sv_b[nz_b]
+    for va, vb in zip(sv_a, sv_b):
+        if va * ref_b != vb * ref_a:
+            return False
+    return True
 
 
 def leg_p0_zero_float() -> str:
@@ -409,7 +491,21 @@ def leg_p1_planted_recovery() -> str:
     assert st_b["before_Q_buf_peak"] == 32 and st_b["after_Q_buf_peak"] == 0
     diag = diagnose_submission_spikes(dag_b, comp_b, batch_errs=berrs_b)
     assert diag["BufSpk_in"] >= 0
-    return f"P1 PASS: spiky {m0['W_peak_T_run']}->{m1['W_peak_T_run']}, pad L0={l0}, X-PPM 8->{st_x['new_acc']}, fanout Q_pk->{st_f['after_Q_comp_peak']}, dup K 2->1, buf 32->0"
+    # 1f. Track 1 adaptive MEAS_1Q regression (no "basis" key in MEAS_1Q)
+    c_ad = copy.deepcopy(c_x)
+    c_ad["cycles"][0].setdefault("alloc", []).append({"op": "INIT", "q": "q_ad", "basis": "+"})
+    c_ad["cycles"][2].setdefault("meas", []).append({
+        "op": "MEAS_1Q", "q": "q_ad", "cond": "s_x0", "basis_if_0": "X", "basis_if_1": "Z", "out": "u_ad",
+    })
+    c_ad_opt, st_ad = refactor_xppm_accumulators(c_ad, k_cycles=4, min_acc_count=4)
+    assert st_ad["changed"]
+    c_ad_fan = copy.deepcopy(c_fan)
+    c_ad_fan["cycles"][0]["alloc"].append({"op": "INIT", "q": "q_ad", "basis": "+"})
+    c_ad_fan["cycles"][0]["meas"].append({
+        "op": "MEAS_1Q", "q": "q_ad", "cond": "sa0", "basis_if_0": "X", "basis_if_1": "Z", "out": "u_ad",
+    })
+    _c_ad_f2, _st_af = stagger_independent_waves(c_ad_fan, n_waves=2)
+    return f"P1 PASS: spiky {m0['W_peak_T_run']}->{m1['W_peak_T_run']}, pad L0={l0}, X-PPM 8->{st_x['new_acc']}, fanout Q_pk->{st_f['after_Q_comp_peak']}, dup K 2->1, buf 32->0, ad=ok"
 
 
 def leg_p2_loud_corruptions() -> str:
@@ -462,6 +558,17 @@ def leg_p3_disjoint_oracle() -> str:
     c_corrupt["final_pauli_frame"]["y1"]["X"] = "py_y1 ^ 1"
     sv_bad, _ = _eval_exact_compute_kraus(c_corrupt, z_in, {})
     assert sv_bad != sv1
+
+    # 3a-dirty. Dirty-qubit causal barrier regression (pinned before non-commuting Z-PPM + Q(omega_8) parity)
+    c_db = _make_dirty_barrier_synth_compute()
+    c_db_opt, st_db = refactor_xppm_accumulators(c_db, k_cycles=4, min_acc_count=4)
+    assert st_db["changed"] and st_db["new_acc"] < st_db["old_acc"]
+    ps0_t = [cyc["t"] for cyc in c_db_opt["cycles"] for op in cyc.get("ppms", []) if op.get("out") == "ps0"]
+    assert ps0_t == [1], f"Dirty source ps0 moved across Z-PPM barrier: {ps0_t}"
+    for qin_bit in (0, 1):
+        sv_db0, _ = _eval_exact_compute_kraus(c_db, {"q_in": qin_bit}, {})
+        sv_db1, _ = _eval_exact_compute_kraus(c_db_opt, {"q_in": qin_bit}, {})
+        assert _sv_proportional(sv_db0, sv_db1), f"Dirty barrier statevector mismatch for q_in={qin_bit}"
 
     # 3b. Exact Q(omega_8) oracle on optimized factory schedule
     f_sp = _make_trivial_t_factory("f_p3", peak_spike=True)

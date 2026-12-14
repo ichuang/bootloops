@@ -101,7 +101,7 @@ def compute_schedule_profile(comp: Dict[str, Any]) -> Dict[str, Any]:
                 if q not in used_t or tc > used_t[q]:
                     used_t[q] = tc
         for op in cyc.get("ppms", []):
-            for q in op["pauli"]:
+            for q in list(op["pauli"]) + list((op.get("cond_pauli") or {}).keys()):
                 qs = str(q)
                 if qs not in first_op_t or tc < first_op_t[qs]:
                     first_op_t[qs] = tc

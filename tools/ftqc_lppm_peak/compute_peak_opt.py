@@ -257,6 +257,10 @@ def _rewrite_cond_and_fpf_tokens(
             for op in cyc.get(key, []) or []:
                 if op.get("cond"):
                     op["cond"] = _rewrite_one(str(op["cond"]))
+                if isinstance(op.get("cond_pauli"), dict):
+                    for spec in op["cond_pauli"].values():
+                        if isinstance(spec, dict) and spec.get("cond"):
+                            spec["cond"] = _rewrite_one(str(spec["cond"]))
     fpf = out.get("final_pauli_frame", {})
     for spec in fpf.values():
         if isinstance(spec, dict):
@@ -310,7 +314,7 @@ def jit_delay_allocs(
             if q not in first_use or tc < first_use[q]:
                 first_use[q] = tc
         for op in cyc.get("ppms", []):
-            for q in op["pauli"]:
+            for q in list(op["pauli"]) + list((op.get("cond_pauli") or {}).keys()):
                 qs = str(q)
                 if qs not in first_use or tc < first_use[qs]:
                     first_use[qs] = tc
@@ -515,7 +519,7 @@ def refactor_xppm_accumulators(
         tc = int(cyc["t"])
         for op in cyc.get("alloc", []):
             qs = list(op["qubits"]) if "qubits" in op else [str(op["q"])]
-            st = str(op.get("state", op.get("basis", "0")))
+            st = str(op.get("basis", op.get("state", "0")))
             for q in qs:
                 alloc_state[str(q)] = st if op.get("op") == "INIT" else str(op.get("op", ""))
         for op in cyc.get("pre_clif", []):
@@ -523,12 +527,12 @@ def refactor_xppm_accumulators(
         for op in cyc.get("post_clif", []):
             post_ops_q.setdefault(str(op["q"]), []).append((tc, op))
         for op in cyc.get("ppms", []):
-            for q in op["pauli"]:
+            for q in list(op["pauli"]) + list((op.get("cond_pauli") or {}).keys()):
                 ppm_ops_q.setdefault(str(q), []).append((tc, op))
         for op in cyc.get("meas", []):
             q = str(op["q"])
             meas_t[q] = tc
-            meas_basis[q] = str(op["basis"])
+            meas_basis[q] = str(op.get("basis", ""))
             meas_out[q] = str(op.get("out", ""))
 
     by_tread: Dict[int, Set[str]] = {}
@@ -559,7 +563,7 @@ def refactor_xppm_accumulators(
                     continue
                 pdict = pop["pauli"]
                 non_a = [str(q) for q in pdict if q not in cands]
-                if pop.get("cond") or not all(v == "X" for v in pdict.values()) or len(non_a) != 1:
+                if pop.get("cond") or pop.get("cond_pauli") or not all(v == "X" for v in pdict.values()) or len(non_a) != 1:
                     dirty_direct.add(c)
                     break
                 s0 = non_a[0]
@@ -576,7 +580,7 @@ def refactor_xppm_accumulators(
         orig_read_ppms: Dict[Tuple[str, ...], Dict[str, Any]] = {}
         y_to_a: Dict[Tuple[str, ...], Set[str]] = {}
         for op in cyc_r.get("ppms", []):
-            if op.get("cond"):
+            if op.get("cond") or op.get("cond_pauli"):
                 continue
             pdict = op["pauli"]
             if not all(v == "Z" for v in pdict.values()):
@@ -680,13 +684,19 @@ def refactor_xppm_accumulators(
             tc = int(cyc["t"])
             for key in ("pre_clif", "ppms", "post_clif", "meas"):
                 for op in cyc.get(key, []) or []:
-                    if not op.get("cond"):
-                        continue
-                    if tc <= t_read and key == "pre_clif" and str(op.get("q")) in cands:
-                        continue
-                    if not _check_expr(str(op["cond"]), tc):
-                        closure_ok = False
-                        break
+                    if op.get("cond"):
+                        if not (tc <= t_read and key == "pre_clif" and str(op.get("q")) in cands):
+                            if not _check_expr(str(op["cond"]), tc):
+                                closure_ok = False
+                                break
+                    if isinstance(op.get("cond_pauli"), dict):
+                        for spec in op["cond_pauli"].values():
+                            if isinstance(spec, dict) and spec.get("cond"):
+                                if not _check_expr(str(spec["cond"]), tc):
+                                    closure_ok = False
+                                    break
+                        if not closure_ok:
+                            break
                 if not closure_ok:
                     break
             if not closure_ok:
@@ -709,6 +719,9 @@ def refactor_xppm_accumulators(
         min_slot_of_s = {s: pt - t_start for s, (pt, _, _, _) in src_xppm.items()}
         max_slot_of_s = {s: tmax - t_start for s, tmax in early_max_t_of_s.items()}
         dirty_neighbors_of_s = {s: n_d for s, (_, _, _, n_d) in src_xppm.items() if n_d}
+        for s_dirty in dirty_neighbors_of_s:
+            orig_slot = min_slot_of_s[s_dirty]
+            max_slot_of_s[s_dirty] = min(max_slot_of_s.get(s_dirty, orig_slot), orig_slot)
         blocked_slots_by_dirty = {
             d: {pt - t_start for pt in pts if pt >= t_start}
             for d, pts in dirty_used_cycles.items()
@@ -746,6 +759,7 @@ def refactor_xppm_accumulators(
     old_xppm_ids = {id(pop) for _, pop, _, _ in src_xppm.values()}
     old_zppm_ids = {id(op) for op in orig_read_ppms.values()}
     src_set = set(src_xppm.keys())
+    src_post_clifs: Dict[str, List[Dict[str, Any]]] = {s: [] for s in src_set}
     new_cycles: List[Dict[str, Any]] = []
     for cyc in cycles:
         tc = int(cyc["t"])
@@ -774,8 +788,15 @@ def refactor_xppm_accumulators(
         ]
         if ppm_keep:
             new_cyc["ppms"] = ppm_keep
-        if cyc.get("post_clif"):
-            new_cyc["post_clif"] = cyc["post_clif"]
+        post_keep = []
+        for op in cyc.get("post_clif", []):
+            q_op = str(op.get("q", ""))
+            if q_op in src_set and tc == src_xppm[q_op][0]:
+                src_post_clifs[q_op].append(copy.deepcopy(op))
+            else:
+                post_keep.append(op)
+        if post_keep:
+            new_cyc["post_clif"] = post_keep
         meas_keep = [
             op for op in cyc.get("meas", [])
             if str(op["q"]) not in a_tmp and not (tc == src_xppm.get(str(op["q"]), (-1,))[0] and str(op["q"]) in src_set)
@@ -832,6 +853,8 @@ def refactor_xppm_accumulators(
             u_xor_sources_of_c[c_name].append(us_name)
         total_acc = list(acc_list) + sorted(n_dirty)
         if not total_acc:
+            if src_post_clifs.get(s):
+                by_t[pt_new].setdefault("post_clif", []).extend(src_post_clifs[s])
             by_t[pt_new].setdefault("meas", []).append({"op": "MEAS_1Q", "q": s, "basis": "X", "out": sb})
             token_s_rewrite[sb] = ({sb}, 0)
         else:
@@ -839,6 +862,8 @@ def refactor_xppm_accumulators(
             for c_name in total_acc:
                 pauli[c_name] = "X"
             by_t[pt_new].setdefault("ppms", []).append({"op": "PPM", "pauli": pauli, "out": sb})
+            if src_post_clifs.get(s):
+                by_t[pt_new].setdefault("post_clif", []).extend(src_post_clifs[s])
             by_t[pt_new].setdefault("meas", []).append({"op": "MEAS_1Q", "q": s, "basis": "Z", "out": us_name})
             token_s_rewrite[sb] = ({sb} | {new_u_bits_by_c[c_name] for c_name in acc_list}, 0)
 
@@ -846,7 +871,7 @@ def refactor_xppm_accumulators(
         c_list = new_acc_of_y[yk]
         active_cs = [c for c in c_list if c in t_first_c]
         for c_name in active_cs:
-            by_t[t_first_c[c_name]].setdefault("alloc", []).append({"op": "INIT", "q": c_name, "state": "0"})
+            by_t[t_first_c[c_name]].setdefault("alloc", []).append({"op": "INIT", "q": c_name, "basis": "0"})
             us_list = sorted(u_xor_sources_of_c[c_name])
             for k0 in range(0, len(us_list), 8):
                 chunk = us_list[k0 : k0 + 8]
@@ -927,14 +952,14 @@ def _partition_x_fanout_waves(
     for cyc in cycles:
         tc = int(cyc["t"])
         for op in cyc.get("alloc", []):
-            st = str(op.get("state", op.get("basis", "")))
+            st = str(op.get("basis", op.get("state", "")))
             for q in (op["qubits"] if "qubits" in op else [op["q"]]):
                 alloc_t[str(q)] = tc
                 alloc_st[str(q)] = st if op.get("op") == "INIT" else str(op.get("op", ""))
         for op in cyc.get("meas", []):
             q = str(op["q"])
             meas_t[q] = tc
-            meas_b[q] = str(op["basis"])
+            meas_b[q] = str(op.get("basis", ""))
             meas_out[q] = str(op.get("out", ""))
 
     fpf = compute_doc.get("final_pauli_frame") or {}
@@ -1051,7 +1076,7 @@ def _partition_x_fanout_waves(
             for a, ac in a_clone.items():
                 cloned_count[a] = cloned_count.get(a, 0) + 1
                 ma_rewrite.setdefault(meas_out[a], (set(), 0))[0].add(f"{meas_out[a]}_w{b}")
-                out_cycles[t_w - 1].setdefault("alloc", []).append({"op": "INIT", "q": ac, "state": "+"})
+                out_cycles[t_w - 1].setdefault("alloc", []).append({"op": "INIT", "q": ac, "basis": "+"})
                 for sop in shared_a_by_src.get(a, []):
                     s2 = copy.deepcopy(sop)
                     s2["pauli"] = {a_clone.get(str(q), str(q)): p for q, p in sop["pauli"].items()}
@@ -1116,7 +1141,7 @@ def stagger_independent_waves(
                 "T_comp": p1["T_comp"],
             }
 
-    # Causal component stagger (Thm 2.3): partition purely dynamic short-lived component sub-blocks on peak cycle
+    # Causal component stagger (Thm 2.3): partition independent subcircuits over suffix [t_suf, T_comp] (allowing disjoint IO subsets!)
     from .box_audit import _io_qubit_set, compute_schedule_profile
 
     prof0 = compute_schedule_profile(comp)
@@ -1125,114 +1150,130 @@ def stagger_independent_waves(
     io_set = _io_qubit_set(comp)
     pk_t = prof0["peak_cycles"][0] if prof0["peak_cycles"] else 1
 
-    # Union-Find over dynamic qubits active in [pk_t - 1, pk_t + 1] without touching surviving wires
-    alloc_t: Dict[str, int] = {}
-    meas_t: Dict[str, int] = {}
-    bit_prod: Dict[str, Tuple[int, Set[str]]] = {}
-    q_ops: Dict[str, List[Tuple[int, int]]] = {}
+    alloc_t_all: Dict[str, int] = {}
     for cyc in cycles:
         tc = int(cyc["t"])
-        for stage in ("alloc", "pre_clif", "ppms", "post_clif", "meas"):
-            for op in cyc.get(stage, []) or []:
-                qs = [str(q) for q in (op.get("qubits") or ([op["pauli"]] if "pauli" in op else [op["q"]]))] if stage != "ppms" else [str(q) for q in op["pauli"]]
-                for q in qs:
-                    q_ops.setdefault(q, []).append((tc, id(op)))
-                if stage == "alloc":
-                    for q in qs:
-                        alloc_t[q] = tc
-                elif stage == "meas":
-                    meas_t[str(op["q"])] = tc
-                if op.get("out"):
-                    bit_prod[str(op["out"])] = (tc, set(qs))
+        for op in cyc.get("alloc", []):
+            for q in (op["qubits"] if "qubits" in op else [op["q"]]):
+                alloc_t_all[str(q)] = tc
 
-    local_qs = {
-        q for q, t0 in alloc_t.items()
-        if q not in io_set and t0 >= max(1, pk_t - 2) and meas_t.get(q, t_comp + 1) <= min(t_comp, pk_t + 2)
-    }
-    if len(local_qs) < 2:
-        return comp, {"changed": False, "mode": "none"}
+    def _try_suffix_stagger(t_suf: int) -> Optional[Tuple[Dict[str, Any], Dict[str, Any]]]:
+        op_items: List[Tuple[int, str, Dict[str, Any], Set[str], Set[str], str]] = []
+        bits_in_suf: Dict[str, int] = {}
+        early_bits_set: Set[str] = set()
+        for cyc in cycles:
+            tc = int(cyc["t"])
+            for stage in ("alloc", "pre_clif", "ppms", "post_clif", "meas"):
+                for op in cyc.get(stage, []) or []:
+                    ob = str(op.get("out", ""))
+                    if tc < t_suf:
+                        if ob:
+                            early_bits_set.add(ob)
+                    else:
+                        qs = (
+                            set(str(q) for q in op["pauli"]) | set(str(q) for q in (op.get("cond_pauli") or {}))
+                            if stage == "ppms"
+                            else {str(q) for q in (op.get("qubits") or [op.get("q")])}
+                        )
+                        rb = _extract_cond_var_set(op.get("cond"))
+                        if isinstance(op.get("cond_pauli"), dict):
+                            for sp in op["cond_pauli"].values():
+                                if isinstance(sp, dict):
+                                    rb.update(_extract_cond_var_set(sp.get("cond")))
+                        if ob:
+                            bits_in_suf[ob] = len(op_items)
+                        op_items.append((tc, stage, op, qs, rb, ob))
+        if len(op_items) < 2:
+            return None
+        # Also forbid dynamic qubits allocated before t_suf and active in >= t_suf from splitting across components, OR include t_suf check
+        par = list(range(len(op_items)))
 
-    parent = {q: q for q in local_qs}
+        def _find_op(x: int) -> int:
+            while par[x] != x:
+                par[x] = par[par[x]]
+                x = par[x]
+            return x
 
-    def _find(x: str) -> str:
-        while parent[x] != x:
-            parent[x] = parent[parent[x]]
-            x = parent[x]
-        return x
+        def _union_op(a: int, b: int) -> None:
+            ra, rb = _find_op(a), _find_op(b)
+            if ra != rb:
+                par[rb] = ra
 
-    def _union(a: str, b: str) -> None:
-        ra, rb = _find(a), _find(b)
-        if ra != rb:
-            parent[rb] = ra
-
-    # Any op or classical dependency coupling local_qs together or touching external surviving wires merges / excludes
-    excluded_roots: Set[str] = set()
-    t_end_max = max(meas_t[q] for q in local_qs)
-    for cyc in cycles:
-        tc = int(cyc["t"])
-        for stage in ("alloc", "pre_clif", "ppms", "post_clif", "meas"):
-            for op in cyc.get(stage, []) or []:
-                qs = [str(q) for q in op["pauli"]] if stage == "ppms" else [str(q) for q in (op.get("qubits") or [op.get("q")])]
-                hit_l = [q for q in qs if q in local_qs]
-                if not hit_l:
-                    continue
-                if any(q not in local_qs for q in qs):
-                    for q in hit_l:
-                        excluded_roots.add(_find(q))
-                    continue
-                for q2 in hit_l[1:]:
-                    _union(hit_l[0], q2)
-                for bv in _extract_cond_var_set(op.get("cond")):
-                    if bv in bit_prod and bit_prod[bv][0] >= max(1, pk_t - 2):
-                        for pq in bit_prod[bv][1]:
-                            if pq in local_qs:
-                                _union(hit_l[0], pq)
-                            else:
-                                excluded_roots.add(_find(hit_l[0]))
-
-    comp_bins: Dict[str, List[str]] = {}
-    for q in sorted(local_qs):
-        r = _find(q)
-        if r not in excluded_roots:
-            comp_bins.setdefault(r, []).append(q)
-    blocks = [qs for qs in comp_bins.values() if qs]
-    if len(blocks) < 2:
-        return comp, {"changed": False, "mode": "none"}
-
-    # Partition independent blocks into n_waves balanced waves
-    waves_q: List[Set[str]] = [set() for _ in range(min(n_waves, len(blocks)))]
-    for idx, qs in enumerate(sorted(blocks, key=lambda b: (-len(b), b[0]))):
-        waves_q[idx % len(waves_q)].update(qs)
-
-    w_len = max(max(meas_t[q] for q in wq) - min(alloc_t[q] for q in wq) + 1 for wq in waves_q if wq)
-    shifts: Dict[int, int] = {}
-    t_cut = t_end_max
-    extra = (len(waves_q) - 1) * w_len
-    if preserve_t_comp:
-        return comp, {"changed": False, "mode": "preserve_blocked"}
-
-    for cyc in cycles:
-        tc = int(cyc["t"])
-        for stage in ("alloc", "pre_clif", "ppms", "post_clif", "meas"):
-            for op in cyc.get(stage, []) or []:
-                qs = [str(q) for q in op["pauli"]] if stage == "ppms" else [str(q) for q in (op.get("qubits") or [op.get("q")])]
-                if tc > t_cut:
-                    shifts[id(op)] = extra
+        owner_q: Dict[str, int] = {}
+        for idx_o, (tc, stage, _op, qs, rb, _ob) in enumerate(op_items):
+            for q in qs:
+                if q in owner_q:
+                    _union_op(idx_o, owner_q[q])
                 else:
-                    for b_idx, wq in enumerate(waves_q):
-                        if any(q in wq for q in qs):
-                            shifts[id(op)] = b_idx * w_len
-                            break
+                    owner_q[q] = idx_o
+                # If a dynamic non-io qubit was allocated before t_suf, reject t_suf unless we only move suffix wires
+                if q not in io_set and alloc_t_all.get(q, t_suf) < t_suf:
+                    return None
+            for bvar in rb:
+                if bvar in bits_in_suf:
+                    _union_op(idx_o, bits_in_suf[bvar])
 
-    out = copy.deepcopy(comp)
-    out["T_comp"] = t_comp + extra
-    out["cycles"] = _shift_compute_events(cycles, out["T_comp"], shifts)
-    prof1 = compute_schedule_profile(out)
-    return out, {
-        "changed": True,
-        "mode": "component_stagger",
-        "before_Q_comp_peak": prof0["Q_comp_peak"],
-        "after_Q_comp_peak": prof1["Q_comp_peak"],
-        "before_T_comp": t_comp,
-        "after_T_comp": out["T_comp"],
-    }
+        groups: Dict[int, List[int]] = {}
+        for i in range(len(op_items)):
+            groups.setdefault(_find_op(i), []).append(i)
+        comps_list = list(groups.values())
+        if len(comps_list) < 2:
+            return None
+
+        # Ensure peak dynamic occupancy actually spans across >= 2 independent components
+        pk_hits = {
+            _find_op(i) for i in range(len(op_items))
+            if op_items[i][0] <= pk_t
+        }
+        if len(pk_hits) < 2:
+            return None
+
+        # Balance components into n_waves bins
+        waves: List[List[int]] = [[] for _ in range(min(n_waves, len(comps_list)))]
+        comp_weights = sorted(
+            [(len({q for i in g for q in op_items[i][3] if q not in io_set}), g) for g in comps_list],
+            key=lambda it: (-it[0], it[1][0]),
+        )
+        loads = [0] * len(waves)
+        for wt, g in comp_weights:
+            b_idx = min(range(len(waves)), key=lambda idx: (loads[idx], idx))
+            waves[b_idx].extend(g)
+            loads[b_idx] += max(1, wt)
+
+        span = (t_comp - t_suf + 1)
+        new_t_comp = t_suf - 1 + span * len(waves)
+        shifts: Dict[int, int] = {}
+        for w_idx, idxs in enumerate(waves):
+            sh = w_idx * span
+            for i in idxs:
+                shifts[id(op_items[i][2])] = sh
+
+        out_cand = copy.deepcopy(comp)
+        out_cand["T_comp"] = new_t_comp
+        out_cand["cycles"] = _shift_compute_events(cycles, new_t_comp, shifts)
+        prof1 = compute_schedule_profile(out_cand)
+        if prof1["Q_comp_peak"] >= prof0["Q_comp_peak"]:
+            return None
+        return out_cand, {
+            "changed": True,
+            "mode": "suffix_component_stagger",
+            "t_suf": t_suf,
+            "n_components": len(comps_list),
+            "before_Q_comp_peak": prof0["Q_comp_peak"],
+            "after_Q_comp_peak": prof1["Q_comp_peak"],
+            "before_T_comp": t_comp,
+            "after_T_comp": new_t_comp,
+        }
+
+    # Try suffixes starting from peak dynamic alloc cycle down to 1 (picking minimal Q_comp_peak)
+    if not preserve_t_comp:
+        best_res = None
+        for t_try in (max(1, pk_t - 1), max(1, pk_t - 3), 1):
+            res = _try_suffix_stagger(t_try)
+            if res is not None:
+                if best_res is None or res[1]["after_Q_comp_peak"] < best_res[1]["after_Q_comp_peak"]:
+                    best_res = res
+        if best_res is not None:
+            return best_res
+
+    return comp, {"changed": False, "mode": "none"}
