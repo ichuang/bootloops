@@ -115,6 +115,8 @@ def build_3block_group_algebra_css(
         "r_hz": len(hz_basis),
         "hx_basis": tuple(hx_basis),
         "hz_basis": tuple(hz_basis),
+        "hx_raw": tuple(hx_all),
+        "hz_raw": tuple(hz_rows),
         "lx_rows": tuple(lx_rows),
     }
 
@@ -180,19 +182,21 @@ def search_3d_abelian_cup_product_codes(
     max_poly_weight: int = 3,
     max_candidates_per_group: int = 64,
 ) -> List[Dict[str, Any]]:
-    """Search 3D abelian group-algebra complexes & punctured/pin projections for intra-block CSS factories.
+    """Search 3D abelian group-algebra complexes & triorthogonal check-subspace projections.
 
-    Note: By Thm-4(4A), full 3D Koszul complexes typically fail intra-block triorthogonality
-    due to odd pairwise overlaps in H_X, whereas subcodes / punctured variants / pin projections
-    where G0 is pruned to a triorthogonal check subspace can yield intra-block CCZ/T factories.
+    By Thm-4(4A), full 3D Koszul complexes typically fail intra-block triorthogonality,
+    so we extract maximal triorthogonal subsets S subseteq H_X (ensuring S subseteq (S^<2>)^perp)
+    and solve V(S) = (S^<2>)^perp / S for odd-weight T and multi-CCZ outputs!
     """
+    from ftqc_magic.matrix import free_row_append, parent_capacity
+
     hits: List[Dict[str, Any]] = []
+    seen_keys: set[Tuple[int, Tuple[int, ...], Tuple[int, ...]]] = set()
     for dims in dims_list:
         elems = _group_elements(dims)
         M = len(elems)
-        if 3 * M > 96:
+        if 3 * M > 120:
             continue
-        # Candidate polynomials of weight 2..max_poly_weight containing origin (0,...,0)
         zero = (0,) * len(dims)
         others = [g for g in elems if g != zero]
         polys: List[Tuple[Tuple[int, ...], ...]] = []
@@ -203,97 +207,92 @@ def search_3d_abelian_cup_product_codes(
                     break
             if len(polys) >= max_candidates_per_group:
                 break
+        triples = []
         if len(dims) == 3 and dims[0] >= 2 and dims[1] >= 2 and dims[2] >= 2:
-            # Always include canonical axis differentials (1+x, 1+y, 1+z)
             e0 = tuple(1 if i == 0 else 0 for i in range(3))
             e1 = tuple(1 if i == 1 else 0 for i in range(3))
             e2 = tuple(1 if i == 2 else 0 for i in range(3))
-            triples = [((zero, e0), (zero, e1), (zero, e2))]
-        else:
-            triples = []
-        for idx in range(min(len(polys), 12)):
-            for jdx in range(idx, min(len(polys), 12)):
-                for kdx in range(jdx, min(len(polys), 12)):
+            triples.append(((zero, e0), (zero, e1), (zero, e2)))
+        for idx in range(min(len(polys), 8)):
+            for jdx in range(idx, min(len(polys), 8)):
+                for kdx in range(jdx, min(len(polys), 8)):
                     triples.append((polys[idx], polys[jdx], polys[kdx]))
                     if len(triples) >= max_candidates_per_group:
                         break
-                if len(triples) >= max_candidates_per_group:
-                    break
-            if len(triples) >= max_candidates_per_group:
-                break
-
-        seen_codes: set[Tuple[int, Tuple[int, ...]]] = set()
         for pa, pb, pc in triples:
-            spec = build_3block_group_algebra_css(dims, pa, pb, pc)
-            k, n = spec["k"], spec["n"]
-            if k < 1:
+            cpx = build_3block_group_algebra_css(dims, pa, pb, pc)
+            n = cpx["n"]
+            # First test native lx_rows + hz_basis if clean
+            if cpx["k"] > 0:
+                ten = analyze_cubic_cup_tensor(cpx["lx_rows"], cpx["hz_basis"], n)
+                if ten["clean_checks"] and ten["cz_free_powers"] is not None:
+                    key = (n, cpx["lx_rows"], cpx["hz_basis"])
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        hits.append(
+                            {
+                                "source": f"3d_native_{dims}",
+                                "dims": tuple(dims),
+                                "n": n,
+                                "k": cpx["k"],
+                                "r": cpx["r_hz"],
+                                "G1": cpx["lx_rows"],
+                                "G0": cpx["hz_basis"],
+                                "powers": ten["cz_free_powers"],
+                                "odd_triples": ten["odd_triples_g1"],
+                            }
+                        )
+            # Second, extract maximal triorthogonal subset S of H_X / H_Z rows for T-factory compilation
+            S: List[int] = []
+            for row in list(cpx["hx_raw"]) + list(cpx["hz_raw"]) + list(cpx["hx_basis"]):
+                if popcount(row) & 1:
+                    continue
+                if any(popcount(row & s) & 1 for s in S):
+                    continue
+                if any(popcount(row & S[a] & S[b]) & 1 for a in range(len(S)) for b in range(a + 1, len(S))):
+                    continue
+                S.append(row)
+                if len(S) >= min(14, n // 3):
+                    break
+            if len(S) < 2:
                 continue
-            key = (n, spec["hx_basis"])
-            if key in seen_codes:
+            try:
+                cap = parent_capacity(S, n)
+            except Exception:
                 continue
-            seen_codes.add(key)
-            # 1) Test full complex directly
-            ten = analyze_cubic_cup_tensor(spec["lx_rows"], spec["hx_basis"], n)
-            if ten["clean_checks"] and ten["cz_free_powers"] is not None:
-                hits.append(
-                    {
-                        "source": "3d_group_algebra_direct",
-                        "dims": tuple(dims),
-                        "n": n,
-                        "k": k,
-                        "r": len(spec["hx_basis"]),
-                        "G1": spec["lx_rows"],
-                        "G0": spec["hx_basis"],
-                        "powers": ten["cz_free_powers"],
-                        "odd_triples": ten["odd_triples_g1"],
-                    }
-                )
-            # 2) Test triorthogonal check-subspace extraction (lifting H_Z-compatible subsets of H_X)
-            # Check if any subset of 2..min(4, r_hx) rows of hx_basis + lx_rows is CZ-free!
-            hx_b = spec["hx_basis"]
-            if k >= 3 and len(hx_b) <= 18:
-                # Filter rows with even weight & pairwise even overlap with lx_rows[:3]
-                l_sub = spec["lx_rows"][:3]
-                if popcount(l_sub[0] & l_sub[1] & l_sub[2]) & 1:
-                    good_g0 = [
-                        g for g in hx_b
-                        if (popcount(g) & 1) == 0 and all((popcount(g & l_r) & 1) == 0 for l_r in l_sub)
-                    ]
-                    if good_g0:
-                        # Greedily add pairwise-even-check-orthogonal rows from good_g0
-                        sel_g0: List[int] = []
-                        for g in good_g0:
-                            if all((popcount(g & h) & 1) == 0 for h in sel_g0):
-                                # Check triple orthogonality against l_sub + sel_g0
-                                all_tmp = list(l_sub) + sel_g0 + [g]
-                                bad = False
-                                for a in range(len(all_tmp)):
-                                    for b in range(a + 1, len(all_tmp)):
-                                        if (a, b) == (0, 1) or (a, b) == (0, 2) or (a, b) == (1, 2):
-                                            continue
-                                        if popcount(all_tmp[a] & all_tmp[b] & g) & 1:
-                                            bad = True
-                                            break
-                                    if bad:
-                                        break
-                                if not bad:
-                                    sel_g0.append(g)
-                        if sel_g0:
-                            cz = solve_cz_free_powers(l_sub, sel_g0, n)
-                            if cz is not None:
-                                hits.append(
-                                    {
-                                        "source": "3d_group_algebra_subcheck",
-                                        "dims": tuple(dims),
-                                        "n": n,
-                                        "k": 3,
-                                        "r": len(sel_g0),
-                                        "G1": l_sub,
-                                        "G0": tuple(sel_g0),
-                                        "powers": cz[0],
-                                        "odd_triples": ((0, 1, 2),),
-                                    }
-                                )
+            q_basis = [q for q in cap.get("quotient_basis", ()) if popcount(q) & 1]
+            if not q_basis:
+                continue
+            cz1 = solve_cz_free_powers([q_basis[0]], S, n)
+            if cz1 is None:
+                continue
+            cur = BinaryFactory(k=1, r=len(S), n=n, output_rows=(q_basis[0],), check_rows=tuple(S), gamma=cz1[0])
+            for _ in range(7):
+                try:
+                    cur = free_row_append(cur, t_moment=1, cs_moments=[0] * cur.k, ccz_moments={})
+                except Exception:
+                    break
+            try:
+                dc = cur.certify_distance(max_exact_weight=min(n, 4), use_sat_if_available=False)
+                if int(dc.distance) >= 3:
+                    key = (n, cur.output_rows, cur.check_rows)
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        hits.append(
+                            {
+                                "source": f"3d_sub_T_{dims}_d{dc.distance}",
+                                "dims": tuple(dims),
+                                "n": n,
+                                "k": cur.k,
+                                "r": cur.r,
+                                "G1": cur.output_rows,
+                                "G0": cur.check_rows,
+                                "powers": cur.gamma,
+                                "odd_triples": (),
+                            }
+                        )
+            except Exception:
+                pass
     return hits
 
 

@@ -17,6 +17,7 @@ from ftqc_magic.block_triorthogonal import (
     build_multi_tofsharp,
     build_pp_3x,
 )
+from ftqc_magic.matrix import BinaryFactory
 from ftqc_magic.galois import (
     GF2Ext,
     build_gf8_reed_solomon_ccz_factory,
@@ -708,6 +709,114 @@ def search_binary_ccz_projections(
     return hits
 
 
+
+
+def generate_lifted_triorthogonal_ccz_projections(comp_root: Optional[Path] = None) -> List[CCZProjectionSpec]:
+    """Deterministically lift small binary triorthogonal codes (k+r <= 7) via tensor I_3 -> CCZ->TOF.
+
+    Theorem: Any CZ-free CSS triorthogonal (G1, G0) tensored with I_3 yields c = 3*(k+r) <= 21
+    bits satisfying the exact cubic CCZ->TOF ANF identity with fault-order d on CCZ errors!
+    """
+    from ftqc_magic.catalog import CATALOG_NAMES, get_catalog_factory
+
+    specs: List[CCZProjectionSpec] = []
+    seen: set[Tuple[int, int, Tuple[int, ...], Tuple[int, ...]]] = set()
+    # Canonical RM(1,4) punctured (15->1) + small triorthogonal catalog entries (k+r <= 7)
+    base_items: List[Tuple[str, Sequence[int], Sequence[int], int]] = [
+        (
+            "rm15_d3",
+            [0x7FFF],
+            [sum((((j + 1) >> b) & 1) << j for j in range(15)) for b in range(4)],
+            15,
+        ),
+    ]
+    if comp_root is not None:
+        import gzip, json
+        from pathlib import Path as _P
+        t1_dir = _P(comp_root, "factories", "schedules", "track1")
+        if t1_dir.is_dir():
+            for fp in sorted(t1_dir.glob("T1_*T_*T_*.json.gz")):
+                try:
+                    with gzip.open(fp, "rt", encoding="utf-8") as fh:
+                        doc = json.load(fh)
+                    st0 = (doc["factories"] if "factories" in doc else [doc])[0]
+                    gm = st0["error_model"]["generator_matrix"]
+                    g1_s = gm["G1"]
+                    g0_s = gm["G0"]
+                    n_t = len(g1_s[0])
+                    if len(g1_s) + len(g0_s) <= 7 and n_t <= 64:
+                        g1_i = [sum((1 << j) for j, ch in enumerate(row) if ch == "1") for row in g1_s]
+                        g0_i = [sum((1 << j) for j, ch in enumerate(row) if ch == "1") for row in g0_s]
+                        base_items.append((fp.stem.replace(".json", ""), g1_i, g0_i, n_t))
+                except Exception:
+                    pass
+
+    for cname in CATALOG_NAMES:
+        fac = get_catalog_factory(cname)
+        if not isinstance(fac, BinaryFactory) or (fac.k + fac.r) > 7 or fac.n > 64:
+            continue
+        try:
+            alg = fac.verify_algebraic_structure(require_non_idle_outputs=False)
+            jws = alg["target"].jws_polynomial_string()
+            if jws == "+".join(str(i) for i in range(fac.k)):
+                base_items.append((cname, fac.output_rows, fac.check_rows, fac.n))
+        except Exception:
+            continue
+
+    for label, g1, g0, n_in in base_items:
+        k_out, r_chk = len(g1), len(g0)
+        c_early = k_out + r_chk
+        if c_early > 7 or n_in <= c_early:
+            continue
+        all_rows = list(g1) + list(g0)
+        pivs: Dict[int, int] = {}
+        early: List[int] = []
+        for j in range(n_in):
+            v = sum((((all_rows[row_i] >> j) & 1) << row_i) for row_i in range(c_early))
+            for p in sorted(pivs, reverse=True):
+                if (v >> p) & 1:
+                    v ^= pivs[p]
+            if v:
+                pivs[v.bit_length() - 1] = v
+                early.append(j)
+                if len(early) == c_early:
+                    break
+        if len(early) != c_early:
+            continue
+        early_set = set(early)
+        late = [j for j in range(n_in) if j not in early_set]
+        A_rows: List[int] = []
+        B_rows: List[int] = []
+        for row_i in range(c_early):
+            for b in range(3):
+                ra = 0
+                for j in range(n_in):
+                    if (all_rows[row_i] >> j) & 1:
+                        ra |= 1 << (3 * j + b)
+                A_rows.append(ra)
+                rb = (1 << (3 * row_i + b)) if row_i < k_out else 0
+                B_rows.append(rb)
+        if not verify_ccz_projection_phase_anf(A_rows, B_rows, n_in, k_out):
+            continue
+        key = (n_in, k_out, tuple(A_rows), tuple(B_rows))
+        if key in seen:
+            continue
+        seen.add(key)
+        specs.append(
+            CCZProjectionSpec(
+                name=f"lift_{label}_{n_in}CCZ_{k_out}TOF",
+                n_in=n_in,
+                m_out=k_out,
+                c_early_triples=c_early,
+                A_rows=tuple(A_rows),
+                B_rows=tuple(B_rows),
+                early_triples=tuple(early),
+                late_triples=tuple(late),
+            )
+        )
+    return specs
+
+
 def klein_quartic_f8_points() -> List[Tuple[int, int, int]]:
     """Return all 24 affine/projective F_8-rational points of x^3 y + y^3 z + z^3 x = 0 in P^2(F_8)."""
     fld = GF2Ext(3)
@@ -801,11 +910,36 @@ def harvest_ftqc_magic_galois_and_blocks() -> List[Dict[str, Any]]:
                     "powers": cz[0],
                 }
             )
+    def _bt_ideal_state(bt_code: Any, st_name: str) -> Any:
+        if st_name == "TOF#_H0" and getattr(bt_code, "output_slices", None):
+            states = []
+            for sl in bt_code.output_slices:
+                sl_list = list(sl)
+                pos = {q: idx for idx, q in enumerate(sl_list)}
+                local_terms = [
+                    {"coeff": 4, "qubits": [pos[t[0]], pos[t[1]], pos[t[2]]]}
+                    for t in bt_code.triples
+                    if t[0] in pos and t[1] in pos and t[2] in pos
+                ]
+                states.append(
+                    {
+                        "qubits": [f"o{q}" for q in sl_list],
+                        "state_type": "TOF#_H0",
+                        "ideal_state": {"kind": "phase_poly", "denom_power": 3, "terms": local_terms},
+                    }
+                )
+            return states
+        return {
+            "kind": "phase_poly",
+            "denom_power": 3,
+            "terms": [{"coeff": 4, "qubits": [int(t[0]), int(t[1]), int(t[2])]} for t in bt_code.triples],
+        }
+
     for bt_code, custom_tgt in (
-        (build_mm_2x2x(2), "MM_2X2X2"),
-        (build_pp_3x(2), "PP_3X2"),
-        (build_pp_3x(4), "PP_3X4"),
-        (build_multi_tofsharp(2), "2xTOF_SHARP"),
+        (build_mm_2x2x(6), "MM_2X2X6"),
+        (build_pp_3x(6), "PP_3X6"),
+        (build_multi_tofsharp(2), "TOF#_H0"),
+        (build_multi_tofsharp(4), "TOF#_H0"),
     ):
         cz = solve_cz_free_powers(bt_code.g1, bt_code.g0, bt_code.n, powers=bt_code.weights)
         if cz is not None:
@@ -819,7 +953,7 @@ def harvest_ftqc_magic_galois_and_blocks() -> List[Dict[str, Any]]:
                     "G1": bt_code.g1,
                     "G0": bt_code.g0,
                     "powers": cz[0],
-                    "triples": bt_code.triples,
+                    "ideal_state": _bt_ideal_state(bt_code, custom_tgt),
                 }
             )
     return out

@@ -244,6 +244,10 @@ def make_target_meta(
             for s in range(m_f):
                 out_post[3 * s + 2] = "H"
         return {"m_F": m_f, "states": states}, out_post, t_lin
+    if isinstance(ideal_state, list):
+        if post_local_cliffords:
+            out_post.update(post_local_cliffords)
+        return {"m_F": len(ideal_state), "states": ideal_state}, out_post, t_lin
     if ideal_state is not None:
         states = [{"qubits": [f"{prefix}{i}" for i in range(k)], "state_type": target_type, "ideal_state": ideal_state}]
         if post_local_cliffords:

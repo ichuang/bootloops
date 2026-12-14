@@ -207,6 +207,73 @@ def _cyclic_shift_mask(mask: int, shift: int, width: int) -> int:
     return ((mask << s) | (mask >> (width - s))) & full
 
 
+def _solve_odd_t_rows_in_vs(
+    q_basis: Sequence[int],
+    g0: Sequence[int],
+    n: int,
+    k_target: int,
+    rng: random.Random,
+) -> List[int]:
+    """Find up to k_target mutually triorthogonal odd-weight T rows in V(S) = span(q_basis)."""
+    from ftqc_magic.matrix import free_row_append
+
+    kappa = len(q_basis)
+    if kappa == 0:
+        return []
+    odd_q = [q for q in q_basis if popcount(q) & 1]
+    if not odd_q:
+        # Solve linear equation wt(sum c_i q_i) = 1 mod 2 to construct a seed odd row
+        odd_sol = None
+        for idx in range(kappa):
+            if popcount(q_basis[idx]) & 1:
+                odd_sol = q_basis[idx]
+                break
+        if odd_sol is None:
+            return []
+        first_row = odd_sol
+    else:
+        first_row = rng.choice(odd_q)
+    cz = solve_cz_free_powers([first_row], g0, n)
+    if cz is None:
+        return []
+    cur = BinaryFactory(
+        k=1, r=len(g0), n=n, output_rows=(first_row,), check_rows=tuple(g0), gamma=cz[0]
+    )
+    for _ in range(max(0, k_target - 1)):
+        try:
+            cur = free_row_append(cur, t_moment=1, cs_moments=[0] * cur.k, ccz_moments={})
+        except Exception:
+            break
+    return list(cur.output_rows) if cur.k >= k_target else list(cur.output_rows)
+
+
+def _solve_ccz_rows_in_vs(
+    q_basis: Sequence[int],
+    g0: Sequence[int],
+    n: int,
+    k_target: int,
+    rng: random.Random,
+) -> List[int]:
+    """Find k_target = 3*m rows in V(S) implementing disjoint CCZ triples (or empty)."""
+    if k_target % 3 != 0 or len(q_basis) < k_target:
+        return []
+    # Even-weight basis for CCZ rows
+    even_q = [q for q in q_basis if (popcount(q) & 1) == 0]
+    pool = even_q if len(even_q) >= k_target else list(q_basis)
+    for _ in range(16):
+        comb: List[int] = []
+        for idx in range(k_target):
+            acc = 0
+            for j in range(len(pool)):
+                if rng.randrange(0, 2):
+                    acc ^= pool[j]
+            if acc and (popcount(acc) & 1) == 0 and acc not in comb:
+                comb.append(acc)
+        if len(comb) == k_target:
+            return comb
+    return []
+
+
 def search_quasi_cyclic_triorthogonal(
     block_size: int = 15,
     num_blocks: int = 4,
@@ -217,95 +284,82 @@ def search_quasi_cyclic_triorthogonal(
     trials: int = 400,
     seed: int = 42,
 ) -> List[Dict[str, Any]]:
-    """Search quasi-cyclic sparse triorthogonal codes built from cyclic shift orbits.
+    """Search quasi-cyclic sparse triorthogonal codes via self-orthogonal circulants + V(S) solving."""
+    from ftqc_magic.matrix import parent_capacity
 
-    Constructs sparse check matrices G0 over num_blocks circulant blocks of size `block_size`
-    and tests exact triorthogonality, CZ-freeness, and Z-distance >= min_d via MITM.
-    """
     n = block_size * num_blocks
     rng = random.Random(seed)
     hits: List[Dict[str, Any]] = []
     seen: set[Tuple[Tuple[int, ...], Tuple[int, ...]]] = set()
 
+    def row_is_triorth_with_set(cand: int, rows: Sequence[int]) -> bool:
+        if popcount(cand) & 1:
+            return False
+        for i in range(len(rows)):
+            ri = rows[i]
+            ci = cand & ri
+            if popcount(ci) & 1:
+                return False
+            for j in range(i + 1, len(rows)):
+                if popcount(ci & rows[j]) & 1:
+                    return False
+        return True
+
+    # Pre-mine single-block self-orthogonal cyclic orbits of even weight 2,4,6
     for tr in range(trials):
-        # Generate quasi-cyclic candidate rows in blocks
-        rows_pool: List[int] = []
-        for _ in range(max(2, r_checks // block_size + 2)):
+        g0: List[int] = []
+        attempts = 0
+        while len(g0) < r_checks and attempts < 40:
+            attempts += 1
             base_row = 0
             for b in range(num_blocks):
-                w_b = rng.choice([0, 2, 4])
-                if w_b > 0 and w_b <= block_size:
+                w_b = rng.choice([0, 2, 4, 6])
+                if 0 < w_b <= block_size:
                     picks = rng.sample(range(block_size), w_b)
-                    blk_m = sum(1 << p for p in picks)
-                    base_row |= blk_m << (b * block_size)
-            if popcount(base_row) == 0 or (popcount(base_row) & 1):
+                    base_row |= sum(1 << p for p in picks) << (b * block_size)
+            if base_row == 0 or (popcount(base_row) & 1):
                 continue
-            for sh in range(block_size):
+            # Filter shifts that preserve triorthogonality inside g0!
+            shift_start = rng.randrange(0, block_size)
+            for ds in range(block_size):
+                sh = (shift_start + ds) % block_size
                 shifted = 0
                 for b in range(num_blocks):
                     part = (base_row >> (b * block_size)) & ((1 << block_size) - 1)
                     shifted |= _cyclic_shift_mask(part, sh, block_size) << (b * block_size)
-                rows_pool.append(shifted)
-        # Filter an independent triorthogonal G0 subset of size <= r_checks
-        g0: List[int] = []
-        for cand in rows_pool:
-            if len(g0) >= r_checks:
-                break
-            if gf2_rank(g0 + [cand]) == len(g0):
-                continue
-            if all((popcount(cand & h) & 1) == 0 for h in g0):
-                bad = False
-                for i in range(len(g0)):
-                    for j in range(i + 1, len(g0)):
-                        if popcount(cand & g0[i] & g0[j]) & 1:
-                            bad = True
-                            break
-                    if bad:
+                if gf2_rank(g0 + [shifted]) == len(g0):
+                    continue
+                if row_is_triorth_with_set(shifted, g0):
+                    g0.append(shifted)
+                    if len(g0) >= r_checks:
                         break
-                if not bad:
-                    g0.append(cand)
-        if len(g0) < 4:
+        if len(g0) < min(r_checks, 5):
             continue
-        try:
-            fac_tmp = BinaryFactory(
-                k=1,
-                r=len(g0),
-                n=n,
-                output_rows=((1 << n) - 1,),
-                check_rows=tuple(g0),
-                gamma=(1,) * n,
-            )
-            _ = fac_tmp
-        except Exception:
-            pass
-        # Compute Schur-square quotient (S^{<2>})^perp / S
-        from ftqc_magic.matrix import parent_capacity
-
         try:
             cap = parent_capacity(g0, n)
         except Exception:
             continue
         q_basis = list(cap.get("quotient_basis", ()))
-        if len(q_basis) < k_target:
+        if len(q_basis) < 1:
             continue
-        # Search k_target rows from q_basis (or randomized linear combos) for target_type
-        g1 = q_basis[:k_target]
         if target_type == "T":
-            # Ensure every row has odd weight and zero odd pair/triple overlap touching others
-            if any((popcount(x) & 1) == 0 for x in g1):
-                continue
+            g1 = _solve_odd_t_rows_in_vs(q_basis, g0, n, k_target, rng)
+        else:
+            g1 = _solve_ccz_rows_in_vs(q_basis, g0, n, k_target, rng)
+        if not g1 or len(g1) < (3 if target_type == "CCZ" else 1):
+            continue
         cz = solve_cz_free_powers(g1, g0, n)
         if cz is None:
             continue
         try:
             fac = BinaryFactory(
-                k=k_target,
+                k=len(g1),
                 r=len(g0),
                 n=n,
                 output_rows=tuple(g1),
                 check_rows=tuple(g0),
                 gamma=cz[0],
-                name=f"qc_{n}_{k_target}",
+                name=f"qc_{n}_{len(g1)}",
             )
             alg = fac.verify_algebraic_structure(require_non_idle_outputs=True)
         except Exception:
@@ -329,10 +383,10 @@ def search_quasi_cyclic_triorthogonal(
         seen.add(key)
         hits.append(
             {
-                "label": f"qc_{n}_{k_target}_d{d_z}",
+                "label": f"qc_{n}_{len(g1)}_r{len(g0)}_d{d_z}",
                 "target_type": target_type,
                 "n": n,
-                "k": k_target,
+                "k": len(g1),
                 "r": len(g0),
                 "d": d_z,
                 "A_d": a_d,
@@ -408,7 +462,7 @@ def generate_algebraic_triorthogonal_candidates(
                 for k_try in (len(odd_q), min(len(odd_q), 4), 1):
                     if k_try <= 0:
                         continue
-                    g1_try = odd_q[:k_try]
+                    g1_try = _solve_odd_t_rows_in_vs(q_basis, G0, n, k_try, rng) if k_try > 1 else [odd_q[0]]
                     cz = solve_cz_free_powers(g1_try, G0, n)
                     if cz is not None:
                         try:
@@ -474,7 +528,7 @@ def search_doubled_triorthogonal(
         if target_type != "T":
             break
         try:
-            nxt = free_row_append(cur, t_moment=1, cs_moments={}, ccz_moments={})
+            nxt = free_row_append(cur, t_moment=1, cs_moments=[0] * cur.k, ccz_moments={})
             candidates.append((f"append_{step + 1}", nxt))
             cur = nxt
         except Exception:
