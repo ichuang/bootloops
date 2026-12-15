@@ -74,6 +74,9 @@ compilation & schedule integrity), and `P8` (live parity against
 
 ## CHANGELOG (2026-12-14)
 
+- Added heterogeneous multi-state `RM(2,9)` packing support (`make_hetero_bundle_spec` in
+  `rm2_exterior_packer.py` and `slot_specs` wire-slot metadata emission in
+  `pure_z_projection_compiler.py`).
 - Added `ebch_triorth_builder.py` (`eBCH(256, 25)`, `eBCH(512, 28)`), expanded
   `rm2_exterior_packer.py` (`MM_3X3X3`, `MM_2X3X6`, `SYM_PP_8`, graded partitions,
   `(A,B)` bilinear-dual, 84-bit `H_84` ILS), added `solve_stabilizer_cz_free_powers`
