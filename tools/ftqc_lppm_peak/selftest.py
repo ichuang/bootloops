@@ -46,7 +46,7 @@ from ftqc_lppm_peak import (  # noqa: E402
     verify_submission_with_comp,
 )
 from ftqc_lppm_peak.cli import main as cli_main  # noqa: E402
-from ftqc_lppm_peak.compute_peak_opt import analyze_linear_xor_expr  # noqa: E402
+from ftqc_lppm_peak.compute_peak_opt import _pack_sources_to_cycles, analyze_linear_xor_expr  # noqa: E402
 
 
 def _make_trivial_t_factory(fid: str, *, lead_zero: int = 0, peak_spike: bool = False) -> Dict[str, Any]:
@@ -889,6 +889,14 @@ def leg_p3_disjoint_oracle() -> str:
         sv_db0, _ = _eval_exact_compute_kraus(c_db, {"q_in": qin_bit}, {})
         sv_db1, _ = _eval_exact_compute_kraus(c_db_opt, {"q_in": qin_bit}, {})
         assert _sv_proportional(sv_db0, sv_db1), f"Dirty barrier statevector mismatch for q_in={qin_bit}"
+    t_d, _ = _pack_sources_to_cycles(
+        ["s0", "s1"],
+        {"y0": ["s0", "s1"]},
+        eff_k=3,
+        dirty_neighbors_of_s={"s0": {"d0"}, "s1": {"d0"}},
+        blocked_slots_by_dirty={"d0": {0}},
+    )
+    assert t_d["s0"] != t_d["s1"] and 0 not in (t_d["s0"], t_d["s1"]), f"Shared dirty-wire clash: {t_d}"
 
     # 3b. Exact Q(omega_8) oracle on optimized factory schedule
     f_sp = _make_trivial_t_factory("f_p3", peak_spike=True)
