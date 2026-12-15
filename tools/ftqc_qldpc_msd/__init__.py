@@ -15,13 +15,16 @@ from .cultivation_audit import (
     audit_non_css_clifford_checks,
 )
 from .cyclic_sym_search import (
+    affine_rm2_subspace_punctured,
     build_multiblock_t_code,
     cyclic_ideal_basis,
     cyclic_shift_perm,
     cyclotomic_cosets,
     evaluate_two_stage_track1_cost,
     punctured_rm_rows_cyclic,
+    search_affine_punctured_rm,
     search_symmetric_cyclic_codes,
+    search_track1_affine_rm_d4,
 )
 from .ebch_triorth_builder import (
     GF2Field,
@@ -72,6 +75,7 @@ __all__ = [
     "CCZProjectionSpec",
     "GF2Field",
     "RMExteriorEngine",
+    "affine_rm2_subspace_punctured",
     "TARGETS",
     "TargetSpec",
     "audit_code_schur_capacity",
@@ -110,7 +114,9 @@ __all__ = [
     "search_doubled_triorthogonal",
     "search_f8_ccz_projections",
     "search_quasi_cyclic_triorthogonal",
+    "search_affine_punctured_rm",
     "search_symmetric_cyclic_codes",
+    "search_track1_affine_rm_d4",
     "solve_cz_free_powers",
     "solve_stabilizer_cz_free_powers",
     "verify_ebch_triorthogonal",

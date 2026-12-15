@@ -67,11 +67,17 @@ from ftqc_lppm_factories.qldpc_audit import (  # noqa: E402
     standard_tricycle_catalog,
     wrap_ftqc_magic_tricycle,
 )
+from ftqc_lppm_factories.mixed_fleet_opt import (  # noqa: E402
+    pick_best_explicit_routing_t_doping,
+    rank_g0_columns_by_sensitivity,
+    upgrade_factory_to_explicit_routing,
+)
 from ftqc_lppm_factories.symbol_search import (  # noqa: E402
     build_f4_cs_factory_receipts,
     build_pg28_denniston_candidates,
     evaluate_ccz_code_exact,
     search_open_box_r12_even,
+    search_f8_d4_multi_tof,
     search_open_box_r9,
     search_track1_d4_t,
 )
@@ -437,7 +443,14 @@ def leg_p5_upstream_and_tier_b_f4() -> str:
     assert len(b12["top_candidates"]) >= 1
     t1 = search_track1_d4_t(seed=1, trials=2)
     assert len(t1["landmarks"]) >= 3
-    return "P5 F4 CS balance (5/5), BH14 marginals & open-box/Track-1 search smoke checks OK"
+    f8_d4 = search_f8_d4_multi_tof(m_in_range=(10, 10), m_f_list=(2,), d8_list=(5,), trials=4, seed=1, compile_top=0)
+    for h in f8_d4:
+        assert h["d_sym"] >= 4 and h["rank_total"] <= 22
+    # F5 explicit_routing unit check on synthetic heterogeneous T-input factory
+    g0_test = ["111111111111110", "111111100000001", "111000011110000"]
+    rk_cols = rank_g0_columns_by_sensitivity(g0_test, 15)
+    assert len(rk_cols) == 15 and set(rk_cols) == set(range(15))
+    return "P5 F4 CS balance, BH14 marginals, open-box, F3 d>=4, & F5 explicit_routing checks OK"
 
 
 def leg_p6_cptp_c2t_and_twirl() -> str:

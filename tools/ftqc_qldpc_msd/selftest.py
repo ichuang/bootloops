@@ -28,9 +28,11 @@ from ftqc_qldpc_msd.cultivation_audit import (
     build_bicycle_chain_hx,
 )
 from ftqc_qldpc_msd.cyclic_sym_search import (
+    affine_rm2_subspace_punctured,
     build_multiblock_t_code,
     cyclic_shift_perm,
     punctured_rm_rows_cyclic,
+    search_affine_punctured_rm,
 )
 from ftqc_qldpc_msd.ebch_triorth_builder import build_ebch256_ffm4, verify_ebch_triorthogonal
 from ftqc_qldpc_msd.pure_z_projection_compiler import compile_pure_z_projection_lppm
@@ -377,6 +379,12 @@ class TestFtqcQldpcMsd(unittest.TestCase):
             p_fac, _ = build_ccz_to_tof_stage(spec, c8_fac["id"])  # type: ignore[misc]
             rep_ccz = vf.verify_standalone_factory({"factories": [c8_fac, p_fac]}, seed=20261212)
             self.assertTrue(rep_ccz["passed"], msg=str(rep_ccz.get("errors")))
+        ap_res = affine_rm2_subspace_punctured(6, 2)
+        self.assertIsNotNone(ap_res)
+        self.assertEqual(ap_res[2], 60)
+        f2_cands = search_affine_punctured_rm(m_list=(6,), n_min=63, n_max=190, min_d=4, seed=1, max_per_m=2)
+        for c in f2_cands:
+            self.assertGreaterEqual(c["d_Z"], 4)
 
 
 def main() -> int:

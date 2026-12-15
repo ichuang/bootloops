@@ -322,3 +322,252 @@ def evaluate_two_stage_track1_cost(
         "P_block": ev["P_block"],
         "p_acc": ev["p_acc"],
     }
+def affine_rm2_subspace_punctured(
+    m: int,
+    drop_affine_dim: int,
+) -> Optional[Tuple[List[int], List[int], int, List[List[int]]]]:
+    """Construct RM(2, m) restricted to the complement of a `drop_affine_dim`-subspace W (size 2^m - 2^u).
+
+    Returns `(full_rm2_rows, lin_rows, n, gens)` where `gens` is an affine-subgroup generating set
+    preserving both the subset S and RM(2, m)|_S (with translations on W + invertible coset/W maps).
+    """
+    if m < 5 or drop_affine_dim < 0 or drop_affine_dim >= m - 1:
+        return None
+    full_n = 1 << m
+    drop_sz = 1 << drop_affine_dim
+    # Subset S = {drop_sz, ..., full_n - 1} = complement of subspace spanned by low `drop_affine_dim` bits
+    pts = [x for x in range(drop_sz, full_n)]
+    n = len(pts)
+    idx_of = {x: i for i, x in enumerate(pts)}
+
+    gens: List[List[int]] = []
+    # Translations x -> x ^ e_b for basis vectors inside W (b in 0..drop_affine_dim-1)
+    for b in range(drop_affine_dim):
+        eb = 1 << b
+        gens.append([idx_of[x ^ eb] for x in pts])
+    # Cyclic/companion invertible linear map on quotient bits (drop_affine_dim .. m-1) fixing W
+    q_dim = m - drop_affine_dim
+    pts_q, _, n_q = punctured_rm_rows_cyclic(q_dim, 1) if q_dim in PRIMITIVE_POLYS else ([], [], 0)
+    if q_dim >= 2 and q_dim in PRIMITIVE_POLYS:
+        prim = PRIMITIVE_POLYS[q_dim]
+        mask_q = (1 << q_dim) - 1
+        mul_perm: List[int] = []
+        for x in pts:
+            low = x & (drop_sz - 1)
+            hi = x >> drop_affine_dim
+            hi_next = hi << 1
+            if hi_next & (1 << q_dim):
+                hi_next ^= prim
+            mul_perm.append(idx_of[((hi_next & mask_q) << drop_affine_dim) | low])
+        gens.append(mul_perm)
+    # Also coordinate swap within W if u >= 2 and bit shear x_q -> x_q ^ x_w (affine stabilizer!)
+    if drop_affine_dim >= 1 and q_dim >= 1:
+        shear = [idx_of[x ^ (1 if ((x >> drop_affine_dim) & 1) else 0)] for x in pts]
+        gens.append(shear)
+
+    lin_rows = [sum(((pts[j] >> b) & 1) << j for j in range(n)) for b in range(m)]
+    deg2_rows: List[int] = []
+    for a in range(m):
+        for b in range(a + 1, m):
+            deg2_rows.append(lin_rows[a] & lin_rows[b])
+    all_ones = (1 << n) - 1
+    rm2_rows = gf2_rref_rows([all_ones] + lin_rows + deg2_rows)
+    return rm2_rows, lin_rows, n, gens
+
+
+def search_affine_punctured_rm(
+    *,
+    m_list: Sequence[int] = (7, 8, 9),
+    n_min: int = 160,
+    n_max: int = 384,
+    min_d: int = 5,
+    seed: int = 42,
+    max_per_m: int = 12,
+) -> List[Dict[str, Any]]:
+    """Search affine-subgroup (AGL(m,2)) & cyclic-coset punctured RM(2,m) codes at `d_Z >= min_d` (`n in [n_min, n_max]`)."""
+    rng = random.Random(seed)
+    results: List[Dict[str, Any]] = []
+    seen_sig: set[Tuple[int, Tuple[int, ...], Tuple[int, ...]]] = set()
+
+    for m in m_list:
+        found_m = 0
+        # A. Punctured RM(2, m)* cyclic / Frobenius subcodes of dim r <= 28 (n = 2^m - 1, or multi-block lifts in [n_min, n_max])
+        lin_rows, by_deg, n_cyc = punctured_rm_rows_cyclic(m, max_deg=min(3, m - 1))
+        sigma = cyclic_shift_perm(n_cyc, 1)
+        frob = mult_perm(n_cyc, 2, 1)
+        all_ones_c = by_deg[0][0]
+        if n_min <= n_cyc <= n_max and found_m < max_per_m:
+            # Build true Frobenius trace orbits inside RM(2, m)*: Tr(x^(1+2^j))
+            deg2_ideals: List[List[int]] = []
+            used_r: set[Tuple[int, ...]] = set()
+            if m in PRIMITIVE_POLYS:
+                pts_f = gf_field_points(m, PRIMITIVE_POLYS[m])
+                prim_m = PRIMITIVE_POLYS[m]
+                def _gf_mul(a: int, b: int) -> int:
+                    res = 0
+                    for _ in range(m):
+                        if b & 1:
+                            res ^= a
+                        a <<= 1
+                        if a & (1 << m):
+                            a ^= prim_m
+                        b >>= 1
+                    return res
+                def _gf_pow(a: int, ex: int) -> int:
+                    r_p = 1
+                    for _ in range(ex):
+                        r_p = _gf_mul(r_p, a)
+                    return r_p
+                def _gf_tr(x: int) -> int:
+                    s_t = x
+                    cur_t = x
+                    for _ in range(m - 1):
+                        cur_t = _gf_mul(cur_t, cur_t)
+                        s_t ^= cur_t
+                    return s_t & 1
+                for j_tr in range(1, (m // 2) + 1):
+                    exp_tr = 1 + (1 << j_tr)
+                    sd_tr = sum((_gf_tr(_gf_pow(pts_f[k_i], exp_tr)) & 1) << k_i for k_i in range(n_cyc))
+                    bas_tr = tuple(cyclic_ideal_basis(n_cyc, sd_tr))
+                    if bas_tr and bas_tr not in used_r and len(bas_tr) <= 16:
+                        used_r.add(bas_tr)
+                        deg2_ideals.append(list(bas_tr))
+            # Check full linear + subset of deg-2 ideals with total rank <= 28
+            cand_g0_lists: List[List[int]] = []
+            if len(lin_rows) + sum(len(b) for b in deg2_ideals) <= 28:
+                cand_g0_lists.append(list(lin_rows) + [row for b in deg2_ideals for row in b])
+            for _ in range(min(30, 1 << len(deg2_ideals))):
+                picked = [row for b in deg2_ideals if rng.randrange(2) == 0 for row in b]
+                c0 = gf2_rref_rows(list(lin_rows) + picked)
+                if 8 <= len(c0) <= 28:
+                    cand_g0_lists.append(c0)
+            for c0_b in cand_g0_lists:
+                if found_m >= max_per_m:
+                    break
+                if gf2_rank(c0_b + [all_ones_c]) != len(c0_b) + 1:
+                    continue
+                sig = (n_cyc, (all_ones_c,), tuple(c0_b))
+                if sig in seen_sig:
+                    continue
+                cz = solve_cz_free_powers([all_ones_c], c0_b, n_cyc)
+                if cz is None:
+                    continue
+                try:
+                    em = build_cyclic_symmetry_cert(
+                        [all_ones_c], c0_b, n_cyc, [[0]], [sigma, frob],
+                        transitivity=1, prefer_regular=(len(c0_b) > 16), slot_marginals=False, max_d=min_d,
+                    )
+                    if len(c0_b) > 21 and em.get("method") != "regular_orbit_macwilliams":
+                        continue
+                    ev = evaluate_symmetric_error_80d(em, [all_ones_c], c0_b, n_cyc, [[0]], "1e-3")
+                except Exception:
+                    continue
+                dz_val = int(ev.get("d_Z") or 0)
+                if dz_val >= min_d:
+                    seen_sig.add(sig)
+                    found_m += 1
+                    results.append({
+                        "name": f"AGL_RM2_{m}_n{n_cyc}_r{len(c0_b)}_d{dz_val}",
+                        "target_type": "T",
+                        "n": n_cyc,
+                        "k": 1,
+                        "r": len(c0_b),
+                        "d_Z": dz_val,
+                        "G1": [all_ones_c],
+                        "G0": c0_b,
+                        "powers": cz[0],
+                        "generators": [sigma, frob],
+                        "error_model": em,
+                        "eval": ev,
+                    })
+
+        # B. Multi-block cyclic/affine punctured RM lifts hitting n in [n_min, n_max] with r <= 28 & d_Z >= min_d
+        if len(by_deg) > 2:
+            for blocks in (2, 3, 4, 5, 6):
+                n_tot = blocks * n_cyc
+                if not (n_min <= n_tot <= n_max) or found_m >= max_per_m:
+                    continue
+                c0_full = gf2_rref_rows(list(lin_rows) + list(by_deg[2]))
+                non_v = [row for row in c0_full if gf2_rank(list(lin_rows) + [row]) > len(lin_rows)]
+                # Check subset of non_v so blocks * len(non_v_sub) + m <= 28 (or <= 32 if regular summand)
+                deg2_ideals_mb = [list(b) for b in deg2_ideals if len(b) <= 12]
+                for _trial in range(24):
+                    if found_m >= max_per_m:
+                        break
+                    picked_nv = [row for b in deg2_ideals_mb if rng.randrange(2) == 0 for row in b]
+                    picked_nv = gf2_rref_rows([r for r in picked_nv if gf2_rank(list(lin_rows) + [r]) > len(lin_rows)])
+                    if not picked_nv:
+                        continue
+                    g1_mb, g0_mb, n_mb, gens_mb = build_multiblock_t_code(
+                        all_ones_c, picked_nv, n_cyc, blocks, diag_checks=lin_rows,
+                    )
+                    if len(g0_mb) > 26 or gf2_rank(g0_mb + g1_mb) != len(g0_mb) + blocks:
+                        continue
+                    sig_mb = (n_mb, tuple(g1_mb), tuple(g0_mb))
+                    if sig_mb in seen_sig:
+                        continue
+                    cz_mb = solve_cz_free_powers(g1_mb, g0_mb, n_mb)
+                    if cz_mb is None:
+                        continue
+                    slices_mb = [[i] for i in range(blocks)]
+                    try:
+                        em_mb = build_cyclic_symmetry_cert(
+                            g1_mb, g0_mb, n_mb, slices_mb, gens_mb,
+                            transitivity=1 if blocks == 1 else 0,
+                            prefer_regular=True,
+                            slot_marginals=True,
+                            max_d=min(4, min_d),
+                        )
+                        if em_mb.get("method") != "regular_orbit_macwilliams" and (blocks > 1 or len(g0_mb) > 21):
+                            continue
+                        ev_mb = evaluate_symmetric_error_80d(em_mb, g1_mb, g0_mb, n_mb, slices_mb, "1e-3")
+                    except Exception:
+                        continue
+                    dz_mb = int(ev_mb.get("d_Z") or 0)
+                    if dz_mb >= min_d:
+                        seen_sig.add(sig_mb)
+                        found_m += 1
+                        results.append({
+                            "name": f"AGL_MB_{blocks}x{n_cyc}_r{len(g0_mb)}_d{dz_mb}",
+                            "target_type": "T",
+                            "n": n_mb,
+                            "k": blocks,
+                            "r": len(g0_mb),
+                            "d_Z": dz_mb,
+                            "G1": g1_mb,
+                            "G0": g0_mb,
+                            "powers": cz_mb[0],
+                            "generators": gens_mb,
+                            "error_model": em_mb,
+                            "eval": ev_mb,
+                        })
+    return results
+
+
+def search_track1_affine_rm_d4(
+    *,
+    seed: int = 42,
+    max_cands: int = 16,
+) -> List[Dict[str, Any]]:
+    """Search Track 1 `d_Z >= 4` (`r <= 28`) punctured/multi-block affine RM `T` distillers (< 51.30 qc/T)."""
+    raw = search_affine_punctured_rm(
+        m_list=(5, 6, 7),
+        n_min=31,
+        n_max=255,
+        min_d=4,
+        seed=seed,
+        max_per_m=max(6, max_cands // 2),
+    )
+    out: List[Dict[str, Any]] = []
+    for cand in raw:
+        ev = cand["eval"]
+        if Decimal(ev["q_max"]) > Decimal("1e-13"):
+            continue
+        p_acc = Decimal(ev["p_acc"])
+        with localcontext() as ctx:
+            ctx.prec = DECIMAL_PREC
+            raw_floor = ctx.divide(Decimal(cand["n"]), Decimal(cand["k"]) * p_acc)
+        cand["raw_t_floor_qc_per_T"] = str(raw_floor)[:12]
+        out.append(cand)
+    out.sort(key=lambda c: Decimal(c["raw_t_floor_qc_per_T"]))
+    return out[:max_cands]

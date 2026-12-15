@@ -49,6 +49,7 @@ from .symbol_search import (
     evaluate_ccz_code_exact,
     search_klein_compression_and_feeders,
     search_open_box_r12_even,
+    search_f8_d4_multi_tof,
     search_open_box_r9,
     search_track1_d4_t,
 )
@@ -83,6 +84,7 @@ __all__ = [
     "score_champion_replacement",
     "search_klein_compression_and_feeders",
     "search_open_box_r12_even",
+    "search_f8_d4_multi_tof",
     "search_open_box_r9",
     "search_track1_d4_t",
     "statevector_verify_lppm",
