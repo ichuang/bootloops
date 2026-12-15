@@ -1644,3 +1644,40 @@ def _try_h84_ils_pack(
                     for m_i in rem:
                         cur_used ^= 1 << m_i
     return None
+
+
+def make_hetero_bundle_spec(
+    name: str,
+    components: Sequence[Tuple[TargetSpec, int]],
+) -> Tuple[TargetSpec, List[Dict[str, Any]]]:
+    """Build a joint `TargetSpec` and ordered slot specs for heterogeneous multi-state RM(2,9) factories.
+
+    `components` is a list of `(base_TargetSpec, count)`.
+    Returns `(joint_spec, slot_descriptors)` where each slot descriptor carries exact wire indices.
+    """
+    triples: List[Tuple[int, int, int]] = []
+    hads: List[int] = []
+    slots: List[Dict[str, Any]] = []
+    off = 0
+    for base, cnt in components:
+        for _ in range(int(cnt)):
+            q_list = list(range(off, off + base.width))
+            for a, b, c in base.triples:
+                triples.append((off + a, off + b, off + c))
+            for h in base.hadamard_indices:
+                hads.append(off + h)
+            slots.append({
+                "state_type": base.name,
+                "qubits": q_list,
+                "ideal_state": make_ideal_state_json(base),
+            })
+            off += base.width
+    joint = TargetSpec(
+        name=name,
+        width=off,
+        triples=tuple(triples),
+        hadamard_indices=tuple(hads),
+        reviewed=False,
+        ccz_ref=sum(int(cnt) * base.ccz_ref for base, cnt in components),
+    )
+    return joint, slots

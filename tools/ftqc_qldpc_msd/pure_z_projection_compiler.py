@@ -1418,6 +1418,7 @@ def _emit_pure_z_schedule(
     error_model_cfg: Dict[str, Any],
     copies: int = 1,
     output_cz_pairs: Sequence[Tuple[int, int]] = (),
+    slot_specs: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, int]]:
     """Build complete `lppm-factory-v1` JSON using same-cycle `post_clif` X/S^w retirement and optional star CZ cleanup."""
     k = len(g1)
@@ -1636,7 +1637,16 @@ def _emit_pure_z_schedule(
         cycles.append(cobj)
 
     # Build canonical `outputs` matching `factory_credit.py`
-    if copies == 1:
+    if slot_specs is not None:
+        states_meta = [
+            {
+                "state_type": str(sl["state_type"]),
+                "qubits": [q_names[n + int(qi)] for qi in sl["qubits"]],
+                "ideal_state": sl["ideal_state"],
+            }
+            for sl in slot_specs
+        ]
+    elif copies == 1:
         states_meta = [
             {
                 "state_type": spec.name,
@@ -1706,6 +1716,7 @@ def compile_pure_z_projection_lppm(
     seed: int = 42,
     run_retimer: bool = True,
     coord_map: Optional[Sequence[int]] = None,
+    slot_specs: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Optional[Tuple[Dict[str, Any], Dict[str, int]]]:
     """Compile `(G1, G0)` using Pure Z-Projection Direct Readout and minimize `V_run`."""
     k = len(g1)
@@ -1758,7 +1769,7 @@ def compile_pure_z_projection_lppm(
                 h_rows = h_rows_w
                 c_exprs = c_exprs_w
             fac, st = _emit_pure_z_schedule(
-                fid, desc, g1, g0, n, spec, h_rows, pack, c_exprs, w_pow, input_source, error_model_cfg, copies=copies, output_cz_pairs=out_cz_pairs
+                fid, desc, g1, g0, n, spec, h_rows, pack, c_exprs, w_pow, input_source, error_model_cfg, copies=copies, output_cz_pairs=out_cz_pairs, slot_specs=slot_specs
             )
             key = (st["V_run"], st["T_run"], st["W_peak"])
             if best_key is None or key < best_key:
@@ -1775,7 +1786,7 @@ def compile_pure_z_projection_lppm(
             if c_exprs is None:
                 continue
             fac, st = _emit_pure_z_schedule(
-                fid, desc, g1, g0, n, spec, h_rows, pack, c_exprs, w_pow, input_source, error_model_cfg, copies=copies, output_cz_pairs=out_cz_pairs
+                fid, desc, g1, g0, n, spec, h_rows, pack, c_exprs, w_pow, input_source, error_model_cfg, copies=copies, output_cz_pairs=out_cz_pairs, slot_specs=slot_specs
             )
             key = (st["V_run"], st["T_run"], st["W_peak"])
             if best_key is None or key < best_key:

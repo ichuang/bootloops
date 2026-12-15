@@ -30,7 +30,15 @@ L-PPM model (`SPECIFICATION.md`).
   $M$-round `C2T` (`{I, SX}` vs `{I, Z}`/untwirled) and Tier B individual $T$-marginal evaluation.
 - `champion_wiring.py`: Multi-port / multi-stage DAG rewiring (`lppm_reference.dag` compatible)
   with strict holdout guards (`04_chemistry_thc_512`, `06_antisym_sort_8x8`, `09_aes128_subbytes`,
-  `12_shor_win_modmul_256`) and untouched `verify.py` / `verify_factory.py` execution.
+  `12_shor_win_modmul_256`), untouched `verify.py` / `verify_factory.py` execution, and
+  re-exported mixed-fleet primitives from `mixed_fleet_opt.py`.
+- `mixed_fleet_opt.py`: Zero-float mixed-fleet DAG optimizer (`surgical_optimize_champion_dag`)
+  combining strictly monotone buffer tightening (`tighten_dag_buffers_in_place`), exact 1D
+  heterogeneous batch-granularity DP packing (`pack_1d_hetero_batches`), batch-preserving DAG
+  rewiring (`rewire_mixed_fleet_dag`), `RAW_T`/`MAGIC_IN`-clean input port retargeting
+  (`retarget_t_inputs`), GF(2)-independent syndrome-pivot asymmetric T-doping
+  (`gf2_independent_syndrome_pivots`, `pick_best_asymmetric_t_doping`), shared-L1 sibling
+  sweeps, and partial T-doped `L1_CCZ` ladders (`build_partial_t_doped_l1_ccz_ladder`).
 - `selftest.py`: Independent `P0`-`P6` self-certification battery with deliberate red triggers.
 
 ## Acceptance Gates

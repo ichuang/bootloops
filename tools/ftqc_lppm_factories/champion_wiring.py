@@ -735,3 +735,13 @@ def evaluate_on_competition_verifier(
         "eps_routed_exact": str(m0["eps_routed_exact"]),
         "seeds_verified": list(seeds),
     }
+
+from .mixed_fleet_opt import (
+    build_partial_t_doped_l1_ccz_ladder,
+    pack_1d_hetero_batches,
+    pick_best_asymmetric_t_doping,
+    retarget_t_inputs,
+    rewire_mixed_fleet_dag,
+    surgical_optimize_champion_dag,
+    tighten_dag_buffers_in_place,
+)  # noqa: E402,F401

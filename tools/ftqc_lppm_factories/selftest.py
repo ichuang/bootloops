@@ -40,6 +40,17 @@ from ftqc_lppm_factories.compiler import (  # noqa: E402
     compress_lppm_schedule,
     statevector_verify_lppm,
 )
+from ftqc_lppm_factories.mixed_fleet_opt import (
+    build_partial_t_doped_l1_ccz_ladder,
+    exact_error_sum_80d,
+    optimize_mixed_fleet_exact,
+    gf2_independent_syndrome_pivots,
+    pack_1d_hetero_batches,
+    pick_best_asymmetric_t_doping,
+    retarget_t_inputs,
+    small_r0_doping_pareto,
+    tighten_dag_buffers_in_place,
+)
 from ftqc_lppm_factories.exact_math import (  # noqa: E402
     QOmega8,
     ast_zero_float_div_audit,
@@ -245,7 +256,79 @@ def leg_p2_corruption_refusals_and_twins() -> str:
         }
     }
     assert _audit_schedule_causality_strict(bad_caus_eq) is False, "P2 failed to refuse equal-timestamp classical bit reuse"
-    return "P2 clean qLDPC/W1-EC twins pass; cubic-parity, singular-cold & holdout refusals caught"
+
+    # Planted mixed-fleet optimum & eps=1.001e-13 red trigger
+    opts = [
+        {"id": "cheap_noisy", "yield_by_type": {"TOF": 4}, "E_V_batch": "960", "P_block": "7e-14", "p_acc": "1"},
+        {"id": "safe_costly", "yield_by_type": {"TOF": 3}, "E_V_batch": "960", "P_block": "1e-16", "p_acc": "1"},
+    ]
+    res_ok = optimize_mixed_fleet_exact({"TOF": 10}, opts, "1e-13")
+    assert res_ok["feasible"] is True
+    alloc_m = {a["id"]: a["batches"] for a in res_ok["allocation"]}
+    assert alloc_m == {"cheap_noisy": 1, "safe_costly": 2}, alloc_m
+    res_bad = optimize_mixed_fleet_exact(
+        {"TOF": 4},
+        [{"id": "over", "yield_by_type": {"TOF": 4}, "E_V_batch": "960", "P_block": "1.001e-13", "p_acc": "1"}],
+        "1e-13",
+    )
+    assert res_bad["feasible"] is False
+    pareto = small_r0_doping_pareto(
+        10,
+        100,
+        1,
+        [
+            {"id": "T14", "q_state": "3e-6", "unit_cost": "20"},
+            {"id": "T26", "q_state": "8e-6", "unit_cost": "13"},
+        ],
+    )
+    assert len(pareto) == 11 and pareto[0]["counts"] == {"T14": 10} and pareto[-1]["counts"] == {"T26": 10}
+
+    # Mixed-fleet 1D DP packing + clean RAW_T/MAGIC_IN retarget schema + monotone buffer tighten + asymmetric doping
+    packed = pack_1d_hetero_batches([1, 2, 3, 10, 11, 12, 13, 20, 21, 22], [("F3", 3), ("F4", 4), ("F3", 3)], state_width=3)
+    assert sum(b - a for _, _, a, b in packed) == 10
+    assert any(fid == "F4" and (a, b) == (3, 7) for fid, _, a, b in packed), packed
+
+    sample_fac = {
+        "id": "toy_r1",
+        "inputs": [{"port": 0, "source": "L1", "state_type": "T", "width": 1, "count": 4}],
+        "outputs": {"m_F": 1, "states": [{"state_type": "TOF", "qubits": ["o0", "o1", "o2"]}]},
+        "schedule": {
+            "T_run": 1,
+            "cycles": [{"t": 1, "alloc": [{"op": "MAGIC_IN", "qubits": ["x" + str(k)], "input_port": 0, "input_idx": k, "state_type": "T"} for k in range(4)]}],
+            "output_qubits": ["o0", "o1", "o2"],
+        },
+        "error_model": {"method": "small_r_upper_bound", "generator_matrix": {"G0": ["1110"], "G1": ["0001"]}},
+    }
+    assert len(gf2_independent_syndrome_pivots(["1100", "0110", "0011"], 4)) == 3
+    asym = pick_best_asymmetric_t_doping(sample_fac, "L1", "RAW_T", k_weak=1)
+    assert asym is not None
+    raw_ops = [op for op in asym["schedule"]["cycles"][0]["alloc"] if op["op"] == "RAW_T"]
+    mag_ops = [op for op in asym["schedule"]["cycles"][0]["alloc"] if op["op"] == "MAGIC_IN"]
+    assert len(raw_ops) == 1 and "q" in raw_ops[0] and "qubits" not in raw_ops[0] and "state_type" not in raw_ops[0]
+    assert len(mag_ops) == 3 and "qubits" in mag_ops[0] and "q" not in mag_ops[0]
+    ladder = build_partial_t_doped_l1_ccz_ladder(sample_fac, [{"id": "T20"}], max_k=2)
+    assert len(ladder) == 2
+
+    # Monotone buffer tighten must NEVER raise V_buf_top
+    toy_dag = {
+        "factories": [
+            {"id": "F2", "inputs": [{"port": 0, "source": "RAW_T", "state_type": "T", "width": 1, "count": 1}],
+             "outputs": {"m_F": 2, "states": [{"state_type": "T", "qubits": ["a"]}, {"state_type": "T", "qubits": ["b"]}]},
+             "schedule": {"T_run": 1, "cycles": [{"t": 1, "alloc": [{"op": "RAW_T", "q": "q0", "input_port": 0, "input_idx": 0}]}]}},
+        ],
+        "batches": [{"batch_id": "b0", "factory_id": "F2", "t_done": 5}, {"batch_id": "b1", "factory_id": "F2", "t_done": 1}],
+        "inter_stage_links": [],
+    }
+    toy_comp = {
+        "cycles": [
+            {"t": 2, "alloc": [{"op": "MAGIC_IN", "batch_id": "b1", "state_idx": 0, "q": "c0"}]},
+            {"t": 8, "alloc": [{"op": "MAGIC_IN", "batch_id": "b0", "state_idx": 0, "q": "c1"}]},
+        ]
+    }
+    td_d, _ = tighten_dag_buffers_in_place(toy_dag, toy_comp)
+    td_map = {b["batch_id"]: b["t_done"] for b in td_d["batches"]}
+    assert td_map["b0"] >= 5 and td_map["b1"] == 1
+    return "P2 clean qLDPC/W1-EC twins + mixed-fleet/retarget/buffer monotonicity pass"
 
 
 def leg_p3_statevector_parity() -> str:
