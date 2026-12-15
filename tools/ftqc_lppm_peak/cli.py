@@ -16,7 +16,7 @@ from .box_audit import audit_box_decomposition, audit_factory_peak_metrics  # no
 from .buffer_peak_opt import joint_optimize_buffer_and_jit  # noqa: E402
 from .compute_peak_opt import refactor_xppm_accumulators, stagger_independent_waves  # noqa: E402
 from .dag_consolidate import consolidate_identical_factories  # noqa: E402
-from .factory_peak_opt import optimize_factory_peak, pinned_factory_ids  # noqa: E402
+from .factory_peak_opt import optimize_factory_peak, optimize_factory_vrun, pinned_factory_ids  # noqa: E402
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -34,6 +34,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_fac.add_argument("--sa-steps", type=int, default=256)
     p_fac.add_argument("--seed", type=int, default=20261212)
     p_fac.add_argument("--try-compress", action="store_true")
+    p_fac.add_argument("--mode", choices=["wt", "v_min"], default="wt")
 
     p_sub = sub.add_parser("opt-submission", help="Jointly optimize DAG + compute for V_box")
     p_sub.add_argument("--dag", required=True)
@@ -45,6 +46,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_sub.add_argument("--sa-steps", type=int, default=64)
     p_sub.add_argument("--seed", type=int, default=20261212)
     p_sub.add_argument("--comp-root", default=None)
+    p_sub.add_argument("--objective", choices=["v_box", "v_total"], default="v_box")
 
     args = parser.parse_args(argv)
     if args.cmd == "audit":
@@ -59,7 +61,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         facs = fac_doc.get("factories", [fac_doc])
         pinned = pinned_factory_ids(facs)
         opt_facs = [
-            optimize_factory_peak(f, seed=args.seed, sa_steps=args.sa_steps, try_compress=args.try_compress, pinned_ids=pinned)
+            (optimize_factory_vrun(f, sa_steps=args.sa_steps, pinned_ids=pinned) if args.mode == "v_min"
+             else optimize_factory_peak(f, seed=args.seed, sa_steps=args.sa_steps, try_compress=args.try_compress, pinned_ids=pinned))
             for f in facs
         ]
         out_doc = dict(fac_doc, factories=opt_facs) if "factories" in fac_doc else opt_facs[0]
@@ -70,14 +73,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         comp_doc = reject_float_json_load(args.compute)
         pinned = pinned_factory_ids(dag_doc.get("factories", []), comp_root=args.comp_root)
         dag_doc["factories"] = [
-            optimize_factory_peak(f, seed=args.seed, sa_steps=args.sa_steps, pinned_ids=pinned)
+            (optimize_factory_vrun(f, sa_steps=args.sa_steps, pinned_ids=pinned) if args.objective == "v_total"
+             else optimize_factory_peak(f, seed=args.seed, sa_steps=args.sa_steps, pinned_ids=pinned))
             for f in dag_doc["factories"]
         ]
         comp_doc, _ = refactor_xppm_accumulators(comp_doc, k_cycles=args.k_cycles)
         if args.waves > 1:
             comp_doc, _ = stagger_independent_waves(comp_doc, n_waves=args.waves)
         dag_doc, _ = consolidate_identical_factories(dag_doc, comp_doc, comp_root=args.comp_root)
-        dag_doc, comp_doc, _ = joint_optimize_buffer_and_jit(dag_doc, comp_doc, comp_root=args.comp_root)
+        dag_doc, comp_doc, _ = joint_optimize_buffer_and_jit(
+            dag_doc, comp_doc, objective=args.objective, comp_root=args.comp_root
+        )
         dump_json_strict(dag_doc, args.out_dag, gzip_out=str(args.out_dag).endswith(".gz"))
         dump_json_strict(comp_doc, args.out_compute, gzip_out=str(args.out_compute).endswith(".gz"))
         return 0

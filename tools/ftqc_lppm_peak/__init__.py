@@ -19,7 +19,12 @@ from .box_audit import (
     find_comp_root,
     verify_submission_with_comp,
 )
-from .buffer_peak_opt import joint_optimize_buffer_and_jit, retime_dag_buffers, rewire_dag_chronological
+from .buffer_peak_opt import (
+    joint_optimize_buffer_and_jit,
+    joint_optimize_vtotal,
+    retime_dag_buffers,
+    rewire_dag_chronological,
+)
 from .compute_peak_opt import (
     jit_delay_allocs,
     refactor_xppm_accumulators,
@@ -33,6 +38,7 @@ from .factory_peak_opt import (
     optimize_factory_commuting_ppm,
     optimize_factory_for_dag,
     optimize_factory_peak,
+    optimize_factory_vrun,
     pinned_factory_ids,
     stream_pack_factory,
     trim_leading_empty_cycles,
@@ -46,10 +52,12 @@ __all__ = [
     "find_comp_root",
     "jit_delay_allocs",
     "joint_optimize_buffer_and_jit",
+    "joint_optimize_vtotal",
     "optimize_factory_for_dag",
     "optimize_factory_commuting_pool",
     "optimize_factory_commuting_ppm",
     "optimize_factory_peak",
+    "optimize_factory_vrun",
     "pinned_factory_ids",
     "refactor_xppm_accumulators",
     "retime_dag_buffers",

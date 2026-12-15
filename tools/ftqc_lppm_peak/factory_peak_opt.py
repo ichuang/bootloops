@@ -119,6 +119,11 @@ def _peak_score(fac: Dict[str, Any]) -> Tuple[int, int, int, int]:
     return (w_peak * t_run, w_peak, v_run, t_run)
 
 
+def _vrun_score(fac: Dict[str, Any]) -> Tuple[int, int, int, int]:
+    v_run, t_run, w_peak = _schedule_volume(fac)
+    return (v_run, w_peak, t_run, w_peak * t_run)
+
+
 def _passes_symbol_late_alloc_guard(fac: Dict[str, Any]) -> bool:
     """Guard G3: symbol_macwilliams rejects any allocation inside cycles[-1]."""
     if fac.get("error_model", {}).get("method") != "symbol_macwilliams":
@@ -676,11 +681,13 @@ def optimize_factory_peak(
     sa_steps: int = 128,
     try_compress: bool = False,
     compress_restarts: int = 16,
+    objective: str = "wt",
     pinned_ids: Optional[Set[str]] = None,
     comp_root: str | Path | None = None,
     upstream_factories: Optional[Dict[str, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    """Optimize one factory for minimum (W_peak * T_run, W_peak, V_run, T_run)."""
+    """Optimize one factory for minimum W_peak*T_run (objective='wt') or V_run (objective='v_min')."""
+    score_fn = _vrun_score if objective == "v_min" else _peak_score
     if pinned_ids is None:
         pinned_ids = set(PINNED_BUNDLE_IDS)
     if str(fac["id"]) in pinned_ids:
@@ -691,23 +698,24 @@ def optimize_factory_peak(
     sym_guard = best.get("error_model", {}).get("method") == "symbol_macwilliams"
     norm = _normalize_endpoints(best, pinned_ids=pinned_ids, sym_guard=sym_guard)
     if _audit_schedule_causality_strict(norm) and _passes_symbol_late_alloc_guard(norm):
-        if _peak_score(norm) < _peak_score(best):
+        if score_fn(norm) < score_fn(best):
             best = norm
     compact = _compact_thin_boundary_cycles(best, pinned_ids=pinned_ids, sym_guard=sym_guard)
-    if _peak_score(compact) < _peak_score(best):
+    if score_fn(compact) < score_fn(best):
         best = compact
-    best_score = _peak_score(best)
+    best_score = score_fn(best)
 
-    # Bounded-width streaming sweep targeting minimal W_peak * T_run
+    # Bounded-width streaming sweep
     out_len = len(best["schedule"].get("output_qubits", []))
+    _bp_v, _bp_t, bp_w = _schedule_volume(best)
     seen_caps: Set[int] = set()
     for pct in (50, 60, 70, 80, 90, 95):
-        w_try = max(out_len + 2, (best_score[1] * pct) // 100)
-        if w_try >= best_score[1] or w_try in seen_caps:
+        w_try = max(out_len + 2, (bp_w * pct) // 100)
+        if w_try >= bp_w or w_try in seen_caps:
             continue
         seen_caps.add(w_try)
         sp_cand = stream_pack_factory(best, w_try, pinned_ids=pinned_ids)
-        sp_sc = _peak_score(sp_cand)
+        sp_sc = score_fn(sp_cand)
         if sp_sc < best_score:
             best = sp_cand
             best_score = sp_sc
@@ -744,7 +752,7 @@ def optimize_factory_peak(
                 for j, ot in old_ts:
                     events[j]["t"] = ot
                 continue
-            sc = _peak_score(cand_jit)
+            sc = score_fn(cand_jit)
             delta = sc[0] - cur_score[0]
             if delta <= 0:
                 accept = True
@@ -764,18 +772,18 @@ def optimize_factory_peak(
                     events[j]["t"] = ot
 
     split_cand = _split_peak_cycle(best, sym_guard=sym_guard)
-    if split_cand is not None and _peak_score(split_cand) < best_score:
+    if split_cand is not None and score_fn(split_cand) < best_score:
         best = split_cand
-        best_score = _peak_score(best)
+        best_score = score_fn(best)
 
     if try_compress:
         try:
             comp_cand = compress_lppm_schedule(best, restarts=compress_restarts, seed=seed)
             comp_cand = _normalize_endpoints(comp_cand, pinned_ids=pinned_ids, sym_guard=sym_guard)
             if _audit_schedule_causality_strict(comp_cand) and _passes_symbol_late_alloc_guard(comp_cand):
-                if _peak_score(comp_cand) < best_score:
+                if score_fn(comp_cand) < best_score:
                     best = comp_cand
-                    best_score = _peak_score(best)
+                    best_score = score_fn(best)
         except Exception:
             pass
 
@@ -785,7 +793,7 @@ def optimize_factory_peak(
         sym_guard=sym_guard,
     )
     if _audit_schedule_causality_strict(final_cand) and _passes_symbol_late_alloc_guard(final_cand):
-        if _peak_score(final_cand) < best_score:
+        if score_fn(final_cand) < best_score:
             best = final_cand
 
     if comp_root is not None:
@@ -1016,6 +1024,7 @@ def optimize_factory_commuting_pool(
     *,
     seeds: Sequence[int] = (20261212, 20261213, 20261214, 20261215),
     budget_iters: int = 1500,
+    objective: str = "wt",
     v_cap_num: int = 125,
     v_cap_den: int = 100,
     t_max_extra: int = 4,
@@ -1292,7 +1301,7 @@ def optimize_factory_commuting_pool(
             for t in range(bq, dq + 1):
                 occ[t] += 1
 
-        def _obj_from_occ(oc: List[int]) -> Tuple[int, int, int, int]:
+        def _obj_from_occ(oc: List[int]) -> Tuple[int, int, int, int, int]:
             wp = 0
             vr = 0
             sq = 0
@@ -1303,6 +1312,8 @@ def optimize_factory_commuting_pool(
                 vr += v
                 sq += v * v
             v_over = max(0, vr * v_cap_den - orig_v * v_cap_num)
+            if objective == "v_min":
+                return (v_over, vr, wp, t_target, sq)
             return (v_over, wp * t_target, wp, sq, vr)
 
         cur_obj = _obj_from_occ(occ)
@@ -1545,9 +1556,8 @@ def optimize_factory_commuting_pool(
     max_q_deg = max((sum(1 for i in by_q_nodes[q] if nodes[i]["stage"] == "ppms") for q in by_q_nodes), default=1)
     t_grid: List[int] = [orig_t]
     if max_q_deg < orig_t:
-        t_grid.append(max_q_deg)
-        if max_q_deg + 1 < orig_t:
-            t_grid.append(max_q_deg + 1)
+        for dt_dn in range(max_q_deg, min(orig_t, max_q_deg + 4)):
+            t_grid.append(dt_dn)
     for dt in range(1, t_max_extra + 1):
         if dt <= 4 or dt in (6, 8, 12, 16):
             t_grid.append(orig_t + dt)
@@ -1617,11 +1627,13 @@ def optimize_factory_commuting_ppm(
     t_max_extra: int = 0,
     pinned_ids: Optional[Set[str]] = None,
 ) -> Dict[str, Any]:
-    """Return best commuting-PPM factory schedule for `mode='wt'` (min W*T) or `mode='w_min'` (min W)."""
+    """Return best commuting-PPM factory schedule for `mode='wt'`, `'w_min'`, or `'v_min'` (min V_run)."""
+    pool_obj = "v_min" if mode == "v_min" else "wt"
     cands = optimize_factory_commuting_pool(
         fac,
         seeds=seeds,
         budget_iters=budget_iters,
+        objective=pool_obj,
         v_cap_num=v_cap_num,
         v_cap_den=v_cap_den,
         t_max_extra=t_max_extra,
@@ -1632,7 +1644,77 @@ def optimize_factory_commuting_ppm(
             v, t, w = _schedule_volume(c)
             return (w, w * t, v)
         return min(cands, key=_key_w)
+    if mode == "v_min":
+        return min(cands, key=_vrun_score)
     def _key_wt(c: Dict[str, Any]) -> Tuple[int, int, int]:
         v, t, w = _schedule_volume(c)
         return (w * t, w, v)
     return min(cands, key=_key_wt)
+
+
+def optimize_factory_vrun(
+    fac: Dict[str, Any],
+    *,
+    seeds: Sequence[int] = (20261212, 20261213, 20261214, 20261215),
+    budget_iters: int = 1800,
+    sa_steps: int = 256,
+    compress_restarts: int = 16,
+    t_max_extra: int = 4,
+    pinned_ids: Optional[Set[str]] = None,
+    comp_root: str | Path | None = None,
+    upstream_factories: Optional[Dict[str, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Combined strict V_run optimizer: commuting PPM LAHC (`v_min`) + SA + scheduler compression."""
+    if pinned_ids is None:
+        pinned_ids = set(PINNED_BUNDLE_IDS)
+    if str(fac["id"]) in pinned_ids:
+        return copy.deepcopy(fac)
+    sym_guard = fac.get("error_model", {}).get("method") == "symbol_macwilliams"
+    cands: List[Dict[str, Any]] = [copy.deepcopy(fac)]
+    c1 = optimize_factory_commuting_ppm(
+        fac,
+        seeds=seeds,
+        budget_iters=budget_iters,
+        mode="v_min",
+        v_cap_num=100,
+        v_cap_den=100,
+        t_max_extra=t_max_extra,
+        pinned_ids=pinned_ids,
+    )
+    cands.append(c1)
+    c2 = optimize_factory_peak(
+        fac,
+        seed=seeds[0],
+        sa_steps=sa_steps,
+        try_compress=compress_restarts > 0,
+        compress_restarts=compress_restarts,
+        objective="v_min",
+        pinned_ids=pinned_ids,
+    )
+    cands.append(c2)
+    c3 = optimize_factory_peak(
+        c1,
+        seed=seeds[-1],
+        sa_steps=sa_steps,
+        try_compress=False,
+        objective="v_min",
+        pinned_ids=pinned_ids,
+    )
+    cands.append(c3)
+    valid = [
+        c for c in cands
+        if _audit_schedule_causality_strict(c) and (not sym_guard or _passes_symbol_late_alloc_guard(c))
+    ]
+    best = min(valid, key=_vrun_score) if valid else copy.deepcopy(fac)
+    if comp_root is not None:
+        croot = find_comp_root(comp_root)
+        if croot is not None:
+            facs_by_id: Dict[str, Dict[str, Any]] = dict(upstream_factories or {})
+            facs_by_id[str(best["id"])] = best
+            if all(str(inp["source"]) == "RAW_T" or str(inp["source"]) in facs_by_id for inp in best.get("inputs", [])):
+                _ensure_comp_imports(croot)
+                from factory_audit import audit_one_factory  # type: ignore
+                res = audit_one_factory(best["id"], facs_by_id, seed=seeds[0])
+                if not res.get("ok"):
+                    return copy.deepcopy(fac)
+    return best

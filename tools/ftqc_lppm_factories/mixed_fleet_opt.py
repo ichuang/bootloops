@@ -1285,9 +1285,105 @@ def pick_best_asymmetric_t_doping(
     nid = f"{fac['id']}__piv_{weak_l1_id[:8]}x{k_weak}_{base_l1_id[:8]}"
     sc = [(weak_l1_id, k_weak), (base_l1_id, n_in - k_weak)]
     out = retarget_t_inputs(fac, sc, new_id=nid, slot_perm=perm)
-    if switch_to_small_r and 1 <= len(g0_strs) <= 14:
+    if switch_to_small_r and 1 <= len(g0_strs) <= 18:
         out_em = out.get("error_model", {})
         out_em["method"] = "small_r_upper_bound"
+    return out
+
+
+def rank_g0_columns_by_sensitivity(g0_strs: Sequence[str], n_in: int) -> List[int]:
+    """Rank columns of G0 from least-sensitive (best for weak inputs) to most-sensitive."""
+    if not g0_strs:
+        return list(range(n_in))
+    indep = gf2_independent_syndrome_pivots(g0_strs, n_in)
+    indep_set = set(indep)
+    g0_ints = [int(r, 2) for r in g0_strs]
+    # Among remaining columns, higher syndrome coverage + distinct column signature is safer
+    col_syns: Dict[int, int] = {}
+    sig_freq: Dict[int, int] = defaultdict(int)
+    col_cov: Dict[int, int] = {}
+    for c in range(n_in):
+        bit = 1 << (n_in - 1 - c)
+        sv = 0
+        cov = 0
+        for ri, gr in enumerate(g0_ints):
+            if gr & bit:
+                sv |= (1 << ri)
+                cov += 1
+        col_syns[c] = sv
+        sig_freq[sv] += 1
+        col_cov[c] = cov
+    rem = [c for c in range(n_in) if c not in indep_set]
+    rem.sort(key=lambda c: (sig_freq[col_syns[c]], -col_cov[c], c))
+    return list(indep) + rem
+
+
+def pick_best_explicit_routing_t_doping(
+    fac: Dict[str, Any],
+    tiers: Sequence[Tuple[str, int]],
+    *,
+    slot_order: Optional[Sequence[int]] = None,
+    switch_to_exact_if_small: bool = False,
+    switch_to_small_r: bool = False,
+    tag: str = "exrt",
+) -> Optional[Dict[str, Any]]:
+    """Construct an explicit_routing multi-tier doped factory assigning weaker sources to lowest-sensitivity cols."""
+    if any(int(inp.get("width", 1)) != 1 or inp.get("state_type", "T") != "T" for inp in fac.get("inputs", [])):
+        return None
+    n_in = sum(int(inp["count"]) for inp in fac["inputs"])
+    if sum(cnt for _s, cnt in tiers) != n_in:
+        return None
+    em = fac.get("error_model", {})
+    gm = em.get("generator_matrix", {})
+    g0_strs = gm.get("G0", [])
+    g1_strs = gm.get("G1", [])
+    if not g0_strs:
+        return None
+    ranked_weak_first = list(slot_order) if slot_order is not None else rank_g0_columns_by_sensitivity(g0_strs, n_in)
+    if len(ranked_weak_first) != n_in:
+        return None
+    # tiers are expected ordered strong-to-weak? Place last (weakest) tiers into weak-first cols,
+    # or reverse so port 0 aligns cleanly with strongest source on highest-sensitivity columns.
+    clean_tiers = [(str(s), int(c)) for s, c in tiers if int(c) > 0]
+    strong_first_cols = list(reversed(ranked_weak_first))
+    nid = f"{fac['id']}__{tag}"
+    out = retarget_t_inputs(fac, clean_tiers, new_id=nid, slot_perm=strong_first_cols)
+    out_em = out.setdefault("error_model", {})
+    out_em["marginal_mode"] = "explicit_routing"
+    if switch_to_exact_if_small and len(g0_strs) + len(g1_strs) <= 15:
+        out_em["method"] = "macwilliams_exact"
+    elif switch_to_small_r and 1 <= len(g0_strs) <= 17:
+        out_em["method"] = "small_r_upper_bound"
+    return out
+
+
+def upgrade_factory_to_explicit_routing(
+    fac: Dict[str, Any],
+    *,
+    switch_to_exact_if_small: bool = False,
+    switch_to_small_r: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """Upgrade a multi-stage factory with heterogeneous/child inputs to explicit_routing in-place."""
+    inps = fac.get("inputs", [])
+    if not inps or all(inp.get("source") == "RAW_T" for inp in inps):
+        return None
+    em = copy.deepcopy(fac.get("error_model", {}))
+    method = em.get("method", "")
+    g0_strs = em.get("generator_matrix", {}).get("G0", [])
+    g1_strs = em.get("generator_matrix", {}).get("G1", [])
+    if method not in ("macwilliams_exact", "small_r_upper_bound"):
+        if switch_to_exact_if_small and g0_strs and len(g0_strs) + len(g1_strs) <= 15:
+            em["method"] = "macwilliams_exact"
+        elif switch_to_small_r and 1 <= len(g0_strs) <= 17:
+            em["method"] = "small_r_upper_bound"
+        else:
+            return None
+    if em.get("marginal_mode", "q_max") == "explicit_routing" and em.get("method") == method:
+        return None
+    out = copy.deepcopy(fac)
+    em["marginal_mode"] = "explicit_routing"
+    out["error_model"] = em
+    out["id"] = f"{fac['id']}_exrt"
     return out
 
 
@@ -1742,6 +1838,74 @@ def surgical_optimize_champion_dag(
                 pass
         if changed_any:
             _try_accept(cand_dag, cand_comp, f"pass3b_shared_{weak_shared[:10]}")
+
+    # Pass 3c (F5): Explicit-routing upgrade & multi-tier sensitivity arbitrage
+    for fid in [f["id"] for f in best_dag["factories"]]:
+        fmap_3c = {f["id"]: f for f in best_dag["factories"]}
+        if fid not in fmap_3c:
+            continue
+        fobj = fmap_3c[fid]
+        inps = fobj.get("inputs", [])
+        if not inps or all(i.get("source") == "RAW_T" for i in inps):
+            continue
+        up_f = upgrade_factory_to_explicit_routing(fobj, switch_to_exact_if_small=True, switch_to_small_r=True)
+        if up_f is not None:
+            deps_u = [
+                copy.deepcopy(fmap_3c[i["source"]])
+                for i in inps
+                if i.get("source") != "RAW_T" and i.get("source") in fmap_3c
+            ]
+            seen_du: set[str] = set()
+            uniq_du: List[Dict[str, Any]] = []
+            for df in deps_u:
+                if df["id"] not in seen_du:
+                    seen_du.add(df["id"])
+                    uniq_du.append(df)
+            try:
+                cd, cc = swap_factory_in_champion_dag(best_dag, best_comp, fid, uniq_du + [up_f], track=track)
+                _try_accept(cd, cc, f"pass3c_exrt_{fid[:14]}")
+            except Exception:
+                pass
+        fmap_3c = {f["id"]: f for f in best_dag["factories"]}
+        if fid not in fmap_3c:
+            continue
+        fobj = fmap_3c[fid]
+        inps = fobj.get("inputs", [])
+        if any(int(i.get("width", 1)) != 1 or i.get("state_type", "T") != "T" for i in inps):
+            continue
+        n_in = sum(int(i["count"]) for i in inps)
+        g0_s = fobj.get("error_model", {}).get("generator_matrix", {}).get("G0", [])
+        if not g0_s or len(g0_s) > 17:
+            continue
+        dom_s = str(max(inps, key=lambda x: int(x["count"]))["source"])
+        if dom_s == "RAW_T" or dom_s not in l1_by_id or l1_by_id[dom_s].get("factory") is None:
+            continue
+        w_cands = [w for w in weak_ids_track if w != dom_s and (w == "RAW_T" or (w in l1_by_id and l1_by_id[w].get("factory") is not None))]
+        for wid in w_cands[:2]:
+            for kw in (1, 2, 3):
+                if kw >= n_in:
+                    continue
+                ef = pick_best_explicit_routing_t_doping(
+                    fobj, [(dom_s, n_in - kw), (wid, kw)],
+                    switch_to_exact_if_small=True, switch_to_small_r=True, tag=f"exrt_{wid[:6]}x{kw}",
+                )
+                if ef is None:
+                    continue
+                deps_e = [copy.deepcopy(l1_by_id[dom_s]["factory"])]
+                if wid != "RAW_T":
+                    deps_e.append(copy.deepcopy(l1_by_id[wid]["factory"]))
+                if fast_fac_error_fn is not None:
+                    ce = fast_fac_error_fn(deps_e + [ef])
+                    if ce is None or Decimal(str(ce[1])) > TARGET_EPS_1E13:
+                        continue
+                if verify_factory_fn is not None and not verify_factory_fn({"factories": deps_e + [ef]}):
+                    continue
+                try:
+                    cd, cc = swap_factory_in_champion_dag(best_dag, best_comp, fid, deps_e + [ef], track=track)
+                    if _try_accept(cd, cc, f"pass3c_tier_{fid[:10]}_{wid[:6]}x{kw}"):
+                        break
+                except Exception:
+                    pass
 
     # Pass 4: Sorted small-m_F batch-granularity mixed splits (`pack_1d_hetero_batches`) when V_buf_top > 50
     vbt_now = Decimal(str(best_rep.get("V_buf_top", "0")))

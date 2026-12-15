@@ -2224,3 +2224,130 @@ def build_f4_cs_factory_receipts() -> Dict[str, Any]:
         "twenty_cs_to_1tofsharp": {"m_in": 20, "m_out": 1, "r": 1},
         "twentyfive_cs_to_1tofsharp_c0_1": {"m_in": 25, "m_out": 1, "c": 8, "r": 3, "c0_mod2": 1},
     }
+def _bits_to_bin_strs(rows: Sequence[int], n_cols: int) -> List[str]:
+    return ["".join("1" if ((row >> j) & 1) else "0" for j in range(n_cols)) for row in rows]
+
+
+def search_f8_d4_multi_tof(
+    *,
+    m_in_range: Tuple[int, int] = (8, 24),
+    m_f_list: Sequence[int] = (2, 3, 4),
+    d8_list: Sequence[int] = (5, 6, 7),
+    trials: int = 80,
+    seed: int = 42,
+    compile_top: int = 2,
+) -> List[Dict[str, Any]]:
+    """Search GF(8) distance >= 4 multi-TOF outer codes (`rank(G0+G1) <= 22`, `m_F >= 2`).
+
+    Evaluates exact 80-digit symbol MacWilliams paired with `L1_14T_2CCZ` (`[[14,6,2]]` CCZ feeder)
+    against the Klein-25 baseline (`Klein_25CCZ_3TOF_twins_v448_p14`) for Track 2 TOF cost. Zero floats / Div.
+    """
+    from decimal import Decimal, localcontext
+    from .exact_math import DECIMAL_PREC
+    from .compiler import compile_css_factory, compile_symbol_ccz_factory, _schedule_volume
+    from ftqc_borrowed_id.borrowed_id import BorrowedIdentityFactory
+
+    rng = random.Random(seed)
+    lo_m, hi_m = int(m_in_range[0]), int(m_in_range[1])
+
+    # Build L1_14T_2CCZ (`[[14,6,2]]`, V_run=40)
+    cols14 = [(mask << (3 * t)) | (1 << 6) for t in range(2) for mask in range(1, 8)]
+    bf14 = BorrowedIdentityFactory(k=6, r=1, l=3, columns=tuple(cols14), coeffs=tuple([1] * 14), name="sym_14T_2CCZ")
+    l1_14 = compile_css_factory(bf14, "L1_14T_2CCZ", state_type="CCZ", restarts=4, seed=1, skip_recycle_reorder=True)
+    v14, _, _ = _schedule_volume(l1_14)
+    g1_14 = [sum((((c >> i) & 1) << j) for j, c in enumerate(bf14.columns)) for i in range(6)]
+    g0_14 = [sum((((c >> 6) & 1) << j) for j, c in enumerate(bf14.columns))]
+    spec14, p_acc_l1_14 = ccz_walsh_spectrum_from_css(g1_14, g0_14, 14, "1/1000", triple_indices=(0, 1, 2))
+    with localcontext() as ctx:
+        ctx.prec = DECIMAL_PREC
+        l1_unit_14 = frac_div(Fraction(v14 + 14, 1), 2 * p_acc_l1_14)
+
+    hits: List[Dict[str, Any]] = []
+    seen_sig: set[Tuple[int, int, Tuple[int, ...], Tuple[int, ...]]] = set()
+
+    for d8 in d8_list:
+        c_bin = 3 * d8
+        for m_out in m_f_list:
+            if 3 * m_out >= c_bin or m_out < 2:
+                continue
+            for m_in in range(max(c_bin // 3 + 2, lo_m), hi_m + 1):
+                m_total = m_in + m_out
+                if m_total < d8 + 2:
+                    continue
+                mats = _synthesize_f8_even_weight_matrices(d8, m_total, seed=rng.randrange(1 << 20), trials=max(8, trials // 6))
+                for full_rows in mats:
+                    split = _split_symbol_matrix_to_ab(full_rows, m_total, m_out, rng, out_trials=6, max_sym_w=4)
+                    if split is None or int(split["d_sym_harmful"]) < 4:
+                        continue
+                    g1_r = list(split["g1_rows"])
+                    g0_r = list(split["g0_rows"])
+                    if len(g1_r) + len(g0_r) > 22:
+                        continue
+                    sig = (m_in, m_out, tuple(g1_r), tuple(g0_r))
+                    if sig in seen_sig:
+                        continue
+                    seen_sig.add(sig)
+                    ev14 = evaluate_ccz_code_exact(
+                        g0_r, g1_r, m_in, m_out,
+                        symbol_spectra=[spec14] * m_in,
+                        max_exact_rank=22,
+                    )
+                    p_blk_s = str(ev14.get("P_block_dec", "1"))
+                    if Decimal(p_blk_s) > Decimal("1e-13"):
+                        continue
+                    p_acc_l2 = parse_exact_fraction(ev14["p_acc_frac"])
+                    l1_num = Fraction(m_in, 1) * frac_div(Fraction(v14 + 14, 1), 2 * p_acc_l1_14)
+                    l1_per_tof = frac_div(l1_num, Fraction(m_out, 1) * p_acc_l2)
+                    hits.append({
+                        "d8": d8,
+                        "m_in": m_in,
+                        "n_bin": 3 * m_in,
+                        "m_F": m_out,
+                        "r_bin": len(g0_r),
+                        "rank_total": len(g0_r) + len(g1_r),
+                        "d_sym": int(split["d_sym_harmful"]),
+                        "a_d": int(split["a_d_harmful"]),
+                        "p_acc_l1_14": ev14["p_acc_dec"][:18],
+                        "P_block_l1_14": p_blk_s[:18],
+                        "l1_per_tof_dec": frac_to_dec_str(l1_per_tof, 8),
+                        "G1": g1_r,
+                        "G0": g0_r,
+                        "A_rows": split["a_rows"],
+                        "B_rows": split["b_rows"],
+                        "cold_triples": list(split["cold_triples"]),
+                        "l1_v14": v14,
+                    })
+    hits.sort(key=lambda h: (parse_exact_fraction(h["l1_per_tof_dec"]), h["n_bin"], -h["d_sym"]))
+    for idx in range(min(compile_top, len(hits))):
+        h = hits[idx]
+        try:
+            a_strs = _bits_to_bin_strs(h["A_rows"], 3 * h["m_in"])
+            b_strs = _bits_to_bin_strs(h["B_rows"], 3 * h["m_F"])
+            fac = compile_symbol_ccz_factory(
+                a_strs,
+                b_strs,
+                h["cold_triples"],
+                f"f8_d4_{h['m_in']}to{h['m_F']}_r{h['r_bin']}_{idx}",
+                l1_14["id"],
+                restarts=6,
+                seed=seed + idx,
+                state_type_out="TOF",
+            )
+            vr, tr, wr = _schedule_volume(fac)
+            _unused_check = int(vr)
+            ev_raw = evaluate_ccz_code_exact(
+                h["G0"], h["G1"], h["m_in"], h["m_F"],
+                symbol_spectra=[spec14] * h["m_in"], max_exact_rank=22,
+            )
+            p_acc_l2 = parse_exact_fraction(ev_raw["p_acc_frac"])
+            tot_qc = Fraction(vr, 1) + Fraction(h["m_in"], 1) * frac_div(Fraction(v14 + 14, 1), 2 * p_acc_l1_14)
+            ev_tof = frac_div(tot_qc, Fraction(h["m_F"], 1) * p_acc_l2)
+            h["compiled_V_run"] = vr
+            h["compiled_T_run"] = tr
+            h["compiled_W_peak"] = wr
+            h["E_V_per_TOF_80d"] = frac_to_dec_str(ev_tof, 8)
+            h["factory"] = fac
+            h["l1_factory"] = l1_14
+        except Exception as exc:
+            h["compile_error"] = str(exc)
+    return hits

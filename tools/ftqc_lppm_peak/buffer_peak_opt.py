@@ -110,8 +110,10 @@ def _fast_buf_key(
     top_edges: List[Tuple[str, int, int]],
     inter_edges: List[Tuple[str, str, int, int, str]],
     scale_by_fac: Dict[str, Fraction],
-) -> Tuple[int, int, Fraction]:
-    """Exact (Q_buf_peak * T_comp, Q_buf_peak, V_buffer_frac) key with flat-list sweep."""
+    *,
+    objective: str = "v_box",
+) -> Tuple[Any, ...]:
+    """Exact buffer key ordered by V_box (v_box) or V_buffer (v_total)."""
     td = {bid: int(b["t_done"]) for bid, b in batches.items()}
     use_arr = False
     lo = 0
@@ -158,7 +160,7 @@ def _fast_buf_key(
                     cur += dv
                     if cur > q_pk:
                         q_pk = cur
-            return (q_pk * t_comp, q_pk, v_buf)
+            return (v_buf, q_pk * t_comp, q_pk) if objective == "v_total" else (q_pk * t_comp, q_pk, v_buf)
 
     diff: Dict[int, int] = {}
     top_buf_int = 0
@@ -185,7 +187,7 @@ def _fast_buf_key(
         cur += diff[tc]
         if cur > q_pk:
             q_pk = cur
-    return (q_pk * t_comp, q_pk, v_buf)
+    return (v_buf, q_pk * t_comp, q_pk) if objective == "v_total" else (q_pk * t_comp, q_pk, v_buf)
 
 
 def retime_dag_buffers(
@@ -195,6 +197,7 @@ def retime_dag_buffers(
     batch_errs: Optional[Dict[str, Dict[str, Any]]] = None,
     allow_pull: bool = True,
     max_pull_passes: int = 2,
+    objective: str = "v_box",
     comp_root: str | Path | None = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Theorem 3.3 + Guard G7: optimize t_done(b) for minimal Q_buf_peak & V_buffer."""
@@ -211,7 +214,7 @@ def retime_dag_buffers(
     topo = _topo_batches(batches, out_links)
     orig_t = {bid: int(b["t_done"]) for bid, b in batches.items()}
     orig_causal = _is_buffer_causal(batches, top_edges, inter_edges)
-    orig_key = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac)
+    orig_key = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac, objective=objective)
 
     t_star: Dict[str, int] = {}
     for bid in reversed(topo):
@@ -225,7 +228,7 @@ def retime_dag_buffers(
             t_star[bid] = int(batches[bid]["t_done"])
         batches[bid]["t_done"] = t_star[bid]
 
-    best_key = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac)
+    best_key = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac, objective=objective)
     if orig_causal and orig_key < best_key:
         for bid, ot in orig_t.items():
             batches[bid]["t_done"] = ot
@@ -290,7 +293,7 @@ def retime_dag_buffers(
                                 stack.append((fb, req_ch))
                     if _is_buffer_causal(batches, top_edges, inter_edges):
                         pull_evals += 1
-                        tkey = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac)
+                        tkey = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac, objective=objective)
                         if tkey < best_key:
                             best_key = tkey
                             improved = True
@@ -301,7 +304,10 @@ def retime_dag_buffers(
             if not improved or (large_dag and pull_evals >= 120):
                 break
 
-    _, after_q, after_v = best_key
+    if objective == "v_total":
+        after_v, _, after_q = best_key
+    else:
+        _, after_q, after_v = best_key
     changed_t = any(int(b["t_done"]) != orig_t[bid] for bid, b in batches.items())
     from ftqc_lppm_factories.exact_math import frac_to_dec_str
     return cand_dag, {
@@ -888,9 +894,11 @@ def rewire_dag_chronological(
     compute_doc: Dict[str, Any],
     *,
     batch_errs: Optional[Dict[str, Dict[str, Any]]] = None,
+    objective: str = "v_box",
     comp_root: str | Path | None = None,
     already_retimed: bool = False,
 ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    from decimal import Decimal
     """Chronologically rewire compute MAGIC_IN & inter_stage_links within identical error classes."""
     from .box_audit import _ensure_comp_imports, find_comp_root
 
@@ -907,9 +915,13 @@ def rewire_dag_chronological(
     if already_retimed:
         d0 = copy.deepcopy(dag_doc)
     else:
-        d0, _st0 = retime_dag_buffers(dag_doc, compute_doc, batch_errs=resolved_errs, comp_root=comp_root)
+        d0, _st0 = retime_dag_buffers(dag_doc, compute_doc, batch_errs=resolved_errs, objective=objective, comp_root=comp_root)
     bx0 = audit_box_decomposition(d0, compute_doc, batch_errs=resolved_errs, comp_root=comp_root)
-    best_key = (int(bx0["V_box"]), int(bx0["Q_buf_peak"]), int(bx0["Q_box"]))
+    def _rw_key(bx: Dict[str, Any]) -> Tuple[Any, ...]:
+        if objective == "v_total":
+            return (Decimal(bx["V_total_80d"]), int(bx["V_box"]), int(bx["Q_buf_peak"]))
+        return (int(bx["V_box"]), int(bx["Q_buf_peak"]), int(bx["Q_box"]))
+    best_key = _rw_key(bx0)
     best_d, best_c = d0, copy.deepcopy(compute_doc)
     best_meta: Dict[str, Any] = {
         "changed": False,
@@ -930,7 +942,7 @@ def rewire_dag_chronological(
         if not _is_buffer_causal(bg_c, te_c, ie_c):
             continue
         bxc = audit_box_decomposition(dc, cc, batch_errs=errs_c, comp_root=comp_root)
-        ckey = (int(bxc["V_box"]), int(bxc["Q_buf_peak"]), int(bxc["Q_box"]))
+        ckey = _rw_key(bxc)
         if ckey < best_key or (ckey == best_key and int(bxc["Q_buf_peak"]) < int(bx0["Q_buf_peak"])):
             best_key = ckey
             best_d, best_c = dc, cc
@@ -953,6 +965,7 @@ def joint_optimize_buffer_and_jit(
     compute_doc: Dict[str, Any],
     *,
     batch_errs: Optional[Dict[str, Dict[str, Any]]] = None,
+    objective: str = "v_box",
     comp_root: str | Path | None = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
     """Monotonically select min-(V_box, Q_box, V_total) over {orig, retime, rewire, init/all-JIT + rewire}."""
@@ -974,7 +987,9 @@ def joint_optimize_buffer_and_jit(
     d_orig = copy.deepcopy(dag_doc)
     box_orig = audit_box_decomposition(d_orig, c_orig, batch_errs=resolved_errs, comp_root=comp_root)
 
-    def _score_cand(bx: Dict[str, Any]) -> Tuple[int, int, Decimal]:
+    def _score_cand(bx: Dict[str, Any]) -> Tuple[Any, ...]:
+        if objective == "v_total":
+            return (Decimal(bx["V_total_80d"]), int(bx["V_box"]), int(bx["Q_box"]))
         return (int(bx["V_box"]), int(bx["Q_box"]), Decimal(bx["V_total_80d"]))
 
     b_orig, _tu0, _ol0, _il0, te_orig, ie_orig = _batch_graph(d_orig, c_orig)
@@ -989,7 +1004,7 @@ def joint_optimize_buffer_and_jit(
         "rewire": {"changed": False},
     }
 
-    d_r0, st_r0 = retime_dag_buffers(d_orig, c_orig, batch_errs=resolved_errs, comp_root=comp_root)
+    d_r0, st_r0 = retime_dag_buffers(d_orig, c_orig, batch_errs=resolved_errs, objective=objective, comp_root=comp_root)
     bx_r0 = audit_box_decomposition(d_r0, c_orig, batch_errs=resolved_errs, comp_root=comp_root)
     sc_r0 = _score_cand(bx_r0)
     if best_score is None or sc_r0 < best_score:
@@ -1002,7 +1017,7 @@ def joint_optimize_buffer_and_jit(
         c_j, st_j = jit_delay_allocs(c_orig, delay_magic_in=d_magic)
         if not st_j.get("changed"):
             continue
-        d_rj, st_rj = retime_dag_buffers(d_orig, c_j, batch_errs=resolved_errs, comp_root=comp_root)
+        d_rj, st_rj = retime_dag_buffers(d_orig, c_j, batch_errs=resolved_errs, objective=objective, comp_root=comp_root)
         bx_rj = audit_box_decomposition(d_rj, c_j, batch_errs=resolved_errs, comp_root=comp_root)
         sc_rj = _score_cand(bx_rj)
         if best_score is None or sc_rj < best_score:
@@ -1017,7 +1032,7 @@ def joint_optimize_buffer_and_jit(
         cands_rw.append(("orig_rewire", d_orig, c_orig, False))
     for rw_lbl, d_base, c_base, is_ret in cands_rw:
         d_rw, c_rw, st_rw = rewire_dag_chronological(
-            d_base, c_base, batch_errs=resolved_errs, comp_root=comp_root, already_retimed=is_ret
+            d_base, c_base, batch_errs=resolved_errs, objective=objective, comp_root=comp_root, already_retimed=is_ret
         )
         if st_rw.get("changed"):
             bx_rw = audit_box_decomposition(d_rw, c_rw, batch_errs=resolved_errs, comp_root=comp_root)
@@ -1029,3 +1044,20 @@ def joint_optimize_buffer_and_jit(
                 best_meta = {"mode": rw_lbl, "jit": best_meta.get("jit", {"changed": False}), "buffer": best_meta.get("buffer", {}), "rewire": st_rw}
 
     return best_dag, best_comp, best_meta
+
+
+def joint_optimize_vtotal(
+    dag_doc: Dict[str, Any],
+    compute_doc: Dict[str, Any],
+    *,
+    batch_errs: Optional[Dict[str, Dict[str, Any]]] = None,
+    comp_root: str | Path | None = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    """Minimize exact V_total_80d over JIT + DAG buffer retiming + chronological rewiring."""
+    return joint_optimize_buffer_and_jit(
+        dag_doc,
+        compute_doc,
+        batch_errs=batch_errs,
+        objective="v_total",
+        comp_root=comp_root,
+    )

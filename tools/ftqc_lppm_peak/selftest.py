@@ -7,6 +7,7 @@ import hashlib
 import json
 import sys
 import tempfile
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
@@ -31,9 +32,11 @@ from ftqc_lppm_peak import (  # noqa: E402
     find_comp_root,
     jit_delay_allocs,
     joint_optimize_buffer_and_jit,
+    joint_optimize_vtotal,
     optimize_factory_commuting_ppm,
     optimize_factory_for_dag,
     optimize_factory_peak,
+    optimize_factory_vrun,
     pinned_factory_ids,
     refactor_xppm_accumulators,
     retime_dag_buffers,
@@ -1001,7 +1004,12 @@ def leg_p3_disjoint_oracle() -> str:
     assert st_shv["changed"] is True and st_shv["after_Q_comp_peak"] < st_shv["before_Q_comp_peak"]
     sv_b1, _ = _eval_exact_compute_kraus(c_shv, {"x0": 1, "x1": 0}, {})
     assert _sv_proportional(sv_b0, sv_b1), "shave_peak_magic_bursts Q(omega_8) mismatch"
-    return "P3 PASS: exact Q(omega_8) Kraus/statevector parity on Pass 3B, stream/commuting/burst packing, & staggered waves"
+    f_sp = _make_trivial_t_factory("f_vmin", peak_spike=True)
+    f_vm = optimize_factory_vrun(f_sp, sa_steps=64, compress_restarts=4, budget_iters=200)
+    m0_sp = audit_factory_peak_metrics(f_sp)
+    m1_vm = audit_factory_peak_metrics(f_vm)
+    assert m1_vm["V_run"] <= m0_sp["V_run"], (m0_sp, m1_vm)
+    return "P3 PASS: exact Q(omega_8) Kraus/statevector parity on Pass 3B, stream/commuting/burst packing, v_min, & staggered waves"
 
 
 def leg_p4_comp_verifier_parity() -> str:
@@ -1026,6 +1034,9 @@ def leg_p4_comp_verifier_parity() -> str:
     assert vr06["passed"] is True
     assert box06["V_total_80d"][:24] == vr06["V_total_exact"][:24]
     assert box06["decomposition_residual_num"] == 0
+    d2_vt, c2_vt, _ = joint_optimize_vtotal(d2, c2, comp_root=croot)
+    box2_vt = audit_box_decomposition(d2_vt, c2_vt, comp_root=croot)
+    assert Decimal(box2_vt["V_total_80d"]) <= Decimal(box["V_total_80d"])
     return f"P4 PASS: 80-digit parity with untouched verify.py on 02_lcu/t2 & nested-IO 06_antisym/t1 (V_box={box['V_box']}, {box06['V_box']})"
 
 

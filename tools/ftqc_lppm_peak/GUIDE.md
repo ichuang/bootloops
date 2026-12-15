@@ -23,3 +23,8 @@ with 100% Python stdlib, zero IEEE-754 float literals, and zero `ast.Div` (`/`).
 COMP_ROOT=/path/to/comp python3 -B tools/ftqc_lppm_peak/selftest.py
 python3 -m ftqc_lppm_peak opt-submission --dag dag.json.gz --compute compute.json.gz --out-dag opt_dag.json.gz --out-compute opt_comp.json.gz
 ```
+
+## Five-Frontiers `V_total` Extensions (`2026-12-15`)
+
+- `factory_peak_opt.py`: `optimize_factory_vrun` (and `objective='v_min'` in `optimize_factory_peak` / `optimize_factory_commuting_pool` / `mode='v_min'` in `optimize_factory_commuting_ppm`) minimizes `(V_run, T_run, W_peak, FacSpk_unit)` under `symbol_macwilliams` `G3` last-cycle guards; exposed via `opt-factory --mode v_min`.
+- `buffer_peak_opt.py`: `joint_optimize_vtotal` (with `objective='v_total'` in `_fast_buf_key`, `retime_dag_buffers`, `rewire_dag_chronological`, and `joint_optimize_buffer_and_jit`) minimizes total competition volume `V_total = V_compute + V_buffer + V_factories` with monotone safety checks; exposed via `opt-submission --objective v_total`.
