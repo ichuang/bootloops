@@ -446,6 +446,22 @@ def leg_p5_upstream_and_tier_b_f4() -> str:
     f8_d4 = search_f8_d4_multi_tof(m_in_range=(10, 10), m_f_list=(2,), d8_list=(5,), trials=4, seed=1, compile_top=0)
     for h in f8_d4:
         assert h["d_sym"] >= 4 and h["rank_total"] <= 22
+    import ftqc_lppm_factories.symbol_search as _ss_mod
+    _orig_synth = _ss_mod._synthesize_f8_even_weight_matrices
+    _orig_split = _ss_mod._split_symbol_matrix_to_ab
+    _orig_eval = _ss_mod.evaluate_ccz_code_exact
+    try:
+        _ss_mod._synthesize_f8_even_weight_matrices = lambda d8, mt, seed=0, trials=1: [[1]]
+        _ss_mod._split_symbol_matrix_to_ab = lambda fr, mt, mo, rng, out_trials=1, max_sym_w=4: {
+            "d_sym_harmful": 3, "a_d_harmful": 1, "g1_rows": [1] * 6, "g0_rows": [2] * 6,
+            "a_rows": [1] * 6, "b_rows": [1] * 6, "cold_triples": [0, 1, 2],
+        }
+        _ss_mod.evaluate_ccz_code_exact = lambda *a, **kw: {"P_block_dec": "1e-15", "p_acc_frac": "1/1", "p_acc_dec": "1"}
+        assert search_f8_d4_multi_tof(m_in_range=(8, 8), m_f_list=(2,), d8_list=(5,), trials=4, seed=1, compile_top=0) == []
+    finally:
+        _ss_mod._synthesize_f8_even_weight_matrices = _orig_synth
+        _ss_mod._split_symbol_matrix_to_ab = _orig_split
+        _ss_mod.evaluate_ccz_code_exact = _orig_eval
     # F5 explicit_routing unit check on synthetic heterogeneous T-input factory
     g0_test = ["111111111111110", "111111100000001", "111000011110000"]
     rk_cols = rank_g0_columns_by_sensitivity(g0_test, 15)

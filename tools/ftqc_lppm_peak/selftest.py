@@ -498,6 +498,12 @@ def leg_p1_planted_recovery() -> str:
     berrs_b = {f"bb{i}": {"p_acc": "1", "P_block": "1/1000"} for i in range(32)}
     d_rb, st_b = retime_dag_buffers(dag_b, comp_b, batch_errs=berrs_b)
     assert st_b["before_Q_buf_peak"] == 32 and st_b["after_Q_buf_peak"] == 0
+    from ftqc_lppm_peak.buffer_peak_opt import _fast_buf_key
+    bmap_b = {b["batch_id"]: b for b in batches_b}
+    te_b = [(f"bb{i}", 9, 1) for i in range(32)]
+    k_vt = _fast_buf_key(10, bmap_b, te_b, [], {}, objective="v_total")
+    k_vb = _fast_buf_key(10, bmap_b, te_b, [], {}, objective="v_box")
+    assert k_vt[0] == Fraction(256, 1) and k_vb[0] == 320 and k_vt != k_vb
     diag = diagnose_submission_spikes(dag_b, comp_b, batch_errs=berrs_b)
     assert diag["BufSpk_in"] >= 0
     # 1f. Track 1 adaptive MEAS_1Q regression (no "basis" key in MEAS_1Q)
