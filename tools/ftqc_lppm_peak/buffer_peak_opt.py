@@ -94,11 +94,12 @@ def _is_buffer_causal(
     inter_edges: List[Tuple[str, str, int, int, str]],
 ) -> bool:
     """Return True iff every top-level and inter-stage buffer edge satisfies t_use >= t_done + 1."""
+    td = {bid: int(b["t_done"]) for bid, b in batches.items()}
     for bid, t_use, _w_q in top_edges:
-        if t_use < int(batches[bid]["t_done"]) + 1:
+        if t_use < td[bid] + 1:
             return False
     for fb, tb, offset, _w_q, _pfid in inter_edges:
-        if int(batches[tb]["t_done"]) - offset < int(batches[fb]["t_done"]) + 1:
+        if td[tb] - offset < td[fb] + 1:
             return False
     return True
 
@@ -110,22 +111,74 @@ def _fast_buf_key(
     inter_edges: List[Tuple[str, str, int, int, str]],
     scale_by_fac: Dict[str, Fraction],
 ) -> Tuple[int, int, Fraction]:
-    """O(|edges| log |edges|) exact (Q_buf_peak * T_comp, Q_buf_peak, V_buffer_frac) key."""
+    """Exact (Q_buf_peak * T_comp, Q_buf_peak, V_buffer_frac) key with flat-list sweep."""
+    td = {bid: int(b["t_done"]) for bid, b in batches.items()}
+    use_arr = False
+    lo = 0
+    hi = 0
+    if td:
+        lo = min(0, min(td.values()))
+        hi = max(t_comp + 2, max(td.values()) + 2)
+        if hi - lo <= 8192:
+            use_arr = True
+
+    if use_arr:
+        diff_arr = [0] * (hi - lo + 2)
+        top_buf_int = 0
+        by_pfid: Dict[str, int] = {}
+        ok_arr = True
+        for bid, t_use, w_q in top_edges:
+            ta = td[bid] + 1
+            if t_use > ta:
+                if ta < lo or t_use > hi:
+                    ok_arr = False
+                    break
+                diff_arr[ta - lo] += w_q
+                diff_arr[t_use - lo] -= w_q
+                top_buf_int += w_q * (t_use - ta)
+        if ok_arr:
+            for fb, tb, offset, w_q, pfid in inter_edges:
+                ta = td[fb] + 1
+                t_use = td[tb] - offset
+                if t_use > ta:
+                    if ta < lo or t_use > hi:
+                        ok_arr = False
+                        break
+                    diff_arr[ta - lo] += w_q
+                    diff_arr[t_use - lo] -= w_q
+                    by_pfid[pfid] = by_pfid.get(pfid, 0) + w_q * (t_use - ta)
+        if ok_arr:
+            v_buf = Fraction(top_buf_int, 1)
+            for pfid, tot_wq_dt in by_pfid.items():
+                v_buf += scale_by_fac[pfid] * tot_wq_dt
+            q_pk = 0
+            cur = 0
+            for dv in diff_arr:
+                if dv:
+                    cur += dv
+                    if cur > q_pk:
+                        q_pk = cur
+            return (q_pk * t_comp, q_pk, v_buf)
+
     diff: Dict[int, int] = {}
-    v_buf = Fraction(0, 1)
+    top_buf_int = 0
     for bid, t_use, w_q in top_edges:
-        ta = int(batches[bid]["t_done"]) + 1
+        ta = td[bid] + 1
         if t_use > ta:
             diff[ta] = diff.get(ta, 0) + w_q
             diff[t_use] = diff.get(t_use, 0) - w_q
-            v_buf += Fraction(w_q * (t_use - ta), 1)
+            top_buf_int += w_q * (t_use - ta)
+    by_pfid_d: Dict[str, int] = {}
     for fb, tb, offset, w_q, pfid in inter_edges:
-        ta = int(batches[fb]["t_done"]) + 1
-        t_use = int(batches[tb]["t_done"]) - offset
+        ta = td[fb] + 1
+        t_use = td[tb] - offset
         if t_use > ta:
             diff[ta] = diff.get(ta, 0) + w_q
             diff[t_use] = diff.get(t_use, 0) - w_q
-            v_buf += scale_by_fac[pfid] * w_q * (t_use - ta)
+            by_pfid_d[pfid] = by_pfid_d.get(pfid, 0) + w_q * (t_use - ta)
+    v_buf = Fraction(top_buf_int, 1)
+    for pfid, tot_wq_dt in by_pfid_d.items():
+        v_buf += scale_by_fac[pfid] * tot_wq_dt
     q_pk = 0
     cur = 0
     for tc in sorted(diff):
@@ -179,9 +232,13 @@ def retime_dag_buffers(
         best_key = orig_key
 
     if allow_pull and inter_edges:
+        large_dag = len(inter_edges) > 2000
+        pull_evals = 0
         for _ in range(max_pull_passes):
             improved = False
             for bid in topo:
+                if large_dag and pull_evals >= 120:
+                    break
                 if not in_links.get(bid):
                     continue
                 upper = int(batches[bid]["t_done"])
@@ -190,6 +247,11 @@ def retime_dag_buffers(
                 ]
                 if outs_b:
                     upper = min(outs_b)
+                old_t = int(batches[bid]["t_done"])
+                if large_dag and old_t == upper and not any(
+                    old_t - (w - 1) > int(batches[fb]["t_done"]) + 1 for fb, w in in_links[bid]
+                ):
+                    continue
                 cands: Set[int] = {upper, max(0, upper - 1)}
                 for fb, w in in_links[bid]:
                     cands.add(int(batches[fb]["t_done"]) + w)
@@ -198,11 +260,21 @@ def retime_dag_buffers(
                             t_match = int(batches[sib]["t_done"]) - w2 + w
                             if 0 <= t_match <= upper:
                                 cands.add(t_match)
-                for t_cand in sorted(cands):
-                    if t_cand > upper:
-                        continue
-                    old_t = int(batches[bid]["t_done"])
-                    if t_cand == old_t:
+                sorted_cands = [tc for tc in sorted(cands) if tc <= upper and tc != old_t]
+                if large_dag and len(sorted_cands) > 8:
+                    keep_c: Set[int] = {sorted_cands[0], sorted_cands[-1]}
+                    for tc_pin in (upper, max(0, upper - 1)):
+                        if tc_pin <= upper and tc_pin != old_t:
+                            keep_c.add(tc_pin)
+                    n_sc = len(sorted_cands)
+                    for i_sp in range(6):
+                        keep_c.add(sorted_cands[(i_sp * (n_sc - 1)) // 5])
+                    sorted_cands = sorted(keep_c)
+                for t_cand in sorted_cands:
+                    if large_dag and pull_evals >= 120:
+                        break
+                    cur_old_t = int(batches[bid]["t_done"])
+                    if t_cand == cur_old_t or t_cand > upper:
                         continue
                     batches[bid]["t_done"] = t_cand
                     saved_children: List[Tuple[str, int]] = []
@@ -216,15 +288,17 @@ def retime_dag_buffers(
                                 saved_children.append((fb, old_ch))
                                 batches[fb]["t_done"] = req_ch
                                 stack.append((fb, req_ch))
-                    tkey = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac)
-                    if _is_buffer_causal(batches, top_edges, inter_edges) and tkey < best_key:
-                        best_key = tkey
-                        improved = True
-                        continue
-                    batches[bid]["t_done"] = old_t
+                    if _is_buffer_causal(batches, top_edges, inter_edges):
+                        pull_evals += 1
+                        tkey = _fast_buf_key(t_comp, batches, top_edges, inter_edges, scale_by_fac)
+                        if tkey < best_key:
+                            best_key = tkey
+                            improved = True
+                            continue
+                    batches[bid]["t_done"] = cur_old_t
                     for fb, ot in saved_children:
                         batches[fb]["t_done"] = ot
-            if not improved:
+            if not improved or (large_dag and pull_evals >= 120):
                 break
 
     _, after_q, after_v = best_key
@@ -414,7 +488,7 @@ def _rewire_pass(
                         op["state_idx"] = new_si
 
     if top_changed > 0:
-        d_cur, _st1 = retime_dag_buffers(d_cur, c_cur, batch_errs=errs_in, comp_root=comp_root)
+        d_cur, _st1 = retime_dag_buffers(d_cur, c_cur, batch_errs=errs_in, allow_pull=False, comp_root=comp_root)
 
     # Pass 2: top-down inter-stage link chronological rewiring preserving strict interleaving
     out_edges_by_fac: Dict[str, Set[str]] = {}
