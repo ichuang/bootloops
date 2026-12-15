@@ -42,15 +42,24 @@ def _ceil_dec80(d: Decimal) -> int:
     return int(d.to_integral_value(rounding=ROUND_CEILING))
 
 
+def _flatten_io_values(val: Any, out: Set[str]) -> None:
+    if isinstance(val, str):
+        out.add(val)
+    elif isinstance(val, dict):
+        for v in val.values():
+            _flatten_io_values(v, out)
+    elif isinstance(val, (list, tuple, set)):
+        for item in val:
+            _flatten_io_values(item, out)
+    elif val is not None:
+        out.add(str(val))
+
+
 def _io_qubit_set(comp: Dict[str, Any]) -> Set[str]:
-    io_raw = comp.get("io_qubits", [])
-    if isinstance(io_raw, dict):
-        out: Set[str] = set()
-        for qs in io_raw.values():
-            for q in qs:
-                out.add(str(q))
-        return out
-    return {str(q) for q in io_raw}
+    """Return the flattened set of IO qubit names, matching nested register arrays."""
+    out: Set[str] = set()
+    _flatten_io_values(comp.get("io_qubits", []), out)
+    return out
 
 
 def find_comp_root(explicit: str | Path | None = None) -> Optional[Path]:

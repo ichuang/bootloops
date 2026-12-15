@@ -858,7 +858,19 @@ def leg_p2_loud_corruptions() -> str:
     # 2e. Commuting-PPM red guard: non-commuting X vs Z axes must NOT be flagged commuting
     from ftqc_lppm_peak.factory_peak_opt import _axes_commute
     assert _axes_commute("Z", "Z") is True and _axes_commute("X", "Z") is False and _axes_commute("NONCOMM", "Z") is False
-    return "P2 PASS: symbol G3 late-alloc, unfreed ancilla, non-linear rewrite, commuting guards & residual checks caught loudly"
+    # 2f. Nested 2D io_qubits flattening parity with schedule_audit._flatten_io
+    from ftqc_lppm_peak.box_audit import _io_qubit_set, compute_schedule_profile
+    c_2d = {
+        "schema_version": "lppm-compute-v1",
+        "T_comp": 2,
+        "io_qubits": {"X": [["x0", "x1"], ["x2", "x3"]], "R": ["r0"]},
+        "cycles": [{"t": 1}, {"t": 2}],
+        "final_pauli_frame": {},
+    }
+    assert _io_qubit_set(c_2d) == {"x0", "x1", "x2", "x3", "r0"}
+    prof_2d = compute_schedule_profile(c_2d)
+    assert prof_2d["Q_comp_peak"] == 5 and prof_2d["V_compute"] == 10
+    return "P2 PASS: symbol G3 late-alloc, unfreed ancilla, non-linear rewrite, 2D io_qubits, commuting guards & residual checks caught loudly"
 
 
 def leg_p3_disjoint_oracle() -> str:
@@ -1005,7 +1017,16 @@ def leg_p4_comp_verifier_parity() -> str:
     assert vr["passed"] is True
     assert box["V_total_80d"][:24] == vr["V_total_exact"][:24]
     assert box["decomposition_residual_num"] == 0
-    return f"P4 PASS: 80-digit parity with untouched verify.py on 02_lcu_select_256x64/track2 (V_box={box['V_box']})"
+    dag_06 = croot.joinpath("champions", "06_antisym_sort_8x8", "track1", "dag.json.gz")
+    cmp_06 = croot.joinpath("champions", "06_antisym_sort_8x8", "track1", "compute.json.gz")
+    d06 = reject_float_json_load(dag_06)
+    c06 = reject_float_json_load(cmp_06)
+    box06 = audit_box_decomposition(d06, c06, comp_root=croot)
+    vr06 = verify_submission_with_comp(dag_06, cmp_06, "06_antisym_sort_8x8", "track1", comp_root=croot, seeds=(20261212,), allow_single_shot_holdout=True)
+    assert vr06["passed"] is True
+    assert box06["V_total_80d"][:24] == vr06["V_total_exact"][:24]
+    assert box06["decomposition_residual_num"] == 0
+    return f"P4 PASS: 80-digit parity with untouched verify.py on 02_lcu/t2 & nested-IO 06_antisym/t1 (V_box={box['V_box']}, {box06['V_box']})"
 
 
 def leg_p5_p6_identity_and_determinism() -> str:
