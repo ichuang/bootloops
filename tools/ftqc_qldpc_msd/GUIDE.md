@@ -87,3 +87,7 @@ compilation & schedule integrity), and `P8` (live parity against
   `pure_z_projection_compiler.py` supporting symmetry-certified judging (`RM(2,9)`,
   non-uniform `RM(2,8)`, cyclic `regular_orbit_macwilliams`, and `slot_marginals`) and
   Pure Z-Projection direct-readout compilation; expanded `selftest.py` to `P0`–`P8`.
+
+- **2026-12-15 (`AGL(m,2)` affine-subgroup punctured RM):** Added `affine_rm2_subspace_punctured`,
+  `search_affine_punctured_rm` (using true Frobenius trace orbits $\mathrm{Tr}(x^{1+2^j})$ in
+  `RM(2,m)*`), and `search_track1_affine_rm_d4` in `cyclic_sym_search.py`.
