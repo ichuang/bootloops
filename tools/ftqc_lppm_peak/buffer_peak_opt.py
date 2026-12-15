@@ -460,25 +460,10 @@ def _rewire_pass(
                 by_cls_links.setdefault(cls, []).append((t_use, int(batches[tb]["t_done"]), tb, tp, ti, lnk))
                 used_cls_slots.setdefault(cls, set()).add((fb, fs))
 
-            cls_pools: Dict[Tuple[Any, ...], List[Tuple[str, int]]] = {}
-            n_out = len(facs[child_fid].get("outputs", {}).get("states", []))
-            batch_list_by_cls: Dict[Tuple[Any, ...], Set[str]] = {}
-            for cls, sl_set in used_cls_slots.items():
-                for fb, _fs in sl_set:
-                    batch_list_by_cls.setdefault(cls, set()).add(fb)
-            for cls, bset in batch_list_by_cls.items():
-                pool: List[Tuple[str, int]] = []
-                if allow_cross_state_idx and str(facs[child_fid].get("error_model", {}).get("marginal_mode", "")) != "explicit_routing":
-                    for fb in sorted(bset, key=nat_cache.__getitem__):
-                        for si in range(n_out):
-                            if _slot_cls(fb, si) == cls:
-                                pool.append((fb, si))
-                else:
-                    for b0, si in sorted(used_cls_slots[cls], key=lambda x: (nat_cache[x[0]], x[1])):
-                        pool.append((b0, si))
-                if len(pool) < len(by_cls_links[cls]):
-                    pool = sorted(used_cls_slots[cls], key=lambda x: (nat_cache[x[0]], x[1]))
-                cls_pools[cls] = pool
+            cls_pools: Dict[Tuple[Any, ...], List[Tuple[str, int]]] = {
+                cls: sorted(sl_set, key=lambda x: (nat_cache[x[0]], x[1]))
+                for cls, sl_set in used_cls_slots.items()
+            }
 
             # Precompute upward reachability above child_fid & branching ancestors below child_fid
             parents_above: Dict[str, List[str]] = {}
@@ -769,6 +754,22 @@ def _rewire_pass(
         return copy.deepcopy(dag_in), copy.deepcopy(comp_in), {
             "changed": False,
             "reason": f"interleaving_violation:{indep_errs[0]}",
+        }
+
+    used_in: Set[str] = {str(l["from_batch"]) for l in dag_in.get("inter_stage_links", [])}
+    for cyc0 in comp_in.get("cycles", []):
+        for op0 in cyc0.get("alloc", []) or []:
+            if op0.get("op") == "MAGIC_IN":
+                used_in.add(str(op0["batch_id"]))
+    used_out: Set[str] = {str(l["from_batch"]) for l in all_links}
+    for cyc1 in c_cur.get("cycles", []):
+        for op1 in cyc1.get("alloc", []) or []:
+            if op1.get("op") == "MAGIC_IN":
+                used_out.add(str(op1["batch_id"]))
+    if not used_in.issubset(used_out):
+        return copy.deepcopy(dag_in), copy.deepcopy(comp_in), {
+            "changed": False,
+            "reason": "unused_batch_orphan",
         }
 
     errs_out = errs_in

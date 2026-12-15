@@ -791,6 +791,37 @@ def leg_p1_planted_recovery() -> str:
     assert _check_independent_inputs(dag_d3) == []
     d_d3_opt, _c_d3_opt, st_d3 = rewire_dag_chronological(dag_d3, comp_d3, batch_errs=berrs_d3)
     assert _check_independent_inputs(d_d3_opt) == [], f"depth-3 interleaving violation: {_check_independent_inputs(d_d3_opt)}"
+    # Partial-output-batch anti-dilution guard: 7 links across 4 children (c3 uses 1 output, c0..c2 use 2)
+    f_pa_1 = copy.deepcopy(f_pa_rw)
+    f_pa_1["id"] = "pa_rw_1"
+    f_pa_1["inputs"] = [{"count": 1, "source": "ch_rw", "state_type": "T", "width": 1}]
+    f_pa_1["schedule"]["cycles"] = [
+        {
+            "t": 1,
+            "alloc": [{"op": "MAGIC_IN", "q": "i0", "input_port": 0, "input_idx": 0}, {"op": "INIT", "q": "pout", "basis": "+"}],
+            "ppms": [{"op": "PPM", "out": "p0", "pauli": {"pout": "Z", "i0": "Z"}}],
+            "meas": [{"op": "MEAS_1Q", "q": "i0", "basis": "X", "out": "m0"}],
+        }
+    ]
+    dag_part = copy.deepcopy(dag_rw)
+    dag_part["factories"].append(f_pa_1)
+    dag_part["batches"] = [b for b in dag_part["batches"] if b["batch_id"] != "p3"] + [{"batch_id": "p3_1", "factory_id": "pa_rw_1", "t_done": 8}]
+    dag_part["inter_stage_links"] = [
+        {"from_batch": "c0", "from_state_idx": 0, "to_batch": "p0", "to_input_port": 0, "to_input_idx": 0},
+        {"from_batch": "c1", "from_state_idx": 0, "to_batch": "p0", "to_input_port": 0, "to_input_idx": 1},
+        {"from_batch": "c2", "from_state_idx": 0, "to_batch": "p1", "to_input_port": 0, "to_input_idx": 0},
+        {"from_batch": "c3", "from_state_idx": 0, "to_batch": "p1", "to_input_port": 0, "to_input_idx": 1},
+        {"from_batch": "c0", "from_state_idx": 1, "to_batch": "p2", "to_input_port": 0, "to_input_idx": 0},
+        {"from_batch": "c1", "from_state_idx": 1, "to_batch": "p2", "to_input_port": 0, "to_input_idx": 1},
+        {"from_batch": "c2", "from_state_idx": 1, "to_batch": "p3_1", "to_input_port": 0, "to_input_idx": 0},
+    ]
+    comp_part = copy.deepcopy(comp_rw)
+    comp_part["cycles"][8]["alloc"] = [{"op": "MAGIC_IN", "batch_id": "p2", "state_idx": 0, "qubits": ["mp2"]}, {"op": "MAGIC_IN", "batch_id": "p3_1", "state_idx": 0, "qubits": ["mp3"]}]
+    berrs_part = {b["batch_id"]: {"p_acc": "1", "P_block": "1/1000"} for b in dag_part["batches"]}
+    d_part_opt, _c_part_opt, _st_part = rewire_dag_chronological(dag_part, comp_part, batch_errs=berrs_part)
+    assert _check_independent_inputs(d_part_opt) == [], f"partial-batch interleaving violation: {_check_independent_inputs(d_part_opt)}"
+    used_part_children = {lnk["from_batch"] for lnk in d_part_opt["inter_stage_links"]}
+    assert {"c0", "c1", "c2", "c3"}.issubset(used_part_children), f"orphan child batch left unused: {used_part_children}"
     return f"P1 PASS: spiky {m0['W_peak_T_run']}->{m1['W_peak_T_run']}, pad L0={l0}, X-PPM 8->{st_x['new_acc']}, fanout Q_pk->{st_f['after_Q_comp_peak']}, dup K 2->1, buf 32->0, ad=ok, jit_pin=ok, buf_caus=ok, rewire={st_rw['before_Q_buf_peak']}->{st_rw['after_Q_buf_peak']}"
 
 
