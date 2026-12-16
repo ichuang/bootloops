@@ -33,6 +33,7 @@ int main(int argc, char **argv) {
         else if (a == "--alpha-nms") opts.alpha_nms = std::stof(need(a));
         else if (a == "--osd-cs") opts.osd_cs_cand = std::stoi(need(a));
         else if (a == "--all-legs") opts.all_legs = true;
+        else if (a == "--flood-bp") opts.serial_bp = false;
         else {
             std::cerr << "Unknown argument: " << a << "\n";
             return 2;

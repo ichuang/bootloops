@@ -73,6 +73,7 @@ struct SolverOptions {
     float alpha_nms = 0.72f;
     int osd_cs_cand = 16;
     bool all_legs = false;
+    bool serial_bp = true;
     uint64_t seed = 0;
 };
 
@@ -89,6 +90,7 @@ struct SolverWorkspace {
     std::vector<float> v2c_prev;
     std::vector<float> gamma_eff;
     std::vector<float> post;
+    std::vector<float> post_avg;
     std::vector<float> fallback_post;
     std::vector<uint8_t> hard;
     std::vector<uint8_t> best_bp_sol;
@@ -383,6 +385,7 @@ inline void solve_window_subset(
     wb.v2c.resize(ne);
     wb.gamma_eff.resize(nv);
     wb.post.resize(nv);
+    wb.post_avg.resize(nv);
     wb.hard.resize(nv);
     wb.best_bp_sol.resize(nv);
     wb.fallback_post.resize(nv);
@@ -407,6 +410,7 @@ inline void solve_window_subset(
             }
             wb.gamma_eff[vi] = g;
             wb.post[vi] = g;
+            wb.post_avg[vi] = 0.0f;
         }
         for (int e = 0; e < ne; ++e) {
             wb.c2v[e] = 0.0f;
@@ -416,7 +420,82 @@ inline void solve_window_subset(
             std::copy(wb.v2c.begin(), wb.v2c.end(), wb.v2c_prev.begin());
         }
 
-        for (int it = 0; it < opts.bp_iters; ++it) {
+        if (opts.serial_bp) {
+            float one_m_mem = 1.0f - mem_weight;
+            for (int it = 0; it < opts.bp_iters; ++it) {
+                for (int ci = 0; ci < nc; ++ci) {
+                    int beg = ws.c_ptr[ci], end = ws.c_ptr[ci + 1];
+                    if (beg == end) continue;
+                    int tot_neg = wb.syn_loc[ci];
+                    float m1 = 1e9f, m2 = 1e9f;
+                    int arg_m1 = -1;
+                    for (int e = beg; e < end; ++e) {
+                        int vi = ws.e_to_v[e];
+                        float raw_v2c = wb.post[vi] - wb.c2v[e];
+                        float msg = (leg == 0) ? raw_v2c : (one_m_mem * raw_v2c + mem_weight * wb.v2c_prev[e]);
+                        if (msg > 30.0f) msg = 30.0f;
+                        if (msg < -30.0f) msg = -30.0f;
+                        if (leg > 0) wb.v2c_prev[e] = msg;
+                        wb.v2c[e] = msg;
+                        if (msg < 0.0f) tot_neg ^= 1;
+                        float av = std::abs(msg);
+                        if (av < m1) {
+                            m2 = m1;
+                            m1 = av;
+                            arg_m1 = e;
+                        } else if (av < m2) {
+                            m2 = av;
+                        }
+                    }
+                    for (int e = beg; e < end; ++e) {
+                        int s_out = tot_neg ^ (wb.v2c[e] < 0.0f ? 1 : 0);
+                        float mag = (e == arg_m1 ? m2 : m1) * opts.alpha_nms;
+                        if (mag > 25.0f) mag = 25.0f;
+                        float c_new = (s_out ? -mag : mag);
+                        wb.post[ws.e_to_v[e]] += (c_new - wb.c2v[e]);
+                        wb.c2v[e] = c_new;
+                    }
+                }
+
+                float inv_it = 1.0f / static_cast<float>(it + 1);
+                for (int vi = 0; vi < nv; ++vi) {
+                    float sum = wb.gamma_eff[vi];
+                    int beg = ws.v_ptr[vi], end = ws.v_ptr[vi + 1];
+                    for (int k = beg; k < end; ++k) sum += wb.c2v[ws.v_to_e[k]];
+                    wb.post[vi] = sum;
+                    wb.hard[vi] = (sum < 0.0f) ? 1 : 0;
+                    wb.post_avg[vi] += sum;
+                }
+
+                int unsat = 0;
+                for (int ci = 0; ci < nc; ++ci) {
+                    int p = 0;
+                    for (int e = ws.c_ptr[ci]; e < ws.c_ptr[ci + 1]; ++e) p ^= wb.hard[ws.e_to_v[e]];
+                    if (p != wb.syn_loc[ci]) ++unsat;
+                }
+
+                if (unsat < best_unsat) {
+                    best_unsat = unsat;
+                    for (int vi = 0; vi < nv; ++vi) {
+                        wb.fallback_post[vi] = wb.post_avg[vi] * inv_it;
+                    }
+                }
+
+                if (unsat == 0) {
+                    float wt = 0.0f;
+                    for (int vi = 0; vi < nv; ++vi) {
+                        if (wb.hard[vi]) wt += dem.llrs[ws.v_global[vi]];
+                    }
+                    if (!found_bp || wt < best_bp_wt) {
+                        found_bp = true;
+                        best_bp_wt = wt;
+                        std::copy(wb.hard.begin(), wb.hard.end(), wb.best_bp_sol.begin());
+                    }
+                    break;
+                }
+            }
+        } else {
+            for (int it = 0; it < opts.bp_iters; ++it) {
             // Check node update (float Normalized Min-Sum)
             for (int ci = 0; ci < nc; ++ci) {
                 int s_par = wb.syn_loc[ci];
@@ -505,7 +584,8 @@ inline void solve_window_subset(
                     best_bp_wt = wt;
                     std::copy(wb.hard.begin(), wb.hard.end(), wb.best_bp_sol.begin());
                 }
-                break;
+                    break;
+                }
             }
         }
         if (leg == 0 && found_bp && !opts.all_legs) break;
@@ -598,7 +678,7 @@ inline void solve_window_subset(
         return ws.v_global[a] < ws.v_global[b];
     };
 
-    int k_seed = std::min(nv, std::max(256, std::min(nc, 512)));
+    int k_seed = std::min(nv, std::max(512, nc + 256));
     wb.order.resize(nv);
     std::iota(wb.order.begin(), wb.order.end(), 0);
     if (k_seed < nv) {
