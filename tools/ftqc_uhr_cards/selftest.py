@@ -64,7 +64,11 @@ from ftqc_uhr_cards.circuit_ir import (
     verify_noiseless_tableau,
 )
 from ftqc_uhr_cards.hybrid_bridge import make_rotated_surface_css
+from ftqc_uhr_cards.referee_bridge import fraction_to_decimal_str
+from ftqc_uhr_cards.schedules import audit_circuit_hooks
+from ftqc_uhr_cards.surgery_compiler import _gf2_solve_col_linear
 from ftqc_uhr_cards.uhr_cards import _build_ppm_in_circuit, _build_ppm_x_two_block, _find_unit_convolution_pair
+from ftqc_uhr_cards.witness_audit import _polish_witness_with_loops
 
 
 def _assert_zero_nd_and_span(label: str, tc: TickCircuit, c_spec: ContractSpec, *, check_tableau: bool = True) -> dict:
@@ -128,6 +132,35 @@ def check_p1_mem_io_determinism_and_parity(full_mode: bool = False) -> None:
         )
         assert paired_ok and rk == 2 * ld["k"] and res_c["max_mech_round_span"] <= 1
 
+    # Verify include_refs=False ENCODE preparation + inconsistent GF(2) solve + 2-qubit CZ backward/forward parity
+    ld1 = load_uhr_code("PP104")
+    tc_nr = compile_uhr_memory_context(
+        ld1["code"], x_bars=ld1["x_bars"], z_bars=ld1["z_bars"],
+        r_in=1, r_inst=1, r_out=1, basis="Z", include_refs=False,
+    )
+    _assert_zero_nd_and_span("P1/PP104/MEM_Z_noref", tc_nr, c_spec, check_tableau=True)
+    assert _gf2_solve_col_linear([0b01, 0b01], 2, 0b10) is None, "P1: inconsistent GF(2) system must return None"
+    tc_cz = TickCircuit(
+        nq=2,
+        ticks=[
+            ("ENCODE", [("RX", [0, 1])]),
+            ("ENCODE", [("CZ", [0, 1])]),
+            ("BODY", [("CZ", [0, 1])]),
+            ("BODY", [("MX", [0, 1])]),
+        ],
+        detectors=[[0], [1]],
+        observables=[],
+        det_rounds=[0, 0],
+    )
+    flat_cz, _ = compile_contract_circuit(tc_cz, c_spec)
+    nd_cz, mechs_cz = backward_sweep(flat_cz, 2, tc_cz.detectors, tc_cz.observables)
+    assert nd_cz == 0
+    assert merge_dem(forward_dem_crosscheck(flat_cz, 2, tc_cz.detectors, tc_cz.observables)) == merge_dem(mechs_cz)
+    ok_cz, msg_cz = verify_noiseless_tableau(
+        compile_contract_circuit(tc_cz, ContractSpec("free", Fraction(0)))[0], 2, tc_cz.detectors, tc_cz.observables, seeds=(5,)
+    )
+    assert ok_cz, msg_cz
+
 
 def check_p2_all_primitives_clean(full_mode: bool = False) -> None:
     """P2: PPM_IN, PPM_X, PPM_X_HYBRID, AUT_SHIFT, AUT_TCX, INJ_HYBRID, INJ_NATIVE on PP104."""
@@ -162,6 +195,20 @@ def check_p2_all_primitives_clean(full_mode: bool = False) -> None:
         res = _assert_zero_nd_and_span(f"P2/PP104/{pname}", tc, c_spec, check_tableau=(tc.nq <= (500 if full_mode else 200)))
         if pname.startswith("INJ"):
             assert len(tc.postselect_detectors) > 0, f"P2/{pname} missing postselect_detectors"
+        assert all(len(d) >= 1 for d in tc.detectors), f"P2/{pname} has degenerate empty detector"
+    # Exercise chord splitting on a m > 10 face bridge (d_surface=5)
+    res_hyb5 = build_tanner_chord_ladder_bridge(
+        n_a=n, hx_a=hx, hz_a=hz, op_a=int(zb[0]),
+        n_b=n, hx_b=hx, hz_b=hz, op_b=int(zb[0]),
+        axis="Z", m_layers=1,
+    )
+    assert res_hyb5["n_merged"] > n
+    tc_d5 = compile_hybrid_surface_uhr_ppm(
+        d_surface=5, uhr_n=n, uhr_hx=hx, uhr_hz=hz, uhr_x_bars=xb, uhr_z_bars=zb,
+        slot_idx=0, axis="Z", m_layers=2, r_in=1, r_merge=1, r_out=1, readout_basis="Z",
+        uhr_round_layers_unit=unit_lay,
+    )
+    _assert_zero_nd_and_span("P2/PP104/PPM_X_HYBRID_d5", tc_d5, c_spec, check_tableau=False)
 
 
 def check_p3_planted_corruptions() -> None:
@@ -172,6 +219,30 @@ def check_p3_planted_corruptions() -> None:
     # 3.1 bad_hook schedule violates pullback (raises inside schedule_css_round require_pullback or returns bad pullback)
     bad_s = schedule_css_round(code, bad_hook=True)
     assert not bad_s["pullback_verified"], "P3.1: bad_hook should NOT mark pullback_verified=True"
+    good_s = schedule_css_round(code, interleave=True)
+    assert good_s["ticks_per_round"] == good_s["depth_cnots"] + 2, "P3.1: ticks_per_round != depth + 2"
+    try:
+        audit_circuit_hooks([[("CX", 0, 1), ("CX", 0, 2)]], n, hx, hz, n, n + len(hx), n + len(hx) + len(hz), require_pullback=False)
+        raise AssertionError("P3.1: control collision not rejected by audit_circuit_hooks!")
+    except CircuitSpecError as e:
+        assert e.code == "TICK-COLLISION"
+    try:
+        audit_circuit_hooks(bad_s["round_layers"], n, hx, hz, n, n + len(hx), n + len(hx) + len(hz), require_pullback=True)
+        raise AssertionError("P3.1: bad_hook passed require_pullback=True!")
+    except Exception as exc:
+        assert not isinstance(exc, AssertionError), str(exc)
+    unit_lay3 = good_s["round_layers"]
+    tc_bad_inj = compile_hybrid_inj_context(
+        code, x_bars=xb, z_bars=zb, d_surface=3, slot_idx=0, basis="X",
+        r_ps=2, r_merge=2, r_out=2, m_layers=3, hybrid_teleport=True,
+        uhr_round_layers_unit=unit_lay3, bad_postselect_bug=True,
+    )
+    tc_ok_inj = compile_hybrid_inj_context(
+        code, x_bars=xb, z_bars=zb, d_surface=3, slot_idx=0, basis="X",
+        r_ps=2, r_merge=2, r_out=2, m_layers=3, hybrid_teleport=True,
+        uhr_round_layers_unit=unit_lay3, bad_postselect_bug=False,
+    )
+    assert len(tc_bad_inj.postselect_detectors) < len(tc_ok_inj.postselect_detectors), "P3: bad_postselect_bug did not drop postselection!"
     tc_bad_mem = compile_uhr_memory_context(code, x_bars=xb, z_bars=zb, r_in=2, r_inst=1, r_out=2, bad_hook=True)
     flat_bh, _ = compile_contract_circuit(tc_bad_mem, ContractSpec())
     nd_bh, _ = backward_sweep(flat_bh, tc_bad_mem.nq, tc_bad_mem.detectors, tc_bad_mem.observables)
@@ -248,13 +319,17 @@ def check_p4_referee_and_statelessness() -> None:
     hi = Decimal(clopper_pearson_upper(0, 1000, Fraction(5, 100)))
     lo = Decimal(clopper_pearson_lower(900, 1000, Fraction(5, 100)))
     assert Decimal("0.0029") < hi < Decimal("0.0030")
-    assert Decimal("0.88") < lo < Decimal("0.89")
+    assert fraction_to_decimal_str(Fraction(3, 8), 2) == "0.38"
+    assert Decimal("0.88300") < lo < Decimal("0.88302"), f"lo={lo}"
+    hi_lg = Decimal(clopper_pearson_upper(5, 300, Fraction(1, 100)))
+    assert Decimal("0.043107") < hi_lg < Decimal("0.043108"), f"hi_lg={hi_lg}"
     fit = rule_7_6_anchor_extrapolate(
         [(Fraction(3, 1000), "1e-4"), (Fraction(6, 1000), "1.6e-3")],
         p_target=Fraction(1, 1000),
         witness_weight=4,  # slope cap = 2 (< empirical slope 4)
     )
     assert Decimal(fit["slope_used"]) == Decimal("2"), f"P4 Rule 7.6 slope cap check failed: {fit}"
+    assert Decimal("1.111e-5") < Decimal(fit["upper_target"]) < Decimal("1.112e-5"), f"fit={fit}"
 
     # Malformed hex & stateful decoder trap caught loudly
     with tempfile.TemporaryDirectory() as td:
@@ -335,6 +410,22 @@ def check_p5_rule_7_6_witness() -> None:
     assert wit_bad["rule_7_6_slope_cap"] == 1
     ver = verify_fault_witness(dem_corrupt, wit_bad["witness_indices"], n_det=n_det, n_obs=n_obs)
     assert ver["valid"] and ver["det_xor"] == 0 and ver["obs_xor"] != 0
+    assert not verify_fault_witness(dem_clean, [0, 0], n_det=n_det, n_obs=n_obs)["valid"], "P5: duplicate index must fail"
+    nz_idx = next(i for i, (_p, mk) in enumerate(dem_clean) if (mk & ((1 << n_det) - 1)) != 0)
+    assert not verify_fault_witness(dem_clean, [nz_idx], n_det=n_det, n_obs=n_obs)["valid"], "P5: nonzero det_xor must fail"
+    polished = _polish_witness_with_loops({0, 1, 2, 3}, [(0, 2, (2, 3))], [0b01, 0b01, 0b10, 0b10], [1, 0, 0, 0])
+    assert polished == (0, 1), f"P5: loop polish returned {polished} != (0, 1)"
+    dem_w23 = [
+        (Fraction(1, 100), 1 | 4),
+        (Fraction(1, 100), 1),
+        (Fraction(1, 100), 2 | 4),
+        (Fraction(1, 100), 2 | 8),
+        (Fraction(1, 100), 3 | 8),
+    ]
+    w23 = find_fault_witness(dem_w23, n_det=2, n_obs=2, random_restarts=8, seed=0)
+    assert w23["found"] and w23["weight"] == 2, f"P5: expected min weight 2, got {w23}"
+    w3 = find_fault_witness([dem_w23[0], dem_w23[2], dem_w23[4]], n_det=2, n_obs=2, random_restarts=8, seed=0)
+    assert w3["found"] and w3["weight"] == 3, f"P5: expected min weight 3, got {w3}"
 
 
 def check_p6_footprint_and_concurrency() -> None:

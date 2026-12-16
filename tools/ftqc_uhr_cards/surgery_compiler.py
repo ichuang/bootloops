@@ -256,22 +256,39 @@ def compile_uhr_memory_context(
         ticks.extend(build_choi_encoder(n, hx_list, xb, ref0))
     else:
         # Prepare noiseless |0>_L^k (for Z) or |+>_L^k (for X) without references
+        ec = gf2.Echelon(hx_list if basis == "Z" else hz_list)
+        pivs = set(ec.pivots)
+        non_pivs = [q for q in range(n) if q not in pivs]
+        sorted_pivs = sorted(pivs)
+        init_ops: list[tuple[Any, ...]] = []
         if basis == "Z":
-            ec = gf2.Echelon(hx_list)
-            pivs = set(ec.pivots)
-            ticks.append(("ENCODE", [("R", [q for q in range(n) if q not in pivs]), ("RX", sorted(pivs))]))
-            for p, row in zip(ec.pivots, ec.basis):
-                lay = [x for q in _bits(row ^ (1 << p)) for x in (p, q)]
-                if lay:
-                    ticks.append(("ENCODE", [("CX", lay)]))
+            if non_pivs:
+                init_ops.append(("R", non_pivs))
+            if sorted_pivs:
+                init_ops.append(("RX", sorted_pivs))
+            pending = [(p, q) for p, row in zip(ec.pivots, ec.basis) for q in _bits(row ^ (1 << p))]
         else:
-            ec = gf2.Echelon(hz_list)
-            pivs = set(ec.pivots)
-            ticks.append(("ENCODE", [("RX", [q for q in range(n) if q not in pivs]), ("R", sorted(pivs))]))
-            for p, row in zip(ec.pivots, ec.basis):
-                lay = [x for q in _bits(row ^ (1 << p)) for x in (q, p)]
-                if lay:
-                    ticks.append(("ENCODE", [("CX", lay)]))
+            if non_pivs:
+                init_ops.append(("RX", non_pivs))
+            if sorted_pivs:
+                init_ops.append(("R", sorted_pivs))
+            pending = [(q, p) for p, row in zip(ec.pivots, ec.basis) for q in _bits(row ^ (1 << p))]
+        if init_ops:
+            ticks.append(("ENCODE", init_ops))
+        while pending:
+            used: set[int] = set()
+            layer: list[int] = []
+            nxt: list[tuple[int, int]] = []
+            for c, t in pending:
+                if c not in used and t not in used:
+                    used.add(c)
+                    used.add(t)
+                    layer.extend((c, t))
+                else:
+                    nxt.append((c, t))
+            if layer:
+                ticks.append(("ENCODE", [("CX", layer)]))
+            pending = nxt
 
     m = 0
     x_hist: list[list[int]] = []
