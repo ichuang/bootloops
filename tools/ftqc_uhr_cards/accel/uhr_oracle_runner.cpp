@@ -77,6 +77,7 @@ int main(int argc, char **argv) {
         else if (a == "--alpha-nms") opts.alpha_nms = std::stof(need(a));
         else if (a == "--osd-cs") opts.osd_cs_cand = std::stoi(need(a));
         else if (a == "--all-legs") opts.all_legs = true;
+        else if (a == "--flood-bp") opts.serial_bp = false;
         else if (a == "--dump-path") dump_path = need(a);
         else if (a == "--dump-n") dump_n = std::stoull(need(a));
         else {
