@@ -144,6 +144,10 @@
     "cmd": "python3 tools/ftqc_qldpc_msd/selftest.py",
     "cwd": "root"
   },
+  "ftqc_uhr_cards": {
+    "cmd": "python3 -B tools/ftqc_uhr_cards/selftest.py",
+    "cwd": "root"
+  },
   "ftqc_uhr_gadgets": {
     "cmd": "python3 -m ftqc_uhr_gadgets check && python3 -m unittest discover -s tools/ftqc_uhr_gadgets -t tools",
     "cwd": "root"
