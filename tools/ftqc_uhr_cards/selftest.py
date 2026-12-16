@@ -64,7 +64,7 @@ from ftqc_uhr_cards.circuit_ir import (
     verify_noiseless_tableau,
 )
 from ftqc_uhr_cards.hybrid_bridge import make_rotated_surface_css
-from ftqc_uhr_cards.referee_bridge import fraction_to_decimal_str
+from ftqc_uhr_cards.referee_bridge import binomial_cdf_decimal, fraction_to_decimal_str
 from ftqc_uhr_cards.schedules import audit_circuit_hooks
 from ftqc_uhr_cards.surgery_compiler import _gf2_solve_col_linear
 from ftqc_uhr_cards.uhr_cards import _build_ppm_in_circuit, _build_ppm_x_two_block, _find_unit_convolution_pair
@@ -72,6 +72,7 @@ from ftqc_uhr_cards.witness_audit import _polish_witness_with_loops
 
 
 def _assert_zero_nd_and_span(label: str, tc: TickCircuit, c_spec: ContractSpec, *, check_tableau: bool = True) -> dict:
+    assert all(len(set(d)) == len(d) for d in tc.detectors), f"{label}: duplicate measurement in detector"
     flat, metrics = compile_contract_circuit(tc, c_spec)
     nd, mechs = backward_sweep(flat, tc.nq, tc.detectors, tc.observables)
     assert nd == 0, f"{label}: backward_sweep nondet={nd}"
@@ -145,6 +146,7 @@ def check_p1_mem_io_determinism_and_parity(full_mode: bool = False) -> None:
         ticks=[
             ("ENCODE", [("RX", [0, 1])]),
             ("ENCODE", [("CZ", [0, 1])]),
+            ("BODY", [("I", [0, 1])]),
             ("BODY", [("CZ", [0, 1])]),
             ("BODY", [("MX", [0, 1])]),
         ],
@@ -209,6 +211,13 @@ def check_p2_all_primitives_clean(full_mode: bool = False) -> None:
         uhr_round_layers_unit=unit_lay,
     )
     _assert_zero_nd_and_span("P2/PP104/PPM_X_HYBRID_d5", tc_d5, c_spec, check_tableau=False)
+    res_chord = build_tanner_chord_ladder_bridge(
+        n_a=8, hx_a=[(1 << i) | (1 << ((i + 1) % 8)) for i in range(8)], hz_a=[], op_a=0xFF,
+        n_b=1, hx_b=[], hz_b=[], op_b=0, axis="Z", m_layers=2, l_max=6,
+    )
+    assert res_chord["max_wx"] <= 6
+    assert all(((rx & rz).bit_count() & 1) == 0 for rx in res_chord["hx_merged"] for rz in res_chord["hz_merged"])
+    assert [r.bit_count() for r in res_chord["hx_merged"][8:10]] == [5, 5]
 
 
 def check_p3_planted_corruptions() -> None:
@@ -221,6 +230,8 @@ def check_p3_planted_corruptions() -> None:
     assert not bad_s["pullback_verified"], "P3.1: bad_hook should NOT mark pullback_verified=True"
     good_s = schedule_css_round(code, interleave=True)
     assert good_s["ticks_per_round"] == good_s["depth_cnots"] + 2, "P3.1: ticks_per_round != depth + 2"
+    sched_m = schedule_css_round(load_uhr_code("mitten150")["code"], interleave=True)
+    assert sched_m["ticks_per_round"] == sched_m["depth_cnots"] + 2, "P3.1: Konig ticks_per_round != depth + 2"
     try:
         audit_circuit_hooks([[("CX", 0, 1), ("CX", 0, 2)]], n, hx, hz, n, n + len(hx), n + len(hx) + len(hz), require_pullback=False)
         raise AssertionError("P3.1: control collision not rejected by audit_circuit_hooks!")
@@ -243,6 +254,17 @@ def check_p3_planted_corruptions() -> None:
         uhr_round_layers_unit=unit_lay3, bad_postselect_bug=False,
     )
     assert len(tc_bad_inj.postselect_detectors) < len(tc_ok_inj.postselect_detectors), "P3: bad_postselect_bug did not drop postselection!"
+    tc_bad_nt = compile_hybrid_inj_context(
+        code, x_bars=xb, z_bars=zb, d_surface=3, slot_idx=0, basis="X",
+        r_ps=2, r_merge=2, r_out=2, m_layers=3, hybrid_teleport=False,
+        uhr_round_layers_unit=unit_lay3, bad_postselect_bug=True,
+    )
+    tc_ok_nt = compile_hybrid_inj_context(
+        code, x_bars=xb, z_bars=zb, d_surface=3, slot_idx=0, basis="X",
+        r_ps=2, r_merge=2, r_out=2, m_layers=3, hybrid_teleport=False,
+        uhr_round_layers_unit=unit_lay3, bad_postselect_bug=False,
+    )
+    assert len(tc_bad_nt.postselect_detectors) == 1 and len(tc_ok_nt.postselect_detectors) > 1
     tc_bad_mem = compile_uhr_memory_context(code, x_bars=xb, z_bars=zb, r_in=2, r_inst=1, r_out=2, bad_hook=True)
     flat_bh, _ = compile_contract_circuit(tc_bad_mem, ContractSpec())
     nd_bh, _ = backward_sweep(flat_bh, tc_bad_mem.nq, tc_bad_mem.detectors, tc_bad_mem.observables)
@@ -323,6 +345,10 @@ def check_p4_referee_and_statelessness() -> None:
     assert Decimal("0.88300") < lo < Decimal("0.88302"), f"lo={lo}"
     hi_lg = Decimal(clopper_pearson_upper(5, 300, Fraction(1, 100)))
     assert Decimal("0.043107") < hi_lg < Decimal("0.043108"), f"hi_lg={hi_lg}"
+    u300 = Decimal(clopper_pearson_upper(300, 1000, Fraction(5, 100)))
+    assert Decimal("0.3247") < u300 < Decimal("0.3248"), f"u300={u300}"
+    cdf5 = binomial_cdf_decimal(5, 10, Decimal("0.4"))
+    assert Decimal("0.8337") < cdf5 < Decimal("0.8338"), f"cdf5={cdf5}"
     fit = rule_7_6_anchor_extrapolate(
         [(Fraction(3, 1000), "1e-4"), (Fraction(6, 1000), "1.6e-3")],
         p_target=Fraction(1, 1000),
@@ -410,7 +436,8 @@ def check_p5_rule_7_6_witness() -> None:
     assert wit_bad["rule_7_6_slope_cap"] == 1
     ver = verify_fault_witness(dem_corrupt, wit_bad["witness_indices"], n_det=n_det, n_obs=n_obs)
     assert ver["valid"] and ver["det_xor"] == 0 and ver["obs_xor"] != 0
-    assert not verify_fault_witness(dem_clean, [0, 0], n_det=n_det, n_obs=n_obs)["valid"], "P5: duplicate index must fail"
+    v_dup = verify_fault_witness(dem_clean, [0, 0], n_det=n_det, n_obs=n_obs)
+    assert not v_dup["valid"] and v_dup["reason"] == "duplicate mechanism indices in witness", f"P5: dup guard failed: {v_dup}"
     nz_idx = next(i for i, (_p, mk) in enumerate(dem_clean) if (mk & ((1 << n_det) - 1)) != 0)
     assert not verify_fault_witness(dem_clean, [nz_idx], n_det=n_det, n_obs=n_obs)["valid"], "P5: nonzero det_xor must fail"
     polished = _polish_witness_with_loops({0, 1, 2, 3}, [(0, 2, (2, 3))], [0b01, 0b01, 0b10, 0b10], [1, 0, 0, 0])
@@ -426,6 +453,13 @@ def check_p5_rule_7_6_witness() -> None:
     assert w23["found"] and w23["weight"] == 2, f"P5: expected min weight 2, got {w23}"
     w3 = find_fault_witness([dem_w23[0], dem_w23[2], dem_w23[4]], n_det=2, n_obs=2, random_restarts=8, seed=0)
     assert w3["found"] and w3["weight"] == 3, f"P5: expected min weight 3, got {w3}"
+    dem_w45 = [
+        (Fraction(1, 100), 1), (Fraction(1, 100), 2), (Fraction(1, 100), 4), (Fraction(1, 100), 7 | 128),
+        (Fraction(2, 100), 8), (Fraction(2, 100), 16), (Fraction(2, 100), 32), (Fraction(2, 100), 64),
+        (Fraction(2, 100), (8 | 16 | 32 | 64) | 128),
+    ]
+    w45 = find_fault_witness(dem_w45, n_det=7, n_obs=1, random_restarts=16, seed=0)
+    assert w45["found"] and w45["weight"] == 4, f"P5: expected min weight 4, got {w45}"
 
 
 def check_p6_footprint_and_concurrency() -> None:
