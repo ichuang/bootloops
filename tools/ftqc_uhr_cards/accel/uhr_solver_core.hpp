@@ -640,7 +640,7 @@ inline void solve_window_subset(
     };
 
     wb.used_col.assign(nv, 0);
-    auto add_candidate_col = [&](int vi) -> bool {
+    auto add_candidate_col = [&](int vi, int cs_limit) -> bool {
         if (wb.used_col[vi]) return false;
         wb.used_col[vi] = 1;
         std::fill(wb.work_vec.begin(), wb.work_vec.end(), 0ULL);
@@ -667,7 +667,7 @@ inline void solve_window_subset(
                 }
             }
             return true;
-        } else if (static_cast<int>(wb.np_cands.size()) < opts.osd_cs_cand) {
+        } else if (static_cast<int>(wb.np_cands.size()) < cs_limit) {
             wb.np_cands.push_back({vi, wb.work_comb});
         }
         return false;
@@ -678,7 +678,8 @@ inline void solve_window_subset(
         return ws.v_global[a] < ws.v_global[b];
     };
 
-    int k_seed = std::min(nv, std::max(512, nc + 256));
+    int k_seed = std::min(nv, std::max(128, std::min(nc, 256)));
+    int k_cs_seed = std::max(4, opts.osd_cs_cand / 2);
     wb.order.resize(nv);
     std::iota(wb.order.begin(), wb.order.end(), 0);
     if (k_seed < nv) {
@@ -690,11 +691,11 @@ inline void solve_window_subset(
     int s_whi = nw - 1;
     for (int pos = 0; pos < k_seed; ++pos) {
         if (highest_bit_from(wb.s_rem.data(), s_whi) < 0 &&
-            static_cast<int>(wb.np_cands.size()) >= opts.osd_cs_cand &&
+            static_cast<int>(wb.np_cands.size()) >= k_cs_seed &&
             pos >= std::min(k_seed, 128)) {
             break;
         }
-        add_candidate_col(wb.order[pos]);
+        add_candidate_col(wb.order[pos], k_cs_seed);
     }
 
     {
@@ -723,7 +724,7 @@ inline void solve_window_subset(
                     }
                     std::sort(wb.local_nbrs.begin(), wb.local_nbrs.end(), cmp_post);
                     for (int vi : wb.local_nbrs) {
-                        if (add_candidate_col(vi)) {
+                        if (add_candidate_col(vi, opts.osd_cs_cand)) {
                             for (int kp = ws.v_ptr[vi]; kp < ws.v_ptr[vi + 1]; ++kp) {
                                 int nci = ws.e_to_c[ws.v_to_e[kp]];
                                 if (!wb.seen_chk[nci]) {
