@@ -279,9 +279,11 @@ def rule_7_6_anchor_extrapolate(
     p_target: Fraction | str | Decimal = Fraction(1, 1000),
     witness_weight: int | None = None,
 ) -> dict[str, str]:
-    """Conservative Rule 7.6 3-anchor extrapolation to `p_target` capped at `ceil(w/2)`.
+    """Conservative Rule 7.6 OLS anchor extrapolation to `p_target` capped at `ceil(w/2)`.
 
-    Expects `anchors` sorted ascending in physical `p`: `[(p_0, U_0), (p_1, U_1), ...]`.
+    Expects `>= 2` anchors `[(p_k, U_k), ...]`; fits OLS log-log slope across all
+    supplied anchors without a non-conservative lower clamp and invalidates any
+    saturated (`U_k >= 1`) or non-monotone anchor set.
     """
     if len(anchors) < 2:
         raise CircuitSpecError("INVALID-ANCHORS", "Need >= 2 noise anchors for slope estimation")
@@ -291,32 +293,55 @@ def rule_7_6_anchor_extrapolate(
     )
     p_tgt = fraction_to_decimal(p_target)
     p1, u1 = pts[0]
-    p2, u2 = pts[1]
     slope_cap = Decimal((witness_weight + 1) // 2) if witness_weight is not None else None
+    cap_str = str(slope_cap) if slope_cap is not None else "none"
     with localcontext() as ctx:
         ctx.prec = _DEC_PREC
         if p_tgt >= p1 or u1 <= _DEC_ZERO:
             return {
+                "valid": "false",
                 "upper_target": str(u1),
                 "slope_empirical": "0",
                 "slope_used": "0",
-                "slope_cap": str(slope_cap) if slope_cap is not None else "none",
+                "slope_cap": cap_str,
             }
-        if u2 <= _DEC_ZERO or u2 <= u1:
-            s_emp = _DEC_ONE
-        else:
-            s_emp = _ddiv(ctx, (u2.ln() - u1.ln()), (p2.ln() - p1.ln()))
-            if s_emp < _DEC_ONE:
-                s_emp = _DEC_ONE
+        hard_sat = any(u >= _DEC_ONE for _, u in pts)
+        strict_mono = all(pts[i][1] < pts[i + 1][1] for i in range(len(pts) - 1))
+        if any(u <= _DEC_ZERO for _, u in pts):
+            return {
+                "valid": "false",
+                "upper_target": f"{u1:.24e}",
+                "upper_lowest_anchor": f"{u1:.24e}",
+                "slope_empirical": "0",
+                "slope_used": "0",
+                "slope_cap": cap_str,
+            }
+        xs = [p.ln() for p, _ in pts]
+        ys = [u.ln() for _, u in pts]
+        mx = _ddiv(ctx, sum(xs, _DEC_ZERO), len(xs))
+        my = _ddiv(ctx, sum(ys, _DEC_ZERO), len(ys))
+        num = sum(((x - mx) * (y - my) for x, y in zip(xs, ys)), _DEC_ZERO)
+        den = sum(((x - mx) * (x - mx) for x in xs), _DEC_ZERO)
+        s_emp = _ddiv(ctx, num, den) if den > _DEC_ZERO else _DEC_ZERO
+        if hard_sat or (not strict_mono) or s_emp <= _DEC_ZERO:
+            return {
+                "valid": "false",
+                "upper_target": f"{u1:.24e}",
+                "upper_lowest_anchor": f"{u1:.24e}",
+                "slope_empirical": f"{s_emp:.12f}",
+                "slope_used": "0",
+                "slope_cap": cap_str,
+            }
         s_used = s_emp if slope_cap is None else min(s_emp, slope_cap)
         ratio_ln = (p_tgt.ln() - p1.ln()) * s_used
         u_proj = min(u1, u1 * ratio_ln.exp())
         return {
+            "valid": "true",
             "upper_target": f"{u_proj:.24e}",
             "upper_lowest_anchor": f"{u1:.24e}",
             "slope_empirical": f"{s_emp:.12f}",
             "slope_used": f"{s_used:.12f}",
-            "slope_cap": str(slope_cap) if slope_cap is not None else "none",
+            "slope_cap": cap_str,
         }
 
 

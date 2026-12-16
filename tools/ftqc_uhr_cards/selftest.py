@@ -356,6 +356,22 @@ def check_p4_referee_and_statelessness() -> None:
     )
     assert Decimal(fit["slope_used"]) == Decimal("2"), f"P4 Rule 7.6 slope cap check failed: {fit}"
     assert Decimal("1.111e-5") < Decimal(fit["upper_target"]) < Decimal("1.112e-5"), f"fit={fit}"
+    assert fit["valid"] == "true", f"P4 Rule 7.6 expected valid=true: {fit}"
+    fit_sat = rule_7_6_anchor_extrapolate(
+        [(Fraction(3, 1000), "0.99"), (Fraction(6, 1000), "1")],
+        p_target=Fraction(1, 1000),
+        witness_weight=4,
+    )
+    assert fit_sat["valid"] == "false", f"P4 Rule 7.6 saturated anchor not invalidated: {fit_sat}"
+    assert Decimal(fit_sat["slope_used"]) == Decimal("0"), f"P4 Rule 7.6 saturated slope_used != 0: {fit_sat}"
+    assert Decimal(fit_sat["upper_target"]) == Decimal("0.99"), f"P4 Rule 7.6 saturated extrapolated below u1: {fit_sat}"
+    fit_sub = rule_7_6_anchor_extrapolate(
+        [(Fraction(3, 1000), "0.5"), (Fraction(9, 2000), "0.6"), (Fraction(13, 2000), "0.7")],
+        p_target=Fraction(1, 1000),
+        witness_weight=4,
+    )
+    assert fit_sub["valid"] == "true", f"P4 Rule 7.6 sub-linear 3-anchor should be valid: {fit_sub}"
+    assert Decimal("0") < Decimal(fit_sub["slope_used"]) < Decimal("1"), f"P4 Rule 7.6 non-conservative clamp active: {fit_sub}"
 
     # Malformed hex & stateful decoder trap caught loudly
     with tempfile.TemporaryDirectory() as td:
