@@ -1,0 +1,32 @@
+# ftqc_priced_cards — Priced FTQC Primitive Cards & L-PPM Lifter
+
+Standalone exact-integer / 80-digit-rational builders and physical-cost compilers for
+the Open Champions FTQC Arithmetic competition (`uhr_ftqc_arithmetic_competition`).
+
+## Components
+
+- `surface_card_builder.py` — Rotated `[[d^2, 1, d]]` surface-code generators for all five
+  priced primitives (`MEM`, `IO`, `PPM_IN`, `PPM_X`, `INJ`) under `grid` (`rot_xy` Manhattan-1)
+  and `free` contracts, with perpendicular hook-error CNOT ordering and paired Z/X Choi + E02
+  anticommuting witness contexts, plus `export_surface_card`.
+- `gross_card_builder.py` — `[[144, 12, 12]]` bivariate bicycle gross-code `MEM` & `IO`
+  circuit builders (`seq` 14-tick & `interleaved` 9-tick Bravyi et al. schedules) on `free`.
+- `decoder_launcher.py` — Portable source-hashed Python launcher (`run_mwpm.py` /
+  `run_bposd.py`) compiling `.cpp` decoders once per host SHA into cache for cluster portability.
+- `miniature_builders.py` — Eight Measured Board miniature benchmark builders (`m01`–`m08`)
+  reusing `lppm_reference` reversible arithmetic gadgets.
+- `lppm_lifter.py` — Compiles logical L-PPM compute & factory DAG schedules onto certified
+  Price Cards with conflict-free block/tile scheduling, reaction-latency (`ell=10`) timing,
+  mandatory `M_T=S*X` twirl annotations, and factory `physical_primitive_counts`.
+
+## Acceptance Battery
+
+Run from the BootLoops repository root:
+
+```bash
+python3 tools/ftqc_priced_cards/selftest.py
+```
+
+The battery (~5 s) checks rotated surface-code Manhattan-1 adjacency and CNOT tick collision
+freedom (`d = 3, 5, 7`), gross-code stabilizer/logical counts (`seq` & `interleaved`), all eight
+miniature schedules (`m01`–`m08`) against `lppm_reference.sim`, and physical lifting invariants.

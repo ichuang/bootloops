@@ -140,6 +140,10 @@
     "cmd": "python3 tools/ftqc_non_css/selftest.py",
     "cwd": "root"
   },
+  "ftqc_priced_cards": {
+    "cmd": "python3 tools/ftqc_priced_cards/selftest.py",
+    "cwd": "root"
+  },
   "ftqc_qldpc_msd": {
     "cmd": "python3 tools/ftqc_qldpc_msd/selftest.py",
     "cwd": "root"
