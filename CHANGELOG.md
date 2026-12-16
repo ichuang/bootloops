@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (feat/uhr-price-cards-for-competition-2026-12-15)
+
+- Added `tools/ftqc_uhr_cards/` (`P0`–`P8`) closing the 7 UHR competition card gaps: 3-zone ticked Clifford IR & Choi certification, Tomita–Svore surface hooks + cached `PP248`/`PP576` interleaved schedules, Claim-C1 3-stage surgery compiler, Tanner-chord `PPM_X_HYBRID` bridge, `AUT_SHIFT`/`AUT_TCX`/`INJ_HYBRID`/`INJ_NATIVE`, DEM Rule 7.6 witness audit, zero-float 80-digit Clopper–Pearson referee bridge, and stateless C++17 `uhr_bposd_relay` / `uhr_oracle_runner`.
+
 ## 2026-12-14 — Symmetry-certified MSD factories, dense RM(2,9) exterior packing & eBCH builders
 
 Extended `tools/ftqc_qldpc_msd/` with extended-BCH triorthogonal builders (`ebch_triorth_builder.py` for `eBCH(256, 25)` and `eBCH(512, 28)`), dense `RM(2,9)` exterior packers (`MM_3X3X3`, `MM_2X3X6`, `SYM_PP_8`, graded partitions, `(A, B)` bilinear-dual, and 84-bit `H_84` ILS packing), output-CZ-tolerant stabilizer solvers (`solve_stabilizer_cz_free_powers` + proven `INIT "0"` star CZ cleanup), and Pure Z-Projection direct-readout optimizations (`_approx_pack_v` cycle swap polish, `coord_map` un-mapping, and exact 2-flat-over-`U` / 4-flat hole absorption). Verified via `P0`–`P8` `selftest.py` and dual-seed `verify_factory.py`.
