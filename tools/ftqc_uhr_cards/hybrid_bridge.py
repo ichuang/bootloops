@@ -469,6 +469,7 @@ def compile_hybrid_surface_uhr_ppm(
     readout_basis: str = "Z",
     interleave_uhr_mem: bool = True,
     interleave_merge: bool = True,
+    preserve_merge_hooks: bool = True,
     uhr_round_layers_unit: Sequence[Sequence[tuple[str, int, int]]] | None = None,
 ) -> TickCircuit:
     """Compile a full 3-stage PPM_X_HYBRID circuit bridging a rotated surface patch to a UHR slot."""
@@ -551,6 +552,7 @@ def compile_hybrid_surface_uhr_ppm(
         readout_basis=readout_basis,
         interleave_mem=interleave_uhr_mem,
         interleave_merge=interleave_merge,
+        preserve_merge_hooks=preserve_merge_hooks,
         block_partitions=[
             (n_s, 0, surf["hx"], surf["hz"]),
             (uhr_n, n_s, uhr_hx, uhr_hz),

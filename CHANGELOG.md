@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (feat/uhr-closing-price-cards-2026-12-16)
+
+- Upgraded `tools/ftqc_uhr_cards/` for end-to-end closed `Program-League` UHR price cards at `p = 1/1000`: added `compact_surgery.py` (`reduce_coset_weight`, `build_joint_low_weight_symplectic_basis`), `program_pricing.py` (exact `[[15,1,3]]` 2-stage factory & `Program-League` pricer), `schedule_bb_9tick` (Bravyi-Cross-Yoder 9-tick BB extraction), hook-preserving `schedule_merged_css_round`, local-corner `ps_radius=6` `INJ_HYBRID` retaining `D_rem`, strict 3-anchor Rule 7.6 (`u_1 <= 0.10`, `k_min >= 20`), expanded portfolio (`BB288`, `BB360`, `BB756`, `mitten540`, `mitten975`, holdout `PP232`, baselines `SURF19`/`SURF29`), and upgraded `accel/` (`uhr_telescope_dec`, `uhr_oracle_runner --mode mwpm|telescope|relay` with exact Kuo/Gabow Blossom and column-wise incremental GF(2) OSD-CS).
+
 ## Unreleased (feat/uhr-price-cards-for-competition-2026-12-15)
 
 - 2026-12-17. Added fixed-start whole-lifetime surface placement for

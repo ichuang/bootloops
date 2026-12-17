@@ -24,7 +24,7 @@ from .hybrid_bridge import (
     build_tanner_chord_ladder_bridge,
     make_rotated_surface_css,
 )
-from .schedules import schedule_css_round
+from .schedules import schedule_css_round, schedule_merged_css_round
 from .surgery_compiler import (
     _align_surviving_logicals,
     _bits,
@@ -671,6 +671,8 @@ def compile_hybrid_inj_context(
     m_layers: int | None = None,
     hybrid_teleport: bool = True,
     interleave: bool = True,
+    preserve_merge_hooks: bool = True,
+    ps_radius: int | None = 6,
     uhr_round_layers_unit: Sequence[Sequence[tuple[str, int, int]]] | None = None,
     bad_postselect_bug: bool = False,
 ) -> TickCircuit:
@@ -678,7 +680,9 @@ def compile_hybrid_inj_context(
 
     Surface patch (`[0, n_s)`) is prepared INSIDE `BODY` tick 0 via Li initialization
     (noisy preparation of corner carrier + deterministic X/Z quadrant regions) and
-    post-selected over `r_ps` rounds (`D_ps = tc.postselect_detectors`).
+    post-selected over `r_ps` rounds (`D_ps = tc.postselect_detectors`). When `ps_radius` is
+    set, only local surface checks within `max(x + y) <= ps_radius` from corner `(0, 0)` enter
+    `D_ps`, while remaining `D_rem` checks stay active inside `tc.detectors`.
     When `hybrid_teleport=True`, bridges surface logical into UHR slot `slot_idx` via
     Tanner chord ladder (`Z_surf Z_uhr` for `basis="X"`, `X_surf X_uhr` for `basis="Z"`),
     preserving injected observable `(log_surf ^ log_uhr[slot_idx] ^ ref[slot_idx])` plus
@@ -688,6 +692,21 @@ def compile_hybrid_inj_context(
         raise CircuitSpecError("INVALID-BASIS", f"Expected 'Z' or 'X', got {basis!r}")
     if r_ps < 2:
         raise CircuitSpecError("INVALID-RPS", f"r_ps must be >= 2 for round-diff checks, got {r_ps}")
+    if ps_radius is not None:
+        min_rad = 4 if basis == "Z" else 3
+        if int(ps_radius) < min_rad:
+            raise CircuitSpecError(
+                "INVALID-PS-RADIUS",
+                f"ps_radius must be >= {min_rad} for basis={basis!r}, got {ps_radius}",
+            )
+
+    def _in_ps_radius(row_mask: int) -> bool:
+        if ps_radius is None:
+            return True
+        qs = _bits(row_mask)
+        if not qs:
+            return False
+        return max((q // d_surface) + (q % d_surface) for q in qs) <= int(ps_radius)
 
     surf = make_rotated_surface_css(d_surface)
     n_s = int(surf["n"])
@@ -737,11 +756,13 @@ def compile_hybrid_inj_context(
         ps_dets: list[int] = []
         if not bad_postselect_bug:
             for i in det_x0_s:
-                ps_dets.append(len(dets))
+                if _in_ps_radius(hx_s[i]):
+                    ps_dets.append(len(dets))
                 dets.append([x_recs[0][i]])
                 det_rounds.append(0)
             for j in det_z0_s:
-                ps_dets.append(len(dets))
+                if _in_ps_radius(hz_s[j]):
+                    ps_dets.append(len(dets))
                 dets.append([z_recs[0][j]])
                 det_rounds.append(0)
         else:
@@ -753,12 +774,12 @@ def compile_hybrid_inj_context(
 
         for t in range(1, r_ps + r_out):
             for i in range(len(hx_s)):
-                if t < r_ps and not bad_postselect_bug:
+                if t < r_ps and not bad_postselect_bug and _in_ps_radius(hx_s[i]):
                     ps_dets.append(len(dets))
                 dets.append([x_recs[t - 1][i], x_recs[t][i]])
                 det_rounds.append(t)
             for j in range(len(hz_s)):
-                if t < r_ps and not bad_postselect_bug:
+                if t < r_ps and not bad_postselect_bug and _in_ps_radius(hz_s[j]):
                     ps_dets.append(len(dets))
                 dets.append([z_recs[t - 1][j], z_recs[t][j]])
                 det_rounds.append(t)
@@ -799,6 +820,7 @@ def compile_hybrid_inj_context(
                 "r_ps": r_ps,
                 "r_out": r_out,
                 "num_rounds": r_ps + r_out,
+                "ps_radius": ps_radius,
                 "n_postselect_detectors": len(ps_dets),
             },
         )
@@ -878,9 +900,20 @@ def compile_hybrid_inj_context(
                 n_lay.append(("CX", uhr_xa_off + (c - n_u), n_s + t))
         uhr_layers_shifted.append(n_lay)
 
-    merge_sched = schedule_css_round(
-        n_merged, hx_m, hz_m, x_anc0=xa0_m, z_anc0=za0_m, interleave=interleave
-    )
+    if preserve_merge_hooks:
+        merge_sched = schedule_merged_css_round(
+            n_merged,
+            hx_m,
+            hz_m,
+            block_shifted_layers=[surf_layers_shifted, uhr_layers_shifted],
+            x_anc0=xa0_m,
+            z_anc0=za0_m,
+            interleave=interleave,
+        )
+    else:
+        merge_sched = schedule_css_round(
+            n_merged, hx_m, hz_m, x_anc0=xa0_m, z_anc0=za0_m, interleave=interleave
+        )
     merge_layers = merge_sched["round_layers"]
 
     # Claim-C1 exact merge/split boundary algebra & split Pauli frames for base = surface (+) UHR
@@ -991,11 +1024,13 @@ def compile_hybrid_inj_context(
         if t == 0:
             if not bad_postselect_bug:
                 for i in det_x0_s:
-                    ps_dets.append(len(dets))
+                    if _in_ps_radius(hx_s[i]):
+                        ps_dets.append(len(dets))
                     dets.append([x_in_blk[0][0][i]])
                     det_rounds.append(0)
                 for j in det_z0_s:
-                    ps_dets.append(len(dets))
+                    if _in_ps_radius(hz_s[j]):
+                        ps_dets.append(len(dets))
                     dets.append([z_in_blk[0][0][j]])
                     det_rounds.append(0)
             else:
@@ -1012,12 +1047,12 @@ def compile_hybrid_inj_context(
         else:
             for b_i, nhx_b_blk, nhz_b_blk in ((0, len(hx_s), len(hz_s)), (1, len(hx_u), len(hz_u))):
                 for i in range(nhx_b_blk):
-                    if b_i == 0 and not bad_postselect_bug:
+                    if b_i == 0 and not bad_postselect_bug and _in_ps_radius(hx_s[i]):
                         ps_dets.append(len(dets))
                     dets.append([x_in_blk[t - 1][b_i][i], x_in_blk[t][b_i][i]])
                     det_rounds.append(t)
                 for j in range(nhz_b_blk):
-                    if b_i == 0 and not bad_postselect_bug:
+                    if b_i == 0 and not bad_postselect_bug and _in_ps_radius(hz_s[j]):
                         ps_dets.append(len(dets))
                     dets.append([z_in_blk[t - 1][b_i][j], z_in_blk[t][b_i][j]])
                     det_rounds.append(t)
@@ -1148,6 +1183,7 @@ def compile_hybrid_inj_context(
             "r_merge": r_merge,
             "r_out": r_out,
             "num_rounds": r_ps + r_merge + r_out,
+            "ps_radius": ps_radius,
             "n_postselect_detectors": len(ps_dets),
             "n_bridge_ancillas": bridge["n_bridge_ancillas"],
             "max_wx": bridge["max_wx"],

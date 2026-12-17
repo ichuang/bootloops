@@ -35,17 +35,24 @@ from .circuit_ir import (
     parse_exact_fraction,
     verify_noiseless_tableau,
 )
+from .compact_surgery import (
+    build_joint_low_weight_symplectic_basis,
+    reduce_coset_weight,
+    verify_bridge_static_bounds,
+)
 from .hybrid_bridge import (
     build_tanner_chord_ladder_bridge,
     compile_hybrid_surface_uhr_ppm,
+    make_rotated_surface_css,
 )
 from .referee_bridge import (
+    bonferroni_alpha,
     export_sparse_dem,
     rule_7_6_anchor_extrapolate,
     sample_and_score_dem,
     verify_decoder_statelessness,
 )
-from .schedules import audit_circuit_hooks, schedule_css_round
+from .schedules import audit_circuit_hooks, schedule_css_round, surface_layout, surface_round_layers
 from .surgery_compiler import (
     _derive_canonical_basis,
     _dot,
@@ -159,7 +166,109 @@ UHR_ROSTER: dict[str, dict[str, Any]] = {
         "default_rounds": 4,
         "d_surface_hybrid": 3,
     },
+    "BB288": {
+        "n": 288,
+        "k": 12,
+        "d_claim": 18,
+        "family": "bb",
+        "tier": "primary_full",
+        "pricing_track": "measured",
+        "is_css": True,
+        "holdout": False,
+        "default_rounds": 4,
+        "d_surface_hybrid": 3,
+    },
+    "BB360": {
+        "n": 360,
+        "k": 12,
+        "d_claim": 24,
+        "family": "bb",
+        "tier": "primary_full",
+        "pricing_track": "anchored",
+        "is_css": True,
+        "holdout": False,
+        "default_rounds": 4,
+        "d_surface_hybrid": 5,
+    },
+    "BB756": {
+        "n": 756,
+        "k": 16,
+        "d_claim": 34,
+        "family": "bb",
+        "tier": "gate_gp3_backup",
+        "pricing_track": "anchored",
+        "is_css": True,
+        "holdout": False,
+        "default_rounds": 4,
+        "d_surface_hybrid": 5,
+    },
+    "PP232": {
+        "n": 232,
+        "k": 62,
+        "d_claim": 12,
+        "family": "cpm_pp",
+        "P": 29,
+        "girth": 6,
+        "tier": "cold_holdout",
+        "pricing_track": "measured",
+        "is_css": True,
+        "holdout": True,
+        "default_rounds": 4,
+        "d_surface_hybrid": 3,
+    },
+    "mitten540": {
+        "n": 540,
+        "k": 108,
+        "d_claim": 18,
+        "family": "group_lifted_product",
+        "G": 108,
+        "tier": "primary_full",
+        "pricing_track": "measured_and_anchored",
+        "is_css": True,
+        "holdout": False,
+        "default_rounds": 4,
+        "d_surface_hybrid": 5,
+    },
+    "mitten975": {
+        "n": 975,
+        "k": 195,
+        "d_claim": 24,
+        "family": "group_lifted_product",
+        "G": 195,
+        "tier": "gate_gp3_backup",
+        "pricing_track": "anchored",
+        "is_css": True,
+        "holdout": False,
+        "default_rounds": 4,
+        "d_surface_hybrid": 5,
+    },
+    "SURF19": {
+        "n": 361,
+        "k": 1,
+        "d_claim": 19,
+        "family": "rotated_surface",
+        "tier": "baseline_control",
+        "pricing_track": "measured",
+        "is_css": True,
+        "holdout": False,
+        "default_rounds": 19,
+        "d_surface_hybrid": 19,
+    },
+    "SURF29": {
+        "n": 841,
+        "k": 1,
+        "d_claim": 29,
+        "family": "rotated_surface",
+        "tier": "baseline_control",
+        "pricing_track": "anchored",
+        "is_css": True,
+        "holdout": False,
+        "default_rounds": 29,
+        "d_surface_hybrid": 29,
+    },
 }
+
+UHR_BENCHMARK_CODES: dict[str, dict[str, Any]] = UHR_ROSTER
 
 
 def _complete_paired_basis(
@@ -228,8 +337,12 @@ def _complete_paired_basis(
     return xs, zs
 
 
-def load_uhr_code(code_name: str) -> dict[str, Any]:
-    """Load any roster UHR code together with its exact canonical paired logical basis."""
+def load_uhr_code(
+    code_name: str,
+    *,
+    joint_low_weight_basis: bool = True,
+) -> dict[str, Any]:
+    """Load any roster UHR/baseline code together with its exact canonical paired logical basis."""
     if code_name not in UHR_ROSTER:
         raise CircuitSpecError("UNKNOWN-UHR-CODE", f"Code {code_name!r} not in UHR_ROSTER")
     spec = UHR_ROSTER[code_name]
@@ -255,19 +368,35 @@ def load_uhr_code(code_name: str) -> dict[str, Any]:
     loaders = {
         "PP104": fh.pp104_30,
         "PP184": fh.pp184_50,
+        "PP232": fh.pp232_62,
         "PP248": fh.pp248_66,
         "PP576": fh.pp576_148,
         "APM1152": lambda: fh.apm1152_580(verify_affine_crt=True),
         "mitten150": lambda: codes.load("mitten150"),
+        "mitten540": lambda: codes.load("mitten540"),
+        "mitten975": lambda: codes.load("mitten975"),
         "BB144": lambda: codes.load("BB144"),
+        "BB288": lambda: codes.bb(12, 12, ["x3", "y2", "y7"], ["y3", "x1", "x2"]),
+        "BB360": lambda: codes.bb(30, 6, ["x9", "y1", "y2"], ["y3", "x25", "x26"]),
+        "BB756": lambda: codes.bb(21, 18, ["x3", "y10", "y17"], ["y5", "x3", "x19"]),
+        "SURF19": lambda: codes.rotated_surface(19),
+        "SURF29": lambda: codes.rotated_surface(29),
     }
     code = loaders[code_name]()
     n = int(code.n)
     hx = [int(r) for r in code.hx]
     hz = [int(r) for r in code.hz]
-    k = n - gf2.rank(hx) - gf2.rank(hz)
+    k = int(spec["k"]) if spec["family"] == "rotated_surface" else (n - gf2.rank(hx) - gf2.rank(hz))
 
-    if spec["family"] == "cpm_pp":
+    if spec["family"] == "rotated_surface":
+        surf = make_rotated_surface_css(int(spec["d_claim"]))
+        hx = list(surf["hx"])
+        hz = list(surf["hz"])
+        x_bars = [int(surf["x_log"])]
+        z_bars = [int(surf["z_log"])]
+        basis_source = "rotated_surface_straight_axis"
+        extra_meta: dict[str, Any] = {"d_surface": int(spec["d_claim"])}
+    elif spec["family"] == "cpm_pp":
         sf = packet_basis.cpm_systematic_standard_form(code)
         p_lift = int(sf["P"])
         l_blocks = int(sf["L"])
@@ -282,7 +411,7 @@ def load_uhr_code(code_name: str) -> dict[str, Any]:
         x_bars, z_bars = _complete_paired_basis(n, hx, hz, act_x, act_z)
         basis_source = "cpm_systematic_standard_form_plus_residual_completion"
         extra_meta = {"standard_form": sf, "active_logicals": len(act_x), "residual_logicals": k - len(act_x)}
-    elif code_name == "mitten150":
+    elif code_name in ("mitten150", "mitten540", "mitten975"):
         mb = mitten_ports.canonical_group_logical_basis(code)
         x_bars = [int(v) for v in mb["x_bars"]]
         z_bars = [int(v) for v in mb["z_bars"]]
@@ -292,6 +421,12 @@ def load_uhr_code(code_name: str) -> dict[str, Any]:
         x_bars, z_bars = _derive_canonical_basis(n, hx, hz)
         basis_source = "gf2_canonical_basis"
         extra_meta = {}
+
+    if joint_low_weight_basis and spec["tier"] != "tier_e_diagnostic":
+        x_bars, z_bars = build_joint_low_weight_symplectic_basis(n, hx, hz, x_bars, z_bars)
+        basis_source = f"{basis_source}+joint_low_weight_slot0"
+        extra_meta["slot0_x_weight"] = x_bars[0].bit_count()
+        extra_meta["slot0_z_weight"] = z_bars[0].bit_count()
 
     return {
         "name": code_name,
@@ -436,6 +571,26 @@ def _build_ppm_in_circuit(
     )
 
 
+def _shift_unit_round_layers(
+    unit_layers: Sequence[Sequence[tuple[str, int, int]]],
+    n_blk: int,
+    n_hx_blk: int,
+    data_off: int,
+    x_anc_off: int,
+    z_anc_off: int,
+) -> list[list[tuple[str, int, int]]]:
+    shifted: list[list[tuple[str, int, int]]] = []
+    for lay in unit_layers:
+        out_l: list[tuple[str, int, int]] = []
+        for _op, c, t in lay:
+            if c < n_blk:
+                out_l.append(("CX", data_off + c, z_anc_off + (t - n_blk - n_hx_blk)))
+            else:
+                out_l.append(("CX", x_anc_off + (c - n_blk), data_off + t))
+        shifted.append(out_l)
+    return shifted
+
+
 def _build_ppm_x_two_block(
     loaded: dict[str, Any],
     *,
@@ -446,6 +601,7 @@ def _build_ppm_x_two_block(
     r_merge: int = 3,
     r_out: int = 3,
     interleave: bool = True,
+    preserve_merge_hooks: bool = True,
     unit_layers: Sequence[Sequence[tuple[str, int, int]]] | None = None,
 ) -> TickCircuit:
     """Compile two-block UHR <-> UHR `PPM_X` circuit via Tanner-chord ladder bridge."""
@@ -473,6 +629,14 @@ def _build_ppm_x_two_block(
     x_bars_full = list(xb) + [v << n for v in xb]
     z_bars_full = list(zb) + [v << n for v in zb]
 
+    block_override: list[list[list[tuple[str, int, int]]]] | None = None
+    if unit_layers is not None:
+        xa0_m = int(bridge["n_merged"])
+        za0_m = int(bridge["n_merged"]) + len(bridge["hx_merged"])
+        b0 = _shift_unit_round_layers(unit_layers, n, len(hx), 0, xa0_m, za0_m)
+        b1 = _shift_unit_round_layers(unit_layers, n, len(hx), n, xa0_m + len(hx), za0_m + len(hz))
+        block_override = [b0, b1]
+
     return compile_three_stage_surgery(
         n_base=bridge["n_base"],
         hx_base=bridge["hx_base"],
@@ -490,9 +654,10 @@ def _build_ppm_x_two_block(
         readout_basis=axis,
         interleave_mem=interleave,
         interleave_merge=interleave,
+        preserve_merge_hooks=preserve_merge_hooks,
         block_partitions=[(n, 0, hx, hz), (n, n, hx, hz)],
-        block_codes=[code, code] if unit_layers is None else None,
-        block_round_layers_override=None,  # block_codes uses schedule_css_round directly
+        block_codes=[code, code] if block_override is None else None,
+        block_round_layers_override=block_override,
         primitive_name=f"PPM_X_{axis}",
     )
 
@@ -506,8 +671,11 @@ def build_primitive_circuits(
     r_out: int = 3,
     d_surface_hybrid: int | None = None,
     m_bridge_layers: int | None = None,
+    include_dual_axis: bool = True,
     include_hybrid_inj: bool = True,
     include_native_inj: bool = True,
+    preserve_merge_hooks: bool = True,
+    ps_radius: int | None = 6,
 ) -> tuple[dict[str, Any], dict[str, TickCircuit]]:
     """Build all applicable primitives (`MEM`, `IO`, `PPM_IN`, `PPM_X`, `PPM_X_HYBRID`, `AUT`, `INJ`)."""
     loaded = load_uhr_code(code_name)
@@ -523,13 +691,43 @@ def build_primitive_circuits(
     xb = loaded["x_bars"]
     zb = loaded["z_bars"]
 
+    if spec["family"] == "rotated_surface":
+        d_s = int(spec["d_claim"])
+        unit_layers = surface_round_layers(d_s)
+        circuits: dict[str, TickCircuit] = {}
+        circuits["MEM_Z"] = compile_uhr_memory_context(
+            n, hx=hx, hz=hz, x_bars=xb, z_bars=zb, r_in=r_in, r_inst=r_mem, r_out=r_out,
+            basis="Z", round_layers_override=unit_layers,
+        )
+        circuits["MEM_X"] = compile_uhr_memory_context(
+            n, hx=hx, hz=hz, x_bars=xb, z_bars=zb, r_in=r_in, r_inst=r_mem, r_out=r_out,
+            basis="X", round_layers_override=unit_layers,
+        )
+        circuits["IO_Z"] = compile_uhr_io_context(
+            n, hx=hx, hz=hz, x_bars=xb, z_bars=zb, rounds_cycle=r_mem, basis="Z",
+            round_layers_override=unit_layers,
+        )
+        circuits["IO_X"] = compile_uhr_io_context(
+            n, hx=hx, hz=hz, x_bars=xb, z_bars=zb, rounds_cycle=r_mem, basis="X",
+            round_layers_override=unit_layers,
+        )
+        circuits["PPM_IN"] = _build_ppm_in_circuit(
+            loaded, r_in=r_in, r_merge=r_merge, r_out=r_out, interleave=True
+        )
+        circuits["INJ_PATCH_X"] = compile_hybrid_inj_context(
+            n, hx=hx, hz=hz, x_bars=xb, z_bars=zb, d_surface=d_s, slot_idx=0, basis="X",
+            r_ps=max(2, min(r_in, 3)), r_out=r_out, hybrid_teleport=False,
+            preserve_merge_hooks=preserve_merge_hooks, ps_radius=ps_radius,
+        )
+        return loaded, circuits
+
     # Cache single-block unit schedule once to avoid repeating Z_P search across primitives
     xa0_u = n
     za0_u = n + len(hx)
     unit_sched = schedule_css_round(code, x_anc0=xa0_u, z_anc0=za0_u, interleave=True)
     unit_layers = unit_sched["round_layers"]
 
-    circuits: dict[str, TickCircuit] = {}
+    circuits = {}
     circuits["MEM_Z"] = compile_uhr_memory_context(
         code,
         x_bars=xb,
@@ -556,6 +754,7 @@ def build_primitive_circuits(
         z_bars=zb,
         rounds_cycle=r_mem,
         basis="Z",
+        round_layers_override=unit_layers,
     )
     circuits["IO_X"] = compile_uhr_io_context(
         code,
@@ -563,14 +762,16 @@ def build_primitive_circuits(
         z_bars=zb,
         rounds_cycle=r_mem,
         basis="X",
+        round_layers_override=unit_layers,
     )
 
     if spec["tier"] == "tier_e_diagnostic":
         return loaded, circuits
 
-    # Full competition suite (Primary Full, Holdout, or Calibration Control)
+    # Full competition suite (Primary Full, Holdout, Gate Backup, or Calibration Control)
     d_surf = int(spec.get("d_surface_hybrid", 3)) if d_surface_hybrid is None else int(d_surface_hybrid)
     m_bridge = d_surf if m_bridge_layers is None else int(m_bridge_layers)
+    m_two_block = m_bridge if m_bridge_layers is not None else (2 if n <= 200 else max(2, min(4, d_surf)))
 
     circuits["PPM_IN"] = _build_ppm_in_circuit(
         loaded, r_in=r_in, r_merge=r_merge, r_out=r_out, interleave=True
@@ -579,11 +780,25 @@ def build_primitive_circuits(
         loaded,
         slot_idx=0,
         axis="Z",
-        m_layers=min(2, m_bridge) if n > 200 else 2,
+        m_layers=m_two_block,
         r_in=r_in,
         r_merge=r_merge,
         r_out=r_out,
+        preserve_merge_hooks=preserve_merge_hooks,
+        unit_layers=unit_layers,
     )
+    if include_dual_axis:
+        circuits["PPM_X_X"] = _build_ppm_x_two_block(
+            loaded,
+            slot_idx=0,
+            axis="X",
+            m_layers=m_two_block,
+            r_in=r_in,
+            r_merge=r_merge,
+            r_out=r_out,
+            preserve_merge_hooks=preserve_merge_hooks,
+            unit_layers=unit_layers,
+        )
     circuits["PPM_X_HYBRID_Z"] = compile_hybrid_surface_uhr_ppm(
         d_surface=d_surf,
         uhr_n=n,
@@ -598,9 +813,28 @@ def build_primitive_circuits(
         r_merge=r_merge,
         r_out=r_out,
         readout_basis="Z",
+        preserve_merge_hooks=preserve_merge_hooks,
         uhr_round_layers_unit=unit_layers,
     )
-    if spec["family"] in ("cpm_pp", "non_abelian_lp"):
+    if include_dual_axis:
+        circuits["PPM_X_HYBRID_X"] = compile_hybrid_surface_uhr_ppm(
+            d_surface=d_surf,
+            uhr_n=n,
+            uhr_hx=hx,
+            uhr_hz=hz,
+            uhr_x_bars=xb,
+            uhr_z_bars=zb,
+            slot_idx=0,
+            axis="X",
+            m_layers=m_bridge,
+            r_in=r_in,
+            r_merge=r_merge,
+            r_out=r_out,
+            readout_basis="X",
+            preserve_merge_hooks=preserve_merge_hooks,
+            uhr_round_layers_unit=unit_layers,
+        )
+    if spec["family"] in ("cpm_pp", "non_abelian_lp", "group_lifted_product"):
         circuits["AUT_SHIFT"] = compile_aut_shift_context(
             code,
             x_bars=xb,
@@ -633,8 +867,27 @@ def build_primitive_circuits(
             r_out=r_out,
             m_layers=m_bridge,
             hybrid_teleport=True,
+            preserve_merge_hooks=preserve_merge_hooks,
+            ps_radius=ps_radius,
             uhr_round_layers_unit=unit_layers,
         )
+        if include_dual_axis:
+            circuits["INJ_HYBRID_Z"] = compile_hybrid_inj_context(
+                code,
+                x_bars=xb,
+                z_bars=zb,
+                d_surface=d_surf,
+                slot_idx=0,
+                basis="Z",
+                r_ps=max(2, min(r_in, 3)),
+                r_merge=r_merge,
+                r_out=r_out,
+                m_layers=m_bridge,
+                hybrid_teleport=True,
+                preserve_merge_hooks=preserve_merge_hooks,
+                ps_radius=ps_radius,
+                uhr_round_layers_unit=unit_layers,
+            )
     if include_native_inj:
         circuits["INJ_NATIVE_X"] = compile_native_inj_context(
             code,
@@ -645,6 +898,16 @@ def build_primitive_circuits(
             r_out=r_out,
             round_layers_override=unit_layers,
         )
+        if include_dual_axis:
+            circuits["INJ_NATIVE_Z"] = compile_native_inj_context(
+                code,
+                x_bars=xb,
+                z_bars=zb,
+                basis="Z",
+                r_ps=max(2, min(r_in, 3)),
+                r_out=r_out,
+                round_layers_override=unit_layers,
+            )
     return loaded, circuits
 
 
@@ -657,8 +920,12 @@ def build_full_uhr_card(
     r_merge: int = 3,
     r_out: int = 3,
     d_surface_hybrid: int | None = None,
+    m_bridge_layers: int | None = None,
+    include_dual_axis: bool = True,
+    preserve_merge_hooks: bool = True,
+    ps_radius: int | None = 6,
     verify_tableau: bool = True,
-    tableau_max_nq: int = 900,
+    tableau_max_nq: int | None = 900,
     run_witness_audit: bool = False,
     witness_restarts: int = 16,
     export_dem_dir: str | Path | None = None,
@@ -676,6 +943,10 @@ def build_full_uhr_card(
         r_merge=r_merge,
         r_out=r_out,
         d_surface_hybrid=d_surface_hybrid,
+        m_bridge_layers=m_bridge_layers,
+        include_dual_axis=include_dual_axis,
+        preserve_merge_hooks=preserve_merge_hooks,
+        ps_radius=ps_radius,
     )
 
     spec = loaded["roster"]
@@ -724,7 +995,7 @@ def build_full_uhr_card(
         span = compute_max_mech_span(merged, tc.det_rounds, len(tc.detectors))
 
         tab_status = "skipped_large_nq"
-        if verify_tableau and tc.nq <= tableau_max_nq:
+        if verify_tableau and (tableau_max_nq is None or tc.nq <= tableau_max_nq):
             # Verify noiseless compiled circuit (`p=0` removes random Pauli errors cleanly)
             noiseless_flat, _m0 = compile_contract_circuit(tc, ContractSpec(c_spec.connectivity, Fraction(0)))
             ok_tab, msg_tab = verify_noiseless_tableau(

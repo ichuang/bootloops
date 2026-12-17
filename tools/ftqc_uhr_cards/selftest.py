@@ -27,11 +27,15 @@ from ftqc_extractors import gross as gross_mod, gross_cycle
 from ftqc_gadgets import conv_surgery
 
 from ftqc_uhr_cards import (
+    UHR_BENCHMARK_CODES,
     UHR_ROSTER,
     backward_sweep,
+    bonferroni_alpha,
+    build_joint_low_weight_symplectic_basis,
     build_tanner_chord_ladder_bridge,
     clopper_pearson_lower,
     clopper_pearson_upper,
+    compare_uhr_vs_surface,
     compile_aut_shift_context,
     compile_aut_tcx_context,
     compile_hybrid_inj_context,
@@ -40,15 +44,24 @@ from ftqc_uhr_cards import (
     compile_three_stage_surgery,
     compile_uhr_io_context,
     compile_uhr_memory_context,
+    evaluate_card_program_cost,
+    exact_15to1_accept_prob,
+    exact_15to1_error_prob,
     export_sparse_dem,
     find_fault_witness,
     forward_dem_crosscheck,
     load_uhr_code,
     merge_dem,
+    price_two_stage_15to1_factory,
+    reduce_coset_weight,
     rule_7_6_anchor_extrapolate,
     run_untrusted_decoder,
     sample_and_score_dem,
+    schedule_bb_9tick,
     schedule_css_round,
+    schedule_merged_css_round,
+    stage_15to1_bound,
+    verify_bridge_static_bounds,
     verify_decoder_statelessness,
     verify_fault_witness,
 )
@@ -87,12 +100,16 @@ def _assert_zero_nd_and_span(label: str, tc: TickCircuit, c_spec: ContractSpec, 
 
 
 def check_p0_bb144_calibration() -> None:
-    """P0: BB144 MEM + IO + gross_cycle structural check + backward/forward parity."""
+    """P0: BB144 9-tick MEM + IO + gross_cycle structural check + backward/forward parity."""
     ld = load_uhr_code("BB144")
     c_spec = ContractSpec()
+    sched_bb = schedule_bb_9tick(ld["code"])
+    assert sched_bb["depth_cnots"] == 7 and sched_bb["ticks_per_round"] == 9
+    assert ld["meta"]["slot0_x_weight"] <= 12 and ld["meta"]["slot0_z_weight"] <= 12
     tc_mem = compile_uhr_memory_context(
         ld["code"], x_bars=ld["x_bars"], z_bars=ld["z_bars"], r_in=1, r_inst=1, r_out=1, basis="Z"
     )
+    assert tc_mem.meta["schedule"]["ticks_per_round"] == 9
     res_mem = _assert_zero_nd_and_span("P0/BB144/MEM_Z", tc_mem, c_spec, check_tableau=True)
     # Check existing gross_cycle structural invariants on BB144
     gc_layers = gross_cycle.cycle()
@@ -100,6 +117,9 @@ def check_p0_bb144_calibration() -> None:
     gross_cycle.validate_cycle(gc_layers, hx_gz, hz_gz)
     # Verify non-empty MEM DEM with rank-preserving observables
     assert len(res_mem["dem"]) > 1000 and res_mem["metrics"]["num_observables"] == 12
+    # Check UHR_BENCHMARK_CODES includes new entries while holdout PP232 stays isolated
+    assert "PP232" in UHR_BENCHMARK_CODES and UHR_BENCHMARK_CODES["PP232"]["holdout"] is True
+    assert "BB288" in UHR_BENCHMARK_CODES and "SURF19" in UHR_BENCHMARK_CODES
 
 
 def check_p1_mem_io_determinism_and_parity(full_mode: bool = False) -> None:
@@ -173,7 +193,8 @@ def check_p2_all_primitives_clean(full_mode: bool = False) -> None:
 
     tcs = {
         "PPM_IN": _build_ppm_in_circuit(ld, r_in=2, r_merge=2, r_out=2),
-        "PPM_X_Z": _build_ppm_x_two_block(ld, slot_idx=0, axis="Z", m_layers=2, r_in=2, r_merge=2, r_out=2),
+        "PPM_X_Z": _build_ppm_x_two_block(ld, slot_idx=0, axis="Z", m_layers=2, r_in=2, r_merge=2, r_out=2, unit_layers=unit_lay),
+        "PPM_X_X": _build_ppm_x_two_block(ld, slot_idx=0, axis="X", m_layers=2, r_in=2, r_merge=2, r_out=2, unit_layers=unit_lay),
         "PPM_X_HYBRID_Z": compile_hybrid_surface_uhr_ppm(
             d_surface=3, uhr_n=n, uhr_hx=hx, uhr_hz=hz, uhr_x_bars=xb, uhr_z_bars=zb,
             slot_idx=0, axis="Z", m_layers=3, r_in=2, r_merge=2, r_out=2, readout_basis="Z",
@@ -186,8 +207,8 @@ def check_p2_all_primitives_clean(full_mode: bool = False) -> None:
             code, x_bars=xb, z_bars=zb, r_in=2, r_out=2, basis="Z", round_layers_unit_override=unit_lay
         ),
         "INJ_HYBRID_X": compile_hybrid_inj_context(
-            code, x_bars=xb, z_bars=zb, d_surface=3, slot_idx=0, basis="X",
-            r_ps=2, r_merge=2, r_out=2, m_layers=3, hybrid_teleport=True, uhr_round_layers_unit=unit_lay,
+            code, x_bars=xb, z_bars=zb, d_surface=5, slot_idx=0, basis="X",
+            r_ps=2, r_merge=2, r_out=2, m_layers=3, hybrid_teleport=True, ps_radius=3, uhr_round_layers_unit=unit_lay,
         ),
         "INJ_NATIVE_X": compile_native_inj_context(
             code, x_bars=xb, z_bars=zb, basis="X", r_ps=2, r_out=2, round_layers_override=unit_lay
@@ -197,7 +218,13 @@ def check_p2_all_primitives_clean(full_mode: bool = False) -> None:
         res = _assert_zero_nd_and_span(f"P2/PP104/{pname}", tc, c_spec, check_tableau=(tc.nq <= (500 if full_mode else 200)))
         if pname.startswith("INJ"):
             assert len(tc.postselect_detectors) > 0, f"P2/{pname} missing postselect_detectors"
+            if pname == "INJ_HYBRID_X":
+                # Local ps_radius=3 on d=5 leaves D_rem surface bulk checks inside tc.detectors
+                assert len(tc.postselect_detectors) < len(tc.detectors)
         assert all(len(d) >= 1 for d in tc.detectors), f"P2/{pname} has degenerate empty detector"
+    # Verify joint low-weight symplectic basis + static bridge bounds + merged hook preservation
+    xb_jw, zb_jw = build_joint_low_weight_symplectic_basis(n, hx, hz, xb, zb)
+    assert reduce_coset_weight(xb_jw[0], hx).bit_count() == xb_jw[0].bit_count()
     # Exercise chord splitting on a m > 10 face bridge (d_surface=5)
     res_hyb5 = build_tanner_chord_ladder_bridge(
         n_a=n, hx_a=hx, hz_a=hz, op_a=int(zb[0]),
@@ -205,6 +232,8 @@ def check_p2_all_primitives_clean(full_mode: bool = False) -> None:
         axis="Z", m_layers=1,
     )
     assert res_hyb5["n_merged"] > n
+    st_bnd = verify_bridge_static_bounds(res_hyb5, ld["k"], ld["k"])
+    assert st_bnd["css_commutes"] and st_bnd["dimension_ok"]
     tc_d5 = compile_hybrid_surface_uhr_ppm(
         d_surface=5, uhr_n=n, uhr_hx=hx, uhr_hz=hz, uhr_x_bars=xb, uhr_z_bars=zb,
         slot_idx=0, axis="Z", m_layers=2, r_in=1, r_merge=1, r_out=1, readout_basis="Z",
@@ -334,10 +363,51 @@ def check_p3_planted_corruptions() -> None:
     except CircuitSpecError as e:
         assert e.code == "REF-QUBIT-BODY-TOUCH"
 
+    # 3.8 Local INJ ps_radius guards (<3 for X, <4 for Z), wrong twirl 'SX', and correlated Stage-1
+    try:
+        compile_hybrid_inj_context(
+            code, x_bars=xb, z_bars=zb, d_surface=5, basis="X", ps_radius=2, hybrid_teleport=False
+        )
+        raise AssertionError("P3.8a: expected INVALID-PS-RADIUS for basis='X', ps_radius=2")
+    except CircuitSpecError as e:
+        assert e.code == "INVALID-PS-RADIUS"
+    try:
+        compile_hybrid_inj_context(
+            code, x_bars=xb, z_bars=zb, d_surface=5, basis="Z", ps_radius=3, hybrid_teleport=False
+        )
+        raise AssertionError("P3.8b: expected INVALID-PS-RADIUS for basis='Z', ps_radius=3")
+    except CircuitSpecError as e:
+        assert e.code == "INVALID-PS-RADIUS"
+    try:
+        stage_15to1_bound(q_hi=Fraction(1, 100), twirl_gate="SX")
+        raise AssertionError("P3.8c: expected INVALID-MAGIC-TWIRL for sqrt(X)")
+    except CircuitSpecError as e:
+        assert e.code == "INVALID-MAGIC-TWIRL"
+    try:
+        stage_15to1_bound(q_hi=Fraction(3, 5), twirl_gate="S_X")
+        raise AssertionError("P3.8d: expected INVALID-DISTILL-DOMAIN for q > 1/2")
+    except CircuitSpecError as e:
+        assert e.code == "INVALID-DISTILL-DOMAIN"
+    try:
+        price_two_stage_15to1_factory(
+            p_inj_acc_lo=Fraction(1, 2), eps_inj_hi=Fraction(1, 100),
+            stage1_independent_shots=False, sigma_clif_1=Fraction(1, 10000),
+            sigma_clif_2=Fraction(1, 10**12), q_inj_qubits=25, t_inj_ticks=30,
+            q_stage1_qubits=275, t_stage1_ticks=144, q_stage2_qubits=500, t_stage2_ticks=200,
+            eps_target_magic=Fraction(1, 10**9),
+        )
+        raise AssertionError("P3.8e: expected CORRELATED-STAGE1-FORBIDDEN refusal")
+    except CircuitSpecError as e:
+        assert e.code == "CORRELATED-STAGE1-FORBIDDEN"
+
 
 def check_p4_referee_and_statelessness() -> None:
-    """P4: Exact Decimal Clopper-Pearson, stateful decoder refusal trap, malformed hex trap, INJ coverage."""
-    # Exact Clopper-Pearson + Rule 7.6 Decimal check
+    """P4: Exact Decimal Clopper-Pearson (incl. CP(0,0)), strict Rule 7.6, batch-split, pricing."""
+    # Exact Clopper-Pearson + CP(0,0) + Bonferroni + Rule 7.6 Decimal check
+    assert clopper_pearson_lower(0, 0) == "0"
+    assert clopper_pearson_upper(0, 0) == "1"
+    alpha_4 = bonferroni_alpha(Fraction(5, 100), m_factors=4, two_sided=False)
+    assert Decimal("0.0124") <= alpha_4 <= Decimal("0.0125")
     hi = Decimal(clopper_pearson_upper(0, 1000, Fraction(5, 100)))
     lo = Decimal(clopper_pearson_lower(900, 1000, Fraction(5, 100)))
     assert Decimal("0.0029") < hi < Decimal("0.0030")
@@ -349,31 +419,64 @@ def check_p4_referee_and_statelessness() -> None:
     assert Decimal("0.3247") < u300 < Decimal("0.3248"), f"u300={u300}"
     cdf5 = binomial_cdf_decimal(5, 10, Decimal("0.4"))
     assert Decimal("0.8337") < cdf5 < Decimal("0.8338"), f"cdf5={cdf5}"
+
+    # Strict 3-anchor Rule 7.6 valid fit (p_3=1.5e-3 >= 1.5*1e-3, spacing >= 1.3, u_1 <= 0.10, k >= 20)
     fit = rule_7_6_anchor_extrapolate(
-        [(Fraction(3, 1000), "1e-4"), (Fraction(6, 1000), "1.6e-3")],
+        [
+            (Fraction(3, 2000), "2e-5", 20),
+            (Fraction(3, 1000), "3.2e-4", 32),
+            (Fraction(6, 1000), "5.12e-3", 51),
+        ],
         p_target=Fraction(1, 1000),
         witness_weight=4,  # slope cap = 2 (< empirical slope 4)
     )
-    assert Decimal(fit["slope_used"]) == Decimal("2"), f"P4 Rule 7.6 slope cap check failed: {fit}"
-    assert Decimal("1.111e-5") < Decimal(fit["upper_target"]) < Decimal("1.112e-5"), f"fit={fit}"
-    assert fit["valid"] == "true", f"P4 Rule 7.6 expected valid=true: {fit}"
-    fit_sat = rule_7_6_anchor_extrapolate(
-        [(Fraction(3, 1000), "0.99"), (Fraction(6, 1000), "1")],
-        p_target=Fraction(1, 1000),
-        witness_weight=4,
-    )
-    assert fit_sat["valid"] == "false", f"P4 Rule 7.6 saturated anchor not invalidated: {fit_sat}"
-    assert Decimal(fit_sat["slope_used"]) == Decimal("0"), f"P4 Rule 7.6 saturated slope_used != 0: {fit_sat}"
-    assert Decimal(fit_sat["upper_target"]) == Decimal("0.99"), f"P4 Rule 7.6 saturated extrapolated below u1: {fit_sat}"
-    fit_sub = rule_7_6_anchor_extrapolate(
-        [(Fraction(3, 1000), "0.5"), (Fraction(9, 2000), "0.6"), (Fraction(13, 2000), "0.7")],
-        p_target=Fraction(1, 1000),
-        witness_weight=4,
-    )
-    assert fit_sub["valid"] == "true", f"P4 Rule 7.6 sub-linear 3-anchor should be valid: {fit_sub}"
-    assert Decimal("0") < Decimal(fit_sub["slope_used"]) < Decimal("1"), f"P4 Rule 7.6 non-conservative clamp active: {fit_sub}"
+    assert fit["valid"] == "true", f"P4 strict Rule 7.6 expected valid=true: {fit}"
+    assert Decimal(fit["slope_used"]) == Decimal("2"), f"P4 Rule 7.6 slope cap failed: {fit}"
+    assert Decimal("8.88e-6") < Decimal(fit["upper_target"]) < Decimal("8.90e-6"), f"fit={fit}"
 
-    # Malformed hex & stateful decoder trap caught loudly
+    # Negative Rule 7.6 cases: <3 anchors, k_min < 20, u_1 > 0.10, p_3/p < 1.5, spacing < 1.3, saturated
+    assert rule_7_6_anchor_extrapolate(
+        [(Fraction(3, 1000), "1e-4", 25), (Fraction(6, 1000), "1.6e-3", 40)], p_target=Fraction(1, 1000)
+    )["reason"] == "fewer_than_3_anchors"
+    assert rule_7_6_anchor_extrapolate(
+        [(Fraction(2, 1000), "1e-4", 19), (Fraction(3, 1000), "5e-4", 25), (Fraction(5, 1000), "5e-3", 40)],
+        p_target=Fraction(1, 1000),
+    )["reason"] == "k_min_below_20"
+    assert rule_7_6_anchor_extrapolate(
+        [(Fraction(2, 1000), "1e-3", 25), (Fraction(4, 1000), "2e-2", 40), (Fraction(6, 1000), "0.15", 80)],
+        p_target=Fraction(1, 1000),
+    )["reason"] == "highest_anchor_exceeds_0.10"
+    assert rule_7_6_anchor_extrapolate(
+        [(Fraction(12, 10000), "1e-4", 20), (Fraction(2, 1000), "5e-4", 25), (Fraction(4, 1000), "5e-3", 40)],
+        p_target=Fraction(1, 1000),
+    )["reason"] == "p_lowest_to_target_below_1.5"
+    assert rule_7_6_anchor_extrapolate(
+        [(Fraction(2, 1000), "1e-4", 20), (Fraction(24, 10000), "5e-4", 25), (Fraction(4, 1000), "5e-3", 40)],
+        p_target=Fraction(1, 1000),
+    )["reason"] == "anchor_spacing_below_1.3"
+    fit_sat = rule_7_6_anchor_extrapolate(
+        [(Fraction(2, 1000), "1e-3", 25), (Fraction(4, 1000), "2e-2", 40), (Fraction(6, 1000), "1", 80)],
+        p_target=Fraction(1, 1000),
+        witness_weight=4,
+    )
+    assert fit_sat["valid"] == "false" and Decimal(fit_sat["slope_used"]) == Decimal("0")
+
+    # Exact 15:1 MacWilliams + 2-stage factory + zero-acc guard
+    assert exact_15to1_accept_prob(Fraction(1, 100)) < Fraction(1)
+    assert exact_15to1_error_prob(Fraction(1, 100)) < Fraction(35, 10**6)  # un-normalized E_15(q) = 35 q^3 - 420 q^4 + ...
+    assert stage_15to1_bound(q_hi=Fraction(1, 100), sigma_clif=0)["eps_out_hi"] > Fraction(35, 10**6)  # conditional R_15(q) > 35 q^3
+    st_z = stage_15to1_bound(q_hi=Fraction(1, 10), sigma_clif=Fraction(1))
+    assert st_z["infeasible_zero_acceptance"] and st_z["eps_out_hi"] == Fraction(1)
+    fac2 = price_two_stage_15to1_factory(
+        p_inj_acc_lo=Fraction(3, 5), eps_inj_hi=Fraction(1, 200),
+        sigma_clif_1=Fraction(1, 10000), sigma_clif_2=Fraction(1, 10**12),
+        q_inj_qubits=25, t_inj_ticks=30, q_stage1_qubits=275, t_stage1_ticks=144,
+        q_stage2_qubits=500, t_stage2_ticks=200, eps_target_magic=Fraction(1, 10**10),
+        hosting_mode="uhr_lppm_15to1_x2", k_eff_stage2=4,
+    )
+    assert fac2["feasible"] and fac2["stage2_residual_ok"] and int(fac2["v_tot_per_T_ceil"]) > 0
+
+    # Malformed hex, stateful decoder, & batch-split trap caught loudly
     with tempfile.TemporaryDirectory() as td:
         tdir = Path(td)
         dem_path = tdir.joinpath("toy.dem")
@@ -384,6 +487,21 @@ def check_p4_referee_and_statelessness() -> None:
             (Fraction(1, 20), 0b010),   # dec det 1
         ]
         export_sparse_dem(toy_dem, dem_path, n_det=2, n_obs=1, det_rounds=[0, 1])
+
+        # Planted batch-split stateful decoder (depends on batch length!)
+        split_py = tdir.joinpath("split_stateful.py")
+        split_py.write_text(
+            "import sys\n"
+            "lines = [ln.strip() for ln in sys.stdin if ln.strip()]\n"
+            "for ln in lines:\n"
+            "    print('1' if len(lines) < 40 else '0')\n",
+            encoding="utf-8",
+        )
+        res_sp = verify_decoder_statelessness(
+            [sys.executable, str(split_py)],
+            dem_path=dem_path, n_det=2, n_obs=1, syndromes=[0, 1, 2, 3] * 16, seed=0
+        )
+        assert not res_sp["stateless_ok"] and res_sp["split_mismatches"] > 0, f"P4 batch-split trap failed: {res_sp}"
 
         # Planted stateful decoder using counter file in td
         st_file = tdir.joinpath("state_cnt.txt")
@@ -419,6 +537,27 @@ def check_p4_referee_and_statelessness() -> None:
         )
         assert Decimal(cov["p_acc_lo"]) <= Decimal("0.91") and Decimal(cov["p_acc_hi"]) >= Decimal("0.88")
         assert Decimal(cov["eps_cond_lo"]) <= Decimal("0.03") and Decimal(cov["eps_cond_hi"]) >= Decimal("0.015")
+
+    # Program-League compare_uhr_vs_surface smoke test using synthetic certified cards
+    s_card = {
+        "code": {"name": "SURF19", "k": 1, "d_claim": 19},
+        "primitives": {
+            "MEM_Z": {"metrics": {"footprint_qubits": 721, "duration_ticks": 152}, "measured": {"ub_str": "1e-7", "lb_str": "1e-8"}},
+            "PPM_IN": {"metrics": {"footprint_qubits": 900, "duration_ticks": 152}, "measured": {"ub_str": "2e-7", "lb_str": "1e-8"}},
+            "INJ_PATCH_X": {"metrics": {"footprint_qubits": 721, "duration_ticks": 24}, "measured": {"p_acc_lower_str": "0.55", "ub_str": "2e-3", "lb_str": "1e-4"}},
+        },
+    }
+    u_card = {
+        "code": {"name": "PP248", "k": 66, "d_claim": 12},
+        "primitives": {
+            "MEM_Z": {"metrics": {"footprint_qubits": 434, "duration_ticks": 48}, "measured": {"ub_str": "1e-7", "lb_str": "1e-8"}},
+            "PPM_IN": {"metrics": {"footprint_qubits": 620, "duration_ticks": 48}, "measured": {"ub_str": "2e-7", "lb_str": "1e-8"}},
+            "PPM_X_Z": {"metrics": {"footprint_qubits": 1000, "duration_ticks": 48}, "measured": {"ub_str": "3e-7", "lb_str": "1e-8"}},
+            "PPM_X_HYBRID_Z": {"metrics": {"footprint_qubits": 1200, "duration_ticks": 48}, "measured": {"ub_str": "4e-7", "lb_str": "1e-8"}},
+        },
+    }
+    cmp_m = compare_uhr_vs_surface(uhr_card=u_card, surface_card=s_card, board="measured")
+    assert cmp_m["n_feasible_both"] == len(cmp_m["rows"]) and Decimal(cmp_m["best_R_b_free"]) < Decimal("1")
 
 
 def check_p5_rule_7_6_witness() -> None:
@@ -514,9 +653,9 @@ def check_p7_zero_float_ast_hygiene() -> None:
     assert not viols, "P7 zero-float AST violations:\n" + "\n".join(viols)
 
 
-def run_p8_cold_holdout() -> dict:
-    """P8: Cold holdout PP184 compiled & verified ONCE through frozen pipeline without tuning."""
-    ld = load_uhr_code("PP184")
+def run_p8_cold_holdout(holdout_code: str = "PP184") -> dict:
+    """P8: Frozen cold holdout (`PP184` or `PP232`) compiled & verified ONCE without tuning."""
+    ld = load_uhr_code(holdout_code)
     c_spec = ContractSpec()
     code, n, hx, hz, xb, zb = ld["code"], ld["n"], ld["hx"], ld["hz"], ld["x_bars"], ld["z_bars"]
     unit_sched = schedule_css_round(code, x_anc0=n, z_anc0=n + len(hx), interleave=True)
@@ -525,9 +664,9 @@ def run_p8_cold_holdout() -> dict:
     primitives = {
         "MEM_Z": compile_uhr_memory_context(code, x_bars=xb, z_bars=zb, r_in=2, r_inst=2, r_out=2, basis="Z", round_layers_override=unit_lay),
         "MEM_X": compile_uhr_memory_context(code, x_bars=xb, z_bars=zb, r_in=2, r_inst=2, r_out=2, basis="X", round_layers_override=unit_lay),
-        "IO_Z": compile_uhr_io_context(code, x_bars=xb, z_bars=zb, rounds_cycle=2, basis="Z"),
+        "IO_Z": compile_uhr_io_context(code, x_bars=xb, z_bars=zb, rounds_cycle=2, basis="Z", round_layers_override=unit_lay),
         "PPM_IN": _build_ppm_in_circuit(ld, r_in=2, r_merge=2, r_out=2),
-        "PPM_X_Z": _build_ppm_x_two_block(ld, slot_idx=0, axis="Z", m_layers=2, r_in=2, r_merge=2, r_out=2),
+        "PPM_X_Z": _build_ppm_x_two_block(ld, slot_idx=0, axis="Z", m_layers=2, r_in=2, r_merge=2, r_out=2, unit_layers=unit_lay),
         "PPM_X_HYBRID_Z": compile_hybrid_surface_uhr_ppm(
             d_surface=3, uhr_n=n, uhr_hx=hx, uhr_hz=hz, uhr_x_bars=xb, uhr_z_bars=zb,
             slot_idx=0, axis="Z", m_layers=3, r_in=2, r_merge=2, r_out=2, readout_basis="Z",
@@ -544,7 +683,7 @@ def run_p8_cold_holdout() -> dict:
 
     report: dict[str, dict] = {}
     for pname, tc in primitives.items():
-        res = _assert_zero_nd_and_span(f"P8/PP184/{pname}", tc, c_spec, check_tableau=(tc.nq <= 500))
+        res = _assert_zero_nd_and_span(f"P8/{holdout_code}/{pname}", tc, c_spec, check_tableau=(tc.nq <= 500))
         report[pname] = {
             "footprint_qubits": res["metrics"]["footprint_qubits"],
             "duration_ticks": res["metrics"]["duration_ticks"],
@@ -556,7 +695,7 @@ def run_p8_cold_holdout() -> dict:
             "backward_nondet": 0,
         }
     return {
-        "code": "PP184",
+        "code": holdout_code,
         "holdout": True,
         "schedule_source": unit_sched["source"],
         "schedule_depth_cnots": unit_sched["depth_cnots"],
@@ -567,7 +706,8 @@ def run_p8_cold_holdout() -> dict:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="ftqc_uhr_cards P0-P8 selftest battery")
     parser.add_argument("--full", action="store_true", help="Run exhaustive SignedTableau checks on larger complexes")
-    parser.add_argument("--include-p8-cold", action="store_true", help="Run cold holdout PP184 (P8)")
+    parser.add_argument("--include-p8-cold", action="store_true", help="Run cold holdout check (P8)")
+    parser.add_argument("--holdout-code", type=str, default="PP184", help="Holdout code name for P8 (PP184 or PP232)")
     parser.add_argument("--json-out", type=str, default="", help="Optional path to write zero-float JSON receipt")
     args = parser.parse_args(argv)
 
@@ -593,10 +733,10 @@ def main(argv: list[str] | None = None) -> int:
     p8_res = None
     if args.include_p8_cold:
         t0 = time.monotonic()
-        p8_res = run_p8_cold_holdout()
+        p8_res = run_p8_cold_holdout(args.holdout_code)
         dt_ms = int((time.monotonic() - t0) * 1000)
-        results["P8_PP184_COLD_HOLDOUT"] = {"status": "PASS", "wall_ms": dt_ms}
-        print(f"[PASS] P8_PP184_COLD_HOLDOUT ({dt_ms} ms)")
+        results[f"P8_{args.holdout_code}_COLD_HOLDOUT"] = {"status": "PASS", "wall_ms": dt_ms}
+        print(f"[PASS] P8_{args.holdout_code}_COLD_HOLDOUT ({dt_ms} ms)")
 
     tot_ms = int((time.monotonic() - t_all) * 1000)
     print(f"ftqc_uhr_cards selftest COMPLETE: {len(results)} legs PASS in {tot_ms} ms")

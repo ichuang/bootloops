@@ -18,7 +18,7 @@ from .circuit_ir import (
     build_choi_readout,
     symplectic_choi_rank,
 )
-from .schedules import schedule_css_round, surface_layout
+from .schedules import schedule_css_round, schedule_merged_css_round, surface_layout
 
 
 def _bits(mask: int) -> list[int]:
@@ -372,6 +372,7 @@ def compile_uhr_io_context(
     rounds_cycle: int = 3,
     basis: str = "Z",
     interleave: bool = True,
+    round_layers_override: Sequence[Sequence[tuple[str, int, int]]] | None = None,
 ) -> TickCircuit:
     """Compile noisy IO context (noisy prep |0>^n / |+>^n, noisy rounds, noisy readout)."""
     if basis not in ("Z", "X"):
@@ -400,15 +401,23 @@ def compile_uhr_io_context(
     xa_qs = [xa0 + i for i in range(len(hx_list))]
     za_qs = [za0 + j for j in range(len(hz_list))]
 
-    sched_info = schedule_css_round(
-        code if code is not None else n,
-        None if code is not None else hx_list,
-        None if code is not None else hz_list,
-        x_anc0=xa0,
-        z_anc0=za0,
-        interleave=interleave,
-    )
-    round_layers = sched_info["round_layers"]
+    if round_layers_override is not None:
+        round_layers = [list(lay) for lay in round_layers_override]
+        sched_info = {
+            "source": "override",
+            "depth_cnots": len(round_layers),
+            "ticks_per_round": len(round_layers) + 2,
+        }
+    else:
+        sched_info = schedule_css_round(
+            code if code is not None else n,
+            None if code is not None else hx_list,
+            None if code is not None else hz_list,
+            x_anc0=xa0,
+            z_anc0=za0,
+            interleave=interleave,
+        )
+        round_layers = sched_info["round_layers"]
 
     # Fully noisy BODY: noisy R/RX prep of data -> rounds_cycle syndrome rounds -> noisy M/MX readout
     ticks: list[tuple[str, list[tuple[Any, ...]]]] = []
@@ -634,6 +643,7 @@ def compile_three_stage_surgery(
     readout_basis: str = "Z",
     interleave_mem: bool = True,
     interleave_merge: bool = True,
+    preserve_merge_hooks: bool = True,
     bad_hook_merge: bool = False,
     drop_split_frame_bug: bool = False,
     block_partitions: Sequence[tuple[int, int, Sequence[int], Sequence[int]]] | None = None,
@@ -839,6 +849,19 @@ def compile_three_stage_surgery(
     if merge_round_layers_override is not None:
         merge_layers = [list(lay) for lay in merge_round_layers_override]
         merge_sched_meta = {"source": "override", "depth_cnots": len(merge_layers), "ticks_per_round": len(merge_layers) + 2}
+    elif preserve_merge_hooks and not bad_hook_merge:
+        merge_sched = schedule_merged_css_round(
+            n_merged,
+            hx_m,
+            hz_m,
+            block_shifted_layers=mem_layers_list,
+            x_anc0=xa0_m,
+            z_anc0=za0_m,
+            interleave=interleave_merge,
+            bad_hook=False,
+        )
+        merge_layers = merge_sched["round_layers"]
+        merge_sched_meta = {k_s: v_s for k_s, v_s in merge_sched.items() if k_s != "round_layers"}
     else:
         merge_sched = schedule_css_round(
             n_merged,
