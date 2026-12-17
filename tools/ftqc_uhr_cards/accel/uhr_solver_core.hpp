@@ -272,6 +272,8 @@ struct SolverWorkspace {
     std::vector<float> prev_post;
     std::vector<float> best_post;
     std::vector<float> eff_llr;
+    std::vector<float> sum_post;
+    std::vector<float> mean_post;
     std::vector<uint8_t> hard_e;
     std::vector<uint8_t> best_e;
     std::vector<uint8_t> trial_syn;
@@ -288,11 +290,16 @@ struct SolverWorkspace {
     std::vector<int> free_orig_cols;
     std::vector<uint64_t> rhs_vec;
     std::vector<uint64_t> x_piv_dep;
-    // Reusable scratch for MWPM Dijkstra
+    // Reusable scratch for MWPM Dijkstra & dual-violation oracle
     std::vector<int64_t> dist_arr;
     std::vector<int> parent_det;
     std::vector<int> parent_edge_idx;
     std::vector<int> touched;
+    std::vector<int64_t> mwpm_r2;
+    std::vector<int> mwpm_owner;
+    std::vector<uint64_t> mwpm_obs_acc;
+    std::vector<int> mwpm_touched;
+    std::vector<int> mwpm_det_to_def;
     // Per-worker telemetry counters
     uint64_t stat_s0_hits = 0;
     uint64_t stat_s1_hits = 0;
@@ -1106,6 +1113,9 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
     wb.prev_post = sp.llrs;
     wb.best_post = sp.llrs;
     wb.eff_llr = sp.llrs;
+    wb.sum_post.assign(nv, 0.0f);
+    wb.mean_post.resize(nv);
+    int post_samples = 0;
     wb.best_e.assign(nv, 0);
     wb.trial_syn = target_syn;
 
@@ -1185,6 +1195,12 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
                     wb.c2v[e] = next_c2v;
                 }
             }
+            if (it >= iters / 2) {
+                for (int v = 0; v < nv; ++v) {
+                    wb.sum_post[v] += std::clamp(wb.post[v], -24.0f, 24.0f);
+                }
+                post_samples++;
+            }
             double c_cost = 0.0;
             int unsat = 0, wt = 0;
             if (eval_syndrome_sparse(wb.post, c_cost, unsat, wt)) {
@@ -1251,29 +1267,14 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
         if (!opts.all_legs && (n_valid_legs >= opts.s_stop || (leg_valid && leg_wt <= 1))) break;
     }
 
-    // Stage S2: Single-Pass Sparse-PLU Union-Find LSD-CS (S2a) + Full-Component OSD-CS fallback (S2b)
+    // Stage S2: Single-Pass Sparse-PLU Union-Find LSD-CS (S2a) + Stage S2c Rescue + Full-Component OSD-CS fallback (S2b)
     if (!best_valid) {
         wb.perm.resize(nv);
-        std::iota(wb.perm.begin(), wb.perm.end(), 0);
-        std::sort(wb.perm.begin(), wb.perm.end(), [&](int a, int b) {
-            return wb.best_post[a] < wb.best_post[b];
-        });
-
-        // S2a: Exact O(1)-amortized Single-Pass Sparse-PLU Union-Find LSD-CS
-        std::vector<int> parent(nc);
-        std::iota(parent.begin(), parent.end(), 0);
-        std::vector<uint8_t> cl_active(nc, 0), cl_has_def(nc, 0);
+        std::vector<int> parent(nc), roots, col, tmp, int_vars;
+        std::vector<uint8_t> cl_active(nc, 0), cl_has_def(nc, 0), in_cl(nc, 0), seen_v(nv, 0);
         std::vector<std::vector<int>> cl_checks(nc), cl_rem_syn(nc), piv_row(nc);
-        int n_active = 0;
-        for (int c = 0; c < nc; ++c) {
-            cl_checks[c].push_back(c);
-            if (target_syn[c]) {
-                cl_active[c] = 1;
-                cl_has_def[c] = 1;
-                cl_rem_syn[c].push_back(c);
-                n_active++;
-            }
-        }
+        std::vector<uint8_t> comp_syn, e_comp;
+
         auto find_r = [&](int x) {
             int r = x;
             while (parent[r] != r) r = parent[r];
@@ -1285,94 +1286,110 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
             return r;
         };
 
-        std::vector<int> roots, col, tmp;
-        roots.reserve(16);
-        col.reserve(64);
-        tmp.reserve(64);
-
-        for (int idx = 0; idx < nv && n_active > 0; ++idx) {
-            const int v = wb.perm[idx];
-            const int beg = sp.v_ptr[v], end = sp.v_ptr[v + 1];
-            if (beg == end) continue;
+        auto run_s2a_uf_lsd = [&](const std::vector<float> &score_vec, int osd_cand,
+                                  std::vector<uint8_t> &out_e, double &out_c, int &out_max_cl) -> bool {
+            std::iota(wb.perm.begin(), wb.perm.end(), 0);
+            std::sort(wb.perm.begin(), wb.perm.end(), [&](int a, int b) {
+                return score_vec[a] < score_vec[b];
+            });
+            std::iota(parent.begin(), parent.end(), 0);
+            std::fill(cl_active.begin(), cl_active.end(), 0);
+            std::fill(cl_has_def.begin(), cl_has_def.end(), 0);
+            int n_active = 0;
+            for (int c = 0; c < nc; ++c) {
+                cl_checks[c].assign(1, c);
+                cl_rem_syn[c].clear();
+                piv_row[c].clear();
+                if (target_syn[c]) {
+                    cl_active[c] = 1;
+                    cl_has_def[c] = 1;
+                    cl_rem_syn[c].push_back(c);
+                    n_active++;
+                }
+            }
             roots.clear();
-            bool any_act = false;
-            for (int ep = beg; ep < end; ++ep) {
-                const int r = find_r(sp.v_checks[ep]);
-                bool dup = false;
-                for (int rr : roots) {
-                    if (rr == r) { dup = true; break; }
+            col.clear();
+            tmp.clear();
+            for (int idx = 0; idx < nv && n_active > 0; ++idx) {
+                const int v = wb.perm[idx];
+                const int beg = sp.v_ptr[v], end = sp.v_ptr[v + 1];
+                if (beg == end) continue;
+                roots.clear();
+                bool any_act = false;
+                for (int ep = beg; ep < end; ++ep) {
+                    const int r = find_r(sp.v_checks[ep]);
+                    bool dup = false;
+                    for (int rr : roots) {
+                        if (rr == r) { dup = true; break; }
+                    }
+                    if (!dup) {
+                        roots.push_back(r);
+                        if (cl_active[r]) any_act = true;
+                    }
                 }
-                if (!dup) {
-                    roots.push_back(r);
-                    if (cl_active[r]) any_act = true;
-                }
-            }
-            if (!any_act) continue;
+                if (!any_act) continue;
 
-            int big = roots[0];
-            for (int r : roots) {
-                if (cl_checks[r].size() > cl_checks[big].size()) big = r;
-            }
-            int act_removed = 0;
-            for (int r : roots) {
-                if (r == big) continue;
-                if (cl_active[r]) {
-                    cl_active[r] = 0;
-                    act_removed++;
+                int big = roots[0];
+                for (int r : roots) {
+                    if (cl_checks[r].size() > cl_checks[big].size()) big = r;
                 }
-                if (cl_has_def[r]) cl_has_def[big] = 1;
-                parent[r] = big;
-                cl_checks[big].insert(cl_checks[big].end(), cl_checks[r].begin(), cl_checks[r].end());
-                if (!cl_rem_syn[r].empty()) xor_sorted_ints(cl_rem_syn[big], cl_rem_syn[r], tmp);
-                cl_checks[r].clear();
-                cl_rem_syn[r].clear();
-            }
-            if (!cl_active[big]) {
-                cl_active[big] = 1;
-                act_removed--;
-            }
-            n_active -= act_removed;
+                int act_removed = 0;
+                for (int r : roots) {
+                    if (r == big) continue;
+                    if (cl_active[r]) {
+                        cl_active[r] = 0;
+                        act_removed++;
+                    }
+                    if (cl_has_def[r]) cl_has_def[big] = 1;
+                    parent[r] = big;
+                    cl_checks[big].insert(cl_checks[big].end(), cl_checks[r].begin(), cl_checks[r].end());
+                    if (!cl_rem_syn[r].empty()) xor_sorted_ints(cl_rem_syn[big], cl_rem_syn[r], tmp);
+                    cl_checks[r].clear();
+                    cl_rem_syn[r].clear();
+                }
+                if (!cl_active[big]) {
+                    cl_active[big] = 1;
+                    act_removed--;
+                }
+                n_active -= act_removed;
 
-            // Reduce col = N(v) against global sparse upper-triangular pivot rows
-            col.assign(sp.v_checks.begin() + beg, sp.v_checks.begin() + end);
-            std::sort(col.begin(), col.end());
-            while (!col.empty() && !piv_row[col[0]].empty()) {
-                xor_sorted_ints(col, piv_row[col[0]], tmp);
-            }
-            if (!col.empty()) {
-                const int lsb = col[0];
-                piv_row[lsb] = col;
-                if (std::binary_search(cl_rem_syn[big].begin(), cl_rem_syn[big].end(), lsb)) {
-                    xor_sorted_ints(cl_rem_syn[big], piv_row[lsb], tmp);
-                    size_t scan = 0;
-                    while (scan < cl_rem_syn[big].size()) {
-                        const int b = cl_rem_syn[big][scan];
-                        if (!piv_row[b].empty()) {
-                            xor_sorted_ints(cl_rem_syn[big], piv_row[b], tmp);
-                            scan = static_cast<size_t>(
-                                std::lower_bound(cl_rem_syn[big].begin(), cl_rem_syn[big].end(), b) - cl_rem_syn[big].begin());
-                        } else {
-                            ++scan;
+                col.assign(sp.v_checks.begin() + beg, sp.v_checks.begin() + end);
+                std::sort(col.begin(), col.end());
+                while (!col.empty() && !piv_row[col[0]].empty()) {
+                    xor_sorted_ints(col, piv_row[col[0]], tmp);
+                }
+                if (!col.empty()) {
+                    const int lsb = col[0];
+                    piv_row[lsb] = col;
+                    if (std::binary_search(cl_rem_syn[big].begin(), cl_rem_syn[big].end(), lsb)) {
+                        xor_sorted_ints(cl_rem_syn[big], piv_row[lsb], tmp);
+                        size_t scan = 0;
+                        while (scan < cl_rem_syn[big].size()) {
+                            const int b = cl_rem_syn[big][scan];
+                            if (!piv_row[b].empty()) {
+                                xor_sorted_ints(cl_rem_syn[big], piv_row[b], tmp);
+                                scan = static_cast<size_t>(
+                                    std::lower_bound(cl_rem_syn[big].begin(), cl_rem_syn[big].end(), b) - cl_rem_syn[big].begin());
+                            } else {
+                                ++scan;
+                            }
                         }
                     }
                 }
+                if (cl_rem_syn[big].empty() && cl_active[big]) {
+                    cl_active[big] = 0;
+                    n_active--;
+                }
             }
-            if (cl_rem_syn[big].empty() && cl_active[big]) {
-                cl_active[big] = 0;
-                n_active--;
-            }
-        }
 
-        if (n_active == 0) {
-            std::vector<uint8_t> acc_e(nv, 0);
-            std::vector<uint8_t> in_cl(nc, 0), seen_v(nv, 0);
-            std::vector<int> int_vars;
-            std::vector<uint8_t> comp_syn, e_comp;
+            out_max_cl = 0;
+            if (n_active != 0) return false;
+            out_e.assign(nv, 0);
             bool all_ok = true;
-
             for (int r = 0; r < nc; ++r) {
                 if (parent[r] != r || !cl_has_def[r]) continue;
                 const auto &cks = cl_checks[r];
+                out_max_cl = std::max(out_max_cl, static_cast<int>(cks.size()));
                 for (int c : cks) in_cl[c] = 1;
                 int_vars.clear();
                 for (int c : cks) {
@@ -1392,35 +1409,101 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
                     in_cl[c] = 0;
                 }
                 std::sort(int_vars.begin(), int_vars.end(), [&](int a, int b) {
-                    return wb.best_post[a] < wb.best_post[b];
+                    return score_vec[a] < score_vec[b];
                 });
                 comp_syn.resize(cks.size());
                 for (size_t i = 0; i < cks.size(); ++i) comp_syn[i] = target_syn[cks[i]];
                 double c_comp = 0.0;
-                if (run_packed_osd_cs(sp, cks, int_vars, comp_syn, opts.osd_cs_cand, -1, e_comp, c_comp, wb)) {
+                if (run_packed_osd_cs(sp, cks, int_vars, comp_syn, osd_cand, -1, e_comp, c_comp, wb)) {
                     for (int v : int_vars) {
-                        if (e_comp[v]) acc_e[v] ^= 1;
+                        if (e_comp[v]) out_e[v] ^= 1;
                     }
                 } else {
                     all_ok = false;
                     break;
                 }
             }
+            if (!all_ok) return false;
+            double c_tot = 0.0;
+            for (int v = 0; v < nv; ++v) {
+                if (out_e[v]) c_tot += sp.llrs[v];
+            }
+            out_c = c_tot;
+            return true;
+        };
 
-            if (all_ok) {
-                double c_tot = 0.0;
-                for (int v = 0; v < nv; ++v) {
-                    if (acc_e[v]) c_tot += sp.llrs[v];
+        std::vector<uint8_t> cand_e;
+        double cand_c = std::numeric_limits<double>::infinity();
+        int max_cl0 = 0;
+
+        // Try 0 (Fast Path): S2a on best_post
+        if (run_s2a_uf_lsd(wb.best_post, opts.osd_cs_cand, cand_e, cand_c, max_cl0)) {
+            best_valid = true;
+            best_cost = cand_c;
+            wb.best_e = std::move(cand_e);
+        }
+
+        // Stage S2c Rescue (only on failure or large-cluster percolation max_cl0 > 64)
+        if (!best_valid || max_cl0 > 64) {
+            if (post_samples > 0) {
+                const float inv_s = 1.0f / static_cast<float>(post_samples);
+                for (int v = 0; v < nv; ++v) wb.mean_post[v] = wb.sum_post[v] * inv_s;
+            } else {
+                wb.mean_post = sp.llrs;
+            }
+            int mcl1 = 999999, mcl2 = 999999;
+            // Rescue 1: mean_post
+            if (run_s2a_uf_lsd(wb.mean_post, std::max(opts.osd_cs_cand, 96), cand_e, cand_c, mcl1)) {
+                if (!best_valid || cand_c < best_cost) {
+                    best_valid = true;
+                    best_cost = cand_c;
+                    wb.best_e = std::move(cand_e);
                 }
-                best_valid = true;
-                best_cost = c_tot;
-                wb.best_e = std::move(acc_e);
-                wb.stat_s2_hits++;
+            }
+            // Rescue 2: prior LLRs
+            if (run_s2a_uf_lsd(sp.llrs, std::max(opts.osd_cs_cand, 96), cand_e, cand_c, mcl2)) {
+                if (!best_valid || cand_c < best_cost) {
+                    best_valid = true;
+                    best_cost = cand_c;
+                    wb.best_e = std::move(cand_e);
+                }
+            }
+            // Rescue 3: 16 extra disordered Relay-BP legs + mean_post S2a
+            int min_mcl = std::min({best_valid ? max_cl0 : 999999, mcl1, mcl2});
+            if (!best_valid || min_mcl > 128) {
+                const int extra_iters = std::max(opts.bp_iters, 50);
+                for (int r = legs; r < legs + 16; ++r) {
+                    const uint64_t leg_mix = opts.seed ^ (static_cast<uint64_t>(r) * 0x9e3779b97f4a7c15ULL);
+                    for (int v = 0; v < nv; ++v) {
+                        double u = u01_from_u64(splitmix64(leg_mix ^ static_cast<uint64_t>(v + 1)));
+                        float g = static_cast<float>(-0.25 + 0.90 * u);
+                        float blended = (1.0f - g) * sp.llrs[v] + g * std::clamp(wb.prev_post[v], -24.0f, 24.0f);
+                        wb.eff_llr[v] = std::clamp(blended, -24.0f, 24.0f);
+                    }
+                    run_serial_nms_leg(extra_iters, 0.85f);
+                    wb.prev_post = wb.post;
+                }
+                if (post_samples > 0) {
+                    const float inv_s = 1.0f / static_cast<float>(post_samples);
+                    for (int v = 0; v < nv; ++v) wb.mean_post[v] = wb.sum_post[v] * inv_s;
+                }
+                int mcl3 = 0;
+                if (run_s2a_uf_lsd(wb.mean_post, std::max(opts.osd_cs_cand, 128), cand_e, cand_c, mcl3)) {
+                    if (!best_valid || cand_c < best_cost) {
+                        best_valid = true;
+                        best_cost = cand_c;
+                        wb.best_e = std::move(cand_e);
+                    }
+                }
             }
         }
 
         // S2b: Full-Component Column-Wise Incremental OSD-CS Fallback directly on target_syn
         if (!best_valid) {
+            std::iota(wb.perm.begin(), wb.perm.end(), 0);
+            std::sort(wb.perm.begin(), wb.perm.end(), [&](int a, int b) {
+                return wb.best_post[a] < wb.best_post[b];
+            });
             std::vector<int> all_checks(nc);
             std::iota(all_checks.begin(), all_checks.end(), 0);
             double c_full = 0.0;
@@ -1429,9 +1512,9 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
                 best_valid = true;
                 best_cost = c_full;
                 wb.best_e = std::move(e_full);
-                wb.stat_s2_hits++;
             }
         }
+        if (best_valid) wb.stat_s2_hits++;
     }
 
     // Stage S3: Exact Small-Cluster Branch-and-Bound Local ML Polish
@@ -1443,66 +1526,98 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
     return wb.best_e;
 }
 
-// ---------- Exact Integer Kuo/Gabow Edmonds' Blossom MWPM (O(V^3)) ----------
-inline std::vector<int> edmonds_blossom_mwpm(int n_v, const std::vector<std::vector<int64_t>> &cost_mat) {
-    if (n_v == 0) return {};
+// ---------- Exact Integer Kuo/Gabow Edmonds' Blossom MWPM (O(V^3)) with Dual Export ----------
+struct SparseCostEdge {
+    int u = 0;
+    int v = 0;
+    int64_t cost = 0;
+};
+
+inline std::vector<int> edmonds_blossom_mwpm_sparse(
+    int n_v,
+    const std::vector<SparseCostEdge> &edges,
+    int64_t *out_W_TOP = nullptr,
+    std::vector<int64_t> *out_lab = nullptr,
+    std::vector<int> *out_blossom_id = nullptr
+) {
+    if (n_v == 0) {
+        if (out_W_TOP) *out_W_TOP = 0;
+        if (out_lab) out_lab->clear();
+        if (out_blossom_id) out_blossom_id->clear();
+        return {};
+    }
     if (n_v % 2 != 0) throw std::runtime_error("edmonds_blossom_mwpm requires even vertex count");
     const int N = n_v;
     const int64_t INF_EDGE = (1LL << 45);
     const int64_t INF_DUAL = (1LL << 60);
 
     int64_t max_c = 0;
-    for (int i = 0; i < N; ++i) {
-        for (int j = i + 1; j < N; ++j) {
-            if (cost_mat[i][j] < INF_EDGE) {
-                if (cost_mat[i][j] < 0) throw std::runtime_error("edmonds_blossom_mwpm negative cost");
-                max_c = std::max(max_c, cost_mat[i][j]);
-            }
+    for (const auto &ce : edges) {
+        if (ce.u < 0 || ce.u >= N || ce.v < 0 || ce.v >= N || ce.u == ce.v) continue;
+        if (ce.cost < INF_EDGE) {
+            if (ce.cost < 0) throw std::runtime_error("edmonds_blossom_mwpm negative cost");
+            max_c = std::max(max_c, ce.cost);
         }
     }
     const int64_t W_TOP = (static_cast<int64_t>(N) + 2LL) * (max_c + 1LL);
 
     struct Edge { int u = 0, v = 0; int64_t w = 0; };
-    const int MAXN = 2 * N + 2;
-    std::vector<std::vector<Edge>> g(MAXN, std::vector<Edge>(MAXN));
+    auto flip_edge = [](const Edge &e) -> Edge { return {e.v, e.u, e.w}; };
+
+    std::vector<std::vector<Edge>> adj(N + 1);
     int64_t max_w = 0;
-    for (int i = 1; i <= N; ++i) {
-        for (int j = 1; j <= N; ++j) {
-            g[i][j] = {i, j, 0};
-            if (i != j && cost_mat[i - 1][j - 1] < INF_EDGE) {
-                int64_t w = 2LL * (W_TOP - cost_mat[i - 1][j - 1]);
-                g[i][j].w = w;
-                max_w = std::max(max_w, w);
-            }
-        }
+    for (const auto &ce : edges) {
+        if (ce.u < 0 || ce.u >= N || ce.v < 0 || ce.v >= N || ce.u == ce.v) continue;
+        if (ce.cost >= INF_EDGE) continue;
+        int i = ce.u + 1;
+        int j = ce.v + 1;
+        int64_t w = 2LL * (W_TOP - ce.cost);
+        adj[i].push_back({i, j, w});
+        adj[j].push_back({j, i, w});
+        max_w = std::max(max_w, w);
     }
 
+    const int MAXN = 2 * N + 2;
     int n_x = N;
     std::vector<int64_t> lab(MAXN, 0);
-    std::vector<int> match(MAXN, 0), slack(MAXN, 0), st(MAXN, 0), pa(MAXN, 0), S(MAXN, 0), vis(MAXN, 0);
-    std::vector<std::vector<int>> flower_from(MAXN, std::vector<int>(N + 1, 0));
+    std::vector<int> st(MAXN, 0), blos_parent(MAXN, 0), S(MAXN, 0), vis(MAXN, 0);
+    std::vector<Edge> match_edge(MAXN), pa_edge(MAXN), slack_edge(MAXN);
     std::vector<std::vector<int>> flower(MAXN);
+    std::vector<std::vector<Edge>> flower_edge(MAXN);
     std::queue<int> q;
 
     for (int u = 1; u <= N; ++u) {
         lab[u] = max_w;
         st[u] = u;
-        flower_from[u][u] = u;
     }
 
     auto e_delta = [&](const Edge &e) -> int64_t {
         return lab[e.u] + lab[e.v] - e.w;
     };
-    auto update_slack = [&](int u, int x) {
-        if (g[u][x].w > 0 && (!slack[x] || e_delta(g[u][x]) < e_delta(g[slack[x]][x]))) {
-            slack[x] = u;
+    auto update_slack = [&](const Edge &e, int x) {
+        if (e.w > 0 && (slack_edge[x].w == 0 || e_delta(e) < e_delta(slack_edge[x]))) {
+            slack_edge[x] = e;
+        }
+    };
+    auto set_slack_leaves = [&](auto &self, int cur, int x) -> void {
+        if (cur <= N) {
+            for (const Edge &e : adj[cur]) {
+                if (st[e.v] != x && S[st[e.v]] == 0) {
+                    update_slack(flip_edge(e), x);
+                }
+            }
+        } else {
+            for (int ch : flower[cur]) self(self, ch, x);
         }
     };
     auto set_slack = [&](int x) {
-        slack[x] = 0;
-        for (int u = 1; u <= N; ++u) {
-            if (g[u][x].w > 0 && st[u] != x && S[st[u]] == 0) update_slack(u, x);
-        }
+        slack_edge[x] = {0, 0, 0};
+        set_slack_leaves(set_slack_leaves, x, x);
+    };
+    auto find_child = [&](int b, int leaf_v) -> int {
+        int cur = leaf_v;
+        while (cur > 0 && blos_parent[cur] != b) cur = blos_parent[cur];
+        return cur;
     };
     auto q_push = [&](auto &self, int x) -> void {
         if (x <= N) q.push(x);
@@ -1516,28 +1631,34 @@ inline std::vector<int> edmonds_blossom_mwpm(int n_v, const std::vector<std::vec
         int pr = static_cast<int>(std::find(flower[b].begin(), flower[b].end(), xr) - flower[b].begin());
         if (pr % 2 == 1) {
             std::reverse(flower[b].begin() + 1, flower[b].end());
+            std::reverse(flower_edge[b].begin(), flower_edge[b].end());
+            for (Edge &e : flower_edge[b]) e = flip_edge(e);
             return static_cast<int>(flower[b].size()) - pr;
         }
         return pr;
     };
-    auto set_match = [&](auto &self, int u, int v) -> void {
-        match[u] = g[u][v].v;
+    auto set_match = [&](auto &self, int u, const Edge &e) -> void {
+        match_edge[u] = e;
         if (u <= N) return;
-        Edge e = g[u][v];
-        int xr = flower_from[u][e.u];
+        int xr = find_child(u, e.u);
         int pr = get_pr(u, xr);
-        for (int i = 0; i < pr; ++i) {
-            self(self, flower[u][i], flower[u][i ^ 1]);
+        for (int i = 0; i < pr; i += 2) {
+            const Edge fe = flower_edge[u][i];
+            self(self, flower[u][i], fe);
+            self(self, flower[u][i + 1], flip_edge(fe));
         }
-        self(self, xr, v);
+        self(self, xr, e);
         std::rotate(flower[u].begin(), flower[u].begin() + pr, flower[u].end());
+        std::rotate(flower_edge[u].begin(), flower_edge[u].begin() + pr, flower_edge[u].end());
     };
-    auto augment = [&](auto &self, int u, int v) -> void {
-        int xnv = st[match[u]];
-        set_match(set_match, u, v);
+    auto augment = [&](auto &self, int u, const Edge &e) -> void {
+        const Edge old_m = match_edge[u];
+        int xnv = (old_m.w > 0) ? st[old_m.v] : 0;
+        set_match(set_match, u, e);
         if (!xnv) return;
-        set_match(set_match, xnv, st[pa[xnv]]);
-        self(self, st[pa[xnv]], xnv);
+        const Edge pe = pa_edge[xnv];
+        set_match(set_match, xnv, flip_edge(pe));
+        self(self, st[pe.u], pe);
     };
     int vis_t = 0;
     auto get_lca = [&](int u, int v) -> int {
@@ -1545,83 +1666,111 @@ inline std::vector<int> edmonds_blossom_mwpm(int n_v, const std::vector<std::vec
             if (!u) continue;
             if (vis[u] == vis_t) return u;
             vis[u] = vis_t;
-            u = st[match[u]];
-            if (u) u = st[pa[u]];
+            u = (match_edge[u].w > 0) ? st[match_edge[u].v] : 0;
+            if (u) u = st[pa_edge[u].u];
         }
         return 0;
     };
-    auto add_blossom = [&](int u, int lca_b, int v) {
+    auto add_blossom = [&](int u, int lca_b, int v, const Edge &closing_e) {
         int b = N + 1;
         while (b <= n_x && st[b]) ++b;
         if (b > n_x) ++n_x;
-        lab[b] = 0; S[b] = 0;
-        match[b] = match[lca_b];
+        lab[b] = 0;
+        S[b] = 0;
+        blos_parent[b] = 0;
+        match_edge[b] = match_edge[lca_b];
         flower[b].clear();
+        flower_edge[b].clear();
+
+        std::vector<int> nodes_u;
+        std::vector<Edge> edges_u;
+        int x = u;
+        while (x != lca_b) {
+            const Edge me = match_edge[x];
+            int y = st[me.v];
+            const Edge pe = pa_edge[y];
+            nodes_u.push_back(x);
+            nodes_u.push_back(y);
+            edges_u.push_back(me);
+            edges_u.push_back(flip_edge(pe));
+            q_push(q_push, y);
+            x = st[pe.u];
+        }
+        std::reverse(nodes_u.begin(), nodes_u.end());
+        std::reverse(edges_u.begin(), edges_u.end());
+        for (Edge &e : edges_u) e = flip_edge(e);
+
         flower[b].push_back(lca_b);
-        for (int x = u, y; x != lca_b; x = st[pa[y]]) {
+        flower[b].insert(flower[b].end(), nodes_u.begin(), nodes_u.end());
+        flower_edge[b].insert(flower_edge[b].end(), edges_u.begin(), edges_u.end());
+        flower_edge[b].push_back(closing_e);
+
+        x = v;
+        while (x != lca_b) {
+            const Edge me = match_edge[x];
+            int y = st[me.v];
+            const Edge pe = pa_edge[y];
             flower[b].push_back(x);
-            flower[b].push_back(y = st[match[x]]);
+            flower[b].push_back(y);
+            flower_edge[b].push_back(me);
+            flower_edge[b].push_back(flip_edge(pe));
             q_push(q_push, y);
+            x = st[pe.u];
         }
-        std::reverse(flower[b].begin() + 1, flower[b].end());
-        for (int x = v, y; x != lca_b; x = st[pa[y]]) {
-            flower[b].push_back(x);
-            flower[b].push_back(y = st[match[x]]);
-            q_push(q_push, y);
-        }
+
+        for (int ch : flower[b]) blos_parent[ch] = b;
         set_st(set_st, b, b);
-        for (int x = 1; x <= n_x; ++x) g[b][x].w = g[x][b].w = 0;
-        for (int x = 1; x <= N; ++x) flower_from[b][x] = 0;
-        for (int xs : flower[b]) {
-            for (int x = 1; x <= n_x; ++x) {
-                if (g[xs][x].w > 0 && (g[b][x].w == 0 || e_delta(g[xs][x]) < e_delta(g[b][x]))) {
-                    g[b][x] = g[xs][x];
-                    g[x][b] = g[x][xs];
-                }
-            }
-            for (int x = 1; x <= N; ++x) {
-                if (flower_from[xs][x]) flower_from[b][x] = xs;
-            }
-        }
         set_slack(b);
     };
     auto expand_blossom = [&](int b) {
-        for (int ch : flower[b]) set_st(set_st, ch, ch);
-        int p_outer = st[pa[b]];
-        int xr = flower_from[b][g[b][p_outer].u];
+        const Edge p_in = pa_edge[b];
+        int xr = find_child(b, p_in.v);
         int pr = get_pr(b, xr);
+        for (int ch : flower[b]) {
+            blos_parent[ch] = 0;
+            set_st(set_st, ch, ch);
+        }
         for (int i = 0; i < pr; i += 2) {
             int xs = flower[b][i];
             int xns = flower[b][i + 1];
-            pa[xs] = g[xns][xs].u;
-            S[xs] = 1; S[xns] = 0;
-            slack[xs] = 0; set_slack(xns);
-            q_push(q_push, xns);
+            pa_edge[xs] = flip_edge(flower_edge[b][i]);
+            S[xs] = 1;
+            S[xns] = 0;
+            slack_edge[xs] = {0, 0, 0};
         }
-        S[xr] = 1; pa[xr] = pa[b]; slack[xr] = 0;
+        S[xr] = 1;
+        pa_edge[xr] = p_in;
+        slack_edge[xr] = {0, 0, 0};
         for (size_t i = pr + 1; i < flower[b].size(); ++i) {
-            int xs = flower[b][i];
-            S[xs] = -1;
-            set_slack(xs);
+            S[flower[b][i]] = -1;
         }
         st[b] = 0;
+        for (int i = 0; i < pr; i += 2) {
+            int xns = flower[b][i + 1];
+            set_slack(xns);
+            q_push(q_push, xns);
+        }
+        for (size_t i = pr + 1; i < flower[b].size(); ++i) {
+            set_slack(flower[b][i]);
+        }
     };
     auto on_found_edge = [&](const Edge &ed) -> bool {
         int u = st[ed.u], v = st[ed.v];
         if (S[v] == -1) {
-            pa[v] = ed.u;
+            pa_edge[v] = ed;
             S[v] = 1;
-            int nu = st[match[v]];
-            slack[v] = slack[nu] = 0;
+            int nu = st[match_edge[v].v];
+            slack_edge[v] = {0, 0, 0};
+            slack_edge[nu] = {0, 0, 0};
             S[nu] = 0;
             q_push(q_push, nu);
         } else if (S[v] == 0) {
             int b = get_lca(u, v);
             if (b) {
-                add_blossom(u, b, v);
+                add_blossom(u, b, v, ed);
             } else {
-                augment(augment, u, v);
-                augment(augment, v, u);
+                augment(augment, u, ed);
+                augment(augment, v, flip_edge(ed));
                 return true;
             }
         }
@@ -1630,11 +1779,13 @@ inline std::vector<int> edmonds_blossom_mwpm(int n_v, const std::vector<std::vec
 
     auto matching = [&]() -> bool {
         std::fill(S.begin(), S.begin() + n_x + 1, -1);
-        std::fill(slack.begin(), slack.begin() + n_x + 1, 0);
+        std::fill(slack_edge.begin(), slack_edge.begin() + n_x + 1, Edge{0, 0, 0});
         while (!q.empty()) q.pop();
         for (int x = 1; x <= n_x; ++x) {
-            if (st[x] == x && !match[x]) {
-                pa[x] = 0; S[x] = 0; q_push(q_push, x);
+            if (st[x] == x && match_edge[x].w == 0) {
+                pa_edge[x] = {0, 0, 0};
+                S[x] = 0;
+                q_push(q_push, x);
             }
         }
         if (q.empty()) return false;
@@ -1642,12 +1793,14 @@ inline std::vector<int> edmonds_blossom_mwpm(int n_v, const std::vector<std::vec
             while (!q.empty()) {
                 int u = q.front(); q.pop();
                 if (S[st[u]] == 1) continue;
-                for (int v = 1; v <= N; ++v) {
-                    if (g[u][v].w > 0 && st[u] != st[v]) {
-                        if (e_delta(g[u][v]) == 0) {
-                            if (on_found_edge(g[u][v])) return true;
-                        } else {
-                            update_slack(u, st[v]);
+                for (const Edge &e : adj[u]) {
+                    int su = st[e.u];
+                    int sv = st[e.v];
+                    if (su != sv) {
+                        if (e_delta(e) == 0) {
+                            if (on_found_edge(e)) return true;
+                        } else if (S[sv] != 1) {
+                            update_slack(e, sv);
                         }
                     }
                 }
@@ -1657,9 +1810,9 @@ inline std::vector<int> edmonds_blossom_mwpm(int n_v, const std::vector<std::vec
                 if (st[b] == b && S[b] == 1) d = std::min(d, lab[b] >> 1);
             }
             for (int x = 1; x <= n_x; ++x) {
-                if (st[x] == x && slack[x]) {
-                    if (S[x] == -1) d = std::min(d, e_delta(g[slack[x]][x]));
-                    else if (S[x] == 0) d = std::min(d, e_delta(g[slack[x]][x]) >> 1);
+                if (st[x] == x && slack_edge[x].w > 0) {
+                    if (S[x] == -1) d = std::min(d, e_delta(slack_edge[x]));
+                    else if (S[x] == 0) d = std::min(d, e_delta(slack_edge[x]) >> 1);
                 }
             }
             for (int u = 1; u <= N; ++u) {
@@ -1681,8 +1834,8 @@ inline std::vector<int> edmonds_blossom_mwpm(int n_v, const std::vector<std::vec
             }
             q = std::queue<int>();
             for (int x = 1; x <= n_x; ++x) {
-                if (st[x] == x && slack[x] && st[slack[x]] != x && e_delta(g[slack[x]][x]) == 0) {
-                    if (on_found_edge(g[slack[x]][x])) return true;
+                if (st[x] == x && slack_edge[x].w > 0 && st[slack_edge[x].u] != x && e_delta(slack_edge[x]) == 0) {
+                    if (on_found_edge(slack_edge[x])) return true;
                 }
             }
             for (int b = N + 1; b <= n_x; ++b) {
@@ -1692,11 +1845,47 @@ inline std::vector<int> edmonds_blossom_mwpm(int n_v, const std::vector<std::vec
     };
 
     while (matching()) {}
+    if (out_W_TOP) *out_W_TOP = W_TOP;
+    if (out_lab) {
+        out_lab->resize(N);
+        for (int i = 1; i <= N; ++i) (*out_lab)[i - 1] = lab[i];
+    }
+    if (out_blossom_id) {
+        out_blossom_id->assign(N, 0);
+        for (int i = 1; i <= N; ++i) {
+            if (st[i] > N && lab[st[i]] > 0) (*out_blossom_id)[i - 1] = st[i];
+        }
+    }
     std::vector<int> res(N, -1);
     for (int i = 1; i <= N; ++i) {
-        if (match[i] > 0) res[i - 1] = match[i] - 1;
+        if (match_edge[i].w > 0) res[i - 1] = match_edge[i].v - 1;
     }
     return res;
+}
+
+inline std::vector<int> edmonds_blossom_mwpm_duals(
+    int n_v,
+    const std::vector<std::vector<int64_t>> &cost_mat,
+    int64_t *out_W_TOP = nullptr,
+    std::vector<int64_t> *out_lab = nullptr,
+    std::vector<int> *out_blossom_id = nullptr
+) {
+    const int64_t INF_EDGE = (1LL << 45);
+    std::vector<SparseCostEdge> edges;
+    edges.reserve(static_cast<size_t>(n_v) * 8 + 16);
+    for (int i = 0; i < n_v; ++i) {
+        for (int j = i + 1; j < n_v; ++j) {
+            if (cost_mat[i][j] < 0) throw std::runtime_error("edmonds_blossom_mwpm negative cost");
+            if (cost_mat[i][j] < INF_EDGE) {
+                edges.push_back({i, j, cost_mat[i][j]});
+            }
+        }
+    }
+    return edmonds_blossom_mwpm_sparse(n_v, edges, out_W_TOP, out_lab, out_blossom_id);
+}
+
+inline std::vector<int> edmonds_blossom_mwpm(int n_v, const std::vector<std::vector<int64_t>> &cost_mat) {
+    return edmonds_blossom_mwpm_duals(n_v, cost_mat, nullptr, nullptr, nullptr);
 }
 
 // ---------- MWPM Graph Builder (Hyperedge Splitting + Boundary Dijkstra) ----------
@@ -1857,33 +2046,15 @@ inline MwpmGraph build_mwpm_graph(const SparseDem &dem) {
     return g;
 }
 
-inline std::vector<uint64_t> decode_shot_mwpm(
+inline std::vector<uint64_t> decode_shot_mwpm_exact_fallback(
     const MwpmGraph &g,
-    const std::vector<uint8_t> &syn,
+    const std::vector<int> &defects,
     SolverWorkspace &wb
 ) {
-    const int now = g.n_obs_words;
-    std::vector<uint64_t> obs_out(now, 0ULL);
-    if (!g.graph_ready || g.n_dets == 0) return obs_out;
-
-    const int64_t INF_EDGE = (1LL << 45);
-    std::vector<int> defects;
-    defects.reserve(256);
-    std::vector<int> det_to_def_idx(g.n_dets, -1);
-    for (int d = 0; d < g.n_dets; ++d) {
-        if (syn[d]) {
-            det_to_def_idx[d] = static_cast<int>(defects.size());
-            defects.push_back(d);
-        }
-    }
     const int c = static_cast<int>(defects.size());
-    if (c == 0) return obs_out;
-    if (c == 1) {
-        if (g.bnd_w[defects[0]] < INF_EDGE) {
-            for (int w = 0; w < now; ++w) obs_out[w] ^= g.bnd_obs[defects[0]][w];
-        }
-        return obs_out;
-    }
+    const int now = g.n_obs_words;
+    const int64_t INF_EDGE = (1LL << 45);
+    std::vector<uint64_t> obs_out(now, 0ULL);
 
     int64_t max_active_bnd = 0;
     for (int d : defects) {
@@ -1900,12 +2071,12 @@ inline std::vector<uint64_t> decode_shot_mwpm(
         wb.parent_edge_idx.assign(g.n_dets, -1);
     }
 
-    struct PairEdge {
+    struct PairEdgeF {
         int i = 0, j = 0;
         int64_t w = 0;
         std::vector<uint64_t> obs;
     };
-    std::vector<PairEdge> pair_edges;
+    std::vector<PairEdgeF> pair_edges;
     std::vector<std::vector<int>> def_adj(c);
 
     using PNode = std::pair<int64_t, int>;
@@ -1931,7 +2102,7 @@ inline std::vector<uint64_t> decode_shot_mwpm(
             if (d != wb.dist_arr[u]) continue;
             if (d >= cut) break;
 
-            int j = det_to_def_idx[u];
+            int j = wb.mwpm_det_to_def[u];
             if (j > i) {
                 int64_t bsum = (g.bnd_w[src] >= INF_EDGE || g.bnd_w[u] >= INF_EDGE)
                                    ? INF_EDGE
@@ -1975,8 +2146,7 @@ inline std::vector<uint64_t> decode_shot_mwpm(
     }
 
     std::vector<uint8_t> cl_vis(c, 0);
-    std::vector<int> cl_nodes, q_cl;
-    std::vector<int> global_to_local(c, -1);
+    std::vector<int> cl_nodes, q_cl, global_to_local(c, -1);
 
     for (int i = 0; i < c; ++i) {
         if (cl_vis[i]) continue;
@@ -2018,7 +2188,7 @@ inline std::vector<uint64_t> decode_shot_mwpm(
 
         for (int a = 0; a < s; ++a) global_to_local[cl_nodes[a]] = a;
         std::vector<std::vector<int64_t>> cost_mat(2 * s, std::vector<int64_t>(2 * s, INF_EDGE));
-        std::vector<std::vector<const PairEdge *>> ptr_mat(s, std::vector<const PairEdge *>(s, nullptr));
+        std::vector<std::vector<const PairEdgeF *>> ptr_mat(s, std::vector<const PairEdgeF *>(s, nullptr));
 
         for (int a = 0; a < s; ++a) {
             int u = cl_nodes[a];
@@ -2053,6 +2223,577 @@ inline std::vector<uint64_t> decode_shot_mwpm(
         }
         for (int a = 0; a < s; ++a) global_to_local[cl_nodes[a]] = -1;
     }
+    return obs_out;
+}
+
+inline std::vector<uint64_t> decode_shot_mwpm(
+    const MwpmGraph &g,
+    const std::vector<uint8_t> &syn,
+    SolverWorkspace &wb,
+    int /*k_near*/ = 16
+) {
+    const int now = g.n_obs_words;
+    std::vector<uint64_t> obs_out(now, 0ULL);
+    if (!g.graph_ready || g.n_dets == 0) return obs_out;
+
+    const int64_t INF_EDGE = (1LL << 45);
+    std::vector<int> defects;
+    defects.reserve(256);
+
+    if (static_cast<int>(wb.mwpm_det_to_def.size()) < g.n_dets) {
+        wb.mwpm_det_to_def.assign(g.n_dets, -1);
+    }
+    for (int d = 0; d < g.n_dets; ++d) {
+        if (syn[d]) {
+            wb.mwpm_det_to_def[d] = static_cast<int>(defects.size());
+            defects.push_back(d);
+        }
+    }
+    const int c = static_cast<int>(defects.size());
+    if (c == 0) return obs_out;
+    if (c == 1) {
+        if (g.bnd_w[defects[0]] < INF_EDGE) {
+            for (int w = 0; w < now; ++w) obs_out[w] ^= g.bnd_obs[defects[0]][w];
+        }
+        wb.mwpm_det_to_def[defects[0]] = -1;
+        return obs_out;
+    }
+
+    auto cleanup_det_map = [&]() {
+        for (int d : defects) wb.mwpm_det_to_def[d] = -1;
+    };
+
+    bool any_inf_bnd = false;
+    for (int d : defects) {
+        if (g.bnd_w[d] >= INF_EDGE) {
+            any_inf_bnd = true;
+            break;
+        }
+    }
+    if (any_inf_bnd) {
+        obs_out = decode_shot_mwpm_exact_fallback(g, defects, wb);
+        cleanup_det_map();
+        return obs_out;
+    }
+
+    if (static_cast<int>(wb.dist_arr.size()) < g.n_dets) {
+        wb.dist_arr.assign(g.n_dets, INF_EDGE);
+        wb.parent_det.assign(g.n_dets, -1);
+        wb.parent_edge_idx.assign(g.n_dets, -1);
+    }
+    if (static_cast<int>(wb.mwpm_r2.size()) < g.n_dets) {
+        wb.mwpm_r2.assign(g.n_dets, 0);
+        wb.mwpm_owner.assign(g.n_dets, -1);
+    }
+    const size_t obs_acc_req = static_cast<size_t>(g.n_dets) * now;
+    if (wb.mwpm_obs_acc.size() < obs_acc_req) {
+        wb.mwpm_obs_acc.assign(obs_acc_req, 0ULL);
+    }
+
+    struct PairEdge {
+        int i = 0, j = 0;
+        int64_t w = 0;
+        std::vector<uint64_t> obs;
+    };
+    std::vector<PairEdge> pair_edges;
+    std::vector<std::vector<int>> def_adj(c);
+    std::unordered_map<uint64_t, int> edge_idx_map;
+    edge_idx_map.reserve(static_cast<size_t>(c) * 16 + 16);
+
+    auto upsert_pair_edge = [&](int p, int q, int64_t w_cand, std::vector<uint64_t> &&pobs, bool &changed) {
+        int a = std::min(p, q);
+        int b = std::max(p, q);
+        if (w_cand >= g.bnd_w[defects[a]] + g.bnd_w[defects[b]]) return;
+        uint64_t ekey = (static_cast<uint64_t>(a) << 32) | static_cast<uint32_t>(b);
+        auto it = edge_idx_map.find(ekey);
+        if (it == edge_idx_map.end()) {
+            int eid = static_cast<int>(pair_edges.size());
+            pair_edges.push_back({a, b, w_cand, std::move(pobs)});
+            def_adj[a].push_back(eid);
+            def_adj[b].push_back(eid);
+            edge_idx_map.emplace(ekey, eid);
+            changed = true;
+        } else if (w_cand < pair_edges[it->second].w) {
+            pair_edges[it->second].w = w_cand;
+            pair_edges[it->second].obs = std::move(pobs);
+            changed = true;
+        }
+    };
+
+    // Step A: Single-Pass Multi-Source Voronoi Greedy Init
+    {
+        struct VorColl {
+            int a = 0, b = 0;
+            int64_t w = 0;
+            std::vector<uint64_t> obs;
+        };
+        std::vector<VorColl> vor_colls;
+        using PNode = std::pair<int64_t, int>;
+        std::priority_queue<PNode, std::vector<PNode>, std::greater<PNode>> min_pq;
+        wb.mwpm_touched.clear();
+
+        for (int i = 0; i < c; ++i) {
+            int d = defects[i];
+            if (g.bnd_w[d] > 0) {
+                wb.dist_arr[d] = 0;
+                wb.mwpm_owner[d] = i;
+                std::fill_n(&wb.mwpm_obs_acc[static_cast<size_t>(d) * now], now, 0ULL);
+                wb.mwpm_touched.push_back(d);
+                min_pq.push({0, d});
+            }
+        }
+
+        while (!min_pq.empty()) {
+            auto [d, u] = min_pq.top();
+            min_pq.pop();
+            if (d != wb.dist_arr[u]) continue;
+            const int p = wb.mwpm_owner[u];
+            const int64_t bp = g.bnd_w[defects[p]];
+            if (d >= bp) continue;
+            const uint64_t *obs_u = &wb.mwpm_obs_acc[static_cast<size_t>(u) * now];
+
+            for (const auto &ed : g.adj[u]) {
+                int64_t nd = d + ed.weight;
+                int v = ed.to;
+                int q = wb.mwpm_owner[v];
+                if (q >= 0 && q != p) {
+                    int64_t w_cand = nd + wb.dist_arr[v];
+                    int64_t bsum = bp + g.bnd_w[defects[q]];
+                    if (w_cand < bsum) {
+                        std::vector<uint64_t> cobs(now, 0ULL);
+                        const uint64_t *obs_v = &wb.mwpm_obs_acc[static_cast<size_t>(v) * now];
+                        for (int w = 0; w < now; ++w) {
+                            cobs[w] = obs_u[w] ^ ed.obs_words[w] ^ obs_v[w];
+                        }
+                        vor_colls.push_back({std::min(p, q), std::max(p, q), w_cand, std::move(cobs)});
+                    }
+                }
+                if (nd < bp && nd < wb.dist_arr[v]) {
+                    if (wb.mwpm_owner[v] < 0) wb.mwpm_touched.push_back(v);
+                    wb.dist_arr[v] = nd;
+                    wb.mwpm_owner[v] = p;
+                    uint64_t *obs_v = &wb.mwpm_obs_acc[static_cast<size_t>(v) * now];
+                    for (int w = 0; w < now; ++w) obs_v[w] = obs_u[w] ^ ed.obs_words[w];
+                    min_pq.push({nd, v});
+                }
+            }
+        }
+
+        for (int td : wb.mwpm_touched) {
+            wb.dist_arr[td] = INF_EDGE;
+            wb.mwpm_owner[td] = -1;
+            std::fill_n(&wb.mwpm_obs_acc[static_cast<size_t>(td) * now], now, 0ULL);
+        }
+        wb.mwpm_touched.clear();
+
+        if (!vor_colls.empty()) {
+            std::sort(vor_colls.begin(), vor_colls.end(), [](const VorColl &x, const VorColl &y) {
+                if (x.w != y.w) return x.w < y.w;
+                if (x.a != y.a) return x.a < y.a;
+                return x.b < y.b;
+            });
+            std::vector<uint8_t> paired(c, 0);
+            std::unordered_set<uint64_t> seen_vor;
+            seen_vor.reserve(vor_colls.size() * 2 + 16);
+            std::vector<size_t> dedup_idxs;
+            dedup_idxs.reserve(vor_colls.size());
+            for (size_t idx = 0; idx < vor_colls.size(); ++idx) {
+                uint64_t key = (static_cast<uint64_t>(vor_colls[idx].a) << 32) | static_cast<uint32_t>(vor_colls[idx].b);
+                if (seen_vor.insert(key).second) {
+                    dedup_idxs.push_back(idx);
+                }
+            }
+            for (size_t idx : dedup_idxs) {
+                auto &vc = vor_colls[idx];
+                if (!paired[vc.a] && !paired[vc.b]) {
+                    paired[vc.a] = 1;
+                    paired[vc.b] = 1;
+                    bool dum = false;
+                    upsert_pair_edge(vc.a, vc.b, vc.w, std::move(vc.obs), dum);
+                }
+            }
+        }
+    }
+
+    // Step B: Exact Dual-Certified Iterative Cluster Solver + Single-Pass Violation Oracle
+    std::vector<uint8_t> cl_vis(c, 0);
+    std::vector<int> cl_nodes, q_cl, global_to_local(c, -1);
+    std::vector<int64_t> y2(c, 0);
+    std::vector<uint8_t> dirty(c, 1);
+    std::vector<uint8_t> is_comp_rep(c, 0);
+    std::vector<std::vector<uint64_t>> comp_obs_cache(c, std::vector<uint64_t>(now, 0ULL));
+    std::vector<std::vector<int>> comp_blos_chords;
+    std::unordered_set<std::vector<int>, VecIntHash> explored_blos_groups;
+
+    auto explore_blossom_group = [&](const std::vector<int> &group_defs, bool &added_edge) {
+        int64_t max_y2_B = 0;
+        int64_t max_bnd_B = 0;
+        std::vector<uint8_t> in_B(c, 0);
+        for (int u : group_defs) {
+            in_B[u] = 1;
+            max_y2_B = std::max(max_y2_B, y2[u]);
+            max_bnd_B = std::max(max_bnd_B, g.bnd_w[defects[u]]);
+        }
+        using PNode = std::pair<int64_t, int>;
+        std::priority_queue<PNode, std::vector<PNode>, std::greater<PNode>> pq;
+        for (int p : group_defs) {
+            const int src = defects[p];
+            int64_t y_cut = (y2[p] + max_y2_B > 0) ? ((y2[p] + max_y2_B + 1) / 2 + 1) : 1;
+            int64_t cut = std::min(g.bnd_w[src] + max_bnd_B, y_cut);
+            wb.touched.clear();
+            while (!pq.empty()) pq.pop();
+
+            wb.dist_arr[src] = 0;
+            wb.parent_det[src] = -1;
+            wb.parent_edge_idx[src] = -1;
+            wb.touched.push_back(src);
+            pq.push({0, src});
+
+            while (!pq.empty()) {
+                auto [d, u] = pq.top();
+                pq.pop();
+                if (d != wb.dist_arr[u]) continue;
+                if (d >= cut) break;
+
+                int q = wb.mwpm_det_to_def[u];
+                if (q >= 0 && q != p && in_B[q]) {
+                    int64_t bsum = g.bnd_w[src] + g.bnd_w[u];
+                    if (d < bsum) {
+                        std::vector<uint64_t> pobs(now, 0ULL);
+                        int cur = u;
+                        while (wb.parent_det[cur] >= 0) {
+                            int par = wb.parent_det[cur];
+                            int ei = wb.parent_edge_idx[cur];
+                            const auto &ew = g.adj[par][ei].obs_words;
+                            for (int w = 0; w < now; ++w) pobs[w] ^= ew[w];
+                            cur = par;
+                        }
+                        bool ch = false;
+                        upsert_pair_edge(p, q, d, std::move(pobs), ch);
+                        if (ch) {
+                            dirty[p] = 1;
+                            dirty[q] = 1;
+                            added_edge = true;
+                        }
+                    }
+                }
+                const int deg = static_cast<int>(g.adj[u].size());
+                for (int ei = 0; ei < deg; ++ei) {
+                    const auto &ed = g.adj[u][ei];
+                    int64_t nd = d + ed.weight;
+                    if (nd >= cut) continue;
+                    if (nd < wb.dist_arr[ed.to]) {
+                        if (wb.dist_arr[ed.to] >= INF_EDGE) wb.touched.push_back(ed.to);
+                        wb.dist_arr[ed.to] = nd;
+                        wb.parent_det[ed.to] = u;
+                        wb.parent_edge_idx[ed.to] = ei;
+                        pq.push({nd, ed.to});
+                    }
+                }
+            }
+            for (int td : wb.touched) {
+                wb.dist_arr[td] = INF_EDGE;
+                wb.parent_det[td] = -1;
+                wb.parent_edge_idx[td] = -1;
+            }
+        }
+    };
+
+    bool converged = false;
+    for (int iter = 0; iter < 64; ++iter) {
+        std::fill(cl_vis.begin(), cl_vis.end(), 0);
+        comp_blos_chords.clear();
+
+        for (int i = 0; i < c; ++i) {
+            if (cl_vis[i]) continue;
+            cl_nodes.clear();
+            q_cl.clear();
+            cl_vis[i] = 1;
+            q_cl.push_back(i);
+            bool any_dirty = dirty[i] != 0;
+            for (size_t h = 0; h < q_cl.size(); ++h) {
+                int u = q_cl[h];
+                cl_nodes.push_back(u);
+                if (dirty[u]) any_dirty = true;
+                for (int eid : def_adj[u]) {
+                    int v = (pair_edges[eid].i == u) ? pair_edges[eid].j : pair_edges[eid].i;
+                    if (!cl_vis[v]) {
+                        cl_vis[v] = 1;
+                        q_cl.push_back(v);
+                    }
+                }
+            }
+
+            if (!any_dirty) continue;
+
+            for (int u : cl_nodes) {
+                dirty[u] = 0;
+                is_comp_rep[u] = 0;
+            }
+            const int rep = cl_nodes[0];
+            is_comp_rep[rep] = 1;
+            std::vector<uint64_t> &c_obs = comp_obs_cache[rep];
+            std::fill(c_obs.begin(), c_obs.end(), 0ULL);
+
+            const int s = static_cast<int>(cl_nodes.size());
+            if (s == 1) {
+                int u = cl_nodes[0];
+                int d_idx = defects[u];
+                y2[u] = 2 * g.bnd_w[d_idx];
+                for (int w = 0; w < now; ++w) c_obs[w] ^= g.bnd_obs[d_idx][w];
+                continue;
+            }
+            if (s == 2) {
+                int u = cl_nodes[0], v = cl_nodes[1];
+                int64_t bu = g.bnd_w[defects[u]];
+                int64_t bv = g.bnd_w[defects[v]];
+                int64_t best_w = INF_EDGE;
+                const PairEdge *best_pe = nullptr;
+                for (int eid : def_adj[u]) {
+                    const auto &pe = pair_edges[eid];
+                    if ((pe.i == u && pe.j == v) || (pe.i == v && pe.j == u)) {
+                        if (pe.w < best_w) {
+                            best_w = pe.w;
+                            best_pe = &pe;
+                        }
+                    }
+                }
+                if (best_pe != nullptr && best_w < bu + bv) {
+                    for (int w = 0; w < now; ++w) c_obs[w] ^= best_pe->obs[w];
+                    int64_t y2u = std::min(2 * bu, best_w);
+                    if (2 * best_w - y2u > 2 * bv) y2u = 2 * best_w - 2 * bv;
+                    y2[u] = y2u;
+                    y2[v] = 2 * best_w - y2u;
+                } else {
+                    y2[u] = 2 * bu;
+                    y2[v] = 2 * bv;
+                    for (int w = 0; w < now; ++w) {
+                        c_obs[w] ^= g.bnd_obs[defects[u]][w] ^ g.bnd_obs[defects[v]][w];
+                    }
+                }
+                continue;
+            }
+
+            // s >= 3: Exact sparse twin-graph max-profit formulation
+            for (int a = 0; a < s; ++a) global_to_local[cl_nodes[a]] = a;
+            int64_t max_P = 1;
+            for (int a = 0; a < s; ++a) {
+                int u = cl_nodes[a];
+                int64_t bu = g.bnd_w[defects[u]];
+                for (int eid : def_adj[u]) {
+                    const auto &pe = pair_edges[eid];
+                    if (pe.i != u) continue;
+                    int b = global_to_local[pe.j];
+                    int64_t bv = g.bnd_w[defects[pe.j]];
+                    if (pe.w < bu + bv) {
+                        max_P = std::max(max_P, bu + bv - pe.w);
+                    }
+                    (void)b;
+                }
+            }
+
+            std::vector<SparseCostEdge> sedges;
+            sedges.reserve(static_cast<size_t>(s) * 4);
+            for (int a = 0; a < s; ++a) {
+                int u = cl_nodes[a];
+                int64_t bu = g.bnd_w[defects[u]];
+                for (int eid : def_adj[u]) {
+                    const auto &pe = pair_edges[eid];
+                    if (pe.i != u) continue;
+                    int b = global_to_local[pe.j];
+                    int64_t bv = g.bnd_w[defects[pe.j]];
+                    int64_t p_ab = bu + bv - pe.w;
+                    if (p_ab > 0) {
+                        int64_t tc = max_P - p_ab;
+                        sedges.push_back({a, b, tc});
+                        sedges.push_back({s + a, s + b, tc});
+                    }
+                }
+                sedges.push_back({a, s + a, max_P});
+            }
+            int64_t w_top = 0;
+            std::vector<int64_t> lab;
+            std::vector<int> blos_id;
+            std::vector<int> m = edmonds_blossom_mwpm_sparse(2 * s, sedges, &w_top, &lab, &blos_id);
+            const int64_t C0 = w_top - max_P;
+            std::unordered_map<int, std::vector<int>> local_blos;
+            for (int a = 0; a < s; ++a) {
+                int u = cl_nodes[a];
+                int64_t u2 = ((lab[a] + lab[s + a]) >> 1) - C0;
+                int d_idx = defects[u];
+                int64_t b2 = 2 * g.bnd_w[d_idx];
+                y2[u] = std::min(b2, b2 - u2);
+                int ma = m[a];
+                if (ma >= s) {
+                    for (int w = 0; w < now; ++w) c_obs[w] ^= g.bnd_obs[d_idx][w];
+                } else if (ma > a) {
+                    int target_u = cl_nodes[ma];
+                    for (int eid : def_adj[u]) {
+                        const auto &pe = pair_edges[eid];
+                        int v = (pe.i == u) ? pe.j : pe.i;
+                        if (v == target_u) {
+                            for (int w = 0; w < now; ++w) c_obs[w] ^= pe.obs[w];
+                            break;
+                        }
+                    }
+                }
+                if (blos_id[a] != 0) local_blos[blos_id[a]].push_back(u);
+                if (blos_id[s + a] != 0 && blos_id[s + a] != blos_id[a]) {
+                    local_blos[blos_id[s + a]].push_back(u);
+                }
+            }
+            for (auto &kv : local_blos) {
+                if (kv.second.size() >= 2) {
+                    std::sort(kv.second.begin(), kv.second.end());
+                    kv.second.erase(std::unique(kv.second.begin(), kv.second.end()), kv.second.end());
+                    if (kv.second.size() >= 2) {
+                        comp_blos_chords.push_back(std::move(kv.second));
+                    }
+                }
+            }
+            for (int a = 0; a < s; ++a) global_to_local[cl_nodes[a]] = -1;
+        }
+
+        bool added_edge = false;
+        for (const auto &bg : comp_blos_chords) {
+            if (explored_blos_groups.insert(bg).second) {
+                explore_blossom_group(bg, added_edge);
+            }
+        }
+
+        // Single-Pass Exact Dual-Violation Oracle (doubled weights 2*w, max-heap R2)
+        struct ViolCand {
+            int p = 0, q = 0;
+            int64_t w_cand = 0;
+            int64_t viol = 0;
+            std::vector<uint64_t> obs;
+        };
+        std::vector<ViolCand> cands;
+        using PNode = std::pair<int64_t, int>;
+        std::priority_queue<PNode> max_pq;
+        wb.mwpm_touched.clear();
+
+        for (int i = 0; i < c; ++i) {
+            if (y2[i] > 0) {
+                int d = defects[i];
+                wb.mwpm_r2[d] = y2[i];
+                wb.mwpm_owner[d] = i;
+                std::fill_n(&wb.mwpm_obs_acc[static_cast<size_t>(d) * now], now, 0ULL);
+                wb.mwpm_touched.push_back(d);
+                max_pq.push({y2[i], d});
+            }
+        }
+
+        while (!max_pq.empty()) {
+            auto [rem, u] = max_pq.top();
+            max_pq.pop();
+            if (rem != wb.mwpm_r2[u]) continue;
+            const int p = wb.mwpm_owner[u];
+            const uint64_t *obs_u = &wb.mwpm_obs_acc[static_cast<size_t>(u) * now];
+
+            int k = wb.mwpm_det_to_def[u];
+            if (k >= 0 && k != p && rem + y2[k] > 0) {
+                int64_t dist2 = y2[p] - rem;
+                int64_t w_cand = dist2 >> 1;
+                int64_t viol = (y2[p] + y2[k]) - dist2;
+                int a = std::min(p, k), b = std::max(p, k);
+                if (viol > 0 && w_cand < g.bnd_w[defects[a]] + g.bnd_w[defects[b]]) {
+                    std::vector<uint64_t> cobs(obs_u, obs_u + now);
+                    cands.push_back({a, b, w_cand, viol, std::move(cobs)});
+                }
+            }
+
+            for (const auto &ed : g.adj[u]) {
+                const int v = ed.to;
+                const int q = wb.mwpm_owner[v];
+                if (q >= 0 && q != p && rem + wb.mwpm_r2[v] > 2 * ed.weight) {
+                    int64_t dist2 = (y2[p] - rem) + (y2[q] - wb.mwpm_r2[v]) + 2 * ed.weight;
+                    int64_t w_cand = dist2 >> 1;
+                    int64_t viol = (y2[p] + y2[q]) - dist2;
+                    int a = std::min(p, q), b = std::max(p, q);
+                    if (viol > 0 && w_cand < g.bnd_w[defects[a]] + g.bnd_w[defects[b]]) {
+                        std::vector<uint64_t> cobs(now, 0ULL);
+                        const uint64_t *obs_v = &wb.mwpm_obs_acc[static_cast<size_t>(v) * now];
+                        for (int w = 0; w < now; ++w) {
+                            cobs[w] = obs_u[w] ^ ed.obs_words[w] ^ obs_v[w];
+                        }
+                        cands.push_back({a, b, w_cand, viol, std::move(cobs)});
+                    }
+                }
+                int64_t nrem = rem - 2 * ed.weight;
+                if (nrem > wb.mwpm_r2[v]) {
+                    if (wb.mwpm_owner[v] < 0) wb.mwpm_touched.push_back(v);
+                    wb.mwpm_r2[v] = nrem;
+                    wb.mwpm_owner[v] = p;
+                    uint64_t *obs_v = &wb.mwpm_obs_acc[static_cast<size_t>(v) * now];
+                    for (int w = 0; w < now; ++w) obs_v[w] = obs_u[w] ^ ed.obs_words[w];
+                    max_pq.push({nrem, v});
+                }
+            }
+        }
+
+        for (int td : wb.mwpm_touched) {
+            wb.mwpm_r2[td] = 0;
+            wb.mwpm_owner[td] = -1;
+            std::fill_n(&wb.mwpm_obs_acc[static_cast<size_t>(td) * now], now, 0ULL);
+        }
+        wb.mwpm_touched.clear();
+
+        if (!cands.empty()) {
+            std::vector<ViolCand> filtered;
+            filtered.reserve(cands.size());
+            for (auto &cd : cands) {
+                uint64_t ekey = (static_cast<uint64_t>(cd.p) << 32) | static_cast<uint32_t>(cd.q);
+                auto it = edge_idx_map.find(ekey);
+                if (it == edge_idx_map.end() || cd.w_cand < pair_edges[it->second].w) {
+                    filtered.push_back(std::move(cd));
+                }
+            }
+            if (!filtered.empty()) {
+                std::sort(filtered.begin(), filtered.end(), [](const ViolCand &x, const ViolCand &y) {
+                    if (x.viol != y.viol) return x.viol > y.viol;
+                    if (x.w_cand != y.w_cand) return x.w_cand < y.w_cand;
+                    if (x.p != y.p) return x.p < y.p;
+                    return x.q < y.q;
+                });
+                std::unordered_set<uint64_t> seen_pairs;
+                seen_pairs.reserve(filtered.size() * 2 + 16);
+                std::vector<int> deg_added(c, 0);
+                int added_cnt = 0;
+                for (auto &cd : filtered) {
+                    uint64_t ekey = (static_cast<uint64_t>(cd.p) << 32) | static_cast<uint32_t>(cd.q);
+                    if (!seen_pairs.insert(ekey).second) continue;
+                    if (added_cnt == 0 || (deg_added[cd.p] < 2 && deg_added[cd.q] < 2)) {
+                        bool ch = false;
+                        upsert_pair_edge(cd.p, cd.q, cd.w_cand, std::move(cd.obs), ch);
+                        if (ch) {
+                            deg_added[cd.p]++;
+                            deg_added[cd.q]++;
+                            dirty[cd.p] = 1;
+                            dirty[cd.q] = 1;
+                            added_edge = true;
+                            added_cnt++;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!added_edge) {
+            for (int i = 0; i < c; ++i) {
+                if (is_comp_rep[i]) {
+                    for (int w = 0; w < now; ++w) obs_out[w] ^= comp_obs_cache[i][w];
+                }
+            }
+            converged = true;
+            break;
+        }
+    }
+
+    if (!converged) {
+        obs_out = decode_shot_mwpm_exact_fallback(g, defects, wb);
+    }
+    cleanup_det_map();
     return obs_out;
 }
 
@@ -2157,7 +2898,7 @@ inline std::vector<uint64_t> decode_shot(
     const SolverOptions &opts,
     SolverWorkspace &wb
 ) {
-    if (opts.mode == "mwpm") return decode_shot_mwpm(state.mwpm_graph, syn, wb);
+    if (opts.mode == "mwpm") return decode_shot_mwpm(state.mwpm_graph, syn, wb, opts.mwpm_k_near);
     const SparseDem *active_dem = &dem;
     const std::vector<uint8_t> *active_syn = &syn;
     if (state.use_projected_dem) {
