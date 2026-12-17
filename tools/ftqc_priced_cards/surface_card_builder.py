@@ -830,7 +830,7 @@ def build_surface_ppm_x(d: int, basis: str, *, dual_witness: bool = False) -> st
     return "\n".join(lines)
 
 
-def build_surface_inj(d: int, basis: str, *, r_ps: int = 2) -> Tuple[str, List[int]]:
+def build_surface_inj(d: int, basis: str, *, r_ps: int = 2, ps_radius: int = 6) -> Tuple[str, List[int]]:
     """Build Claim 02-R post-selected INJ circuit (r_in=0, r_ps growth/ps rounds, r_out=d rounds).
     Returns (circuit_text, postselect_detector_indices).
     """
@@ -919,17 +919,21 @@ def build_surface_inj(d: int, basis: str, *, r_ps: int = 2) -> Tuple[str, List[i
         sups = [data[(lx + ox_, ly + oy_)] for ox_, oy_ in offs if (lx + ox_, ly + oy_) in data]
         if all(q in r_z_set for q in sups):
             lines.append(f"DETECTOR rec[{hist[0][aq] - nm}]")
-            ps_dets.append(det_idx); det_idx += 1
+            if max(lx, ly) <= ps_radius:
+                ps_dets.append(det_idx)
+            det_idx += 1
     for lx, ly, aq in xm:
         sups = [data[(lx + ox_, ly + oy_)] for ox_, oy_ in offs if (lx + ox_, ly + oy_) in data]
         if all(q in r_x_set for q in sups):
             lines.append(f"DETECTOR rec[{hist[0][aq] - nm}]")
-            ps_dets.append(det_idx); det_idx += 1
+            if max(lx, ly) <= ps_radius:
+                ps_dets.append(det_idx)
+            det_idx += 1
 
     for t in range(1, total_rounds):
-        for _, _, aq in zm + xm:
+        for lx, ly, aq in zm + xm:
             lines.append(f"DETECTOR rec[{hist[t][aq] - nm}] rec[{hist[t - 1][aq] - nm}]")
-            if t < r_ps:
+            if t < r_ps and max(lx, ly) <= ps_radius:
                 ps_dets.append(det_idx)
             det_idx += 1
 
@@ -959,6 +963,7 @@ def export_surface_card(
     anchor_shots: int = 2_000,
     anchors: Sequence[str] | None = None,
     r_ps: int = 2,
+    ps_radius: int = 6,
 ) -> Path:
     """Export a complete standalone rotated surface-code Price Card directory."""
     import sys
@@ -997,8 +1002,8 @@ def export_surface_card(
         "ppm_x_x": ("X", build_surface_ppm_x(d, "X"), False, ["XX", "XI", "IX"], d, d),
         "ppm_x_x_wit": ("X", build_surface_ppm_x(d, "X", dual_witness=True), False, ["XX", "II"], d, d),
     }
-    inj_z_txt, inj_z_ps = build_surface_inj(d, "Z", r_ps=r_ps)
-    inj_x_txt, inj_x_ps = build_surface_inj(d, "X", r_ps=r_ps)
+    inj_z_txt, inj_z_ps = build_surface_inj(d, "Z", r_ps=r_ps, ps_radius=ps_radius)
+    inj_x_txt, inj_x_ps = build_surface_inj(d, "X", r_ps=r_ps, ps_radius=ps_radius)
     specs["inj_z"] = ("Z", inj_z_txt, True, ["Z"], 0, d)
     specs["inj_x"] = ("X", inj_x_txt, True, ["X"], 0, d)
 
