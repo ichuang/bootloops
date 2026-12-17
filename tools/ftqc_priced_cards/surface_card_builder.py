@@ -578,21 +578,32 @@ def build_surface_ppm_in_dual(d: int, basis: str) -> str:
     return "\n".join(lines)
 
 
-def build_surface_ppm_x(d: int, basis: str, *, dual_witness: bool = False) -> str:
+def build_surface_ppm_x(d: int, basis: str, *, dual_witness: bool = False, d_b: int | None = None, projective_interface: bool = False,
+                        encode_complement: bool = False) -> str:
     """Build 2-patch PPM_X (Z1*Z2 or X1*X2) across an adjacent routing tile R (3*d x d merged).
 
     For basis='Z': P1 at (0,0), R (mirrored_y) at (0, 2d), P2 at (0, 4d).
     For basis='X': P1 at (0,0), R (mirrored_x) at (2d, 0), P2 at (4d, 0).
     """
+    d_b = d if d_b is None else d_b
+    if encode_complement and not projective_interface:
+        raise ValueError("Complement encoding requires a projective interface")
+    if projective_interface and basis != "Z":
+        raise ValueError("The projective interface currently supports ZZ only")
+    if d_b != d and (basis != "Z" or d_b < 3 or d_b % 2 == 0 or d_b > d or d % 2 == 0):
+        raise ValueError("Mixed patches require ZZ and odd distances d >= d_b >= 3")
     P1_data, P1_xm, P1_zm, coords, q = make_patch(d, 0, 0, 0)
     if basis == "Z":
         R_raw, Rxm_r, Rzm_r, _, q = make_patch(d, 0, 2 * d, q, mirror_y=True)
-        P2_raw, P2xm_r, P2zm_r, _, q = make_patch(d, 0, 4 * d, q)
+        P2_raw, P2xm_r, P2zm_r, _, q = make_patch(d_b, 0, 4 * d, q)
         p1_seam = {(lx, ly): aq for lx, ly, aq in P1_xm if ly == 2 * d}
         p2_seam = {(lx, ly): aq for lx, ly, aq in P2xm_r if ly == 4 * d}
         R_data = R_raw
         P2_data = P2_raw
         R_xm = [(lx, ly, aq) for lx, ly, aq in Rxm_r if (lx, ly) not in p1_seam and (lx, ly) not in p2_seam]
+        # Omit the routing boundary check straddling the short patch corner.
+        # Its third neighbour would anticommute with the short patch boundary.
+        R_xm = [chk for chk in R_xm if chk[1] != 4 * d or chk[0] < 2 * d_b]
         R_zm = Rzm_r
         P2_xm = P2xm_r
         P2_zm = P2zm_r
@@ -608,6 +619,10 @@ def build_surface_ppm_x(d: int, basis: str, *, dual_witness: bool = False) -> st
             if (x + 2 * d) % 2 == 0:
                 lx2, ly2 = 2 * x, 4 * d
                 seam2_chk.append((lx2, ly2, q)); coords[q] = rot_xy(lx2, ly2); q += 1
+        # Continue the Z boundary over the exposed part of the routing strip.
+        # These checks have support only on R and hence known start/end parity.
+        R_zm = R_zm + [chk for chk in seam2_chk if chk[0] > 2 * d_b]
+        seam2_chk = [chk for chk in seam2_chk if chk[0] <= 2 * d_b]
         merged_xm = P1_xm + R_xm + P2_xm
         merged_zm = P1_zm + R_zm + P2_zm + seam1_chk + seam2_chk
         # Also track boundary P2_xm at y=4d that become weight-4
@@ -648,11 +663,11 @@ def build_surface_ppm_x(d: int, basis: str, *, dual_witness: bool = False) -> st
     zl1 = [P1_data[(2 * x + 1, 1)] for x in range(d)]
     xl1 = [P1_data[(1, 2 * y + 1)] for y in range(d)]
     if basis == "Z":
-        zl2 = [P2_data[(2 * x + 1, 4 * d + 1)] for x in range(d)]
-        xl2 = [P2_data[(1, 4 * d + 2 * y + 1)] for y in range(d)]
+        zl2 = [P2_data[(2 * x + 1, 4 * d + 1)] for x in range(d_b)]
+        xl2 = [P2_data[(1, 4 * d + 2 * y + 1)] for y in range(d_b)]
     else:
-        zl2 = [P2_data[(4 * d + 2 * x + 1, 1)] for x in range(d)]
-        xl2 = [P2_data[(4 * d + 1, 2 * y + 1)] for y in range(d)]
+        zl2 = [P2_data[(4 * d + 2 * x + 1, 1)] for x in range(d_b)]
+        xl2 = [P2_data[(4 * d + 1, 2 * y + 1)] for y in range(d_b)]
 
     p1_dlist = sorted(P1_data.values())
     r_dlist = sorted(R_data.values())
@@ -662,7 +677,7 @@ def build_surface_ppm_x(d: int, basis: str, *, dual_witness: bool = False) -> st
     for qb, (gx, gy) in sorted(coords.items()):
         lines.append(f"QUBIT_COORDS({gx}, {gy}) {qb}")
     lines.append("ZONE_ENCODE")
-    if basis == "Z":
+    if basis == "Z" and not encode_complement:
         lines.append("R " + " ".join(map(str, p1_dlist + p2_dlist)) + f" {rq1} {rq2}")
         lines.append(f"H {rq1} {rq2}")
         lines.append("CX " + " ".join(f"{rq1} {v}" for v in xl1) + " " + " ".join(f"{rq2} {v}" for v in xl2))
@@ -702,7 +717,10 @@ def build_surface_ppm_x(d: int, basis: str, *, dual_witness: bool = False) -> st
     mza = [aq for _, _, aq in merged_zm]
     for r in range(d):
         if r == 0:
-            if basis == "Z":
+            if projective_interface:
+                lines.append("RX " + " ".join(map(str, r_dlist + mxa)))
+                lines.append("R " + " ".join(map(str, mza)))
+            elif basis == "Z":
                 lines.append("R " + " ".join(map(str, r_dlist + mza)))
                 lines.append("RX " + " ".join(map(str, mxa)))
             else:
@@ -723,7 +741,7 @@ def build_surface_ppm_x(d: int, basis: str, *, dual_witness: bool = False) -> st
         for aq in mxa: rmap[aq] = nm; nm += 1
         m_hist.append(rmap)
 
-    if basis == "Z":
+    if basis == "Z" and not projective_interface:
         lines.append("M " + " ".join(map(str, r_dlist)))
     else:
         lines.append("MX " + " ".join(map(str, r_dlist)))
@@ -762,27 +780,34 @@ def build_surface_ppm_x(d: int, basis: str, *, dual_witness: bool = False) -> st
     for t in range(d):
         for _, _, aq in first_12:
             recs = [p_in[t][aq]] if t == 0 else [p_in[t][aq], p_in[t - 1][aq]]
-            lines.append("DETECTOR " + " ".join(f"rec[{r - nm}]" for r in recs))
-        if t > 0:
+            if t > 0 or not encode_complement:
+                lines.append("DETECTOR " + " ".join(f"rec[{r - nm}]" for r in recs))
+        if t > 0 or encode_complement:
             for _, _, aq in sec_12:
-                lines.append(f"DETECTOR rec[{p_in[t][aq] - nm}] rec[{p_in[t - 1][aq] - nm}]")
+                recs = [p_in[t][aq]] if t == 0 else [p_in[t][aq], p_in[t - 1][aq]]
+                lines.append("DETECTOR " + " ".join(f"rec[{r - nm}]" for r in recs))
 
     for t in range(d):
         for _, _, aq in first_12:
             prev = p_in[-1][aq] if t == 0 else m_hist[t - 1][aq]
             lines.append(f"DETECTOR rec[{m_hist[t][aq] - nm}] rec[{prev - nm}]")
         for _, _, aq in first_r:
+            if t == 0 and projective_interface:
+                continue
             recs = [m_hist[t][aq]] if t == 0 else [m_hist[t][aq], m_hist[t - 1][aq]]
             lines.append("DETECTOR " + " ".join(f"rec[{r - nm}]" for r in recs))
         if t > 0:
             for _, _, aq in seam1_chk + seam2_chk + sec_12 + sec_r:
                 lines.append(f"DETECTOR rec[{m_hist[t][aq] - nm}] rec[{m_hist[t - 1][aq] - nm}]")
         else:
+            if projective_interface:
+                for _, _, aq in sec_r:
+                    lines.append(f"DETECTOR rec[{m_hist[0][aq] - nm}]")
             for lx, ly, aq in sec_12:
-                if (lx, ly) not in p1_seam_set and (lx, ly) not in p2_seam_set:
+                if projective_interface or ((lx, ly) not in p1_seam_set and (lx, ly) not in p2_seam_set):
                     lines.append(f"DETECTOR rec[{m_hist[0][aq] - nm}] rec[{p_in[-1][aq] - nm}]")
 
-    for lx, ly, aq in first_r:
+    for lx, ly, aq in (sec_r if projective_interface else first_r):
         sup = [r_fin[R_data[(lx + ox_, ly + oy_)]] for ox_, oy_ in offs if (lx + ox_, ly + oy_) in R_data]
         lines.append("DETECTOR " + " ".join(f"rec[{r - nm}]" for r in [m_hist[-1][aq]] + sup))
 
@@ -791,10 +816,14 @@ def build_surface_ppm_x(d: int, basis: str, *, dual_witness: bool = False) -> st
             prev = m_hist[-1][aq] if t == 0 else p_out[t - 1][aq]
             lines.append(f"DETECTOR rec[{p_out[t][aq] - nm}] rec[{prev - nm}]")
         for lx, ly, aq in sec_12:
-            if t == 0 and ((lx, ly) in p1_seam_set or (lx, ly) in p2_seam_set):
-                continue
             prev = m_hist[-1][aq] if t == 0 else p_out[t - 1][aq]
-            lines.append(f"DETECTOR rec[{p_out[t][aq] - nm}] rec[{prev - nm}]")
+            recs = [p_out[t][aq], prev]
+            if t == 0 and ((lx, ly) in p1_seam_set or (lx, ly) in p2_seam_set):
+                if not projective_interface:
+                    continue
+                recs.extend(r_fin[R_data[(lx + ox, ly + oy)]] for ox, oy in offs
+                            if (lx + ox, ly + oy) in R_data)
+            lines.append("DETECTOR " + " ".join(f"rec[{r - nm}]" for r in recs))
 
     ro_1 = (P1_zm if basis == "Z" else P1_xm) if not dual_witness else (P1_xm if basis == "Z" else P1_zm)
     ro_2 = (P2_zm if basis == "Z" else P2_xm) if not dual_witness else (P2_xm if basis == "Z" else P2_zm)
@@ -1080,4 +1109,105 @@ def export_surface_card(
     }
     card["card_digest"] = compute_card_digest(out_dir, card)
     dump_json_strict(card, out_dir / "card.json")
+    return out_dir
+
+
+def export_surface_interface(out_dir: Path, party_a: Path, party_b: Path, *,
+                             anchor_shots: int = 5000, tier: str = "anchored") -> Path:
+    """Stage an uncertified ZZ interface for two existing rotated surface components.
+
+    The competition repository must be importable. Run verify_card with both
+    party directories to obtain witnesses and certify before program use.
+    """
+    from verifier.card_parser import parse_card_circuit
+    from verifier.io_utils import dump_json_strict, load_json_strict, safe_resolve_inside
+    from verify_card import compute_card_digest, load_contract
+    import shutil
+
+    cards = [load_json_strict(p / "card.json") for p in (party_a, party_b)]
+    contract = cards[0]["contract"]
+    if any(c["contract"] != contract or c["family"] != "surface" or c["block"]["k"] != 1
+           for c in cards) or tier not in ("measured", "anchored"):
+        raise ValueError("Require two single-logical surface cards on the same contract and valid tier")
+    d, b = (c["d_window"] for c in cards)
+    if not d >= b >= 3 or not d % 2 or not b % 2 or anchor_shots <= 0:
+        raise ValueError("Expected odd distances d >= b >= 3 and positive shot count")
+    out_dir.mkdir(parents=True, exist_ok=False)
+    (out_dir / "circuits").mkdir()
+    (out_dir / "maps").mkdir()
+    decoder = cards[0]["decoder"]
+    for rel in decoder["source_files"]:
+        src = safe_resolve_inside(party_a, rel)
+        dst = out_dir / src.relative_to(party_a.resolve())
+        dst.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(src, dst)
+    contexts = []
+    parties = {}
+    for tag in ("z", "x", "x_wit"):
+        text = build_surface_ppm_x(d, "Z", dual_witness=tag != "z", d_b=b,
+                                   projective_interface=True, encode_complement=tag != "z")
+        if tag != "z":
+            import stim
+
+            lines = text.splitlines()
+            ref_line = next(line for line in lines if line.startswith("#!REF_QUBITS"))
+            r1, r2 = (int(q) for q in ref_line.split()[1:])
+            readout_at = lines.index("ZONE_READOUT")
+            refs_at = readout_at + 2
+            if lines[refs_at] != f"M {r1} {r2}":
+                raise ValueError("Unexpected reference readout in surface interface")
+            lines[refs_at] = f"MX {r1} {r2}"
+            old_witness = next(line for line in lines if line.startswith("OBSERVABLE_INCLUDE(1)"))
+            lines = [line for line in lines if not line.startswith("OBSERVABLE_INCLUDE")]
+            if tag == "x_wit":
+                records = old_witness.split(maxsplit=1)[1]
+                lines.append(f"OBSERVABLE_INCLUDE(0) {records} rec[-2]")
+            else:
+                a_data, _, _, _, _ = make_patch(d, 0, 0, 0)
+                b_data, _, _, _, _ = make_patch(b, 0, 4*d, 2*(2*d*d-1))
+                logical = [a_data[(1, 2*y+1)] for y in range(d)]
+                logical += [b_data[(1, 4*d+2*y+1)] for y in range(b)]
+                logical += [r1, r2]
+                body = stim.Circuit("\n".join(line for line in lines[:readout_at]
+                                              if not line.startswith(("ZONE_", "INSTANCE_"))))
+                output = stim.PauliString(body.num_qubits)
+                for q in logical:
+                    output[q] = 1
+                (correction,) = body.solve_flow_measurements([stim.Flow(output=output)])
+                if correction is None:
+                    raise ValueError(f"Surface interface d={d}, d_b={b} does not preserve the joint X logical")
+                readout = [int(q) for line in lines[readout_at+1:refs_at+1] for q in line.split()[1:]]
+                records = list(correction) + [body.num_measurements + readout.index(q) for q in logical]
+                total = body.num_measurements + len(readout)
+                lines.append("OBSERVABLE_INCLUDE(0) " + " ".join(f"rec[{m-total}]" for m in records))
+            text = "\n".join(lines)
+        parsed = parse_card_circuit(text, load_contract(contract))
+        path = f"circuits/zz_{tag}.stim"
+        (out_dir / path).write_text(text + "\n", encoding="utf-8")
+        refs = {"z": ["ZZ", "ZI", "IZ"], "x": ["XX"], "x_wit": ["XI"]}
+        checks = {"z": "outcome", "x": "survival", "x_wit": "witness"}
+        contexts.append(dict(context_id=f"zz_{tag}", basis="Z", circuit_path=path, check=checks[tag],
+                             r_in_rounds={"A": d, "B": d}, r_out_rounds={"A": d, "B": d},
+                             operator_classes={key: dict(slot=0, basis="Z") for key in "AB"},
+                             k_logical=2, n_data_out=d*d + b*b, expected_ref_paulis=refs[tag],
+                             noiseless_obs_pred=[0]*len(parsed.obs), target_shots=20000,
+                             anchor_shots=anchor_shots))
+    for side, card, offset, ref in zip("AB", cards, (0, 2*(2*d*d-1)), parsed.ref_qubits):
+        n = 2*card["d_window"]**2 - 1
+        mapping = {str(i): offset+i for i in range(n)}
+        mapping[str(n)] = ref
+        rel = f"maps/{side}.json"
+        dump_json_strict(mapping, out_dir / rel)
+        parties[side] = dict(card_digest=card["card_digest"], block_qubit_map=rel)
+    prim = dict(primitive="PPM_X", n_inst=1, evidence_tier=tier, contexts=contexts,
+                footprint_qubits=len(parsed.body_qubits), duration_ticks=parsed.instance_ticks,
+                routing_tile_qubits=2*d*d-1, support={"A": 1, "B": 1},
+                operator_classes={k: [dict(slots=[0], bases=["Z"])] for k in "AB"})
+    if tier == "anchored":
+        prim["anchors"] = next(p["anchors"] for p in cards[1]["primitives"] if p["primitive"] == "PPM_X")
+    interface = dict(schema_version="uhr-ftqc-interface-v1", contract=contract, parties=parties,
+                     card_id=f"iface_surface_d{d}_d{b}_{contract}_{tier}",
+                     decoder=decoder, primitives=[prim])
+    interface["card_digest"] = compute_card_digest(out_dir, interface)
+    dump_json_strict(interface, out_dir / "card.json")
     return out_dir

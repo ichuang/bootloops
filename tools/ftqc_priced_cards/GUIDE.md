@@ -22,7 +22,7 @@ the Open Champions FTQC Arithmetic competition (`uhr_ftqc_arithmetic_competition
 ## Mixed-distance QROM and LCU lifts
 
 Pass `factory_card` and `interface_card` to `lift_schedule` to use two surface code
-cards. The interface must certify logical (Z otimes Z) on slot 0 of both cards.
+cards. The interface must certify logical `ZZ` on slot 0 of both cards.
 The lifter places `MAGIC_IN` on the factory card and transfers each output qubit
 to a fresh compute patch via that interface, with X readout and conditional
 Pauli corrections. It emits a v2 physical card set and retimes logical cycles
