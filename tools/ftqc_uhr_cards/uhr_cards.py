@@ -202,6 +202,18 @@ UHR_ROSTER: dict[str, dict[str, Any]] = {
         "default_rounds": 4,
         "d_surface_hybrid": 5,
     },
+    "BB720": {
+        "n": 720,
+        "k": 12,
+        "d_claim": 36,
+        "family": "bb",
+        "tier": "gate_gp3_backup",
+        "pricing_track": "anchored",
+        "is_css": True,
+        "holdout": False,
+        "default_rounds": 4,
+        "d_surface_hybrid": 5,
+    },
     "PP232": {
         "n": 232,
         "k": 62,
@@ -265,6 +277,18 @@ UHR_ROSTER: dict[str, dict[str, Any]] = {
         "holdout": False,
         "default_rounds": 29,
         "d_surface_hybrid": 29,
+    },
+    "SURF35": {
+        "n": 1225,
+        "k": 1,
+        "d_claim": 35,
+        "family": "rotated_surface",
+        "tier": "baseline_control",
+        "pricing_track": "anchored",
+        "is_css": True,
+        "holdout": False,
+        "default_rounds": 35,
+        "d_surface_hybrid": 35,
     },
 }
 
@@ -378,9 +402,11 @@ def load_uhr_code(
         "BB144": lambda: codes.load("BB144"),
         "BB288": lambda: codes.bb(12, 12, ["x3", "y2", "y7"], ["y3", "x1", "x2"]),
         "BB360": lambda: codes.bb(30, 6, ["x9", "y1", "y2"], ["y3", "x25", "x26"]),
+        "BB720": lambda: codes.bb(30, 12, ["x9", "y1", "y2"], ["y3", "x25", "x26"]),
         "BB756": lambda: codes.bb(21, 18, ["x3", "y10", "y17"], ["y5", "x3", "x19"]),
         "SURF19": lambda: codes.rotated_surface(19),
         "SURF29": lambda: codes.rotated_surface(29),
+        "SURF35": lambda: codes.rotated_surface(35),
     }
     code = loaders[code_name]()
     n = int(code.n)
@@ -422,7 +448,7 @@ def load_uhr_code(
         basis_source = "gf2_canonical_basis"
         extra_meta = {}
 
-    if joint_low_weight_basis and spec["tier"] != "tier_e_diagnostic":
+    if joint_low_weight_basis and spec["tier"] != "tier_e_diagnostic" and spec["family"] != "rotated_surface":
         x_bars, z_bars = build_joint_low_weight_symplectic_basis(n, hx, hz, x_bars, z_bars)
         basis_source = f"{basis_source}+joint_low_weight_slot0"
         extra_meta["slot0_x_weight"] = x_bars[0].bit_count()

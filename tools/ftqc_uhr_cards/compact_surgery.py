@@ -36,6 +36,26 @@ def _gf2_rref_basis(vecs: Sequence[int]) -> list[tuple[int, int]]:
     return basis
 
 
+def _gf2_insert_basis(echelon: Sequence[tuple[int, int]], vec: int) -> list[tuple[int, int]]:
+    """Return updated canonical echelon list after inserting `vec` over GF(2)."""
+    x = int(vec)
+    for msb, brow in echelon:
+        if (x >> msb) & 1:
+            x ^= brow
+    if not x:
+        return list(echelon)
+    msb = x.bit_length() - 1
+    updated: list[tuple[int, int]] = []
+    for bmsb, brow in echelon:
+        if (brow >> msb) & 1:
+            updated.append((bmsb, brow ^ x))
+        else:
+            updated.append((bmsb, brow))
+    updated.append((msb, x))
+    updated.sort(key=lambda item: item[0], reverse=True)
+    return updated
+
+
 def _gf2_in_span(vec: int, echelon: Sequence[tuple[int, int]]) -> bool:
     x = int(vec)
     for msb, brow in echelon:
@@ -156,9 +176,14 @@ def _collect_reduced_candidates(
 
     for b in bars:
         _add(int(b))
-    for i in range(k):
-        for j in range(i + 1, min(k, i + 16)):
-            _add(int(bars[i]) ^ int(bars[j]))
+    if k > 32:
+        for i in range(min(k, 24)):
+            for j in range(i + 1, min(k, i + 8)):
+                _add(int(bars[i]) ^ int(bars[j]))
+    else:
+        for i in range(k):
+            for j in range(i + 1, min(k, i + 16)):
+                _add(int(bars[i]) ^ int(bars[j]))
     if k > 2 and trials > 0:
         rng = random.Random(seed)
         half = max(1, k // 2)
@@ -171,6 +196,88 @@ def _collect_reduced_candidates(
             _add(word)
     cands.sort(key=lambda w: (w.bit_count(), w))
     return cands
+
+
+def _isd_rref_logical_candidates(
+    n: int,
+    h_perp: Sequence[int],
+    h_stab: Sequence[int],
+    *,
+    isd_trials: int,
+    seed: int,
+    top_keep: int = 80,
+) -> list[int]:
+    """Collect low-weight nontrivial logical operators via column-permuted GF(2) RREF ISD."""
+    rng = random.Random(seed)
+    stab_piv = _gf2_rref_basis(h_stab)
+    best_raw: int | None = None
+    raw_cands: set[int] = set()
+
+    for _ in range(max(0, int(isd_trials))):
+        perm = list(range(n))
+        rng.shuffle(perm)
+        inv = [0] * n
+        for new_c, old_c in enumerate(perm):
+            inv[old_c] = new_c
+
+        rows: list[int] = []
+        for row in h_perp:
+            nr = 0
+            x = int(row)
+            while x:
+                lsb = x & -x
+                nr |= 1 << inv[lsb.bit_length() - 1]
+                x ^= lsb
+            if nr:
+                rows.append(nr)
+
+        pivs: dict[int, int] = {}
+        for r in rows:
+            while r:
+                p = r.bit_length() - 1
+                if p in pivs:
+                    r ^= pivs[p]
+                else:
+                    pivs[p] = r
+                    break
+
+        skeys = sorted(pivs.keys())
+        for idx_p, p in enumerate(skeys):
+            rp = pivs[p]
+            for q in skeys[idx_p + 1 :]:
+                if (pivs[q] >> p) & 1:
+                    pivs[q] ^= rp
+
+        piv_set = set(skeys)
+        trial_vecs: list[int] = []
+        for f in range(n):
+            if f in piv_set:
+                continue
+            vo = 1 << perm[f]
+            for pc, prow in pivs.items():
+                if (prow >> f) & 1:
+                    vo |= 1 << perm[pc]
+            w = vo.bit_count()
+            if (best_raw is None or w <= best_raw + 36) and vo not in raw_cands:
+                if not _gf2_in_span(vo, stab_piv):
+                    trial_vecs.append(vo)
+        trial_vecs.sort(key=lambda v: (v.bit_count(), v))
+        for vo in trial_vecs[:6]:
+            raw_cands.add(vo)
+            w = vo.bit_count()
+            if best_raw is None or w < best_raw:
+                best_raw = w
+
+    top = sorted(raw_cands, key=lambda v: (v.bit_count(), v))[: max(1, int(top_keep))]
+    seen: set[int] = set()
+    reds: list[int] = []
+    for v in top:
+        rv = reduce_coset_weight(v, h_stab)
+        if rv and rv not in seen and not _gf2_in_span(rv, stab_piv):
+            seen.add(rv)
+            reds.append(rv)
+    reds.sort(key=lambda v: (v.bit_count(), v))
+    return reds
 
 
 def build_joint_low_weight_symplectic_basis(
@@ -209,10 +316,24 @@ def build_joint_low_weight_symplectic_basis(
     # and Z-logicals are reduced mod hz (stabilizer group of Z-type operators).
     x_cands = _collect_reduced_candidates(xb_clean, hx_clean, trials=trials, seed=0x51A7 + k)
     z_cands = _collect_reduced_candidates(zb_clean, hz_clean, trials=trials, seed=0x93C1 + k)
+    if k >= 2 and n >= 100:
+        isd_trials = 32 if n <= 400 else 100
+        isd_x = _isd_rref_logical_candidates(
+            n, hz_clean, hx_clean, isd_trials=isd_trials, seed=0x31F3 + n + k, top_keep=80
+        )
+        isd_z = _isd_rref_logical_candidates(
+            n, hx_clean, hz_clean, isd_trials=isd_trials, seed=0x7A29 + n + k, top_keep=80
+        )
+        x_cands = sorted(set(x_cands) | set(isd_x), key=lambda w: (w.bit_count(), w))
+        z_cands = sorted(set(z_cands) | set(isd_z), key=lambda w: (w.bit_count(), w))
 
-    cap = len(x_cands) if cand_cap is None else max(1, int(cand_cap))
-    x_top = x_cands[:cap]
-    z_top = z_cands[:cap]
+    if cand_cap is None:
+        x_top = x_cands
+        z_top = z_cands
+    else:
+        cap = max(1, int(cand_cap))
+        x_top = x_cands[:cap]
+        z_top = z_cands[:cap]
 
     best_pair: tuple[int, int] | None = None
     best_score: tuple[int, int, int, int] | None = None
@@ -252,17 +373,19 @@ def build_joint_low_weight_symplectic_basis(
     hx_piv = _gf2_rref_basis(hx_clean)
     hz_piv = _gf2_rref_basis(hz_clean)
 
+    comp_pair_cap = 0 if k > 32 else 80
+
     # First ensure x0 has orthogonal projection relative to z0 by shifting candidate basis vectors:
     x_rest: list[int] = []
-    x_span = _gf2_rref_basis(hx_clean + [x0])
+    x_span = _gf2_insert_basis(hx_piv, x0)
     # Search lowest-weight candidates first, adjusting by x0 if they anticommute with z0
-    pool_x = x_cands + [reduce_coset_weight(b, hx_clean) for b in xb_clean]
+    pool_x = x_cands + xb_clean
     for cand in pool_x:
         orth_cand = cand ^ x0 if ((cand & z0).bit_count() & 1) else cand
-        orth_cand = reduce_coset_weight(orth_cand, hx_clean)
         if not _gf2_in_span(orth_cand, x_span):
+            orth_cand = reduce_coset_weight(orth_cand, hx_clean, pair_cap=comp_pair_cap)
             x_rest.append(orth_cand)
-            x_span = _gf2_rref_basis(hx_clean + [x0] + x_rest)
+            x_span = _gf2_insert_basis(x_span, orth_cand)
             if len(x_rest) == k - 1:
                 break
 
@@ -270,34 +393,34 @@ def build_joint_low_weight_symplectic_basis(
         # Complete from raw xb_clean deterministically
         for b in xb_clean:
             orth_cand = b ^ x0 if ((b & z0).bit_count() & 1) else b
-            orth_cand = reduce_coset_weight(orth_cand, hx_clean)
             if not _gf2_in_span(orth_cand, x_span):
+                orth_cand = reduce_coset_weight(orth_cand, hx_clean, pair_cap=comp_pair_cap)
                 x_rest.append(orth_cand)
-                x_span = _gf2_rref_basis(hx_clean + [x0] + x_rest)
+                x_span = _gf2_insert_basis(x_span, orth_cand)
                 if len(x_rest) == k - 1:
                     break
     if len(x_rest) != k - 1:
         raise ValueError(f"Failed to complete X logical complement (got {1 + len(x_rest)} != {k})")
 
     z_rest: list[int] = []
-    z_span = _gf2_rref_basis(hz_clean + [z0])
-    pool_z = z_cands + [reduce_coset_weight(b, hz_clean) for b in zb_clean]
+    z_span = _gf2_insert_basis(hz_piv, z0)
+    pool_z = z_cands + zb_clean
     for cand in pool_z:
         orth_cand = cand ^ z0 if ((cand & x0).bit_count() & 1) else cand
-        orth_cand = reduce_coset_weight(orth_cand, hz_clean)
         if not _gf2_in_span(orth_cand, z_span):
+            orth_cand = reduce_coset_weight(orth_cand, hz_clean, pair_cap=comp_pair_cap)
             z_rest.append(orth_cand)
-            z_span = _gf2_rref_basis(hz_clean + [z0] + z_rest)
+            z_span = _gf2_insert_basis(z_span, orth_cand)
             if len(z_rest) == k - 1:
                 break
 
     if len(z_rest) != k - 1:
         for b in zb_clean:
             orth_cand = b ^ z0 if ((b & x0).bit_count() & 1) else b
-            orth_cand = reduce_coset_weight(orth_cand, hz_clean)
             if not _gf2_in_span(orth_cand, z_span):
+                orth_cand = reduce_coset_weight(orth_cand, hz_clean, pair_cap=comp_pair_cap)
                 z_rest.append(orth_cand)
-                z_span = _gf2_rref_basis(hz_clean + [z0] + z_rest)
+                z_span = _gf2_insert_basis(z_span, orth_cand)
                 if len(z_rest) == k - 1:
                     break
     if len(z_rest) != k - 1:
@@ -321,7 +444,7 @@ def build_joint_low_weight_symplectic_basis(
             for r in range(k - 1):
                 if a_inv_t[j][r] & 1:
                     acc ^= z_rest[r]
-            z_dual_rest.append(reduce_coset_weight(acc, hz_clean))
+            z_dual_rest.append(reduce_coset_weight(acc, hz_clean, pair_cap=comp_pair_cap))
         z_out = [z0] + z_dual_rest
     else:
         z_out = [z0]
