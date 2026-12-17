@@ -1,12 +1,14 @@
 """Fast standalone acceptance battery for ftqc_priced_cards (~5 s)."""
 from __future__ import annotations
 
-import os
+import argparse
 import random
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
+from unittest import TestCase
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent
@@ -28,6 +30,8 @@ from ftqc_priced_cards.surface_card_builder import (
     build_surface_ppm_in,
     build_surface_ppm_in_dual,
     build_surface_ppm_x,
+    export_surface_card,
+    export_surface_interface,
 )
 from lppm_reference.sim import Sim, fidelity_up_to_phase
 
@@ -69,7 +73,77 @@ def _check_circuit_ticks_and_grid(txt: str, *, check_manhattan: bool = True) -> 
                     assert abs(xa - xb) + abs(ya - yb) == 1, f"Manhattan != 1 for {a}-{b} in {s}"
 
 
-def main() -> int:
+def _check_interface_export(repo: Path) -> None:
+    sys.path.insert(0, str(repo))
+    from verifier.io_utils import load_json_strict
+    from verify_card import verify_card
+
+    decoder = repo / "cards/surface_d21_free_anchored/decoders/mwpm_decoder.cpp"
+    with tempfile.TemporaryDirectory(prefix="surface-interface-selftest-") as td:
+        root = Path(td)
+        parties = {
+            key: export_surface_card(root / key, d, contract="grid", tier="anchored",
+                                     repo_root=repo, cpp_source=decoder)
+            for key, d in (("A", 5), ("B", 3))
+        }
+        invalid = root / "invalid"
+        with TestCase().assertRaisesRegex(ValueError, "positive shot count"):
+            export_surface_interface(invalid, parties["A"], parties["B"], anchor_shots=0)
+        assert not invalid.exists()
+        interface = export_surface_interface(root / "interface", parties["A"], parties["B"])
+        report = verify_card(interface, party_card_dirs=parties)
+        assert report["passed"], report["errors"]
+        prim = load_json_strict(interface / "card.json")["primitives"][0]
+        assert prim["routing_tile_qubits"] == 49
+    print("PASS d=5/3 interface export, maps, and noiseless channel")
+
+
+def _check_hybrid_timing(cpu, fac, interface, contract) -> None:
+    # Three names initially exist, so the first proposed destination collides.
+    colliding_name = "_hybrid_patch_3"
+    program = {
+        "benchmark_id": "m01_qrom_16x4",
+        "io_qubits": {"X": ["q", colliding_name]},
+        "T_comp": 3,
+        "cycles": [
+            {"t": 1, "alloc": [{"op": "MAGIC_IN", "q": "m", "batch_id": "used"}]},
+            {"t": 2, "ppms": [{"op": "PPM", "pauli": {"q": "Z"}, "out": "z"}]},
+            {"t": 3, "meas": [{"op": "MEAS_1Q", "q": "q", "basis": "X", "cond": "z", "out": "x"}]},
+        ],
+    }
+    dag = {"batches": [{"batch_id": "used", "t_done": 0}, {"batch_id": "unused", "t_done": 1}]}
+
+    def lift(compute=program, factory=fac, seam=interface):
+        return lift_schedule(compute, dag, cpu, contract, board="measured",
+                             factory_card=factory, interface_card=seam)
+
+    with TestCase().assertRaisesRegex(ValueError, "QROM and LCU"):
+        lift(compute=dict(program, benchmark_id="unsupported"))
+    with TestCase().assertRaisesRegex(ValueError, "two single-logical-qubit surface"):
+        lift(factory=dict(fac, family="gross"))
+    with TestCase().assertRaisesRegex(ValueError, "interface must bind"):
+        lift(factory=dict(fac, card_digest="3" * 64))
+    with TestCase().assertRaisesRegex(ValueError, "selected contract"):
+        lift(seam=dict(interface, contract="grid"))
+
+    compute, new_dag = lift()
+    assert compute["T_comp"] == 4
+    assert set(compute["physical"]["qubit_to_block"]) == {"q", colliding_name, "m", "_hybrid_patch_4"}
+    assert compute["physical"]["ppm_ops"]["1"][0]["t_start"] == 7
+    # CPU INIT occupies 1–6, ZZ occupies 7–29, and factory X readout
+    # occupies 30–38. The first frame correction can run at tick 49.
+    # After an 18-tick compute window and the PPM_IN at 67–85, the
+    # conditional measurement can start at tick 96.
+    assert compute["physical"]["cycle_start_tick"] == {"1": 1, "2": 49, "3": 67, "4": 96}
+    # An unused completion on the original transfer cycle shifts with
+    # that cycle and is timed in factory MEM windows of 9 ticks.
+    assert new_dag["batches"] == [
+        {"batch_id": "used", "t_done": 0, "t_done_phys": 0},
+        {"batch_id": "unused", "t_done": 2, "t_done_phys": 18},
+    ]
+
+
+def main(competition: Path | None = None) -> int:
     t0 = time.monotonic()
 
     # 1. Surface code circuit invariants across d = 3, 5, 7
@@ -95,7 +169,13 @@ def main() -> int:
             assert instance.count("TICK") == 6*d + 1
             assert instance.strip().startswith("RX ")
             assert instance.strip().splitlines()[-2].startswith("MX ")
+    with TestCase().assertRaisesRegex(ValueError, "odd distances"):
+        build_surface_ppm_x(3, "Z", d_b=5, projective_interface=True)
+    with TestCase().assertRaisesRegex(ValueError, "Complement encoding requires"):
+        build_surface_ppm_x(5, "Z", encode_complement=True)
     print("PASS mixed-distance interface routing and duration")
+    if competition is not None:
+        _check_interface_export(competition)
 
     # 2. Gross [[144,12,12]] code invariants (seq & interleaved)
     hx, hz, px, pz = _symplectic_logical_pairs()
@@ -148,17 +228,35 @@ def main() -> int:
         "parties": {"A": {"card_digest": fac["card_digest"]}, "B": {"card_digest": cpu["card_digest"]}},
         "primitives": [{"primitive": "PPM_X", "duration_ticks": 23}],
     }
+    hybrid_contract = dict(contract, contract_name="free")
+    _check_hybrid_timing(cpu, fac, f2c, hybrid_contract)
     qrom, _ = build_miniature_compute_and_dag("m01_qrom_16x4")
     qrom, qrom_dag = wire_miniature_factories(qrom)
     qrom_h, dag_h = lift_schedule(
-        qrom, qrom_dag, cpu, dict(contract, contract_name="free"),
+        qrom, qrom_dag, cpu, hybrid_contract,
         board="measured", factory_card=fac, interface_card=f2c,
     )
     phys = qrom_h["physical"]
     assert phys["schema"] == "uhr-ftqc-physical-v2"
     assert set(phys["cards"]) == {"cpu", "fac", "f2c"}
     assert "p_raw" not in dag_h
-    assert all(f["card"] == "fac" for f in dag_h["factories"])
+    for factory in dag_h["factories"]:
+        assert factory["card"] == "fac"
+        counts, peak = count_factory_primitives(factory, d_mem=9)
+        assert factory["physical_primitive_counts"] == counts
+        assert factory["physical_w_peak"] == peak * 9
+
+    # Anchored hybrid lifting still selects the L0 factory using the measured
+    # injection rate on the factory card, independently of the CPU's INJ.
+    noisy_fac = dict(fac, primitives=[
+        dict(prim, certified_error={"measured_upper": "0.012", "anchored_upper": "0.0001"})
+        if prim["primitive"] == "INJ" else prim for prim in fac["primitives"]
+    ])
+    _, anchored_dag = lift_schedule(
+        qrom, qrom_dag, cpu, hybrid_contract, board="anchored", factory_card=noisy_fac, interface_card=f2c,
+    )
+    assert any(factory["id"] == "L0_T1_15T_1T_d3" for factory in anchored_dag["factories"])
+
     moves = 0
     for cyc in qrom_h["cycles"]:
         ppms = phys["ppm_ops"].get(str(cyc["t"]), [])
@@ -246,4 +344,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--competition", type=Path, help="Run the interface export test with this competition checkout")
+    sys.exit(main(parser.parse_args().competition))

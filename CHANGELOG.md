@@ -2,6 +2,10 @@
 
 ## Unreleased (feat/uhr-price-cards-for-competition-2026-12-15)
 
+- 2026-12-17. Extended the priced-card selftest with exact mixed-distance
+  factory and transfer timing controls and an opt-in referee interface
+  export check.
+
 - 2026-12-17. Added opt-in mixed-distance surface lifts for QROM and LCU selection.
   The lifter emits v2 card bindings and schedules the factory-to-compute
   transfers through a supplied ZZ interface. Single-card callers retain the

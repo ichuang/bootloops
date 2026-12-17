@@ -57,3 +57,15 @@ python3 tools/ftqc_priced_cards/selftest.py
 The battery (~5 s) checks rotated surface-code Manhattan-1 adjacency and CNOT tick collision
 freedom (`d = 3, 5, 7`), gross-code stabilizer/logical counts (`seq` & `interleaved`), all eight
 miniature schedules (`m01`–`m08`) against `lppm_reference.sim`, and physical lifting invariants.
+
+The mixed-distance checks pin guard failures, factory-card injection and
+memory prices, and the timing of a transfer followed by a conditional
+measurement. To also check the exported d=5/3 grid interface with an
+independent referee, run:
+
+```bash
+python3 tools/ftqc_priced_cards/selftest.py --competition /path/to/competition
+```
+
+The referee test builds both parties and the interface in a temporary
+directory and checks their binding, geometry, and noiseless channel.
