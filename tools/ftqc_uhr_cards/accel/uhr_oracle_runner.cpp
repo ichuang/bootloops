@@ -48,6 +48,7 @@ int main(int argc, char **argv) {
             else if (arg == "--bnb-max-vars") opts.bnb_max_vars = std::stoi(need_val(arg));
             else if (arg == "--mwpm-k-near") opts.mwpm_k_near = std::stoi(need_val(arg));
             else if (arg == "--all-legs") opts.all_legs = true;
+            else if (arg == "--no-sector-project") opts.sector_project = false;
             else if (arg == "--ps-mask-hex") ps_mask_hex = need_val(arg);
             else if (arg == "--dump-path") dump_path = need_val(arg);
             else if (arg == "--ndets" || arg == "--nobs") { (void)need_val(arg); }
@@ -228,6 +229,8 @@ int main(int argc, char **argv) {
                   << "\"n_dets\": " << dem.n_dets << ", "
                   << "\"n_obs\": " << dem.n_obs << ", "
                   << "\"n_mechs\": " << dem.n_mechs << ", "
+                  << "\"proj_dets\": " << (state.use_projected_dem ? state.proj_dem.n_dets : dem.n_dets) << ", "
+                  << "\"proj_mechs\": " << (state.use_projected_dem ? state.proj_dem.n_mechs : dem.n_mechs) << ", "
                   << "\"shots\": " << shots << ", "
                   << "\"accepted\": " << tot_acc << ", "
                   << "\"rejected\": " << tot_rej << ", "

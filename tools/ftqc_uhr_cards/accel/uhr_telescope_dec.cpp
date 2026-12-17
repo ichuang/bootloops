@@ -39,6 +39,7 @@ int main(int argc, char **argv) {
             else if (arg == "--mwpm-k-near") opts.mwpm_k_near = std::stoi(need_val(arg));
             else if (arg == "--ndets" || arg == "--nobs") { (void)need_val(arg); }
             else if (arg == "--all-legs") opts.all_legs = true;
+            else if (arg == "--no-sector-project") opts.sector_project = false;
             else if (arg == "--graph-stats") print_graph_stats = true;
             else if (arg == "-h" || arg == "--help") {
                 print_usage();

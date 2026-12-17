@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -33,12 +34,14 @@ struct SolverOptions {
     std::string mode = "telescope"; // "telescope", "relay", "mwpm"
     uint64_t seed = 0;
     bool windowed = false;
-    int w_active = 6;
-    int w_buf = 6;
+    bool sector_project = true;
+    int w_active = 2;
+    int w_buf = 3;
     int bp_iters = 30;
     int n_legs = 8;
     int s_stop = 1; // Stop Relay once n_valid_legs >= s_stop (unless all_legs)
     float alpha_nms = 0.625f;
+    float s0_damp = 0.65f;
     int osd_cs_cand = 64;
     int bnb_max_vars = 20;
     int mwpm_k_near = 32;
@@ -249,6 +252,9 @@ struct MwpmGraph {
 };
 
 struct DecodedState {
+    bool use_projected_dem = false;
+    SparseDem proj_dem;
+    std::vector<int> proj_det_map;
     std::vector<SubProblem> full_components;
     std::vector<WindowSpec> windows;
     std::vector<std::vector<SubProblem>> window_components;
@@ -256,6 +262,7 @@ struct DecodedState {
 };
 
 struct SolverWorkspace {
+    std::vector<uint8_t> proj_syn;
     std::vector<uint8_t> cur_syn;
     std::vector<uint8_t> local_syn;
     std::vector<int> active_vars;
@@ -292,6 +299,254 @@ struct SolverWorkspace {
     uint64_t stat_s2_hits = 0;
     uint64_t stat_s3_improved = 0;
 };
+
+struct VecIntHash {
+    size_t operator()(const std::vector<int> &v) const noexcept {
+        size_t h = 0x9e3779b97f4a7c15ULL ^ v.size();
+        for (int x : v) {
+            uint64_t u = splitmix64(static_cast<uint64_t>(static_cast<uint32_t>(x)));
+            h ^= static_cast<size_t>(u) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        }
+        return h;
+    }
+};
+
+struct ProjKey {
+    std::vector<int> dets;
+    std::vector<uint64_t> obs;
+    bool operator==(const ProjKey &other) const noexcept {
+        return dets == other.dets && obs == other.obs;
+    }
+};
+
+struct ProjKeyHash {
+    size_t operator()(const ProjKey &k) const noexcept {
+        size_t h = VecIntHash{}(k.dets);
+        for (uint64_t w : k.obs) {
+            uint64_t u = splitmix64(w);
+            h ^= static_cast<size_t>(u) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+        }
+        return h;
+    }
+};
+
+// Automatic CSS observable-relevant sector projection:
+// Strips decomposable Y/XZ coupled mechanisms when finding pure-sector connected components
+// touching any observable, verifies dropped_obs == 0 across ALL mechanisms, and merges
+// projected mechanisms cleanly with independent XOR combination.
+inline bool build_projected_dem(
+    const SparseDem &dem,
+    SparseDem &proj_out,
+    std::vector<int> &rel_to_orig_det
+) {
+    if (dem.n_dets <= 0 || dem.n_obs <= 0 || dem.n_mechs <= 0) return false;
+    const int nd = dem.n_dets;
+    const int nm = dem.n_mechs;
+    const int now = dem.n_obs_words;
+
+    std::vector<std::vector<int>> det_lists(nm);
+    std::unordered_set<std::vector<int>, VecIntHash> sig_set;
+    sig_set.reserve(static_cast<size_t>(nm) * 2);
+    std::vector<std::vector<int>> by_d0(nd);
+
+    for (int m = 0; m < nm; ++m) {
+        auto &dl = det_lists[m];
+        dl.assign(dem.v_checks.begin() + dem.v_ptr[m], dem.v_checks.begin() + dem.v_ptr[m + 1]);
+        std::sort(dl.begin(), dl.end());
+        dl.erase(std::unique(dl.begin(), dl.end()), dl.end());
+        if (!dl.empty()) {
+            sig_set.insert(dl);
+            by_d0[dl[0]].push_back(m);
+        }
+    }
+
+    std::vector<uint8_t> pure(nm, 1);
+    std::vector<int> rem;
+    for (int m = 0; m < nm; ++m) {
+        const auto &dl = det_lists[m];
+        const size_t sz_m = dl.size();
+        if (sz_m < 2) continue;
+        for (int cand_m : by_d0[dl[0]]) {
+            const auto &cl = det_lists[cand_m];
+            const size_t sz_c = cl.size();
+            if (sz_c >= sz_m) continue;
+            // Sorted two-pointer subset check: cl \subset dl?
+            size_t i = 0, j = 0;
+            rem.clear();
+            while (i < sz_m && j < sz_c) {
+                if (dl[i] == cl[j]) {
+                    ++i;
+                    ++j;
+                } else if (dl[i] < cl[j]) {
+                    rem.push_back(dl[i++]);
+                } else {
+                    break;
+                }
+            }
+            if (j == sz_c) {
+                while (i < sz_m) rem.push_back(dl[i++]);
+                if (!rem.empty() && sig_set.find(rem) != sig_set.end()) {
+                    pure[m] = 0;
+                    break;
+                }
+            }
+        }
+    }
+
+    auto has_obs_nz = [&](int m) -> bool {
+        const size_t base = static_cast<size_t>(m) * now;
+        for (int w = 0; w < now; ++w) {
+            if (dem.obs_words[base + w] != 0ULL) return true;
+        }
+        return false;
+    };
+
+    std::vector<std::vector<int>> adj(nd);
+    std::vector<uint8_t> in_rel(nd, 0);
+    std::vector<int> q_bfs;
+    for (int m = 0; m < nm; ++m) {
+        if (!pure[m] || det_lists[m].empty()) continue;
+        const auto &dl = det_lists[m];
+        if (has_obs_nz(m)) {
+            for (int d : dl) {
+                if (!in_rel[d]) {
+                    in_rel[d] = 1;
+                    q_bfs.push_back(d);
+                }
+            }
+        }
+        const int u0 = dl[0];
+        for (size_t k = 1; k < dl.size(); ++k) {
+            int uk = dl[k];
+            adj[u0].push_back(uk);
+            adj[uk].push_back(u0);
+        }
+    }
+    for (size_t head = 0; head < q_bfs.size(); ++head) {
+        int u = q_bfs[head];
+        for (int v : adj[u]) {
+            if (!in_rel[v]) {
+                in_rel[v] = 1;
+                q_bfs.push_back(v);
+            }
+        }
+    }
+
+    rel_to_orig_det.clear();
+    std::vector<int> orig_to_rel(nd, -1);
+    for (int d = 0; d < nd; ++d) {
+        if (in_rel[d]) {
+            orig_to_rel[d] = static_cast<int>(rel_to_orig_det.size());
+            rel_to_orig_det.push_back(d);
+        }
+    }
+    const int rel_nd = static_cast<int>(rel_to_orig_det.size());
+    if (rel_nd == 0 || rel_nd == nd) {
+        rel_to_orig_det.clear();
+        return false;
+    }
+
+    // Exact safety check: ensure zero mechanisms lose observable support completely
+    for (int m = 0; m < nm; ++m) {
+        if (!has_obs_nz(m)) continue;
+        bool hits_rel = false;
+        for (int d : det_lists[m]) {
+            if (in_rel[d]) {
+                hits_rel = true;
+                break;
+            }
+        }
+        if (!hits_rel) {
+            rel_to_orig_det.clear();
+            return false;
+        }
+    }
+
+    struct ProjEntry {
+        ProjKey key;
+        double prob = 0.0;
+    };
+    std::vector<ProjEntry> grouped;
+    grouped.reserve(nm / 4 + 16);
+    std::unordered_map<ProjKey, size_t, ProjKeyHash> key_to_idx;
+    key_to_idx.reserve(nm / 2 + 16);
+
+    ProjKey tmp_key;
+    tmp_key.obs.resize(now);
+    for (int m = 0; m < nm; ++m) {
+        tmp_key.dets.clear();
+        for (int d : det_lists[m]) {
+            int rd = orig_to_rel[d];
+            if (rd >= 0) tmp_key.dets.push_back(rd);
+        }
+        const size_t base = static_cast<size_t>(m) * now;
+        bool obs_nz = false;
+        for (int w = 0; w < now; ++w) {
+            uint64_t ow = dem.obs_words[base + w];
+            tmp_key.obs[w] = ow;
+            if (ow != 0ULL) obs_nz = true;
+        }
+        if (tmp_key.dets.empty() && !obs_nz) continue;
+        double pm = dem.probs[m];
+        auto it = key_to_idx.find(tmp_key);
+        if (it == key_to_idx.end()) {
+            size_t idx = grouped.size();
+            key_to_idx.emplace(tmp_key, idx);
+            grouped.push_back({tmp_key, pm});
+        } else {
+            double &acc = grouped[it->second].prob;
+            acc = acc + pm - 2.0 * acc * pm;
+        }
+    }
+
+    const int rel_nm = static_cast<int>(grouped.size());
+    proj_out = SparseDem{};
+    proj_out.n_dets = rel_nd;
+    proj_out.n_obs = dem.n_obs;
+    proj_out.n_obs_words = now;
+    proj_out.n_mechs = rel_nm;
+    proj_out.det_rounds.resize(rel_nd);
+    for (int d = 0; d < rel_nd; ++d) {
+        proj_out.det_rounds[d] = dem.det_rounds[rel_to_orig_det[d]];
+    }
+    proj_out.probs.resize(rel_nm);
+    proj_out.llrs.resize(rel_nm);
+    proj_out.obs_words.assign(static_cast<size_t>(rel_nm) * now, 0ULL);
+    proj_out.v_ptr.assign(rel_nm + 1, 0);
+
+    std::vector<std::vector<int>> tmp_c2v(rel_nd);
+    for (int m = 0; m < rel_nm; ++m) {
+        const auto &ge = grouped[m];
+        double p = ge.prob;
+        double pc = std::min(0.4999999, std::max(1e-15, p));
+        proj_out.probs[m] = p;
+        proj_out.llrs[m] = static_cast<float>(std::log((1.0 - pc) / pc));
+        proj_out.v_ptr[m] = static_cast<int>(proj_out.v_checks.size());
+        int r_min = std::numeric_limits<int>::max();
+        int r_max = std::numeric_limits<int>::min();
+        for (int rd : ge.key.dets) {
+            proj_out.v_checks.push_back(rd);
+            tmp_c2v[rd].push_back(m);
+            r_min = std::min(r_min, proj_out.det_rounds[rd]);
+            r_max = std::max(r_max, proj_out.det_rounds[rd]);
+        }
+        if (!ge.key.dets.empty()) {
+            proj_out.delta_t_max = std::max(proj_out.delta_t_max, r_max - r_min);
+        }
+        const size_t base = static_cast<size_t>(m) * now;
+        for (int w = 0; w < now; ++w) {
+            proj_out.obs_words[base + w] = ge.key.obs[w];
+        }
+    }
+    proj_out.v_ptr[rel_nm] = static_cast<int>(proj_out.v_checks.size());
+    proj_out.checks_ptr.assign(rel_nd + 1, 0);
+    for (int d = 0; d < rel_nd; ++d) {
+        proj_out.checks_ptr[d] = static_cast<int>(proj_out.checks_vars.size());
+        proj_out.checks_vars.insert(proj_out.checks_vars.end(), tmp_c2v[d].begin(), tmp_c2v[d].end());
+    }
+    proj_out.checks_ptr[rel_nd] = static_cast<int>(proj_out.checks_vars.size());
+    return true;
+}
 
 inline std::vector<SubProblem> build_connected_components(
     const SparseDem &dem,
@@ -942,7 +1197,7 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
     // Stage S0: Fast Serial NMS
     wb.eff_llr = sp.llrs;
     {
-        auto [s0_valid, s0_wt] = run_serial_nms_leg(std::min(20, opts.bp_iters), 1.0f);
+        auto [s0_valid, s0_wt] = run_serial_nms_leg(std::min(20, opts.bp_iters), opts.s0_damp);
         if (s0_valid) {
             n_valid_legs++;
             wb.stat_s0_hits++;
@@ -982,22 +1237,82 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
         if (!opts.all_legs && (n_valid_legs >= opts.s_stop || (leg_valid && leg_wt <= 1))) break;
     }
 
-    // Stage S2: Direct Full-Component Column-Wise Incremental OSD-CS
+    // Stage S2: Active-Cluster LSD (S2a) followed by Full-Component OSD-CS fallback (S2b)
     if (!best_valid) {
         wb.perm.resize(nv);
         std::iota(wb.perm.begin(), wb.perm.end(), 0);
         std::sort(wb.perm.begin(), wb.perm.end(), [&](int a, int b) {
             return wb.best_post[a] < wb.best_post[b];
         });
-        std::vector<int> all_checks(nc);
-        std::iota(all_checks.begin(), all_checks.end(), 0);
-        double c_full = 0.0;
-        std::vector<uint8_t> e_full;
-        if (run_packed_osd_cs(sp, all_checks, wb.perm, target_syn, opts.osd_cs_cand, sp.gf2_rank, e_full, c_full, wb)) {
-            best_valid = true;
-            best_cost = c_full;
-            wb.best_e = std::move(e_full);
-            wb.stat_s2_hits++;
+
+        // S2a: Localized Active-Cluster LSD
+        std::vector<uint8_t> in_cl_c(nc, 0);
+        for (int c = 0; c < nc; ++c) {
+            if (target_syn[c]) in_cl_c[c] = 1;
+        }
+        const int cap_v = std::min(nv, std::max(512, 16 * init_unsat));
+        const int grow_v = std::min(256, 4 * init_unsat);
+        std::vector<int> cl_vars;
+        cl_vars.reserve(cap_v);
+        for (int v : wb.perm) {
+            if (static_cast<int>(cl_vars.size()) >= cap_v) break;
+            bool touches = false;
+            for (int cp = sp.v_ptr[v]; cp < sp.v_ptr[v + 1]; ++cp) {
+                if (in_cl_c[sp.v_checks[cp]]) {
+                    touches = true;
+                    break;
+                }
+            }
+            if (!touches) continue;
+            cl_vars.push_back(v);
+            if (static_cast<int>(cl_vars.size()) <= grow_v) {
+                for (int cp = sp.v_ptr[v]; cp < sp.v_ptr[v + 1]; ++cp) {
+                    in_cl_c[sp.v_checks[cp]] = 1;
+                }
+            }
+        }
+        std::vector<uint8_t> final_c(nc, 0);
+        for (int c = 0; c < nc; ++c) {
+            if (target_syn[c]) final_c[c] = 1;
+        }
+        for (int v : cl_vars) {
+            for (int cp = sp.v_ptr[v]; cp < sp.v_ptr[v + 1]; ++cp) {
+                final_c[sp.v_checks[cp]] = 1;
+            }
+        }
+        std::vector<int> cl_checks;
+        std::vector<uint8_t> cl_target_syn;
+        cl_checks.reserve(nc);
+        cl_target_syn.reserve(nc);
+        for (int c = 0; c < nc; ++c) {
+            if (final_c[c]) {
+                cl_checks.push_back(c);
+                cl_target_syn.push_back(target_syn[c]);
+            }
+        }
+        if (static_cast<int>(cl_checks.size()) < nc && !cl_vars.empty()) {
+            double c_loc = 0.0;
+            std::vector<uint8_t> e_loc;
+            if (run_packed_osd_cs(sp, cl_checks, cl_vars, cl_target_syn, opts.osd_cs_cand, -1, e_loc, c_loc, wb)) {
+                best_valid = true;
+                best_cost = c_loc;
+                wb.best_e = std::move(e_loc);
+                wb.stat_s2_hits++;
+            }
+        }
+
+        // S2b: Full-Component Column-Wise Incremental OSD-CS Fallback
+        if (!best_valid) {
+            std::vector<int> all_checks(nc);
+            std::iota(all_checks.begin(), all_checks.end(), 0);
+            double c_full = 0.0;
+            std::vector<uint8_t> e_full;
+            if (run_packed_osd_cs(sp, all_checks, wb.perm, target_syn, opts.osd_cs_cand, sp.gf2_rank, e_full, c_full, wb)) {
+                best_valid = true;
+                best_cost = c_full;
+                wb.best_e = std::move(e_full);
+                wb.stat_s2_hits++;
+            }
         }
     }
 
@@ -1630,17 +1945,22 @@ inline DecodedState prepare_decoder_state(const SparseDem &dem, const SolverOpti
         st.mwpm_graph = build_mwpm_graph(dem);
         return st;
     }
+    const SparseDem *active_dem = &dem;
+    if (opts.sector_project && build_projected_dem(dem, st.proj_dem, st.proj_det_map)) {
+        st.use_projected_dem = true;
+        active_dem = &st.proj_dem;
+    }
     if (opts.windowed) {
-        st.windows = build_window_schedule(dem, opts);
+        st.windows = build_window_schedule(*active_dem, opts);
         st.window_components.reserve(st.windows.size());
         for (const auto &ws : st.windows) {
-            st.window_components.push_back(build_connected_components(dem, ws.local_dets, ws.local_mechs));
+            st.window_components.push_back(build_connected_components(*active_dem, ws.local_dets, ws.local_mechs));
         }
     } else {
-        std::vector<int> all_d(dem.n_dets), all_m(dem.n_mechs);
+        std::vector<int> all_d(active_dem->n_dets), all_m(active_dem->n_mechs);
         std::iota(all_d.begin(), all_d.end(), 0);
         std::iota(all_m.begin(), all_m.end(), 0);
-        st.full_components = build_connected_components(dem, all_d, all_m);
+        st.full_components = build_connected_components(*active_dem, all_d, all_m);
     }
     return st;
 }
@@ -1720,8 +2040,19 @@ inline std::vector<uint64_t> decode_shot(
     SolverWorkspace &wb
 ) {
     if (opts.mode == "mwpm") return decode_shot_mwpm(state.mwpm_graph, syn, wb);
-    if (opts.windowed) return decode_shot_windows(dem, state, syn, opts, wb);
-    return decode_shot_full(dem, state, syn, opts, wb);
+    const SparseDem *active_dem = &dem;
+    const std::vector<uint8_t> *active_syn = &syn;
+    if (state.use_projected_dem) {
+        const int p_nd = state.proj_dem.n_dets;
+        wb.proj_syn.resize(p_nd);
+        for (int i = 0; i < p_nd; ++i) {
+            wb.proj_syn[i] = syn[state.proj_det_map[i]];
+        }
+        active_dem = &state.proj_dem;
+        active_syn = &wb.proj_syn;
+    }
+    if (opts.windowed) return decode_shot_windows(*active_dem, state, *active_syn, opts, wb);
+    return decode_shot_full(*active_dem, state, *active_syn, opts, wb);
 }
 
 } // namespace uhr_accel
