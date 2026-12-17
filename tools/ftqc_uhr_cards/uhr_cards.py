@@ -467,6 +467,8 @@ def _build_ppm_in_circuit(
     r_merge: int = 3,
     r_out: int = 3,
     interleave: bool = True,
+    preserve_merge_hooks: bool = True,
+    unit_layers: Sequence[Sequence[tuple[str, int, int]]] | None = None,
 ) -> TickCircuit:
     """Compile native `PPM_IN` 3-stage surgery for loaded UHR code."""
     name = loaded["name"]
@@ -547,7 +549,52 @@ def _build_ppm_in_circuit(
             primitive_name="PPM_IN_Z",
         )
 
-    # Generic fallback (e.g. BB144 control): Tanner chord self-port or Z target cone
+    if loaded["roster"]["family"] == "bb":
+        d_claim = int(loaded["roster"]["d_claim"])
+        bridge = build_tanner_chord_ladder_bridge(
+            n_a=n,
+            hx_a=hx,
+            hz_a=hz,
+            op_a=int(zb[0]),
+            n_b=0,
+            hx_b=[],
+            hz_b=[],
+            op_b=0,
+            axis="Z",
+            m_layers=3 if d_claim <= 18 else 4,
+            c_links=1,
+        )
+        block_override: list[list[list[tuple[str, int, int]]]] | None = None
+        if unit_layers is not None:
+            xa0_m = int(bridge["n_merged"])
+            za0_m = xa0_m + len(bridge["hx_merged"])
+            b0 = _shift_unit_round_layers(unit_layers, n, len(hx), 0, xa0_m, za0_m)
+            block_override = [b0]
+        return compile_three_stage_surgery(
+            n_base=n,
+            hx_base=hx,
+            hz_base=hz,
+            x_bars=xb,
+            z_bars=zb,
+            n_merged=int(bridge["n_merged"]),
+            hx_merged=bridge["hx_merged"],
+            hz_merged=bridge["hz_merged"],
+            target_ops=[int(bridge["v_target"])],
+            surgery_axis="Z",
+            r_in=r_in,
+            r_merge=r_merge,
+            r_out=r_out,
+            readout_basis="Z",
+            interleave_mem=interleave,
+            interleave_merge=interleave,
+            preserve_merge_hooks=preserve_merge_hooks,
+            block_partitions=[(n, 0, hx, hz)],
+            block_codes=[code] if block_override is None else None,
+            block_round_layers_override=block_override,
+            primitive_name="PPM_IN_Z",
+        )
+
+    # Generic fallback (non-BB / custom control): low-overlap Z target cone
     cone = lifted_surgery._low_overlap_tree_cone(code, int(zb[0]))
     return compile_three_stage_surgery(
         n_base=n,
@@ -776,7 +823,13 @@ def build_primitive_circuits(
     m_two_block = m_bridge if m_bridge_layers is not None else (2 if n <= 200 else max(2, min(4, d_surf)))
 
     circuits["PPM_IN"] = _build_ppm_in_circuit(
-        loaded, r_in=r_in, r_merge=r_merge, r_out=r_out, interleave=True
+        loaded,
+        r_in=r_in,
+        r_merge=r_merge,
+        r_out=r_out,
+        interleave=True,
+        preserve_merge_hooks=preserve_merge_hooks,
+        unit_layers=unit_layers,
     )
     circuits["PPM_X_Z"] = _build_ppm_x_two_block(
         loaded,

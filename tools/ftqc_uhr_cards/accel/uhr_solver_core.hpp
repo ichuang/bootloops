@@ -1067,6 +1067,20 @@ inline bool run_s3_cluster_bnb_tracked(
     return best_cost < before - 1e-12;
 }
 
+inline void xor_sorted_ints(std::vector<int> &a, const std::vector<int> &b, std::vector<int> &tmp) {
+    tmp.clear();
+    tmp.reserve(a.size() + b.size());
+    size_t i = 0, j = 0;
+    while (i < a.size() && j < b.size()) {
+        if (a[i] < b[j]) tmp.push_back(a[i++]);
+        else if (b[j] < a[i]) tmp.push_back(b[j++]);
+        else { ++i; ++j; }
+    }
+    while (i < a.size()) tmp.push_back(a[i++]);
+    while (j < b.size()) tmp.push_back(b[j++]);
+    a.swap(tmp);
+}
+
 // ---------- Core Stateless S0->S1->S2->S3 Telescope Solver ----------
 inline std::vector<uint8_t> solve_component_bp_osd_bnb(
     const SubProblem &sp,
@@ -1237,7 +1251,7 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
         if (!opts.all_legs && (n_valid_legs >= opts.s_stop || (leg_valid && leg_wt <= 1))) break;
     }
 
-    // Stage S2: Active-Cluster LSD (S2a) followed by Full-Component OSD-CS fallback (S2b)
+    // Stage S2: Single-Pass Sparse-PLU Union-Find LSD-CS (S2a) + Full-Component OSD-CS fallback (S2b)
     if (!best_valid) {
         wb.perm.resize(nv);
         std::iota(wb.perm.begin(), wb.perm.end(), 0);
@@ -1245,63 +1259,167 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
             return wb.best_post[a] < wb.best_post[b];
         });
 
-        // S2a: Localized Active-Cluster LSD
-        std::vector<uint8_t> in_cl_c(nc, 0);
+        // S2a: Exact O(1)-amortized Single-Pass Sparse-PLU Union-Find LSD-CS
+        std::vector<int> parent(nc);
+        std::iota(parent.begin(), parent.end(), 0);
+        std::vector<uint8_t> cl_active(nc, 0), cl_has_def(nc, 0);
+        std::vector<std::vector<int>> cl_checks(nc), cl_rem_syn(nc), piv_row(nc);
+        int n_active = 0;
         for (int c = 0; c < nc; ++c) {
-            if (target_syn[c]) in_cl_c[c] = 1;
+            cl_checks[c].push_back(c);
+            if (target_syn[c]) {
+                cl_active[c] = 1;
+                cl_has_def[c] = 1;
+                cl_rem_syn[c].push_back(c);
+                n_active++;
+            }
         }
-        const int cap_v = std::min(nv, std::max(512, 16 * init_unsat));
-        const int grow_v = std::min(256, 4 * init_unsat);
-        std::vector<int> cl_vars;
-        cl_vars.reserve(cap_v);
-        for (int v : wb.perm) {
-            if (static_cast<int>(cl_vars.size()) >= cap_v) break;
-            bool touches = false;
-            for (int cp = sp.v_ptr[v]; cp < sp.v_ptr[v + 1]; ++cp) {
-                if (in_cl_c[sp.v_checks[cp]]) {
-                    touches = true;
+        auto find_r = [&](int x) {
+            int r = x;
+            while (parent[r] != r) r = parent[r];
+            while (parent[x] != r) {
+                int p = parent[x];
+                parent[x] = r;
+                x = p;
+            }
+            return r;
+        };
+
+        std::vector<int> roots, col, tmp;
+        roots.reserve(16);
+        col.reserve(64);
+        tmp.reserve(64);
+
+        for (int idx = 0; idx < nv && n_active > 0; ++idx) {
+            const int v = wb.perm[idx];
+            const int beg = sp.v_ptr[v], end = sp.v_ptr[v + 1];
+            if (beg == end) continue;
+            roots.clear();
+            bool any_act = false;
+            for (int ep = beg; ep < end; ++ep) {
+                const int r = find_r(sp.v_checks[ep]);
+                bool dup = false;
+                for (int rr : roots) {
+                    if (rr == r) { dup = true; break; }
+                }
+                if (!dup) {
+                    roots.push_back(r);
+                    if (cl_active[r]) any_act = true;
+                }
+            }
+            if (!any_act) continue;
+
+            int big = roots[0];
+            for (int r : roots) {
+                if (cl_checks[r].size() > cl_checks[big].size()) big = r;
+            }
+            int act_removed = 0;
+            for (int r : roots) {
+                if (r == big) continue;
+                if (cl_active[r]) {
+                    cl_active[r] = 0;
+                    act_removed++;
+                }
+                if (cl_has_def[r]) cl_has_def[big] = 1;
+                parent[r] = big;
+                cl_checks[big].insert(cl_checks[big].end(), cl_checks[r].begin(), cl_checks[r].end());
+                if (!cl_rem_syn[r].empty()) xor_sorted_ints(cl_rem_syn[big], cl_rem_syn[r], tmp);
+                cl_checks[r].clear();
+                cl_rem_syn[r].clear();
+            }
+            if (!cl_active[big]) {
+                cl_active[big] = 1;
+                act_removed--;
+            }
+            n_active -= act_removed;
+
+            // Reduce col = N(v) against global sparse upper-triangular pivot rows
+            col.assign(sp.v_checks.begin() + beg, sp.v_checks.begin() + end);
+            std::sort(col.begin(), col.end());
+            while (!col.empty() && !piv_row[col[0]].empty()) {
+                xor_sorted_ints(col, piv_row[col[0]], tmp);
+            }
+            if (!col.empty()) {
+                const int lsb = col[0];
+                piv_row[lsb] = col;
+                if (std::binary_search(cl_rem_syn[big].begin(), cl_rem_syn[big].end(), lsb)) {
+                    xor_sorted_ints(cl_rem_syn[big], piv_row[lsb], tmp);
+                    size_t scan = 0;
+                    while (scan < cl_rem_syn[big].size()) {
+                        const int b = cl_rem_syn[big][scan];
+                        if (!piv_row[b].empty()) {
+                            xor_sorted_ints(cl_rem_syn[big], piv_row[b], tmp);
+                            scan = static_cast<size_t>(
+                                std::lower_bound(cl_rem_syn[big].begin(), cl_rem_syn[big].end(), b) - cl_rem_syn[big].begin());
+                        } else {
+                            ++scan;
+                        }
+                    }
+                }
+            }
+            if (cl_rem_syn[big].empty() && cl_active[big]) {
+                cl_active[big] = 0;
+                n_active--;
+            }
+        }
+
+        if (n_active == 0) {
+            std::vector<uint8_t> acc_e(nv, 0);
+            std::vector<uint8_t> in_cl(nc, 0), seen_v(nv, 0);
+            std::vector<int> int_vars;
+            std::vector<uint8_t> comp_syn, e_comp;
+            bool all_ok = true;
+
+            for (int r = 0; r < nc; ++r) {
+                if (parent[r] != r || !cl_has_def[r]) continue;
+                const auto &cks = cl_checks[r];
+                for (int c : cks) in_cl[c] = 1;
+                int_vars.clear();
+                for (int c : cks) {
+                    for (int vp = sp.c_ptr[c]; vp < sp.c_ptr[c + 1]; ++vp) {
+                        const int v = sp.c_vars[vp];
+                        if (seen_v[v]) continue;
+                        seen_v[v] = 1;
+                        bool inside = true;
+                        for (int ep = sp.v_ptr[v]; ep < sp.v_ptr[v + 1]; ++ep) {
+                            if (!in_cl[sp.v_checks[ep]]) { inside = false; break; }
+                        }
+                        if (inside) int_vars.push_back(v);
+                    }
+                }
+                for (int c : cks) {
+                    for (int vp = sp.c_ptr[c]; vp < sp.c_ptr[c + 1]; ++vp) seen_v[sp.c_vars[vp]] = 0;
+                    in_cl[c] = 0;
+                }
+                std::sort(int_vars.begin(), int_vars.end(), [&](int a, int b) {
+                    return wb.best_post[a] < wb.best_post[b];
+                });
+                comp_syn.resize(cks.size());
+                for (size_t i = 0; i < cks.size(); ++i) comp_syn[i] = target_syn[cks[i]];
+                double c_comp = 0.0;
+                if (run_packed_osd_cs(sp, cks, int_vars, comp_syn, opts.osd_cs_cand, -1, e_comp, c_comp, wb)) {
+                    for (int v : int_vars) {
+                        if (e_comp[v]) acc_e[v] ^= 1;
+                    }
+                } else {
+                    all_ok = false;
                     break;
                 }
             }
-            if (!touches) continue;
-            cl_vars.push_back(v);
-            if (static_cast<int>(cl_vars.size()) <= grow_v) {
-                for (int cp = sp.v_ptr[v]; cp < sp.v_ptr[v + 1]; ++cp) {
-                    in_cl_c[sp.v_checks[cp]] = 1;
+
+            if (all_ok) {
+                double c_tot = 0.0;
+                for (int v = 0; v < nv; ++v) {
+                    if (acc_e[v]) c_tot += sp.llrs[v];
                 }
-            }
-        }
-        std::vector<uint8_t> final_c(nc, 0);
-        for (int c = 0; c < nc; ++c) {
-            if (target_syn[c]) final_c[c] = 1;
-        }
-        for (int v : cl_vars) {
-            for (int cp = sp.v_ptr[v]; cp < sp.v_ptr[v + 1]; ++cp) {
-                final_c[sp.v_checks[cp]] = 1;
-            }
-        }
-        std::vector<int> cl_checks;
-        std::vector<uint8_t> cl_target_syn;
-        cl_checks.reserve(nc);
-        cl_target_syn.reserve(nc);
-        for (int c = 0; c < nc; ++c) {
-            if (final_c[c]) {
-                cl_checks.push_back(c);
-                cl_target_syn.push_back(target_syn[c]);
-            }
-        }
-        if (static_cast<int>(cl_checks.size()) < nc && !cl_vars.empty()) {
-            double c_loc = 0.0;
-            std::vector<uint8_t> e_loc;
-            if (run_packed_osd_cs(sp, cl_checks, cl_vars, cl_target_syn, opts.osd_cs_cand, -1, e_loc, c_loc, wb)) {
                 best_valid = true;
-                best_cost = c_loc;
-                wb.best_e = std::move(e_loc);
+                best_cost = c_tot;
+                wb.best_e = std::move(acc_e);
                 wb.stat_s2_hits++;
             }
         }
 
-        // S2b: Full-Component Column-Wise Incremental OSD-CS Fallback
+        // S2b: Full-Component Column-Wise Incremental OSD-CS Fallback directly on target_syn
         if (!best_valid) {
             std::vector<int> all_checks(nc);
             std::iota(all_checks.begin(), all_checks.end(), 0);
