@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 
 def rot_xy(px: int, py: int) -> Tuple[int, int]:
@@ -957,7 +957,7 @@ def export_surface_card(
     contract: str = "grid",
     tier: str = "measured",
     repo_root: Path = Path("/home/ike/work/uhr-ftqc-comp/repo"),
-    cpp_source: Path = Path("/home/ike/work/uhr-ftqc-comp/decoders/mwpm_decoder.cpp"),
+    cpp_source: Optional[Path] = None,
     card_id: str | None = None,
     target_shots: int = 20_000,
     anchor_shots: int = 2_000,
@@ -985,6 +985,8 @@ def export_surface_card(
     circ_dir.mkdir(parents=True, exist_ok=True)
 
     contract_obj = load_contract(contract)
+    if cpp_source is None:
+        cpp_source = Path(__file__).resolve().parent / "reference_decoders" / "mwpm_decoder.cpp"
     dec_cfg = write_cpp_decoder_bundle(out_dir, cpp_source, kind="mwpm")
     anchors_list = [str(a) for a in anchors] if anchors is not None else ["0.01", "0.005", "0.002"]
 

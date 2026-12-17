@@ -21,9 +21,10 @@ def main() -> None:
     here = Path(__file__).resolve().parent
     src = here / {cpp_name!r}
     sha = hashlib.sha256(src.read_bytes()).hexdigest()[:16]
-    bin_path = Path(tempfile.gettempdir()) / f"uhr_{kind}_{{sha}}"
+    cache_dir = Path(os.environ.get("TMPDIR") or tempfile.gettempdir())
+    bin_path = cache_dir / f"uhr_{kind}_{{sha}}"
     if not bin_path.exists():
-        tmp_bin = Path(tempfile.gettempdir()) / f"uhr_{kind}_{{sha}}.{{os.getpid()}}"
+        tmp_bin = cache_dir / f"uhr_{kind}_{{sha}}.{{os.getpid()}}"
         subprocess.run(
             ["g++", "-O3", "-std=c++17", str(src), "-o", str(tmp_bin)],
             check=True,
