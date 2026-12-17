@@ -298,6 +298,7 @@ class TestSurfaceMagicFactory(unittest.TestCase):
         # Cube-8 column-span check (>= 22 windows across 3 output CZ pairs on 2 rows)
         alg_cube = _audit_recycled_ppr_algebra("cube_8_3_2_ccz", "ccz")
         self.assertGreaterEqual(alg_cube["out_cz_wins"], 22)
+        self.assertEqual(alg_cube["total_tiles"], 12)
         alg_bh49 = _audit_recycled_ppr_algebra("bh_49_1_5_t", "t")
         self.assertEqual(alg_bh49["active_qubits"], 5)
         self.assertEqual(alg_bh49["total_tiles"], 15)
@@ -318,11 +319,13 @@ class TestSurfaceMagicFactory(unittest.TestCase):
         self.assertEqual(r_bh14_ccz["output_patches_per_delivery"], 6)
         self.assertTrue(r_bh14_ccz["batch_correlated"])
         self.assertGreater(Fraction(r_bh14_ccz["accept_prob_lower_exact"]), 0)
-        self.assertGreater(int(r_bh14_ccz["unit_qubits"]), 16000)
+        self.assertEqual(r_bh14_ccz["stage1"]["grid_tiles"]["total_tiles"], 15)
+        # Eight BH14 banks supply two T states each to two eight-input Cube-8 cores.
+        self.assertEqual(r_bh14_ccz["unit_qubits"], 8 * (15 * 2 * 7**2) + 2 * (12 * 2 * 9**2))
 
         from ftqc_compose.surface_magic_factory import _build_corner_injection_no_q0_circuit
         c_inj = _build_corner_injection_no_q0_circuit(5, "Z", 5)
-        q0_cx = [op for tick in c_inj.ticks for op in tick if op.name == "CX" and 0 in op.qubits]
+        q0_cx = [op for tick in c_inj.ticks for op in tick if op.name == "CX" and 0 in op.qs]
         self.assertTrue(any(not op.noisy for op in q0_cx) and any(op.noisy for op in q0_cx))
 
         with self.assertRaisesRegex(ValueError, "NOISE-RATE-MISMATCH"):

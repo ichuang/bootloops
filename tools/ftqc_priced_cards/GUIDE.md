@@ -19,6 +19,33 @@ the Open Champions FTQC Arithmetic competition (`uhr_ftqc_arithmetic_competition
   Price Cards with conflict-free block/tile scheduling, reaction-latency (`ell=10`) timing,
   mandatory `M_T=S*X` twirl annotations, and factory `physical_primitive_counts`.
 
+## Staging a surface interface
+
+With the competition repository on the Python import path, call
+`export_surface_interface(out_dir, party_a, party_b)` from `surface_card_builder`.
+The input paths are existing rotated surface card directories on one contract.
+Give the larger odd distance first and a fresh output directory. The three
+contexts check the ZZ outcome, joint XX survival, and a single-X disturbance.
+The output contains maps, circuits and decoder sources. It carries no price
+until the referee certifies each primary and verifies the receipt. Anchor
+counts are sampling parameters and require pilots for the chosen geometry.
+The default shot count is only a starting point.
+
+## Mixed-distance QROM and LCU lifts
+
+Pass `factory_card` and `interface_card` to `lift_schedule` to use two surface code
+cards. The interface must certify logical `ZZ` on slot 0 of both cards.
+The lifter places `MAGIC_IN` on the factory card and transfers each output qubit
+to a fresh compute patch via that interface, with X readout and conditional
+Pauli corrections. It emits a v2 physical card set and retimes logical cycles
+and factory completions. Timings are in contract ticks and factory primitive
+counts describe the factory card. Card certification and acceptance remain the
+referee's responsibility.
+
+The acceptance battery compares an ordinary QROM lift and a mixed-distance
+one on a coherent two-branch input, and checks the factory placement of each
+source and the routing of each transfer.
+
 ## Acceptance Battery
 
 Run from the BootLoops repository root:
@@ -30,3 +57,15 @@ python3 tools/ftqc_priced_cards/selftest.py
 The battery (~5 s) checks rotated surface-code Manhattan-1 adjacency and CNOT tick collision
 freedom (`d = 3, 5, 7`), gross-code stabilizer/logical counts (`seq` & `interleaved`), all eight
 miniature schedules (`m01`–`m08`) against `lppm_reference.sim`, and physical lifting invariants.
+
+The mixed-distance checks pin guard failures, factory-card injection and
+memory prices, and the timing of a transfer followed by a conditional
+measurement. To also check the exported d=5/3 grid interface with an
+independent referee, run:
+
+```bash
+python3 tools/ftqc_priced_cards/selftest.py --competition /path/to/competition
+```
+
+The referee test builds both parties and the interface in a temporary
+directory and checks their binding, geometry, and noiseless channel.

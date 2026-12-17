@@ -2,6 +2,15 @@
 
 ## Unreleased (feat/uhr-price-cards-for-competition-2026-12-15)
 
+- 2026-12-17. Extended the priced-card selftest with exact mixed-distance
+  factory and transfer timing controls and an opt-in referee interface
+  export check.
+
+- 2026-12-17. Added opt-in mixed-distance surface lifts for QROM and LCU selection.
+  The lifter emits v2 card bindings and schedules the factory-to-compute
+  transfers through a supplied ZZ interface. Single-card callers retain the
+  v1 format.
+
 - Added `tools/ftqc_uhr_cards/` (`P0`–`P8`) closing the 7 UHR competition card gaps: 3-zone ticked Clifford IR & Choi certification, Tomita–Svore surface hooks + cached `PP248`/`PP576` interleaved schedules, Claim-C1 3-stage surgery compiler, Tanner-chord `PPM_X_HYBRID` bridge, `AUT_SHIFT`/`AUT_TCX`/`INJ_HYBRID`/`INJ_NATIVE`, DEM Rule 7.6 witness audit, zero-float 80-digit Clopper–Pearson referee bridge, and stateless C++17 `uhr_bposd_relay` / `uhr_oracle_runner`.
 
 ## 2026-12-15 — Priced QEC card builders & miniature L-PPM lifters
