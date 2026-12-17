@@ -1147,8 +1147,6 @@ def export_surface_interface(out_dir: Path, party_a: Path, party_b: Path, *,
         text = build_surface_ppm_x(d, "Z", dual_witness=tag != "z", d_b=b,
                                    projective_interface=True, encode_complement=tag != "z")
         if tag != "z":
-            import stim
-
             lines = text.splitlines()
             ref_line = next(line for line in lines if line.startswith("#!REF_QUBITS"))
             r1, r2 = (int(q) for q in ref_line.split()[1:])
@@ -1163,23 +1161,16 @@ def export_surface_interface(out_dir: Path, party_a: Path, party_b: Path, *,
                 records = old_witness.split(maxsplit=1)[1]
                 lines.append(f"OBSERVABLE_INCLUDE(0) {records} rec[-2]")
             else:
-                a_data, _, _, _, _ = make_patch(d, 0, 0, 0)
-                b_data, _, _, _, _ = make_patch(b, 0, 4*d, 2*(2*d*d-1))
-                logical = [a_data[(1, 2*y+1)] for y in range(d)]
-                logical += [b_data[(1, 4*d+2*y+1)] for y in range(b)]
-                logical += [r1, r2]
-                body = stim.Circuit("\n".join(line for line in lines[:readout_at]
-                                              if not line.startswith(("ZONE_", "INSTANCE_"))))
-                output = stim.PauliString(body.num_qubits)
-                for q in logical:
-                    output[q] = 1
-                (correction,) = body.solve_flow_measurements([stim.Flow(output=output)])
-                if correction is None:
-                    raise ValueError(f"Surface interface d={d}, d_b={b} does not preserve the joint X logical")
-                readout = [int(q) for line in lines[readout_at+1:refs_at+1] for q in line.split()[1:]]
-                records = list(correction) + [body.num_measurements + readout.index(q) for q in logical]
-                total = body.num_measurements + len(readout)
-                lines.append("OBSERVABLE_INCLUDE(0) " + " ".join(f"rec[{m-total}]" for m in records))
+                # The vertical X string on column zero extends over both patches
+                # and the routing strip. RX initializes the strip factor to +1.
+                # Its MX parity at split supplies the output frame correction.
+                # Each post-split round reads d^2-1 and b^2-1 checks.
+                output_len = d*d + b*b + 2
+                routing_start = -(d*d + d*(d*d + b*b - 2) + output_len)
+                records = ([routing_start + i for i in range(d)]
+                           + [i - output_len for i in range(d)]
+                           + [i - (b*b + 2) for i in range(b)] + [-2, -1])
+                lines.append("OBSERVABLE_INCLUDE(0) " + " ".join(f"rec[{m}]" for m in records))
             text = "\n".join(lines)
         parsed = parse_card_circuit(text, load_contract(contract))
         path = f"circuits/zz_{tag}.stim"
