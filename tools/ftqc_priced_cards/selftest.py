@@ -29,7 +29,7 @@ from ftqc_priced_cards.surface_card_builder import (
     build_surface_ppm_in_dual,
     build_surface_ppm_x,
 )
-from lppm_reference.sim import Sim
+from lppm_reference.sim import Sim, fidelity_up_to_phase
 
 
 def _check_circuit_ticks_and_grid(txt: str, *, check_manhattan: bool = True) -> None:
@@ -127,6 +127,52 @@ def main() -> int:
             assert Decimal(dag_h["p_raw"]) == Decimal("0.012")
             dag_idemp = prepend_l0_stage(dag_h)
             assert len(dag_idemp["batches"]) == len(dag_h["batches"])
+    # A QROM lift with unequal factory and compute windows preserves both input branches.
+    cpu = dict(fake_card, card_id="cpu", family="surface", block={"k": 1}, contract="free")
+    fac = dict(cpu, card_id="fac", card_digest="1" * 64)
+    fac["primitives"] = [dict(p, duration_ticks=9, footprint_qubits=9) for p in cpu["primitives"]]
+    f2c = {
+        "card_id": "f2c", "card_digest": "2" * 64, "contract": "free",
+        "schema_version": "uhr-ftqc-interface-v1",
+        "parties": {"A": {"card_digest": fac["card_digest"]}, "B": {"card_digest": cpu["card_digest"]}},
+        "primitives": [{"primitive": "PPM_X", "duration_ticks": 23}],
+    }
+    qrom, _ = build_miniature_compute_and_dag("m01_qrom_16x4")
+    qrom, qrom_dag = wire_miniature_factories(qrom)
+    qrom_h, dag_h = lift_schedule(
+        qrom, qrom_dag, cpu, dict(contract, contract_name="free"),
+        board="measured", factory_card=fac, interface_card=f2c,
+    )
+    phys = qrom_h["physical"]
+    assert phys["schema"] == "uhr-ftqc-physical-v2"
+    assert set(phys["cards"]) == {"cpu", "fac", "f2c"}
+    assert "p_raw" not in dag_h
+    assert all(f["card"] == "fac" for f in dag_h["factories"])
+    moves = 0
+    for cyc in qrom_h["cycles"]:
+        ppms = phys["ppm_ops"].get(str(cyc["t"]), [])
+        allocs = cyc.get("alloc", [])
+        sources = {q for op in allocs if op["op"] == "MAGIC_IN" for q in op["qubits"]}
+        for q in sources:
+            assert phys["blocks"][phys["qubit_to_block"][q]["block"]]["card"] == "fac"
+        for op, meta in zip(cyc.get("ppms", []), ppms):
+            if meta.get("via") == "f2c":
+                moves += 1
+                assert len(op["pauli"]) == 2 and set(op["pauli"].values()) == {"Z"}
+                assert len(sources.intersection(op["pauli"])) == 1
+    assert moves == sum(
+        len(op["qubits"]) for cyc in qrom["cycles"] for op in cyc.get("alloc", [])
+        if op["op"] == "MAGIC_IN"
+    ) > 0
+    qrom_io = qrom["io_qubits"]["X"] + qrom["io_qubits"]["Y"]
+    src = {1: 2 ** -0.5, 7: 1j * 2 ** -0.5}
+    ordinary, mixed = Sim(random.Random(17)), Sim(random.Random(23))
+    ordinary.set_io_state(qrom_io, src)
+    mixed.set_io_state(qrom_io, src)
+    ordinary.run(qrom)
+    mixed.run(qrom_h)
+    assert fidelity_up_to_phase(ordinary.io_state(qrom_io), mixed.io_state(qrom_io)) > 1 - 1e-12
+
     # Check transitive downstream-cone disjointness when packing m_F=2 L0 factory (T1_14T_2T_d2)
     import gzip, json
     from ftqc_priced_cards.lppm_lifter import _find_factory_file

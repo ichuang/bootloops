@@ -5,6 +5,7 @@ import copy
 import gzip
 import json
 import re
+from bisect import bisect_right
 from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
@@ -312,6 +313,75 @@ def count_factory_primitives(fac: Dict[str, Any], *, d_mem: int = 1) -> Tuple[Di
     return {k: v for k, v in counts.items() if v > 0}, eff_w
 
 
+def _teleport_magic_inputs(comp: Dict[str, Any], dag: Dict[str, Any]) -> Set[str]:
+    """Insert paid moves from the factory's output patches to fresh compute patches."""
+    qubit_names = set(_flatten_io(comp["io_qubits"]))
+    bit_names = set()
+    for cyc in comp["cycles"]:
+        for op in cyc.get("alloc", []):
+            qubit_names.update(op["qubits"] if "qubits" in op else [op["q"]])
+        for op in cyc.get("ppms", []) + cyc.get("meas", []):
+            bit_names.add(op["out"])
+
+    def fresh(prefix: str, used: Set[str]) -> str:
+        n = len(used)
+        name = f"{prefix}{n}"
+        while name in used:
+            n += 1
+            name = f"{prefix}{n}"
+        used.add(name)
+        return name
+
+    destinations: Dict[str, str] = {}
+    insertion_ticks = []
+    cycles = []
+    t_comp = int(comp.get("T_comp", comp["cycles"][-1]["t"]))
+    for cyc in comp["cycles"]:
+        old_t = int(cyc["t"])
+        original_allocs = cyc.get("alloc", [])
+        magic = [op for op in original_allocs if op["op"] == "MAGIC_IN"]
+        corrections = []
+        if magic:
+            expanded_t = old_t + len(insertion_ticks)
+            insertion_ticks.append(old_t)
+            moves: Dict[str, Any] = {"t": expanded_t, "alloc": list(magic), "ppms": [], "meas": []}
+            for op in magic:
+                sources = op["qubits"] if "qubits" in op else [op["q"]]
+                for source in sources:
+                    dest = fresh("_hybrid_patch_", qubit_names)
+                    zz = fresh("_hybrid_zz_", bit_names)
+                    x = fresh("_hybrid_x_", bit_names)
+                    destinations[source] = dest
+                    moves["alloc"].append({"op": "INIT", "q": dest, "basis": "+"})
+                    moves["ppms"].append({"op": "PPM", "pauli": {source: "Z", dest: "Z"}, "out": zz})
+                    moves["meas"].append({"op": "MEAS_1Q", "q": source, "basis": "X", "out": x})
+                    corrections.extend([
+                        {"op": "LOCAL_CLIF", "q": dest, "gate": "X", "cond": zz},
+                        {"op": "LOCAL_CLIF", "q": dest, "gate": "Z", "cond": x},
+                    ])
+            cycles.append(moves)
+            cyc["alloc"] = [op for op in original_allocs if op["op"] != "MAGIC_IN"]
+
+        for key in ("pre_clif", "post_clif", "meas"):
+            for op in cyc.get(key, []):
+                op["q"] = destinations.get(op["q"], op["q"])
+        for op in cyc.get("ppms", []):
+            for key in ("pauli", "cond_pauli"):
+                if key in op:
+                    op[key] = {destinations.get(q, q): entry for q, entry in op[key].items()}
+        if corrections:
+            cyc["pre_clif"] = corrections + cyc.get("pre_clif", [])
+        cyc["t"] = old_t + len(insertion_ticks)
+        cycles.append(cyc)
+
+    comp["cycles"] = cycles
+    comp["T_comp"] = t_comp + len(insertion_ticks)
+    for batch in dag.get("batches", []):
+        done = int(batch["t_done"])
+        batch["t_done"] = done + bisect_right(insertion_ticks, done)
+    return set(destinations)
+
+
 def lift_schedule(
     comp_in: Dict[str, Any],
     dag_in: Dict[str, Any],
@@ -322,40 +392,68 @@ def lift_schedule(
     auto_l0: bool = True,
     l0_factory: Optional[Dict[str, Any]] = None,
     factory_dir: Optional[Path] = None,
+    factory_card: Optional[Dict[str, Any]] = None,
+    interface_card: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Lift a logical `(compute, dag)` onto `card` under `contract` (`grid` or `free`)."""
+    """Lift onto one card, or opt in to a surface QROM/LCU lift with a factory card and ZZ interface."""
     comp = copy.deepcopy(comp_in)
     dag = copy.deepcopy(dag_in)
-    prims = {p["primitive"]: p for p in card["primitives"]}
+    hybrid = factory_card is not None or interface_card is not None
+    cards = {"cpu": card}
+    if hybrid:
+        if factory_card is None or interface_card is None:
+            raise ValueError("A mixed-distance lift needs both factory_card and interface_card")
+        if comp.get("benchmark_id") not in {"01_qrom_4096x32", "02_lcu_select_256x64", "m01_qrom_16x4"}:
+            raise ValueError("Mixed-distance lifting is available for the QROM and LCU selection benchmarks")
+        if any(raw["family"] != "surface" or int(raw["block"]["k"]) != 1 for raw in (card, factory_card)):
+            raise ValueError("Mixed-distance lifting needs two single-logical-qubit surface cards")
+        party_digests = {party["card_digest"] for party in interface_card["parties"].values()}
+        if len(party_digests) != 2 or party_digests != {raw["card_digest"] for raw in (card, factory_card)}:
+            raise ValueError("The interface must bind the compute and factory cards")
+        cards.update(fac=factory_card, f2c=interface_card)
+        if any(raw["contract"] != contract["contract_name"] for raw in cards.values()):
+            raise ValueError("All cards must use the selected contract")
+
+    prims = {label: {p["primitive"]: p for p in raw["primitives"]} for label, raw in cards.items()}
+    fac_label = "fac" if hybrid else "cpu"
     ell = int(contract["reaction_latency_ticks"])
     target_eps = "1e-6" if board == "anchored" else "1e-3"
 
-    inj_err_obj = prims["INJ"]["certified_error"]
+    injection = prims[fac_label]["INJ"]
+    inj_err_obj = injection["certified_error"]
     inj_eps_str = (
         inj_err_obj.get("measured_upper")
-        if board == "measured"
+        if board == "measured" or hybrid
         else (inj_err_obj.get("anchored_upper") or inj_err_obj.get("measured_upper"))
     )
 
     if auto_l0 and inj_eps_str is not None and Decimal(str(inj_eps_str)) > Decimal("0.0015"):
         dag = prepend_l0_stage(dag, l0_factory=l0_factory, factory_dir=factory_dir)
 
-    dag["p_raw"] = str(inj_eps_str)
+    if hybrid:
+        dag.pop("p_raw", None)
+        magic_sources = _teleport_magic_inputs(comp, dag)
+    else:
+        dag["p_raw"] = str(inj_eps_str)
+        magic_sources = set()
     dag["target_epsilon"] = target_eps
 
-    fp_mem = int(prims["MEM"]["footprint_qubits"])
-    d_mem = int(prims["MEM"]["duration_ticks"])
-    d_ppm_in = int(prims["PPM_IN"]["duration_ticks"])
-    d_ppm_x = int(prims["PPM_X"]["duration_ticks"])
-    d_inj = int(prims["INJ"]["duration_ticks"])
-    d_io = int(prims["IO"]["duration_ticks"])
+    fac_mem = prims[fac_label]["MEM"]
+    fp_mem = int(fac_mem["footprint_qubits"])
+    fac_d_mem = int(fac_mem["duration_ticks"])
+    durations = {
+        label: {name: int(prim["duration_ticks"]) for name, prim in table.items()}
+        for label, table in prims.items()
+    }
 
     for fac in dag.get("factories", []):
         for inp in fac.get("inputs", []):
             inp["twirl"] = "M_T=S*X"
-        pcounts, eff_w = count_factory_primitives(fac, d_mem=d_mem)
+        pcounts, eff_w = count_factory_primitives(fac, d_mem=fac_d_mem)
         fac["physical_primitive_counts"] = pcounts
         fac["physical_w_peak"] = eff_w * fp_mem
+        if hybrid:
+            fac["card"] = fac_label
 
     all_qubits: List[str] = list(_flatten_io(comp["io_qubits"]))
     seen_q: Set[str] = set(all_qubits)
@@ -369,10 +467,15 @@ def lift_schedule(
 
     blocks: Dict[str, Dict[str, Any]] = {}
     q_to_block: Dict[str, Dict[str, Any]] = {}
+    block_labels: Dict[str, str] = {}
     for idx, q in enumerate(all_qubits):
         bid = f"b{idx}"
         blocks[bid] = {"coord": [idx, 0]}
         q_to_block[q] = {"block": bid, "slot": 0}
+        label = fac_label if q in magic_sources else "cpu"
+        block_labels[bid] = label
+        if hybrid:
+            blocks[bid]["card"] = label
 
     cycle_start_tick: Dict[str, int] = {}
     ppm_ops_phys: Dict[str, List[Dict[str, Any]]] = {}
@@ -398,24 +501,33 @@ def lift_schedule(
                     req = max(req, bit_meas_tick[v] + ell + 1)
             t0 = max(t0, req)
 
+        if hybrid:
+            for op in cyc.get("meas", []):
+                t0 = max(t0, _cond_ready(op.get("cond")))
         cycle_start_tick[str(ct)] = t0
 
+        cycle_labels = {
+            block_labels[q_to_block[op["q"]]["block"]]
+            for key in ("pre_clif", "post_clif", "meas")
+            for op in cyc.get(key, [])
+        } if hybrid else {"cpu"}
         block_busy_until: Dict[str, int] = {}
         max_op_end = t0
         for op in cyc.get("alloc", []):
             kind = op["op"]
             qs = [str(x) for x in op["qubits"]] if "qubits" in op else [str(op["q"])]
+            cycle_labels.update(block_labels[q_to_block[q]["block"]] for q in qs)
             if kind == "MAGIC_IN":
                 bid = str(op["batch_id"])
                 prev_u = batch_first_use_tick.get(bid)
                 batch_first_use_tick[bid] = t0 if prev_u is None else min(prev_u, t0)
                 continue
-            dur_a = d_inj if kind == "RAW_T" else d_io
-            a_end = t0 + dur_a - 1
+            pname = "INJ" if kind == "RAW_T" else "IO"
             for q in qs:
                 b = q_to_block[q]["block"]
+                a_end = t0 + durations[block_labels[b]][pname] - 1
                 block_busy_until[b] = max(block_busy_until.get(b, t0 - 1), a_end)
-            max_op_end = max(max_op_end, a_end)
+                max_op_end = max(max_op_end, a_end)
 
         cyc_ppm_meta: List[Dict[str, Any]] = []
         ppms = cyc.get("ppms", [])
@@ -429,13 +541,18 @@ def lift_schedule(
                 if b in block_busy_until:
                     pt0 = max(pt0, block_busy_until[b] + 1)
 
-            if len(supp_blocks) <= 1:
-                pt1 = pt0 + d_ppm_in - 1
-                cyc_ppm_meta.append({"t_start": pt0})
-            else:
-                tile = f"tile_c{ct}_p{idx_p}"
-                pt1 = pt0 + d_ppm_x - 1
-                cyc_ppm_meta.append({"t_start": pt0, "routing_tiles": [tile]})
+            owners = {block_labels[b] for b in supp_blocks}
+            cycle_labels.update(owners)
+            label = next(iter(owners), "cpu")
+            pmeta = {"t_start": pt0}
+            if len(owners) > 1:
+                label = "f2c"
+                pmeta["via"] = label
+            pname = "PPM_IN" if len(supp_blocks) <= 1 else "PPM_X"
+            if pname == "PPM_X":
+                pmeta["routing_tiles"] = [f"tile_c{ct}_p{idx_p}"]
+            pt1 = pt0 + durations[label][pname] - 1
+            cyc_ppm_meta.append(pmeta)
 
             for b in supp_blocks:
                 block_busy_until[b] = pt1
@@ -454,19 +571,21 @@ def lift_schedule(
             mt0 = (max_op_end + 1) if has_pre else t0
             for op in meas_list:
                 mt0 = max(mt0, _cond_ready(op.get("cond")))
-            mt1 = mt0 + d_io - 1
             for op in meas_list:
+                b = q_to_block[op["q"]]["block"]
+                mt1 = mt0 + durations[block_labels[b]]["IO"] - 1
                 bit_meas_tick[str(op["out"])] = mt1
-            max_op_end = max(max_op_end, mt1)
+                max_op_end = max(max_op_end, mt1)
 
-        prev_end = max(t0 + d_mem - 1, max_op_end)
+        cycle_min = max((durations[label]["MEM"] for label in cycle_labels), default=1)
+        prev_end = max(t0 + cycle_min - 1, max_op_end)
 
     for b in dag.get("batches", []):
         bid = b["batch_id"]
         if bid in batch_first_use_tick:
-            b["t_done_phys"] = max(1, batch_first_use_tick[bid] - 1)
+            b["t_done_phys"] = max(0 if hybrid else 1, batch_first_use_tick[bid] - 1)
         else:
-            b["t_done_phys"] = max(1, int(b["t_done"]) * d_mem)
+            b["t_done_phys"] = max(1, int(b["t_done"]) * fac_d_mem)
 
     comp["physical"] = {
         "card_digest": card["card_digest"],
@@ -475,4 +594,11 @@ def lift_schedule(
         "cycle_start_tick": cycle_start_tick,
         "ppm_ops": ppm_ops_phys,
     }
+    if hybrid:
+        comp["physical"].pop("card_digest")
+        comp["physical"]["schema"] = "uhr-ftqc-physical-v2"
+        comp["physical"]["cards"] = {
+            label: {key: raw[key] for key in ("card_id", "card_digest")}
+            for label, raw in cards.items()
+        }
     return comp, dag

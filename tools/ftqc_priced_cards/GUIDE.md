@@ -19,6 +19,21 @@ the Open Champions FTQC Arithmetic competition (`uhr_ftqc_arithmetic_competition
   Price Cards with conflict-free block/tile scheduling, reaction-latency (`ell=10`) timing,
   mandatory `M_T=S*X` twirl annotations, and factory `physical_primitive_counts`.
 
+## Mixed-distance QROM and LCU lifts
+
+Pass `factory_card` and `interface_card` to `lift_schedule` to use two surface code
+cards. The interface must certify logical (Z otimes Z) on slot 0 of both cards.
+The lifter places `MAGIC_IN` on the factory card and transfers each output qubit
+to a fresh compute patch via that interface, with X readout and conditional
+Pauli corrections. It emits a v2 physical card set and retimes logical cycles
+and factory completions. Timings are in contract ticks and factory primitive
+counts describe the factory card. Card certification and acceptance remain the
+referee's responsibility.
+
+The acceptance battery compares an ordinary QROM lift and a mixed-distance
+one on a coherent two-branch input, and checks the factory placement of each
+source and the routing of each transfer.
+
 ## Acceptance Battery
 
 Run from the BootLoops repository root:
