@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Any, Sequence
 
-from ftqc_codes import codes, families_highrate as fh, gf2, packet_basis
+from ftqc_codes import codes, families_highrate as fh, gf2, lp_mitten, packet_basis
 from ftqc_extractors import mitten_ports
 from ftqc_gadgets import conv_surgery, lifted_surgery
 from ftqc_non_css import roster as non_css_roster
@@ -185,6 +185,18 @@ UHR_ROSTER: dict[str, dict[str, Any]] = {
         "family": "bb",
         "tier": "primary_full",
         "pricing_track": "anchored",
+        "is_css": True,
+        "holdout": False,
+        "default_rounds": 4,
+        "d_surface_hybrid": 5,
+    },
+    "GB510": {
+        "n": 510,
+        "k": 16,
+        "d_claim": 24,
+        "family": "bb",
+        "tier": "primary_full",
+        "pricing_track": "measured",
         "is_css": True,
         "holdout": False,
         "default_rounds": 4,
@@ -402,6 +414,7 @@ def load_uhr_code(
         "BB144": lambda: codes.load("BB144"),
         "BB288": lambda: codes.bb(12, 12, ["x3", "y2", "y7"], ["y3", "x1", "x2"]),
         "BB360": lambda: codes.bb(30, 6, ["x9", "y1", "y2"], ["y3", "x25", "x26"]),
+        "GB510": lambda: lp_mitten.pinnacle_gb("gb510"),
         "BB720": lambda: codes.bb(30, 12, ["x9", "y1", "y2"], ["y3", "x25", "x26"]),
         "BB756": lambda: codes.bb(21, 18, ["x3", "y10", "y17"], ["y5", "x3", "x19"]),
         "SURF19": lambda: codes.rotated_surface(19),
