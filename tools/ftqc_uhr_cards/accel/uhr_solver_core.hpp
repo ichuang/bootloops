@@ -786,6 +786,12 @@ inline bool run_packed_osd_cs(
     wb.free_deps.assign(static_cast<size_t>(cap_cand) * rw, 0ULL);
     wb.cur_col.resize(rw);
     wb.cur_dep.resize(rw);
+    auto release_large_basis = [&]() {
+        if (nc_sub > 8192) {
+            std::vector<uint64_t>().swap(wb.basis_cols);
+            std::vector<uint64_t>().swap(wb.basis_deps);
+        }
+    };
 
     int rank = 0;
     for (int c = 0; c < nv_sub; ++c) {
@@ -846,6 +852,7 @@ inline bool run_packed_osd_cs(
         while (wb.rhs_vec[w]) {
             int b = (w << 6) + __builtin_ctzll(wb.rhs_vec[w]);
             if (wb.piv_row_of_bit[b] < 0) {
+                release_large_basis();
                 return false; // Syndrome outside column span (inconsistent!)
             }
             const uint64_t *bcol = &wb.basis_cols[static_cast<size_t>(b) * rw];
@@ -930,6 +937,7 @@ inline bool run_packed_osd_cs(
     if (best_f1 >= 0) out_x[sub_vars_order[wb.free_orig_cols[best_f1]]] = 1;
     if (best_f2 >= 0) out_x[sub_vars_order[wb.free_orig_cols[best_f2]]] = 1;
     out_cost = best_c;
+    release_large_basis();
     return true;
 }
 
@@ -1307,6 +1315,19 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
                     n_active++;
                 }
             }
+            auto reduce_rem_syn = [&](std::vector<int> &rem_syn) {
+                size_t scan = 0;
+                while (scan < rem_syn.size()) {
+                    const int b = rem_syn[scan];
+                    if (!piv_row[b].empty()) {
+                        xor_sorted_ints(rem_syn, piv_row[b], tmp);
+                        scan = static_cast<size_t>(
+                            std::lower_bound(rem_syn.begin(), rem_syn.end(), b) - rem_syn.begin());
+                    } else {
+                        ++scan;
+                    }
+                }
+            };
             roots.clear();
             col.clear();
             tmp.clear();
@@ -1352,6 +1373,9 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
                     act_removed--;
                 }
                 n_active -= act_removed;
+                if (roots.size() > 1 && !cl_rem_syn[big].empty()) {
+                    reduce_rem_syn(cl_rem_syn[big]);
+                }
 
                 col.assign(sp.v_checks.begin() + beg, sp.v_checks.begin() + end);
                 std::sort(col.begin(), col.end());
@@ -1362,18 +1386,7 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
                     const int lsb = col[0];
                     piv_row[lsb] = col;
                     if (std::binary_search(cl_rem_syn[big].begin(), cl_rem_syn[big].end(), lsb)) {
-                        xor_sorted_ints(cl_rem_syn[big], piv_row[lsb], tmp);
-                        size_t scan = 0;
-                        while (scan < cl_rem_syn[big].size()) {
-                            const int b = cl_rem_syn[big][scan];
-                            if (!piv_row[b].empty()) {
-                                xor_sorted_ints(cl_rem_syn[big], piv_row[b], tmp);
-                                scan = static_cast<size_t>(
-                                    std::lower_bound(cl_rem_syn[big].begin(), cl_rem_syn[big].end(), b) - cl_rem_syn[big].begin());
-                            } else {
-                                ++scan;
-                            }
-                        }
+                        reduce_rem_syn(cl_rem_syn[big]);
                     }
                 }
                 if (cl_rem_syn[big].empty() && cl_active[big]) {
@@ -1390,6 +1403,20 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
                 if (parent[r] != r || !cl_has_def[r]) continue;
                 const auto &cks = cl_checks[r];
                 out_max_cl = std::max(out_max_cl, static_cast<int>(cks.size()));
+                if (static_cast<int>(cks.size()) == nc) {
+                    std::vector<int> all_checks(nc);
+                    std::iota(all_checks.begin(), all_checks.end(), 0);
+                    double c_comp = 0.0;
+                    if (run_packed_osd_cs(sp, all_checks, wb.perm, target_syn, osd_cand, sp.gf2_rank, e_comp, c_comp, wb)) {
+                        for (int v = 0; v < nv; ++v) {
+                            if (e_comp[v]) out_e[v] ^= 1;
+                        }
+                    } else {
+                        all_ok = false;
+                        break;
+                    }
+                    continue;
+                }
                 for (int c : cks) in_cl[c] = 1;
                 int_vars.clear();
                 for (int c : cks) {
@@ -1432,44 +1459,77 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
             return true;
         };
 
+        auto run_s2b_full = [&](const std::vector<float> &score_vec, int osd_cand,
+                                std::vector<uint8_t> &out_e, double &out_c) -> bool {
+            std::iota(wb.perm.begin(), wb.perm.end(), 0);
+            std::sort(wb.perm.begin(), wb.perm.end(), [&](int a, int b) {
+                return score_vec[a] < score_vec[b];
+            });
+            std::vector<int> all_checks(nc);
+            std::iota(all_checks.begin(), all_checks.end(), 0);
+            return run_packed_osd_cs(sp, all_checks, wb.perm, target_syn, osd_cand, sp.gf2_rank, out_e, out_c, wb);
+        };
+
         std::vector<uint8_t> cand_e;
         double cand_c = std::numeric_limits<double>::infinity();
         int max_cl0 = 0;
 
         // Try 0 (Fast Path): S2a on best_post
-        if (run_s2a_uf_lsd(wb.best_post, opts.osd_cs_cand, cand_e, cand_c, max_cl0)) {
+        bool try0_ok = run_s2a_uf_lsd(wb.best_post, opts.osd_cs_cand, cand_e, cand_c, max_cl0);
+        if (try0_ok) {
             best_valid = true;
             best_cost = cand_c;
             wb.best_e = std::move(cand_e);
         }
 
-        // Stage S2c Rescue (only on failure or large-cluster percolation max_cl0 > 64)
-        if (!best_valid || max_cl0 > 64) {
-            if (post_samples > 0) {
-                const float inv_s = 1.0f / static_cast<float>(post_samples);
-                for (int v = 0; v < nv; ++v) wb.mean_post[v] = wb.sum_post[v] * inv_s;
-            } else {
-                wb.mean_post = sp.llrs;
+        // Immediate S2b baseline on best_post whenever Try 0 fails (guarantees cost <= Fix A v2)
+        if (!try0_ok) {
+            if (run_s2b_full(wb.best_post, opts.osd_cs_cand, cand_e, cand_c)) {
+                best_valid = true;
+                best_cost = cand_c;
+                wb.best_e = std::move(cand_e);
             }
-            int mcl1 = 999999, mcl2 = 999999;
+        }
+
+        if (post_samples > 0) {
+            const float inv_s = 1.0f / static_cast<float>(post_samples);
+            for (int v = 0; v < nv; ++v) wb.mean_post[v] = wb.sum_post[v] * inv_s;
+        } else {
+            wb.mean_post = sp.llrs;
+        }
+
+        if (!try0_ok && post_samples > 0) {
+            if (run_s2b_full(wb.mean_post, std::max(opts.osd_cs_cand, 96), cand_e, cand_c)) {
+                if (!best_valid || cand_c < best_cost) {
+                    best_valid = true;
+                    best_cost = cand_c;
+                    wb.best_e = std::move(cand_e);
+                }
+            }
+        }
+
+        // Stage S2c Rescue (only on failure, UF-LSD miss, or large-cluster percolation max_cl0 > 64)
+        if (!best_valid || !try0_ok || max_cl0 > 64) {
+            int mcl1 = 999999, mcl2 = 999999, tmp_mcl = 0;
             // Rescue 1: mean_post
-            if (run_s2a_uf_lsd(wb.mean_post, std::max(opts.osd_cs_cand, 96), cand_e, cand_c, mcl1)) {
+            if (run_s2a_uf_lsd(wb.mean_post, std::max(opts.osd_cs_cand, 96), cand_e, cand_c, tmp_mcl)) {
+                mcl1 = tmp_mcl;
                 if (!best_valid || cand_c < best_cost) {
                     best_valid = true;
                     best_cost = cand_c;
                     wb.best_e = std::move(cand_e);
                 }
             }
-            // Rescue 2: prior LLRs
-            if (run_s2a_uf_lsd(sp.llrs, std::max(opts.osd_cs_cand, 96), cand_e, cand_c, mcl2)) {
-                if (!best_valid || cand_c < best_cost) {
-                    best_valid = true;
+            // Rescue 2: prior LLRs (only if a BP-informed baseline is already valid so blind prior never preempts S2b)
+            if (best_valid && run_s2a_uf_lsd(sp.llrs, std::max(opts.osd_cs_cand, 96), cand_e, cand_c, tmp_mcl)) {
+                mcl2 = tmp_mcl;
+                if (cand_c < best_cost) {
                     best_cost = cand_c;
                     wb.best_e = std::move(cand_e);
                 }
             }
-            // Rescue 3: 16 extra disordered Relay-BP legs + mean_post S2a
-            int min_mcl = std::min({best_valid ? max_cl0 : 999999, mcl1, mcl2});
+            // Rescue 3: 16 extra disordered Relay-BP legs + mean_post S2a / S2b
+            int min_mcl = std::min({try0_ok ? max_cl0 : 999999, mcl1, mcl2});
             if (!best_valid || min_mcl > 128) {
                 const int extra_iters = std::max(opts.bp_iters, 50);
                 for (int r = legs; r < legs + 16; ++r) {
@@ -1494,24 +1554,22 @@ inline std::vector<uint8_t> solve_component_bp_osd_bnb(
                         best_cost = cand_c;
                         wb.best_e = std::move(cand_e);
                     }
+                } else if (run_s2b_full(wb.mean_post, std::max(opts.osd_cs_cand, 128), cand_e, cand_c)) {
+                    if (!best_valid || cand_c < best_cost) {
+                        best_valid = true;
+                        best_cost = cand_c;
+                        wb.best_e = std::move(cand_e);
+                    }
                 }
             }
         }
 
         // S2b: Full-Component Column-Wise Incremental OSD-CS Fallback directly on target_syn
         if (!best_valid) {
-            std::iota(wb.perm.begin(), wb.perm.end(), 0);
-            std::sort(wb.perm.begin(), wb.perm.end(), [&](int a, int b) {
-                return wb.best_post[a] < wb.best_post[b];
-            });
-            std::vector<int> all_checks(nc);
-            std::iota(all_checks.begin(), all_checks.end(), 0);
-            double c_full = 0.0;
-            std::vector<uint8_t> e_full;
-            if (run_packed_osd_cs(sp, all_checks, wb.perm, target_syn, opts.osd_cs_cand, sp.gf2_rank, e_full, c_full, wb)) {
+            if (run_s2b_full(wb.best_post, std::max(opts.osd_cs_cand, 96), cand_e, cand_c)) {
                 best_valid = true;
-                best_cost = c_full;
-                wb.best_e = std::move(e_full);
+                best_cost = cand_c;
+                wb.best_e = std::move(cand_e);
             }
         }
         if (best_valid) wb.stat_s2_hits++;
