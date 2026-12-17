@@ -19,6 +19,18 @@ the Open Champions FTQC Arithmetic competition (`uhr_ftqc_arithmetic_competition
   Price Cards with conflict-free block/tile scheduling, reaction-latency (`ell=10`) timing,
   mandatory `M_T=S*X` twirl annotations, and factory `physical_primitive_counts`.
 
+## Staging a surface interface
+
+With the competition repository on the Python import path, call
+`export_surface_interface(out_dir, party_a, party_b)` from `surface_card_builder`.
+The input paths are existing rotated surface card directories on one contract.
+Give the larger odd distance first and a fresh output directory. The three
+contexts check the ZZ outcome, joint XX survival, and a single-X disturbance.
+The output contains maps, circuits and decoder sources. It carries no price
+until the referee certifies each primary and verifies the receipt. Anchor
+counts are sampling parameters and require pilots for the chosen geometry.
+The default shot count is only a starting point.
+
 ## Mixed-distance QROM and LCU lifts
 
 Pass `factory_card` and `interface_card` to `lift_schedule` to use two surface code

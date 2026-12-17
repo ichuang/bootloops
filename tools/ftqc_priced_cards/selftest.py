@@ -86,6 +86,17 @@ def main() -> int:
             assert len(ps) > 0
     print("PASS surface_card_builder (d=3,5,7 Manhattan-1 & collision-free)")
 
+    for d, b in ((5, 3), (7, 5)):
+        for complement in (False, True):
+            circuit = build_surface_ppm_x(d, "Z", d_b=b, projective_interface=True,
+                                          dual_witness=complement, encode_complement=complement)
+            _check_circuit_ticks_and_grid(circuit)
+            instance = circuit.split("INSTANCE_START")[1].split("INSTANCE_END")[0]
+            assert instance.count("TICK") == 6*d + 1
+            assert instance.strip().startswith("RX ")
+            assert instance.strip().splitlines()[-2].startswith("MX ")
+    print("PASS mixed-distance interface routing and duration")
+
     # 2. Gross [[144,12,12]] code invariants (seq & interleaved)
     hx, hz, px, pz = _symplectic_logical_pairs()
     assert len(hx) == 72 and len(hz) == 72 and len(px) == 12 and len(pz) == 12
