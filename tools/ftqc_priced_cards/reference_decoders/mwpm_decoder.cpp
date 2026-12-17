@@ -328,7 +328,7 @@ struct WeightedBlossom {
         for (int x = 1; x <= n; ++x) flower_from[b][x] = 0;
         for (int xs : flower[b]) {
             for (int x = 1; x <= n_x; ++x) {
-                if (g[b][x].w == 0 || e_delta(g[xs][x]) < e_delta(g[b][x])) {
+                if (g[xs][x].w > 0 && (g[b][x].w == 0 || e_delta(g[xs][x]) < e_delta(g[b][x]))) {
                     g[b][x] = g[xs][x];
                     g[x][b] = g[x][xs];
                 }
@@ -739,54 +739,44 @@ struct MWPMDecoder {
         }
         for (int i = 0; i < k; ++i) is_target_buf[defs[i]] = -1;
 
-        for (int i = 0; i < k; ++i) {
-            ll bi = bnd_dist[defs[i]];
-            for (int j = 0; j < k; ++j) {
-                cost[i][k + j] = cost[k + j][i] = bi;
-            }
-            for (int j = i + 1; j < k; ++j) {
-                if (cost[i][j] >= INF_W) {
-                    cost[i][j] = cost[j][i] = bnd_dist[defs[i]] + bnd_dist[defs[j]];
-                    pair_obs[i][j] = pair_obs[j][i] = bnd_obs[defs[i]] ^ bnd_obs[defs[j]];
-                }
-                cost[k + i][k + j] = cost[k + j][k + i] = 0;
-            }
-        }
         ll max_c = 0;
         for (int i = 0; i < k; ++i) {
-            if (bnd_dist[defs[i]] < INF_W && bnd_dist[defs[i]] > max_c) max_c = bnd_dist[defs[i]];
+            if (bnd_dist[defs[i]] < INF_W && 2 * bnd_dist[defs[i]] > max_c) max_c = 2 * bnd_dist[defs[i]];
             for (int j = i + 1; j < k; ++j) {
                 if (cost[i][j] < INF_W && cost[i][j] > max_c) max_c = cost[i][j];
             }
         }
-        const ll M_OFF = max_c * 2 + 1000;
+        const ll M_OFF = max_c + 1000;
         WeightedBlossom wb(2 * k);
-        for (int i = 0; i < 2 * k; ++i) {
-            for (int j = i + 1; j < 2 * k; ++j) {
-                ll w = (cost[i][j] < INF_W) ? (M_OFF - cost[i][j]) : 1;
-                wb.add_edge(i + 1, j + 1, w);
+        for (int i = 0; i < k; ++i) {
+            for (int j = i + 1; j < k; ++j) {
+                ll bi = bnd_dist[defs[i]];
+                ll bj = bnd_dist[defs[j]];
+                if (cost[i][j] < INF_W && (bi >= INF_W || bj >= INF_W || cost[i][j] < bi + bj)) {
+                    ll w = M_OFF - cost[i][j];
+                    wb.add_edge(i + 1, j + 1, w);
+                    wb.add_edge(k + i + 1, k + j + 1, w);
+                }
+            }
+            if (bnd_dist[defs[i]] < INF_W) {
+                ll wb_i = M_OFF - 2 * bnd_dist[defs[i]];
+                wb.add_edge(i + 1, k + i + 1, wb_i);
             }
         }
         ll unused_moff = 0;
         std::vector<ll> lab;
         auto mate = wb.solve(unused_moff, lab);
 
-        // Tight dual radius for every defect i in cluster
-        ll b_shift = 0;
-        for (int j = 0; j < k; ++j) {
-            ll y_bnd = (M_OFF - lab[k + j] + 1) / 2;
-            if (y_bnd > b_shift) b_shift = y_bnd;
-        }
         uint64_t res = 0;
         for (int i = 0; i < k; ++i) {
             int j = mate[i];
-            if (j >= k) {
+            if (j < 0 || j >= k) {
                 res ^= bnd_obs[defs[i]];
                 r_out[i] = bnd_dist[defs[i]];
             } else {
                 if (i < j) res ^= pair_obs[i][j];
-                ll yi = (M_OFF - lab[i] + 1) / 2 + b_shift;
-                r_out[i] = std::min(bnd_dist[defs[i]], std::max((cost[i][j] + 1) / 2, std::max(0LL, yi)));
+                ll r_sym = (2 * M_OFF - lab[i] - lab[k + i] + 3) / 4;
+                r_out[i] = std::min(bnd_dist[defs[i]], std::max(0LL, r_sym));
             }
         }
         return res;
@@ -1043,7 +1033,7 @@ struct MWPMDecoder {
                     cl_obs[c] = solve_k2(active[idxs[0]], active[idxs[1]], r0, r1, INF_W);
                     def_r[idxs[0]] = r0;
                     def_r[idxs[1]] = r1;
-                } else if (k <= 2048) {
+                } else if (k <= 400) {
                     defs_tmp.resize(k);
                     for (int t = 0; t < k; ++t) defs_tmp[t] = active[idxs[t]];
                     cl_obs[c] = solve_cluster_blossom(defs_tmp, r_loc, INF_W);
