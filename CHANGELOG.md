@@ -4,6 +4,10 @@
 
 - Added `tools/ftqc_uhr_cards/` (`P0`–`P8`) closing the 7 UHR competition card gaps: 3-zone ticked Clifford IR & Choi certification, Tomita–Svore surface hooks + cached `PP248`/`PP576` interleaved schedules, Claim-C1 3-stage surgery compiler, Tanner-chord `PPM_X_HYBRID` bridge, `AUT_SHIFT`/`AUT_TCX`/`INJ_HYBRID`/`INJ_NATIVE`, DEM Rule 7.6 witness audit, zero-float 80-digit Clopper–Pearson referee bridge, and stateless C++17 `uhr_bposd_relay` / `uhr_oracle_runner`.
 
+## 2026-12-15 — Priced QEC card builders & miniature L-PPM lifters
+
+Added `tools/ftqc_priced_cards/` (`GUIDE.md`, `surface_card_builder.py`, `gross_card_builder.py`, `decoder_launcher.py`, `miniature_builders.py`, `lppm_lifter.py`, `selftest.py`): rotated surface-code and `[[144,12,12]]` bivariate-bicycle (`seq` 14-tick and `interleaved` 9-tick) priced QEC card builders with portable source-compiled C++ MWPM and BP+OSD decoder launchers, exact live-qubit factory primitive counting and timeline lifting, and all 8 Measured Board miniature benchmarks (`m01`–`m08`, including a 36-AND `GF((2^4)^2)` tower-field AES S-box verified across all 256 inputs).
+
 ## 2026-12-14 — Symmetry-certified MSD factories, dense RM(2,9) exterior packing & eBCH builders
 
 Extended `tools/ftqc_qldpc_msd/` with extended-BCH triorthogonal builders (`ebch_triorth_builder.py` for `eBCH(256, 25)` and `eBCH(512, 28)`), dense `RM(2,9)` exterior packers (`MM_3X3X3`, `MM_2X3X6`, `SYM_PP_8`, graded partitions, `(A, B)` bilinear-dual, and 84-bit `H_84` ILS packing), output-CZ-tolerant stabilizer solvers (`solve_stabilizer_cz_free_powers` + proven `INIT "0"` star CZ cleanup), and Pure Z-Projection direct-readout optimizations (`_approx_pack_v` cycle swap polish, `coord_map` un-mapping, and exact 2-flat-over-`U` / 4-flat hole absorption). Verified via `P0`–`P8` `selftest.py` and dual-seed `verify_factory.py`.
