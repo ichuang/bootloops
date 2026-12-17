@@ -98,10 +98,15 @@ def reduce_coset_weight(
             cur_wt = best_wt
             improved = True
 
-    # Pass 2: pairwise stabilizer cancellation for escaping shallow local minima
-    capped = stab_list[: max(0, int(pair_cap))]
-    m = len(capped)
+    # Pass 2: filter overlapping stabilizers BEFORE capping at pair_cap
+    m_cap = max(0, int(pair_cap))
     for _ in range(max(0, int(max_passes))):
+        over = [s for s in stab_list if (cur & s) != 0]
+        if len(over) < m_cap:
+            capped = over + [s for s in stab_list if (cur & s) == 0][: m_cap - len(over)]
+        else:
+            capped = over[:m_cap]
+        m = len(capped)
         best = cur
         best_wt = cur_wt
         for i in range(m):

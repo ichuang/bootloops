@@ -485,6 +485,14 @@ def schedule_merged_css_round(
             n_m, hx_m, hz_m, xa0, za0, x_layers, z_layers, z_seqs
         )
         src = "hook_preserved_interleaved"
+
+        # Candidate B: base-anchored schedule keeping optimal interleaved block_shifted_layers intact
+        cand_b = _try_base_anchored_merged_schedule(
+            n_m, hx_m, hz_m, xa0, za0, block_shifted_layers, best_layers
+        )
+        if cand_b is not None and len(cand_b) < len(best_layers):
+            best_layers = cand_b
+            src = "base_anchored_interleaved"
     else:
         best_layers = x_layers + z_layers
         src = "hook_preserved_sep"
@@ -499,6 +507,197 @@ def schedule_merged_css_round(
         "hook_audit": hook_info,
         "pullback_verified": True,
     }
+
+
+def _try_base_anchored_merged_schedule(
+    n_m: int,
+    hx_m: Sequence[int],
+    hz_m: Sequence[int],
+    xa0: int,
+    za0: int,
+    block_shifted_layers: Sequence[Sequence[Sequence[tuple[str, int, int]]]],
+    cur_best: Sequence[Sequence[tuple[str, int, int]]],
+) -> list[list[tuple[str, int, int]]] | None:
+    """Keep interleaved base CNOT layers intact and append Konig-colored + compressed bridge edges."""
+    total_q = max(n_m, xa0 + len(hx_m), za0 + len(hz_m))
+    req_x: set[tuple[int, int]] = {(i, q) for i, r in enumerate(hx_m) for q in _bit_positions(r)}
+    req_z: set[tuple[int, int]] = {(j, q) for j, r in enumerate(hz_m) for q in _bit_positions(r)}
+
+    d_base = max((len(bl) for bl in block_shifted_layers), default=0)
+    base_layers: list[list[tuple[str, int, int]]] = [[] for _ in range(d_base)]
+    tick_used: dict[int, set[int]] = {t: set() for t in range(d_base)}
+    placed_x: set[tuple[int, int]] = set()
+    placed_z: set[tuple[int, int]] = set()
+    base_last_t_x: dict[int, int] = {}
+    base_last_t_z: dict[int, int] = {}
+
+    for bl in block_shifted_layers:
+        for t, lay in enumerate(bl):
+            tu = tick_used[t]
+            for _op, c, tg in lay:
+                if c in tu or tg in tu or c == tg:
+                    continue
+                if c >= xa0 and c < xa0 + len(hx_m) and tg < n_m:
+                    edge = (c - xa0, tg)
+                    if edge in req_x and edge not in placed_x:
+                        base_layers[t].append(("CX", c, tg))
+                        tu.add(c)
+                        tu.add(tg)
+                        placed_x.add(edge)
+                        if t > base_last_t_x.get(edge[0], -1):
+                            base_last_t_x[edge[0]] = t
+                elif tg >= za0 and tg < za0 + len(hz_m) and c < n_m:
+                    edge = (tg - za0, c)
+                    if edge in req_z and edge not in placed_z:
+                        base_layers[t].append(("CX", c, tg))
+                        tu.add(c)
+                        tu.add(tg)
+                        placed_z.add(edge)
+                        if t > base_last_t_z.get(edge[0], -1):
+                            base_last_t_z[edge[0]] = t
+
+    rem_x = sorted(req_x - placed_x)
+    rem_z = sorted(req_z - placed_z)
+
+    def _color_subset(edges_list: list[tuple[int, int]], n_rows: int) -> list[list[tuple[int, int]]]:
+        if not edges_list:
+            return []
+        rows = [0] * n_rows
+        for r_i, q in edges_list:
+            rows[r_i] |= 1 << q
+        return bipartite_edge_color(rows, n_m)
+
+    ex_layers = _color_subset(rem_x, len(hx_m))
+    ez_layers = _color_subset(rem_z, len(hz_m))
+
+    if len(base_layers) + len(ex_layers) >= len(cur_best) and not ez_layers:
+        return None
+
+    # Build initial merged schedule: base_layers -> rem_x -> rem_z
+    layers_all: list[list[tuple[str, int, int]]] = [list(lay) for lay in base_layers if lay]
+    x_tick: dict[tuple[int, int], int] = {}
+    z_tick: dict[tuple[int, int], int] = {}
+    t_used: dict[int, set[int]] = {}
+
+    for t_i, lay in enumerate(layers_all):
+        s = t_used.setdefault(t_i, set())
+        for _op, c, tg in lay:
+            s.add(c)
+            s.add(tg)
+            if c >= xa0:
+                x_tick[(c - xa0, tg)] = t_i
+            else:
+                z_tick[(tg - za0, c)] = t_i
+
+    cur_t = len(layers_all)
+    ex_ops: list[tuple[int, int, int]] = []  # (i, q, orig_t)
+    for lay in ex_layers:
+        s = t_used.setdefault(cur_t, set())
+        for i, q in lay:
+            c, tg = xa0 + i, q
+            s.add(c)
+            s.add(tg)
+            x_tick[(i, q)] = cur_t
+            ex_ops.append((i, q, cur_t))
+        cur_t += 1
+
+    ez_ops: list[tuple[int, int, int]] = []  # (j, q, orig_t)
+    for lay in ez_layers:
+        s = t_used.setdefault(cur_t, set())
+        for j, q in lay:
+            c, tg = q, za0 + j
+            s.add(c)
+            s.add(tg)
+            z_tick[(j, q)] = cur_t
+            ez_ops.append((j, q, cur_t))
+        cur_t += 1
+
+    # Build O(edges) overlap parity table
+    q_to_x: list[list[int]] = [[] for _ in range(n_m)]
+    for i, row in enumerate(hx_m):
+        for q in _bit_positions(row):
+            q_to_x[q].append(i)
+    overlap_pairs: dict[tuple[int, int], list[int]] = {}
+    x_to_overlaps: list[list[int]] = [[] for _ in range(len(hx_m))]
+    z_to_overlaps: list[list[int]] = [[] for _ in range(len(hz_m))]
+    for j, row in enumerate(hz_m):
+        seen_i: dict[int, list[int]] = {}
+        for q in _bit_positions(row):
+            for i in q_to_x[q]:
+                seen_i.setdefault(i, []).append(q)
+        for i, qs in seen_i.items():
+            overlap_pairs[(i, j)] = qs
+            x_to_overlaps[i].append(j)
+            z_to_overlaps[j].append(i)
+
+    def _pair_ok(i: int, j: int) -> bool:
+        cnt = 0
+        for q in overlap_pairs[(i, j)]:
+            if x_tick[(i, q)] < z_tick[(j, q)]:
+                cnt ^= 1
+        return cnt == 0
+
+    # Check if base + rem_x + rem_z already satisfies all overlaps
+    all_ok = all(_pair_ok(i, j) for i, j in overlap_pairs)
+    if all_ok:
+        # Compress rem_x into earlier idle slots >= base_last_t_x[i] + 1 and rem_z leftwards
+        for idx_op, (i, q, ct) in enumerate(ex_ops):
+            anc = xa0 + i
+            min_t = base_last_t_x.get(i, -1) + 1
+            for cand_t in range(min_t, ct):
+                tu = t_used.setdefault(cand_t, set())
+                if anc in tu or q in tu:
+                    continue
+                x_tick[(i, q)] = cand_t
+                if all(_pair_ok(i, j) for j in x_to_overlaps[i]):
+                    t_used[ct].remove(anc)
+                    t_used[ct].remove(q)
+                    tu.add(anc)
+                    tu.add(q)
+                    ex_ops[idx_op] = (i, q, cand_t)
+                    break
+                x_tick[(i, q)] = ct
+
+        for _pass in range(2):
+            for idx_op, (j, q, ct) in enumerate(ez_ops):
+                anc = za0 + j
+                min_t = base_last_t_z.get(j, -1) + 1
+                for cand_t in range(min_t, ct):
+                    tu = t_used.setdefault(cand_t, set())
+                    if anc in tu or q in tu:
+                        continue
+                    z_tick[(j, q)] = cand_t
+                    if all(_pair_ok(i, j) for i in z_to_overlaps[j]):
+                        t_used[ct].remove(anc)
+                        t_used[ct].remove(q)
+                        tu.add(anc)
+                        tu.add(q)
+                        ez_ops[idx_op] = (j, q, cand_t)
+                        ct = cand_t
+                        break
+                    z_tick[(j, q)] = ct
+
+    max_t = 0
+    for t_v in x_tick.values():
+        if t_v > max_t:
+            max_t = t_v
+    for t_v in z_tick.values():
+        if t_v > max_t:
+            max_t = t_v
+    cand_layers: list[list[tuple[str, int, int]]] = [[] for _ in range(max_t + 1)]
+    for (i, q), t_v in sorted(x_tick.items()):
+        cand_layers[t_v].append(("CX", xa0 + i, q))
+    for (j, q), t_v in sorted(z_tick.items()):
+        cand_layers[t_v].append(("CX", q, za0 + j))
+    cand_layers = [lay for lay in cand_layers if lay]
+
+    if len(cand_layers) >= len(cur_best):
+        return None
+    try:
+        audit_circuit_hooks(cand_layers, n_m, hx_m, hz_m, xa0, za0, total_q, require_pullback=True)
+        return cand_layers
+    except Exception:
+        return None
 
 
 def schedule_css_round(

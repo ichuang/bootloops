@@ -48,8 +48,31 @@ def _gf2_transpose(rows: Sequence[int], ncols: int) -> list[int]:
     return cols
 
 
-def _gf2_solve_row_combo(mat_rows: Sequence[int], target: int) -> int | None:
-    """Solve `v^T * mat_rows == target` over GF(2), returning bitmask `v` or None."""
+def _gf2_solve_row_combo(
+    mat_rows: Sequence[int], target: int, prefer_idx: int | None = None
+) -> int | None:
+    """Solve `v^T * mat_rows == target` over GF(2), preferring sparse weight-0/1/2 solutions."""
+    t_val = int(target)
+    if t_val == 0:
+        return 0
+    if prefer_idx is not None and 0 <= prefer_idx < len(mat_rows) and int(mat_rows[prefer_idx]) == t_val:
+        return 1 << prefer_idx
+
+    val_map: dict[int, int] = {}
+    for i, row in enumerate(mat_rows):
+        rv = int(row)
+        if rv == t_val:
+            return 1 << i
+        if rv and rv not in val_map:
+            val_map[rv] = i
+
+    if len(mat_rows) <= 2000:
+        for i, row in enumerate(mat_rows):
+            need = t_val ^ int(row)
+            j = val_map.get(need)
+            if j is not None and j != i:
+                return (1 << i) | (1 << j)
+
     pivots: dict[int, tuple[int, int]] = {}
     for i, row in enumerate(mat_rows):
         v = int(row)
@@ -63,7 +86,7 @@ def _gf2_solve_row_combo(mat_rows: Sequence[int], target: int) -> int | None:
             else:
                 pivots[h] = (v, c)
                 break
-    cur = int(target)
+    cur = t_val
     sol = 0
     while cur:
         h = cur.bit_length() - 1
@@ -970,31 +993,76 @@ def compile_three_stage_surgery(
     # 2) MEM_in -> MERGE[0] boundary (round r_in)
     # same: v_i^T H_same == S_data[i]
     for i, s_dat in enumerate(S_data):
-        v_mask = _gf2_solve_row_combo(same_h_base, s_dat)
+        v_mask = _gf2_solve_row_combo(same_h_base, s_dat, prefer_idx=i)
         assert v_mask is not None
         d = [merge_same[0][i]] + [in_same[-1][q] for q in _bits(v_mask)]
         dets.append(sorted(d))
         det_rounds.append(r_in)
 
-    # diff: basis of ker(T_anc^T) whose data part lies in row(H_diff_base)
+    # diff: sparse per-check matching first, then any uncovered independent merge_diff nullspace checks
     ker_T_data = [0] * len(ker_T_anc)
     for k_i, w in enumerate(ker_T_anc):
         acc = 0
         for j in _bits(w):
             acc ^= T_data[j]
         ker_T_data[k_i] = acc
-    # Combine ker_T_anc with diff_h_base to find all (c, y) with c^T ker_T_data == y^T H_diff_base
-    # Specifically, take nullspace of [ker_T_data ; diff_h_base] whose c part != 0
-    ker_all = _gf2_nullspace_left(ker_T_data + diff_h_base)
     n_kt = len(ker_T_anc)
     seen_w_det = gf2.Echelon([])
+    zero_anc_all = [j for j, ta in enumerate(T_anc) if ta == 0]
+    zero_anc_map: dict[int, int] = {}
+    for j in zero_anc_all:
+        if T_data[j] == 0:
+            w_j = 1 << j
+            if seen_w_det.add(w_j):
+                dets.append([merge_diff[0][j]])
+                det_rounds.append(r_in)
+        elif T_data[j] not in zero_anc_map:
+            zero_anc_map[T_data[j]] = j
+
+    for j_b, h_row in enumerate(diff_h_base):
+        if j_b < len(T_anc) and T_anc[j_b] == 0 and T_data[j_b] == h_row:
+            w_vec = 1 << j_b
+            d = [merge_diff[0][j_b], in_diff[-1][j_b]]
+        elif h_row in zero_anc_map:
+            jm = zero_anc_map[h_row]
+            w_vec = 1 << jm
+            d = [merge_diff[0][jm], in_diff[-1][j_b]]
+        else:
+            c_sol = _gf2_solve_row_combo(ker_T_data, h_row, prefer_idx=j_b if j_b < n_kt else None)
+            if c_sol is None:
+                continue
+            w_vec = 0
+            for idx in _bits(c_sol):
+                w_vec ^= ker_T_anc[idx]
+            d = [merge_diff[0][j] for j in _bits(w_vec)] + [in_diff[-1][j_b]]
+        if w_vec:
+            seen_w_det.add(w_vec)
+            dets.append(sorted(d))
+            det_rounds.append(r_in)
+
+    for j in zero_anc_all:
+        if (1 << j) not in seen_w_det:
+            y_mask = _gf2_solve_row_combo(
+                diff_h_base, T_data[j], prefer_idx=j if j < len(diff_h_base) else None
+            )
+            if y_mask is not None and seen_w_det.add(1 << j):
+                d = [merge_diff[0][j]] + [in_diff[-1][q] for q in _bits(y_mask)]
+                dets.append(sorted(d))
+                det_rounds.append(r_in)
+
+    ker_all = _gf2_nullspace_left(ker_T_data + diff_h_base)
+    rem_diff_cands: list[tuple[int, int, int]] = []
     for vec in ker_all:
         c_mask = vec & ((1 << n_kt) - 1)
         y_mask = vec >> n_kt
         w_vec = 0
         for idx in _bits(c_mask):
             w_vec ^= ker_T_anc[idx]
-        if w_vec and seen_w_det.add(w_vec):
+        if w_vec:
+            rem_diff_cands.append((w_vec.bit_count() + y_mask.bit_count(), w_vec, y_mask))
+    rem_diff_cands.sort()
+    for _wt, w_vec, y_mask in rem_diff_cands:
+        if seen_w_det.add(w_vec):
             d = [merge_diff[0][j] for j in _bits(w_vec)] + [in_diff[-1][q] for q in _bits(y_mask)]
             dets.append(sorted(d))
             det_rounds.append(r_in)
@@ -1011,22 +1079,50 @@ def compile_three_stage_surgery(
 
     # 4) MERGE[-1] -> SPLIT -> MEM_out[0] boundary (unified round r_split_rd = r_in + r_merge)
     r_split_rd = r_in + r_merge
-    # same pure-ancilla / gauge combinations: u in ker(S_data^T)
+    # same pure-ancilla / gauge combinations: emit weight-1 S_data==0 faces first; omit redundant static base checks
+    seen_split_u = gf2.Echelon([])
+    ec_anc_emitted = gf2.Echelon([])
+    base_same_cnt = len(same_h_base)
+    for i, s_dat in enumerate(S_data):
+        if s_dat == 0:
+            s_anc_i = S_anc[i]
+            if drop_split_frame_bug and s_anc_i:
+                s_anc_i = 0
+            d = [merge_same[-1][i]] + [split_recs[a] for a in _bits(s_anc_i)]
+            if d and seen_split_u.add(1 << i):
+                ec_anc_emitted.add(s_anc_i)
+                dets.append(sorted(d))
+                det_rounds.append(r_split_rd)
+
     ker_s_data = _gf2_nullspace_left(S_data)
+    split_extra_cands: list[tuple[int, int, int]] = []
     for u in ker_s_data:
         s_anc_comb = 0
+        is_pure_base = True
         for i in _bits(u):
             s_anc_comb ^= S_anc[i]
-        if drop_split_frame_bug and s_anc_comb:
-            s_anc_comb = 0
-        d = [merge_same[-1][i] for i in _bits(u)] + [split_recs[a] for a in _bits(s_anc_comb)]
-        if d:
-            dets.append(sorted(d))
-            det_rounds.append(r_split_rd)
+            if i >= base_same_cnt or S_anc[i] != 0 or S_data[i] != same_h_base[i]:
+                is_pure_base = False
+        if is_pure_base or all(
+            i < base_same_cnt and S_data[i] == same_h_base[i] for i in _bits(u)
+        ):
+            continue
+        if (s_anc_comb == 0 or s_anc_comb in ec_anc_emitted) and u.bit_count() > 12:
+            continue
+        split_extra_cands.append((u.bit_count() + s_anc_comb.bit_count(), u, s_anc_comb))
+    split_extra_cands.sort()
+    for _wt, u, s_anc_comb in split_extra_cands:
+        if seen_split_u.add(u):
+            if drop_split_frame_bug and s_anc_comb:
+                s_anc_comb = 0
+            d = [merge_same[-1][i] for i in _bits(u)] + [split_recs[a] for a in _bits(s_anc_comb)]
+            if d:
+                dets.append(sorted(d))
+                det_rounds.append(r_split_rd)
 
     # same base check recovery: u_r^T S_data == H_same_base[r]
     for r_i, h_row in enumerate(same_h_base):
-        u_r = _gf2_solve_row_combo(S_data, h_row)
+        u_r = _gf2_solve_row_combo(S_data, h_row, prefer_idx=r_i)
         assert u_r is not None
         s_anc_comb = 0
         for i in _bits(u_r):
@@ -1043,11 +1139,18 @@ def compile_three_stage_surgery(
 
     # diff base check recovery: w_r in ker(T_anc^T) with w_r^T T_data == H_diff_base[r]
     for r_j, h_row in enumerate(diff_h_base):
-        c_sol = _gf2_solve_row_combo(ker_T_data, h_row)
-        assert c_sol is not None
-        w_r = 0
-        for idx in _bits(c_sol):
-            w_r ^= ker_T_anc[idx]
+        if r_j < len(T_anc) and T_anc[r_j] == 0 and T_data[r_j] == h_row:
+            w_r = 1 << r_j
+        elif h_row in zero_anc_map:
+            w_r = 1 << zero_anc_map[h_row]
+        else:
+            c_sol = _gf2_solve_row_combo(
+                ker_T_data, h_row, prefer_idx=r_j if r_j < n_kt else None
+            )
+            assert c_sol is not None
+            w_r = 0
+            for idx in _bits(c_sol):
+                w_r ^= ker_T_anc[idx]
         d = [out_diff[0][r_j]] + [merge_diff[-1][j] for j in _bits(w_r)]
         dets.append(sorted(d))
         det_rounds.append(r_split_rd)
@@ -1075,15 +1178,21 @@ def compile_three_stage_surgery(
 
     # 7) Observables: m target readouts R_a ^ M_{a,ref}, plus (k - m) surviving Choi observables
     obs: list[list[int]] = []
-    # Target readouts: solve w_a in ker(T_anc^T), y_a with w_a^T T_data == targets[a] ^ y_a^T H_diff_base
-    ker_plus_diff = ker_T_data + diff_h_base
+    # Target readouts: prefer minimal-weight ker_T_data basis vector first, without dense base redundancies
+    kt_order = sorted(
+        range(n_kt),
+        key=lambda i: (ker_T_anc[i].bit_count(), 0 if ker_T_data[i] else 1, i),
+    )
+    ker_T_data_ord = [ker_T_data[i] for i in kt_order]
+    ker_T_anc_ord = [ker_T_anc[i] for i in kt_order]
+    ker_plus_diff = ker_T_data_ord + diff_h_base
     for a, t_op in enumerate(targets):
         # Prefer y_a = 0 first
-        c0 = _gf2_solve_row_combo(ker_T_data, t_op)
+        c0 = _gf2_solve_row_combo(ker_T_data_ord, t_op)
         if c0 is not None:
             w_a = 0
             for idx in _bits(c0):
-                w_a ^= ker_T_anc[idx]
+                w_a ^= ker_T_anc_ord[idx]
             y_a = 0
         else:
             sol = _gf2_solve_row_combo(ker_plus_diff, t_op)
@@ -1092,7 +1201,7 @@ def compile_three_stage_surgery(
             y_a = sol >> n_kt
             w_a = 0
             for idx in _bits(c_m):
-                w_a ^= ker_T_anc[idx]
+                w_a ^= ker_T_anc_ord[idx]
         r_a = [merge_diff[0][j] for j in _bits(w_a)] + [in_diff[-1][q] for q in _bits(y_a)]
         obs.append(sorted(r_a + [meas_ref_rec[a]]))
 

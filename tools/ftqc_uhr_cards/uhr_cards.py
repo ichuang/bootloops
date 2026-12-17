@@ -597,6 +597,7 @@ def _build_ppm_x_two_block(
     slot_idx: int = 0,
     axis: str = "Z",
     m_layers: int = 2,
+    c_links: int = 1,
     r_in: int = 3,
     r_merge: int = 3,
     r_out: int = 3,
@@ -625,6 +626,7 @@ def _build_ppm_x_two_block(
         op_b=op_b,
         axis=axis,
         m_layers=m_layers,
+        c_links=c_links,
     )
     x_bars_full = list(xb) + [v << n for v in xb]
     z_bars_full = list(zb) + [v << n for v in zb]
