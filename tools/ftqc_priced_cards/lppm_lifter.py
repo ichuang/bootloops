@@ -520,15 +520,20 @@ def lift_schedule(
             b["t_done_phys"] = max(min_td, batch_first_use_tick[bid] - 1)
         else:
             b["t_done_phys"] = max(min_td, int(b["t_done"]) * d_mem)
-    # Propagate topological monotonicity across inter_stage_links (downstream t_done_phys <= top-level consumption)
-    for lnk in dag.get("inter_stage_links", []):
-        fb, tb = str(lnk["from_batch"]), str(lnk["to_batch"])
-        if fb in batches_map and tb in batches_map:
-            tb_f = str(batches_map[tb]["factory_id"])
-            tr_to = fac_t_run_phys.get(tb_f, 0)
-            req_to = int(batches_map[fb]["t_done_phys"]) + tr_to
-            if int(batches_map[tb]["t_done_phys"]) < req_to:
-                batches_map[tb]["t_done_phys"] = req_to
+    # Propagate topological monotonicity to fixpoint across multi-hop inter_stage_links
+    for _ in range(len(batches_map) + 1):
+        changed = False
+        for lnk in dag.get("inter_stage_links", []):
+            fb, tb = str(lnk["from_batch"]), str(lnk["to_batch"])
+            if fb in batches_map and tb in batches_map:
+                tb_f = str(batches_map[tb]["factory_id"])
+                tr_to = fac_t_run_phys.get(tb_f, 0)
+                req_to = int(batches_map[fb]["t_done_phys"]) + tr_to
+                if int(batches_map[tb]["t_done_phys"]) < req_to:
+                    batches_map[tb]["t_done_phys"] = req_to
+                    changed = True
+        if not changed:
+            break
 
     comp["physical"] = {
         "card_digest": card["card_digest"],
