@@ -943,6 +943,58 @@ uncertified Stim and PyMatching epoch oracle; it needs `uv run --with stim --wit
 --with numpy`. At w=4, d=3 and p=1e-3 the Peierls component bounds saturate, so the card's
 bound is 1.
 
+**Superseded for competition cards (2026-12-18):** the competition referee refuses
+`export_yoked2d_card` bundles. They predate the referee schema, carry Peierls components, hash a
+digest structure the referee does not compute, and hash gzip bytes. Use `yoked2d_card.py`, below.
+`export_yoked2d_card` stays for the archived Peierls bundles and the `concat_card export` CLI.
+
+### Composed 2D-yoked cards from sampled component cards (`yoked2d_card.py`)
+
+**What it does.** `export_yoked2d_composed_card(out_dir, *, w, d_in, contract, mem_card_dir,
+check_card_dirs={"X": ..., "Z": ...}, epochs=1, r_out=1, memory_windows=None,
+decode_delay_ticks=None, tie_coins="uniform", card_id=None, physical_qubits=None,
+bootloops_commit="unknown")` writes a `uhr-ftqc-concat-card-v1` bundle (`card.json`,
+`schedule/epoch.json`, `receipt.json`) in the format the competition referee
+(`verifier/concat_card.py`) accepts. The outer code is css_gf2 `[[w^2, w^2-4w+2, 4]]`, 4 | w, with
+hard decoding and the ERR-5 abstaining decoder rule. Three components are bound by card digest:
+a surface `MEM` card (k = 1, `d_window = d_in`) and the X and Z yoke-check `PPM_IN` cards from
+`export_yoke_check_card` (k >= w). There are no Peierls components. `read_component_card`
+recomputes each component's digest, without the referee, and refuses an uncertified primitive, a
+wrong role, contract or sector, and a component without a matching `receipt.json`.
+
+The epoch is `r_out` repetitions of four abutting layers (X rows, X columns, Z bi-columns,
+Z bi-rows). Each layer partitions the patches and runs its w checks in parallel, one PPM_IN window
+each. A memory block of L MEM windows follows, so eps_I = 0 and eps_B = L p_MEM. **Epoch rule:**
+L is the smallest integer >= max(1, ceil(decode_delay / D_MEM)) that minimises the exact rate
+B_ep(L) / E(L), with E(L) = T_check + L D_MEM. The decode delay defaults to the contract's
+reaction latency. The rate is strictly quasiconvex, so `choose_memory_windows` uses exponential
+then binary search. The bound is ERR-5 in exact Fractions (`concat_card.yoked_epoch_bound`), with
+eps_chk = max(p_X, p_Z). The card carries upward-rounded decimals and the referee's term names
+`check`, `static_pair`, `static_triple` and `idle`. `IO` is 1 and not priced.
+
+The digest is the referee's §3a structure, `{"card", "files_hashes", "component_digests"}`,
+computed by `rs_concat_card.concat_card_digest`. The schedule is canonical JSON with no compressed
+bytes, and no written file contains a timestamp or timing, so two exports with the same inputs are
+byte-identical.
+
+**When to reach for it.** For any 2D-yoked storage card meant for the competition referee. For the
+analytic Peierls route (archived, refused by the referee) use `concat_card.export_yoked2d_card`.
+For RS over gross use `rs_concat_card.py`.
+
+**What its output means.** `certified_error.MEM` is an upper bound on outer failure over `epochs`
+epochs of the module. It is conditional on H1 inner containment, on each yoke-check card pricing
+every check of its sector, and on parallel layers using disjoint buses (`conditional_on`). The tier
+is the components' tier: anchored components give an anchored (model) card. **A MEM of 1 is a
+vacuous bound, not a failure.** `receipt.json` holds the exact Fractions, the per logical
+qubit-round rate and the epoch-rule probe. The probe holds the rate at L-1, L and L+1.
+
+**Believe it when.** `test_yoked2d_card.py` passes on the w = 4, d_in = 3 grid fixture: the referee
+accepts the card through checks 1-5, its exact bound equals the exporter's Fraction, the digests
+are equal, two exports are byte-identical, and planted corruptions are refused. The plants are an
+understated eps_chk, a component re-certified higher and an edited schedule byte. Each real card
+is assembled and refereed by the campaign script `scripts/build_yoked_card.py`, which repeats the
+parity and determinism checks.
+
 ## Composed RS-over-gross storage cards (`concat-rs-over-gross`, `uhr-ftqc-concat-card-v1`)
 
 `rs_concat_card.py` exports a `grs_qudit` concat card: an `m x n` grid of gross blocks whose

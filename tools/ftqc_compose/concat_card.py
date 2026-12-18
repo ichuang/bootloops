@@ -727,7 +727,12 @@ def export_yoked2d_card(
     bootloops_commit: str = "unknown",
     tableau: bool = True,
 ) -> dict[str, Any]:
-    """Build, verify, price and export one `concat-yoked2d` card bundle.
+    """Build, verify, price and export one `concat-yoked2d` card bundle (Peierls components).
+
+    Superseded for competition cards (2026-12-18): the referee refuses these bundles (Peierls
+    components, pre-referee schema, `card_digest` over {"card", "files", "components"}, gzip
+    schedule bytes).  Use `yoked2d_card.export_yoked2d_composed_card`.  Kept for the archived
+    Peierls bundles and the `export` CLI.
 
     The four check families of the [G] code are compiled on the fixed array (X: rows, columns;
     Z: bi-columns, bi-rows); each family is priced on its index-0 member (members of a family

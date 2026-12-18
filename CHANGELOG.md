@@ -2,6 +2,17 @@
 
 ## Unreleased (feat/rs-over-bb-for-uhr-ftqc-2026-12-17)
 
+- 2026-12-18. Added `ftqc_compose/yoked2d_card.py`. `export_yoked2d_composed_card` writes the
+  composed 2D-yoked concat card in the competition referee's format. Its components are a sampled
+  surface `MEM` card and the X and Z yoke-check `PPM_IN` cards, bound by card digest, with no
+  Peierls components. The schedule is the referee's `yoked2d` format, written as canonical JSON.
+  The epoch length is chosen by a stated rule: it minimises the exact ERR-5 rate per tick. The
+  digest is the referee's §3a structure. Tests are in `test_yoked2d_card.py`: the referee accepts
+  the card, the bound and the digest agree exactly, two exports are byte-identical, and planted
+  corruptions are refused. `concat_card.export_yoked2d_card` is unchanged but superseded for
+  competition cards. The referee refuses its bundles: its digest hashes
+  `{"card", "files", "components"}` and gzip bytes, and it binds Peierls components.
+
 - 2026-12-18. Added `ftqc_compose/rs_concat_card.py`, the RS-over-gross `grs_qudit` concat-card
   exporter: GF(2^11) GRS outer spec with Cauchy `beta_hat`, the frozen `rs_round_schedule`
   generator in the referee's `rs_over_gross` format, the exact ERR-7 fallback bound (nu-mixed or
