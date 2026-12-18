@@ -607,6 +607,7 @@ def export_composed_factory_card(
     footprint_spec: Dict[str, Any],
     duration_spec: Dict[str, Any],
     injection_card: Optional[str] = None,
+    r_inj: Optional[int] = None,
     peierls_subcircuits: Optional[Dict[str, Tuple[str, Dict[str, Any], bool, str]]] = None,
     injection_cfg: Optional[Dict[str, Any]] = None,
     state_type: str = "T",
@@ -636,6 +637,8 @@ def export_composed_factory_card(
     cert: Dict[str, Any] = {"referenced_cards": ref_spec, "stages": list(stages)}
     if injection_card is not None:
         cert["injection_card"] = injection_card
+    if r_inj is not None:
+        cert["r_inj"] = int(r_inj)
     if injection_cfg is not None:
         cert["injection"] = dict(injection_cfg)
     if peierls_subcircuits:
