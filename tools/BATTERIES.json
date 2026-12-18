@@ -142,7 +142,8 @@
   },
   "ftqc_priced_cards": {
     "cmd": "python3 tools/ftqc_priced_cards/selftest.py",
-    "cwd": "root"
+    "cwd": "root",
+    "notes": "Use --competition PATH for interface export and fixed-start placement controls."
   },
   "ftqc_qldpc_msd": {
     "cmd": "python3 tools/ftqc_qldpc_msd/selftest.py",

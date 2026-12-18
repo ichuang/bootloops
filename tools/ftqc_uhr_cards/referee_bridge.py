@@ -7,7 +7,7 @@ All Decimal divisions use `ctx.divide(a, b)` inside an 80-digit localcontext.
 
 from __future__ import annotations
 
-from decimal import Decimal, localcontext
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, localcontext
 from fractions import Fraction
 import json
 from pathlib import Path
@@ -26,6 +26,23 @@ _DEC_HALF = Decimal("0.5")
 
 def _ddiv(ctx: Any, a: Decimal | int, b: Decimal | int) -> Decimal:
     return ctx.divide(Decimal(a), Decimal(b))
+
+
+def bonferroni_alpha(
+    alpha: Fraction | Decimal | str,
+    m_factors: int = 1,
+    *,
+    two_sided: bool = False,
+) -> Decimal:
+    """Return conservative `alpha / (m * (2 if two_sided else 1))` rounded via `ROUND_FLOOR`."""
+    if int(m_factors) < 1:
+        raise CircuitSpecError("INVALID-BONFERRONI-M", f"m_factors must be >= 1, got {m_factors}")
+    alpha_d = fraction_to_decimal(alpha, prec=_DEC_PREC)
+    den = int(m_factors) * (2 if two_sided else 1)
+    with localcontext() as ctx:
+        ctx.prec = _DEC_PREC
+        ctx.rounding = ROUND_FLOOR
+        return _ddiv(ctx, alpha_d, Decimal(den))
 
 
 def fraction_to_decimal(val: Fraction | int | str | Decimal, prec: int = _DEC_PREC) -> Decimal:
@@ -221,8 +238,11 @@ def clopper_pearson_upper(
 ) -> str:
     """Exact one-sided Clopper-Pearson upper limit at confidence `1 - alpha`.
 
-    Returns exact formatted Decimal string (zero floats, zero ast.Div).
+    Handles `k=0, n=0` (`"1"`), uses 80-digit `Decimal` inside `ROUND_CEILING`,
+    and emits zero IEEE-754 floats.
     """
+    if n == 0 and k == 0:
+        return "1"
     if n < 1 or k < 0 or k > n:
         raise CircuitSpecError("INVALID-CP-ARGS", f"Invalid k={k}, n={n}")
     if k >= n:
@@ -230,6 +250,7 @@ def clopper_pearson_upper(
     alpha_d = fraction_to_decimal(alpha, prec=_DEC_PREC)
     with localcontext() as ctx:
         ctx.prec = _DEC_PREC
+        ctx.rounding = ROUND_CEILING
         lo = _ddiv(ctx, k, n)
         hi = _DEC_ONE
         tol = Decimal("1e-36")
@@ -241,7 +262,14 @@ def clopper_pearson_upper(
                 hi = mid
             if hi - lo < tol:
                 break
-        return str(+hi.quantize(Decimal(f"1e-{precision_str_digits}"))) if hi > Decimal(f"1e-{precision_str_digits}") else f"{hi:.{precision_str_digits}e}"
+        if hi >= _DEC_ONE:
+            return "1"
+        if hi > Decimal(f"1e-{precision_str_digits}"):
+            q_step = Decimal(f"1e-{precision_str_digits}")
+            return str(hi.quantize(q_step, rounding=ROUND_CEILING))
+        exp = hi.adjusted() - precision_str_digits + 1
+        q_step = Decimal(f"1e{exp}")
+        return f"{hi.quantize(q_step, rounding=ROUND_CEILING):.{precision_str_digits}e}"
 
 
 def clopper_pearson_lower(
@@ -251,7 +279,12 @@ def clopper_pearson_lower(
     *,
     precision_str_digits: int = 30,
 ) -> str:
-    """Exact one-sided Clopper-Pearson lower limit at confidence `1 - alpha`."""
+    """Exact one-sided Clopper-Pearson lower limit at confidence `1 - alpha`.
+
+    Handles `k=0, n=0` (`"0"`) and uses `ROUND_FLOOR`.
+    """
+    if n == 0 and k == 0:
+        return "0"
     if n < 1 or k < 0 or k > n:
         raise CircuitSpecError("INVALID-CP-ARGS", f"Invalid k={k}, n={n}")
     if k <= 0:
@@ -259,6 +292,7 @@ def clopper_pearson_lower(
     alpha_d = fraction_to_decimal(alpha, prec=_DEC_PREC)
     with localcontext() as ctx:
         ctx.prec = _DEC_PREC
+        ctx.rounding = ROUND_FLOOR
         lo = _DEC_ZERO
         hi = _ddiv(ctx, k, n)
         tol = Decimal("1e-36")
@@ -271,74 +305,108 @@ def clopper_pearson_lower(
                 hi = mid
             if hi - lo < tol:
                 break
-        return str(+lo.quantize(Decimal(f"1e-{precision_str_digits}"))) if lo > Decimal(f"1e-{precision_str_digits}") else f"{lo:.{precision_str_digits}e}"
+        if lo <= _DEC_ZERO:
+            return "0"
+        if lo > Decimal(f"1e-{precision_str_digits}"):
+            q_step = Decimal(f"1e-{precision_str_digits}")
+            return str(lo.quantize(q_step, rounding=ROUND_FLOOR))
+        exp = lo.adjusted() - precision_str_digits + 1
+        q_step = Decimal(f"1e{exp}")
+        return f"{lo.quantize(q_step, rounding=ROUND_FLOOR):.{precision_str_digits}e}"
 
 
 def rule_7_6_anchor_extrapolate(
-    anchors: Sequence[tuple[Fraction | str | Decimal, str | Decimal]],
+    anchors: Sequence[tuple[Any, ...]],
     p_target: Fraction | str | Decimal = Fraction(1, 1000),
     witness_weight: int | None = None,
+    *,
+    anchor_fails: Sequence[int] | None = None,
 ) -> dict[str, str]:
-    """Conservative Rule 7.6 OLS anchor extrapolation to `p_target` capped at `ceil(w/2)`.
+    """Strict Rule 7.6 OLS anchor extrapolation to `p_target` capped at `ceil(w/2)`.
 
-    Expects `>= 2` anchors `[(p_k, U_k), ...]`; fits OLS log-log slope across all
-    supplied anchors without a non-conservative lower clamp and invalidates any
-    saturated (`U_k >= 1`) or non-monotone anchor set.
+    Accepts `[(p_k, U_k), ...]` (with optional `anchor_fails=[k_k, ...]`) or
+    3-tuples `[(p_k, U_k, k_k), ...]`. Enforces:
+    - `>= 3` anchors (`p_3 < ... < p_1` sorted ascending as `pts[0] .. pts[-1]`),
+    - `k_min >= 20` observed failures per anchor,
+    - `U_highest <= 0.10` non-saturation at highest anchor,
+    - adjacent noise spacing `p_{i+1} / p_i >= 1.3`,
+    - target separation `p_lowest / p_target >= 1.5`,
+    - strict monotonicity `0 < U_lowest < ... < U_highest <= 0.10`.
     """
-    if len(anchors) < 2:
-        raise CircuitSpecError("INVALID-ANCHORS", "Need >= 2 noise anchors for slope estimation")
-    pts = sorted(
-        [(fraction_to_decimal(p), fraction_to_decimal(u)) for p, u in anchors],
-        key=lambda t: t[0],
-    )
+    if len(anchors) == 0:
+        raise CircuitSpecError("INVALID-ANCHORS", "Need non-empty noise anchors")
+
+    parsed: list[tuple[Decimal, Decimal, int | None]] = []
+    for idx, item in enumerate(anchors):
+        if len(item) == 3:
+            p_raw, u_raw, k_raw = item[0], item[1], int(item[2])
+        elif len(item) == 2:
+            p_raw, u_raw = item[0], item[1]
+            k_raw = int(anchor_fails[idx]) if anchor_fails is not None else None
+        else:
+            raise CircuitSpecError("INVALID-ANCHORS", f"Malformed anchor tuple at idx {idx}")
+        parsed.append((fraction_to_decimal(p_raw), fraction_to_decimal(u_raw), k_raw))
+
+    pts = sorted(parsed, key=lambda t: t[0])
     p_tgt = fraction_to_decimal(p_target)
-    p1, u1 = pts[0]
+    p_low, u_low, _ = pts[0]
+    p_high, u_high, _ = pts[-1]
     slope_cap = Decimal((witness_weight + 1) // 2) if witness_weight is not None else None
     cap_str = str(slope_cap) if slope_cap is not None else "none"
+
+    def _reject(reason: str, s_emp_str: str = "0") -> dict[str, str]:
+        return {
+            "valid": "false",
+            "reason": reason,
+            "upper_target": f"{u_low:.24e}",
+            "upper_lowest_anchor": f"{u_low:.24e}",
+            "upper_highest_anchor": f"{u_high:.24e}",
+            "slope_empirical": s_emp_str,
+            "slope_used": "0",
+            "slope_cap": cap_str,
+        }
+
+    if len(pts) < 3:
+        return _reject("fewer_than_3_anchors")
+    if any(k_v is None or k_v < 20 for _, _, k_v in pts):
+        return _reject("k_min_below_20")
+    if p_tgt <= _DEC_ZERO or p_low <= _DEC_ZERO:
+        return _reject("non_positive_noise_rate")
+
     with localcontext() as ctx:
         ctx.prec = _DEC_PREC
-        if p_tgt >= p1 or u1 <= _DEC_ZERO:
-            return {
-                "valid": "false",
-                "upper_target": str(u1),
-                "slope_empirical": "0",
-                "slope_used": "0",
-                "slope_cap": cap_str,
-            }
-        hard_sat = any(u >= _DEC_ONE for _, u in pts)
-        strict_mono = all(pts[i][1] < pts[i + 1][1] for i in range(len(pts) - 1))
-        if any(u <= _DEC_ZERO for _, u in pts):
-            return {
-                "valid": "false",
-                "upper_target": f"{u1:.24e}",
-                "upper_lowest_anchor": f"{u1:.24e}",
-                "slope_empirical": "0",
-                "slope_used": "0",
-                "slope_cap": cap_str,
-            }
-        xs = [p.ln() for p, _ in pts]
-        ys = [u.ln() for _, u in pts]
+        ctx.rounding = ROUND_FLOOR
+        if p_low < Decimal("1.5") * p_tgt:
+            return _reject("p_lowest_to_target_below_1.5")
+        if any(pts[i + 1][0] < Decimal("1.3") * pts[i][0] for i in range(len(pts) - 1)):
+            return _reject("anchor_spacing_below_1.3")
+        if any(u <= _DEC_ZERO or u >= _DEC_ONE for _, u, _ in pts):
+            return _reject("anchor_out_of_open_unit_interval")
+        if u_high > Decimal("0.10"):
+            return _reject("highest_anchor_exceeds_0.10")
+        if not all(pts[i][1] < pts[i + 1][1] for i in range(len(pts) - 1)):
+            return _reject("anchors_not_strictly_monotone")
+
+        xs = [p.ln() for p, _, _ in pts]
+        ys = [u.ln() for _, u, _ in pts]
         mx = _ddiv(ctx, sum(xs, _DEC_ZERO), len(xs))
         my = _ddiv(ctx, sum(ys, _DEC_ZERO), len(ys))
         num = sum(((x - mx) * (y - my) for x, y in zip(xs, ys)), _DEC_ZERO)
         den = sum(((x - mx) * (x - mx) for x in xs), _DEC_ZERO)
         s_emp = _ddiv(ctx, num, den) if den > _DEC_ZERO else _DEC_ZERO
-        if hard_sat or (not strict_mono) or s_emp <= _DEC_ZERO:
-            return {
-                "valid": "false",
-                "upper_target": f"{u1:.24e}",
-                "upper_lowest_anchor": f"{u1:.24e}",
-                "slope_empirical": f"{s_emp:.12f}",
-                "slope_used": "0",
-                "slope_cap": cap_str,
-            }
+        if s_emp <= _DEC_ZERO:
+            return _reject("non_positive_empirical_slope", f"{s_emp:.12f}")
         s_used = s_emp if slope_cap is None else min(s_emp, slope_cap)
-        ratio_ln = (p_tgt.ln() - p1.ln()) * s_used
-        u_proj = min(u1, u1 * ratio_ln.exp())
+
+        ctx.rounding = ROUND_CEILING
+        ratio_ln = (p_tgt.ln() - p_low.ln()) * s_used
+        u_proj = min(u_low, u_low * ratio_ln.exp())
         return {
             "valid": "true",
+            "reason": "ok",
             "upper_target": f"{u_proj:.24e}",
-            "upper_lowest_anchor": f"{u1:.24e}",
+            "upper_lowest_anchor": f"{u_low:.24e}",
+            "upper_highest_anchor": f"{u_high:.24e}",
             "slope_empirical": f"{s_emp:.12f}",
             "slope_used": f"{s_used:.12f}",
             "slope_cap": cap_str,
@@ -496,7 +564,7 @@ def verify_decoder_statelessness(
     seed: int = 0,
     extra_args: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Verify exact 0/N discrepancy between forward and randomly permuted shot ordering."""
+    """Verify exact 0/N discrepancy under random permutation AND batch splitting."""
     n = len(syndromes)
     fwd = run_untrusted_decoder(
         decoder_cmd,
@@ -520,12 +588,38 @@ def verify_decoder_statelessness(
         seed=seed,
         extra_args=extra_args,
     )
-    mismatches = 0
+    perm_mismatches = 0
     for idx_shuf, orig_idx in enumerate(perm):
         if shuf_preds[idx_shuf] != fwd[orig_idx]:
-            mismatches += 1
+            perm_mismatches += 1
+
+    split_k = n >> 1
+    split_a = run_untrusted_decoder(
+        decoder_cmd,
+        dem_path=dem_path,
+        n_det=n_det,
+        n_obs=n_obs,
+        syndrome_masks=syndromes[:split_k],
+        seed=seed,
+        extra_args=extra_args,
+    )
+    split_b = run_untrusted_decoder(
+        decoder_cmd,
+        dem_path=dem_path,
+        n_det=n_det,
+        n_obs=n_obs,
+        syndrome_masks=syndromes[split_k:],
+        seed=seed,
+        extra_args=extra_args,
+    )
+    split_mismatches = sum(
+        1 for a, b in zip(split_a + split_b, fwd) if a != b
+    )
+    mismatches = perm_mismatches + split_mismatches
     return {
         "n_shots": n,
+        "perm_mismatches": perm_mismatches,
+        "split_mismatches": split_mismatches,
         "mismatches": mismatches,
         "stateless_ok": mismatches == 0,
     }
@@ -542,11 +636,13 @@ def sample_and_score_dem(
     dem_path: str | Path | None = None,
     postselect_detectors: Sequence[int] = (),
     alpha: Fraction | str = Fraction(5, 100),
+    bonferroni_m: int = 1,
+    two_sided: bool = False,
     extra_args: Sequence[str] = (),
     oracle_cmd: Sequence[str] | None = None,
 ) -> dict[str, Any]:
     """Sample DEM shots (via C++ `oracle_cmd` or pure-Python exact sampler), score via decoder,
-    and return zero-float Clopper-Pearson confidence limits (and post-selection stats if `D_ps` non-empty).
+    and return zero-float Clopper-Pearson confidence limits (with optional Bonferroni scaling).
     """
     det_mask_all = (1 << n_det) - 1
     obs_mask_all = (1 << n_obs) - 1
@@ -554,31 +650,27 @@ def sample_and_score_dem(
     for d in postselect_detectors:
         ps_mask |= 1 << int(d)
 
-    if oracle_cmd is not None and dem_path is not None and decoder_cmd is not None:
+    eff_alpha = bonferroni_alpha(alpha, m_factors=bonferroni_m, two_sided=two_sided)
+
+    if oracle_cmd is not None and dem_path is not None:
         cmd = list(oracle_cmd) + [
             "--dem",
             str(dem_path),
-            "--ndets",
-            str(n_det),
-            "--nobs",
-            str(n_obs),
             "--shots",
             str(n_shots),
             "--seed",
             str(seed),
             "--ps-mask-hex",
             f"{ps_mask:x}" if ps_mask else "0",
-            "--decoder",
-            " ".join(decoder_cmd),
         ]
         if extra_args:
-            cmd.extend(["--decoder-args", " ".join(extra_args)])
+            cmd.extend(list(extra_args))
         proc = subprocess.run(cmd, text=True, capture_output=True, check=False)
         if proc.returncode != 0:
             raise CircuitSpecError("ORACLE-FAILED", f"C++ oracle failed: {proc.stderr[:400]}")
         res = json.loads(proc.stdout)
         acc = int(res["accepted"])
-        fails = int(res["fails"])
+        fails = int(res.get("logical_errors", res.get("fails", 0)))
     else:
         raw_shots = sample_dem_shots(dem, n_shots=n_shots, seed=seed)
         syns_all = [w & det_mask_all for w in raw_shots]
@@ -617,13 +709,15 @@ def sample_and_score_dem(
         "accepted": acc,
         "fails": fails,
         "alpha": str(alpha),
+        "alpha_effective": str(eff_alpha),
+        "bonferroni_m": int(bonferroni_m),
     }
     if ps_mask:
-        out["p_acc_lo"] = clopper_pearson_lower(acc, n_shots, alpha)
-        out["p_acc_hi"] = clopper_pearson_upper(acc, n_shots, alpha)
-        out["eps_cond_hi"] = clopper_pearson_upper(fails, acc, alpha) if acc > 0 else "1"
-        out["eps_cond_lo"] = clopper_pearson_lower(fails, acc, alpha) if acc > 0 else "0"
+        out["p_acc_lo"] = clopper_pearson_lower(acc, n_shots, eff_alpha)
+        out["p_acc_hi"] = clopper_pearson_upper(acc, n_shots, eff_alpha)
+        out["eps_cond_hi"] = clopper_pearson_upper(fails, acc, eff_alpha) if acc > 0 else "1"
+        out["eps_cond_lo"] = clopper_pearson_lower(fails, acc, eff_alpha) if acc > 0 else "0"
     else:
-        out["p_err_hi"] = clopper_pearson_upper(fails, n_shots, alpha)
-        out["p_err_lo"] = clopper_pearson_lower(fails, n_shots, alpha)
+        out["p_err_hi"] = clopper_pearson_upper(fails, n_shots, eff_alpha)
+        out["p_err_lo"] = clopper_pearson_lower(fails, n_shots, eff_alpha)
     return out

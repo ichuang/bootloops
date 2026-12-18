@@ -16,8 +16,64 @@ the Open Champions FTQC Arithmetic competition (`uhr_ftqc_arithmetic_competition
 - `miniature_builders.py` — Eight Measured Board miniature benchmark builders (`m01`–`m08`)
   reusing `lppm_reference` reversible arithmetic gadgets.
 - `lppm_lifter.py` — Compiles logical L-PPM compute & factory DAG schedules onto certified
-  Price Cards with conflict-free block/tile scheduling, reaction-latency (`ell=10`) timing,
-  mandatory `M_T=S*X` twirl annotations, and factory `physical_primitive_counts`.
+  Price Cards and Factory Price Cards (`lift_schedule`, `lift_schedule_with_factory_card`) with
+  conflict-free block/tile scheduling, reaction-latency (`ell=10`) timing, mandatory `M_T=S*X` twirl
+  annotations, and factory `physical_primitive_counts`.
+- `factory_card_builder.py` — Zero-Monte-Carlo `uhr-ftqc-factory-card-v1` Factory Price Card
+  builders (`export_peierls_factory_card`, `export_exact_dm_factory_card`, `export_composed_factory_card`,
+  `solve_peierls_cw_witness`, `audit_soft_surface_contract`) wrapping `matching_peierls` CW bounds,
+  exact `Q(omega_8)` DM replay, and Claim 03-R Form B composition.
+
+## Staging a surface interface
+
+With the competition repository on the Python import path, call
+`export_surface_interface(out_dir, party_a, party_b)` from `surface_card_builder`.
+The input paths are existing rotated surface card directories on one contract.
+Give the larger odd distance first and a fresh output directory. The three
+contexts check the ZZ outcome, joint XX survival, and a single-X disturbance.
+The output contains maps, circuits and decoder sources. It carries no price
+until the referee certifies each primary and verifies the receipt. Anchor
+counts are sampling parameters and require pilots for the chosen geometry.
+The default shot count is only a starting point.
+
+## Mixed-distance QROM and LCU lifts
+
+Pass `factory_card` and `interface_card` to `lift_schedule` to use two surface code
+cards. The interface must certify logical `ZZ` on slot 0 of both cards.
+The lifter places `MAGIC_IN` on the factory card and transfers each output qubit
+to a fresh compute patch via that interface, with X readout and conditional
+Pauli corrections. It emits a v2 physical card set and retimes logical cycles
+and factory completions. Timings are in contract ticks and factory primitive
+counts describe the factory card. Card certification and acceptance remain the
+referee's responsibility.
+
+The acceptance battery compares an ordinary QROM lift and a mixed-distance
+one on a coherent two-branch input, and checks the factory placement of each
+source and the routing of each transfer.
+
+## Fixed-start lifetime placement
+
+Use `placement_groups(compute)` on a homogeneous surface timeline with a
+dedicated slot-zero patch for each qubit. It groups prepared and measured
+scratch connected by products that cannot cross an unconditional ZZ
+interface. With `include_io=True`, it also admits I/O patches that are
+present at the start and survive to the output. Raw injections and
+factory deliveries stay on the high-distance card.
+
+Call `place_lifetimes(compute, dag, high, low, interface, selected)` with
+a union of complete groups. The output pair uses v2 card declarations
+and inserts `via` on each existing cross-card ZZ product. Pass the same
+`include_io` option to place an I/O group. An empty selection emits a
+one-component v2 control. Original logical operations, grid tile
+declarations and physical starts are shared read-only. A legacy batch
+completion of 1 becomes 0 when its first use is at physical tick 1 and
+the batch is logically available. Other completion ticks are preserved.
+
+An incomplete group, invalid card binding or a mixed selection without
+an interface use raises `ValueError`. Run the referee to check window
+overlap, reaction timing and exact cost on the resulting candidate.
+The opt-in tests compare each legal small selection to a dense tick tally
+under both contracts and check the slot, binding and allocation guards.
 
 ## Acceptance Battery
 
@@ -30,3 +86,15 @@ python3 tools/ftqc_priced_cards/selftest.py
 The battery (~5 s) checks rotated surface-code Manhattan-1 adjacency and CNOT tick collision
 freedom (`d = 3, 5, 7`), gross-code stabilizer/logical counts (`seq` & `interleaved`), all eight
 miniature schedules (`m01`–`m08`) against `lppm_reference.sim`, and physical lifting invariants.
+
+The mixed-distance checks pin guard failures, factory-card injection and
+memory prices, and the timing of a transfer followed by a conditional
+measurement. To also check the exported d=5/3 grid interface with an
+independent referee and run the placement controls, use:
+
+```bash
+python3 tools/ftqc_priced_cards/selftest.py --competition /path/to/competition
+```
+
+The referee test builds both parties and the interface in a temporary
+directory and checks their binding, geometry, and noiseless channel.

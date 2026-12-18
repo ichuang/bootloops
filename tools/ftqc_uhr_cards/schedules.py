@@ -14,9 +14,9 @@ from ftqc_uhr_gadgets import interleaved_schedules as uhr_is
 
 from .circuit_ir import CircuitSpecError
 
-# Registry of pre-verified Z_P-equivariant CPM-PP CNOT tick plans (`PP184` intentionally excluded: cold holdout).
+# Registry of pre-verified Z_P-equivariant CPM-PP CNOT tick plans (`PP184` and `PP232` excluded: cold/holdout).
 INTERLEAVED_UHR_SCHEDULES: dict[str, list[list[tuple[str, int, int]]]] = {
-    **uhr_is.INTERLEAVED_PP_SCHEDULES,
+    **{k: v for k, v in uhr_is.INTERLEAVED_PP_SCHEDULES.items() if k not in {"PP184", "PP232"}},
     "PP248": [
         [("X", 0, 7), ("X", 1, 2), ("X", 2, 1), ("Z", 0, 6), ("Z", 1, 5), ("Z", 2, 4)],
         [("X", 0, 0), ("X", 2, 6), ("Z", 0, 4), ("Z", 2, 5)],
@@ -175,6 +175,97 @@ def audit_circuit_hooks(
     return lp_schedules.audit_single_round_hooks(round_cnot_layers, stub, x_anc0, z_anc0)
 
 
+def _compress_z_with_local_commutators(
+    n_data: int,
+    hx: Sequence[int],
+    hz: Sequence[int],
+    x_anc0: int,
+    z_anc0: int,
+    x_layers: Sequence[Sequence[tuple[str, int, int]]],
+    z_layers: Sequence[Sequence[tuple[str, int, int]]],
+    z_seqs: Sequence[Sequence[int]],
+) -> list[list[tuple[str, int, int]]]:
+    """Compress separated X and Z CNOT layers via O(edges) local [X_i, Z_j] parity checks."""
+    x_tick_of: dict[tuple[int, int], int] = {}
+    for t_idx, lay in enumerate(x_layers):
+        for _op, anc, q in lay:
+            x_tick_of[(anc - x_anc0, q)] = t_idx
+
+    q_to_x: list[list[int]] = [[] for _ in range(n_data)]
+    for i, row in enumerate(hx):
+        for q in _bit_positions(row):
+            if q < n_data:
+                q_to_x[q].append(i)
+
+    overlap_pairs: dict[tuple[int, int], list[int]] = {}
+    z_to_overlaps: list[list[int]] = [[] for _ in range(len(hz))]
+    for j, row in enumerate(hz):
+        seen_i: dict[int, list[int]] = {}
+        for q in _bit_positions(row):
+            if q < n_data:
+                for i in q_to_x[q]:
+                    seen_i.setdefault(i, []).append(q)
+        for i, qs in seen_i.items():
+            overlap_pairs[(i, j)] = qs
+            z_to_overlaps[j].append(i)
+
+    z_t0 = len(x_layers)
+    z_tick_of: list[dict[int, int]] = [{} for _ in range(len(hz))]
+    tick_used: dict[int, set[int]] = {}
+    for t_idx, lay in enumerate(x_layers):
+        s = tick_used.setdefault(t_idx, set())
+        for _op, c, tg in lay:
+            s.add(c)
+            s.add(tg)
+    for t_idx, lay in enumerate(z_layers):
+        s = tick_used.setdefault(z_t0 + t_idx, set())
+        for _op, q, anc in lay:
+            z_tick_of[anc - z_anc0][q] = z_t0 + t_idx
+            s.add(q)
+            s.add(anc)
+
+    def _pair_ok(i: int, j: int) -> bool:
+        cnt = 0
+        zm = z_tick_of[j]
+        for q in overlap_pairs[(i, j)]:
+            if x_tick_of[(i, q)] < zm[q]:
+                cnt ^= 1
+        return cnt == 0
+
+    for j, seq in enumerate(z_seqs):
+        if not seq:
+            continue
+        anc = z_anc0 + j
+        for _pass in range(2):
+            prev_t = -1
+            for q in seq:
+                cur_t = z_tick_of[j][q]
+                for cand_t in range(prev_t + 1, cur_t):
+                    used_t = tick_used.get(cand_t, set())
+                    if q in used_t or anc in used_t:
+                        continue
+                    z_tick_of[j][q] = cand_t
+                    if all(_pair_ok(i_x, j) for i_x in z_to_overlaps[j]):
+                        tick_used[cur_t].remove(q)
+                        tick_used[cur_t].remove(anc)
+                        tick_used.setdefault(cand_t, set()).update((q, anc))
+                        cur_t = cand_t
+                        break
+                    z_tick_of[j][q] = cur_t
+                prev_t = z_tick_of[j][q]
+
+    max_x_t = len(x_layers) - 1
+    max_z_t = max((max(m.values()) for m in z_tick_of if m), default=-1)
+    tot_t = max(max_x_t, max_z_t) + 1
+    out: list[list[tuple[str, int, int]]] = [[] for _ in range(tot_t)]
+    for t_idx, lay in enumerate(x_layers):
+        out[t_idx].extend(lay)
+    for j, m_dict in enumerate(z_tick_of):
+        for q, t_idx in m_dict.items():
+            out[t_idx].append(("CX", q, z_anc0 + j))
+    return [lay for lay in out if lay]
+
+
 def _greedy_interleave_css(
     n_data: int,
     hx: Sequence[int],
@@ -184,39 +275,429 @@ def _greedy_interleave_css(
     x_layers_raw: Sequence[Sequence[tuple[int, int]]],
     z_layers_raw: Sequence[Sequence[tuple[int, int]]],
 ) -> list[list[tuple[str, int, int]]]:
-    """Try to merge disjoint X/Z bipartite layers while strictly preserving round pullback."""
+    """Compress disjoint X/Z bipartite layers via O(edges) local [X_i, Z_j] parity checks."""
     x_cxs = [[("CX", x_anc0 + r, q) for r, q in lay] for lay in x_layers_raw]
     z_cxs = [[("CX", q, z_anc0 + r) for r, q in lay] for lay in z_layers_raw]
     total_q = max(n_data, x_anc0 + len(hx), z_anc0 + len(hz))
 
-    # Start with verified sequential schedule (algebraically pullback-exact; verified on <= 1200q)
-    best = x_cxs + z_cxs
-    if total_q > 1200:
-        return best
-    audit_circuit_hooks(best, n_data, hx, hz, x_anc0, z_anc0, total_q, require_pullback=True)
+    z_seqs: list[list[int]] = [[] for _ in range(len(hz))]
+    for lay in z_layers_raw:
+        for r, q in lay:
+            z_seqs[r].append(q)
 
-    # Try packing tail of X with head of Z whenever data footprints are disjoint and pullback holds
-    x_rem = list(x_cxs)
-    z_rem = list(z_cxs)
-    packed_mid: list[list[tuple[str, int, int]]] = []
-    # Greedily check if the last X layer and first Z layer can overlap without data conflict + pullback
-    while x_rem and z_rem:
-        lx = x_rem[-1]
-        lz = z_rem[0]
-        dx = {op[2] for op in lx}
-        dz = {op[1] for op in lz}
-        if dx & dz:
-            break
-        cand = x_rem[:-1] + [lx + lz] + packed_mid + z_rem[1:]
-        try:
-            audit_circuit_hooks(cand, n_data, hx, hz, x_anc0, z_anc0, total_q, require_pullback=True)
-            x_rem.pop()
-            z_rem.pop(0)
-            packed_mid = [lx + lz] + packed_mid
-            best = x_rem + packed_mid + z_rem
-        except Exception:
-            break
+    best = _compress_z_with_local_commutators(
+        n_data, hx, hz, x_anc0, z_anc0, x_cxs, z_cxs, z_seqs
+    )
+    audit_circuit_hooks(best, n_data, hx, hz, x_anc0, z_anc0, total_q, require_pullback=True)
     return best
+
+
+def schedule_bb_9tick(
+    code_or_l: Any,
+    m: int | None = None,
+    A: Sequence[str] | None = None,
+    B: Sequence[str] | None = None,
+    *,
+    x_anc0: int | None = None,
+    z_anc0: int | None = None,
+) -> dict[str, Any]:
+    """Exact 7-CNOT (9-tick) pullback-verified Bivariate Bicycle round schedule.
+
+    Validated at full distance (w_wit = 12 for BB144 MEM_X and MEM_Z, nondet = 0):
+    xl=(0,1,5) A[0,1,2], xr=(2,3,4) B[0,1,2], zl=(2,3,4) BT[0,1,2], zr=(1,5,6) AT[2,0,1].
+    """
+    if hasattr(code_or_l, "meta") and m is None:
+        code = code_or_l
+        meta = getattr(code, "meta", {}) or {}
+        l_dim = int(meta["l"])
+        m_dim = int(meta["m"])
+        a_terms = [str(t) for t in meta["A"]]
+        b_terms = [str(t) for t in meta["B"]]
+        hx_list = list(code.hx)
+        hz_list = list(code.hz)
+    else:
+        l_dim = int(code_or_l)
+        m_dim = int(m)  # type: ignore[arg-type]
+        a_terms = [str(t) for t in (A or ())]
+        b_terms = [str(t) for t in (B or ())]
+        hx_list = []
+        hz_list = []
+
+    if len(a_terms) != 3 or len(b_terms) != 3:
+        raise CircuitSpecError(f"schedule_bb_9tick requires 3+3 terms; got A={a_terms}, B={b_terms}")
+
+    n_half = l_dim * m_dim
+    n_data = 2 * n_half
+    xa0 = n_data if x_anc0 is None else int(x_anc0)
+    za0 = n_data + n_half if z_anc0 is None else int(z_anc0)
+    total_q = max(n_data, xa0 + n_half, za0 + n_half)
+
+    def _mshift(term: str) -> list[int]:
+        ax, sh = term[0], int(term[1:])
+        return [
+            ((x + sh) % l_dim if ax == "x" else x) * m_dim + ((y + sh) % m_dim if ax == "y" else y)
+            for x in range(l_dim)
+            for y in range(m_dim)
+        ]
+
+    def _inv(perm: Sequence[int]) -> list[int]:
+        out = [0] * len(perm)
+        for i, v in enumerate(perm):
+            out[v] = i
+        return out
+
+    a_p = [_mshift(t) for t in a_terms]
+    b_p = [_mshift(t) for t in b_terms]
+    at_p = [_inv(p) for p in a_p]
+    bt_p = [_inv(p) for p in b_p]
+
+    if not hx_list:
+        for r in range(n_half):
+            mx = 0
+            mz = 0
+            for idx in range(3):
+                mx |= (1 << a_p[idx][r]) | (1 << (n_half + b_p[idx][r]))
+                mz |= (1 << bt_p[idx][r]) | (1 << (n_half + at_p[idx][r]))
+            hx_list.append(mx)
+            hz_list.append(mz)
+
+    layers: list[list[tuple[str, int, int]]] = [[] for _ in range(7)]
+    for idx, tick in enumerate((0, 1, 5)):
+        p = a_p[idx]
+        for r in range(n_half):
+            layers[tick].append(("CX", xa0 + r, p[r]))
+    for idx, tick in enumerate((2, 3, 4)):
+        p = b_p[idx]
+        for r in range(n_half):
+            layers[tick].append(("CX", xa0 + r, n_half + p[r]))
+    for idx, tick in enumerate((2, 3, 4)):
+        p = bt_p[idx]
+        for r in range(n_half):
+            layers[tick].append(("CX", p[r], za0 + r))
+    for p_idx, tick in zip((2, 0, 1), (1, 5, 6)):
+        p = at_p[p_idx]
+        for r in range(n_half):
+            layers[tick].append(("CX", n_half + p[r], za0 + r))
+
+    hook_info = audit_circuit_hooks(layers, n_data, hx_list, hz_list, xa0, za0, total_q, require_pullback=True)
+    return {
+        "source": "bb_9tick",
+        "depth_cnots": 7,
+        "ticks_per_round": 9,
+        "round_layers": layers,
+        "hook_audit": hook_info,
+        "pullback_verified": True,
+    }
+
+
+def schedule_merged_css_round(
+    n_merged: int,
+    hx_merged: Sequence[int],
+    hz_merged: Sequence[int],
+    *,
+    block_shifted_layers: Sequence[Sequence[Sequence[tuple[str, int, int]]]],
+    x_anc0: int | None = None,
+    z_anc0: int | None = None,
+    interleave: bool = True,
+    bad_hook: bool = False,
+) -> dict[str, Any]:
+    """Build a hook-preserving CNOT round schedule for any merged CSS surgery graph (Claim C4.3).
+
+    `block_shifted_layers` holds per-block constituent round CNOT layers already mapped
+    into the merged qubit indexing (`data in [0, n_merged)`, `x_anc in [xa0, ...)`, `z_anc in [za0, ...)`).
+    """
+    n_m = int(n_merged)
+    hx_m = [int(r) for r in hx_merged]
+    hz_m = [int(r) for r in hz_merged]
+    xa0 = n_m if x_anc0 is None else int(x_anc0)
+    za0 = n_m + len(hx_m) if z_anc0 is None else int(z_anc0)
+    total_q = max(n_m, xa0 + len(hx_m), za0 + len(hz_m))
+
+    if bad_hook:
+        return schedule_css_round(n_m, hx_m, hz_m, x_anc0=xa0, z_anc0=za0, interleave=False, bad_hook=True)
+
+    per_anc_seq: dict[int, list[int]] = {}
+    for blk_layers in block_shifted_layers:
+        for lay in blk_layers:
+            for _op, c, t in lay:
+                if c < n_m:
+                    # Z check CX: (data q, z_anc)
+                    per_anc_seq.setdefault(t, []).append(c)
+                else:
+                    # X check CX: (x_anc, data q)
+                    per_anc_seq.setdefault(c, []).append(t)
+
+    def _alt_bridge_order(qs: list[int]) -> list[int]:
+        if len(qs) <= 2:
+            return qs
+        out: list[int] = []
+        l_i, r_i = 0, len(qs) - 1
+        tog = True
+        while l_i <= r_i:
+            out.append(qs[l_i] if tog else qs[r_i])
+            if tog:
+                l_i += 1
+            else:
+                r_i -= 1
+            tog = not tog
+        return out
+
+    x_seqs: list[list[int]] = []
+    for i, row in enumerate(hx_m):
+        anc_m = xa0 + i
+        seq_raw = [q for q in per_anc_seq.get(anc_m, []) if (row >> q) & 1]
+        in_set = set(seq_raw)
+        rem = _alt_bridge_order([q for q in _bit_positions(row) if q not in in_set])
+        x_seqs.append(seq_raw + rem)
+
+    z_seqs: list[list[int]] = []
+    for j, row in enumerate(hz_m):
+        anc_m = za0 + j
+        seq_raw = [q for q in per_anc_seq.get(anc_m, []) if (row >> q) & 1]
+        in_set = set(seq_raw)
+        rem = _alt_bridge_order([q for q in _bit_positions(row) if q not in in_set])
+        z_seqs.append(seq_raw + rem)
+
+    def _pack_sep(seqs: list[list[int]], anc0: int, is_x: bool) -> list[list[tuple[str, int, int]]]:
+        layers: list[list[tuple[str, int, int]]] = []
+        pos = [0] * len(seqs)
+        rem_cnt = sum(len(s) for s in seqs)
+        while rem_cnt > 0:
+            used: set[int] = set()
+            tick: list[tuple[str, int, int]] = []
+            for idx, s in enumerate(seqs):
+                if pos[idx] < len(s):
+                    anc = anc0 + idx
+                    q = s[pos[idx]]
+                    if anc not in used and q not in used:
+                        used.add(anc)
+                        used.add(q)
+                        tick.append(("CX", anc, q) if is_x else ("CX", q, anc))
+                        pos[idx] += 1
+                        rem_cnt -= 1
+            layers.append(tick)
+        return layers
+
+    x_layers = _pack_sep(x_seqs, xa0, True)
+    z_layers = _pack_sep(z_seqs, za0, False)
+    if interleave:
+        best_layers = _compress_z_with_local_commutators(
+            n_m, hx_m, hz_m, xa0, za0, x_layers, z_layers, z_seqs
+        )
+        src = "hook_preserved_interleaved"
+
+        # Candidate B: base-anchored schedule keeping optimal interleaved block_shifted_layers intact
+        cand_b = _try_base_anchored_merged_schedule(
+            n_m, hx_m, hz_m, xa0, za0, block_shifted_layers, best_layers
+        )
+        if cand_b is not None and len(cand_b) < len(best_layers):
+            best_layers = cand_b
+            src = "base_anchored_interleaved"
+    else:
+        best_layers = x_layers + z_layers
+        src = "hook_preserved_sep"
+
+    hook_info = audit_circuit_hooks(best_layers, n_m, hx_m, hz_m, xa0, za0, total_q, require_pullback=True)
+    return {
+        "source": src,
+        "sep_depth": len(x_layers) + len(z_layers),
+        "depth_cnots": len(best_layers),
+        "ticks_per_round": len(best_layers) + 2,
+        "round_layers": best_layers,
+        "hook_audit": hook_info,
+        "pullback_verified": True,
+    }
+
+
+def _try_base_anchored_merged_schedule(
+    n_m: int,
+    hx_m: Sequence[int],
+    hz_m: Sequence[int],
+    xa0: int,
+    za0: int,
+    block_shifted_layers: Sequence[Sequence[Sequence[tuple[str, int, int]]]],
+    cur_best: Sequence[Sequence[tuple[str, int, int]]],
+) -> list[list[tuple[str, int, int]]] | None:
+    """Keep interleaved base CNOT layers intact and append Konig-colored + compressed bridge edges."""
+    total_q = max(n_m, xa0 + len(hx_m), za0 + len(hz_m))
+    req_x: set[tuple[int, int]] = {(i, q) for i, r in enumerate(hx_m) for q in _bit_positions(r)}
+    req_z: set[tuple[int, int]] = {(j, q) for j, r in enumerate(hz_m) for q in _bit_positions(r)}
+
+    d_base = max((len(bl) for bl in block_shifted_layers), default=0)
+    base_layers: list[list[tuple[str, int, int]]] = [[] for _ in range(d_base)]
+    tick_used: dict[int, set[int]] = {t: set() for t in range(d_base)}
+    placed_x: set[tuple[int, int]] = set()
+    placed_z: set[tuple[int, int]] = set()
+    base_last_t_x: dict[int, int] = {}
+    base_last_t_z: dict[int, int] = {}
+
+    for bl in block_shifted_layers:
+        for t, lay in enumerate(bl):
+            tu = tick_used[t]
+            for _op, c, tg in lay:
+                if c in tu or tg in tu or c == tg:
+                    continue
+                if c >= xa0 and c < xa0 + len(hx_m) and tg < n_m:
+                    edge = (c - xa0, tg)
+                    if edge in req_x and edge not in placed_x:
+                        base_layers[t].append(("CX", c, tg))
+                        tu.add(c)
+                        tu.add(tg)
+                        placed_x.add(edge)
+                        if t > base_last_t_x.get(edge[0], -1):
+                            base_last_t_x[edge[0]] = t
+                elif tg >= za0 and tg < za0 + len(hz_m) and c < n_m:
+                    edge = (tg - za0, c)
+                    if edge in req_z and edge not in placed_z:
+                        base_layers[t].append(("CX", c, tg))
+                        tu.add(c)
+                        tu.add(tg)
+                        placed_z.add(edge)
+                        if t > base_last_t_z.get(edge[0], -1):
+                            base_last_t_z[edge[0]] = t
+
+    rem_x = sorted(req_x - placed_x)
+    rem_z = sorted(req_z - placed_z)
+
+    def _color_subset(edges_list: list[tuple[int, int]], n_rows: int) -> list[list[tuple[int, int]]]:
+        if not edges_list:
+            return []
+        rows = [0] * n_rows
+        for r_i, q in edges_list:
+            rows[r_i] |= 1 << q
+        return bipartite_edge_color(rows, n_m)
+
+    ex_layers = _color_subset(rem_x, len(hx_m))
+    ez_layers = _color_subset(rem_z, len(hz_m))
+
+    if len(base_layers) + len(ex_layers) >= len(cur_best) and not ez_layers:
+        return None
+
+    # Build initial merged schedule: base_layers -> rem_x -> rem_z
+    layers_all: list[list[tuple[str, int, int]]] = [list(lay) for lay in base_layers if lay]
+    x_tick: dict[tuple[int, int], int] = {}
+    z_tick: dict[tuple[int, int], int] = {}
+    t_used: dict[int, set[int]] = {}
+
+    for t_i, lay in enumerate(layers_all):
+        s = t_used.setdefault(t_i, set())
+        for _op, c, tg in lay:
+            s.add(c)
+            s.add(tg)
+            if c >= xa0:
+                x_tick[(c - xa0, tg)] = t_i
+            else:
+                z_tick[(tg - za0, c)] = t_i
+
+    cur_t = len(layers_all)
+    ex_ops: list[tuple[int, int, int]] = []  # (i, q, orig_t)
+    for lay in ex_layers:
+        s = t_used.setdefault(cur_t, set())
+        for i, q in lay:
+            c, tg = xa0 + i, q
+            s.add(c)
+            s.add(tg)
+            x_tick[(i, q)] = cur_t
+            ex_ops.append((i, q, cur_t))
+        cur_t += 1
+
+    ez_ops: list[tuple[int, int, int]] = []  # (j, q, orig_t)
+    for lay in ez_layers:
+        s = t_used.setdefault(cur_t, set())
+        for j, q in lay:
+            c, tg = q, za0 + j
+            s.add(c)
+            s.add(tg)
+            z_tick[(j, q)] = cur_t
+            ez_ops.append((j, q, cur_t))
+        cur_t += 1
+
+    # Build O(edges) overlap parity table
+    q_to_x: list[list[int]] = [[] for _ in range(n_m)]
+    for i, row in enumerate(hx_m):
+        for q in _bit_positions(row):
+            q_to_x[q].append(i)
+    overlap_pairs: dict[tuple[int, int], list[int]] = {}
+    x_to_overlaps: list[list[int]] = [[] for _ in range(len(hx_m))]
+    z_to_overlaps: list[list[int]] = [[] for _ in range(len(hz_m))]
+    for j, row in enumerate(hz_m):
+        seen_i: dict[int, list[int]] = {}
+        for q in _bit_positions(row):
+            for i in q_to_x[q]:
+                seen_i.setdefault(i, []).append(q)
+        for i, qs in seen_i.items():
+            overlap_pairs[(i, j)] = qs
+            x_to_overlaps[i].append(j)
+            z_to_overlaps[j].append(i)
+
+    def _pair_ok(i: int, j: int) -> bool:
+        cnt = 0
+        for q in overlap_pairs[(i, j)]:
+            if x_tick[(i, q)] < z_tick[(j, q)]:
+                cnt ^= 1
+        return cnt == 0
+
+    # Check if base + rem_x + rem_z already satisfies all overlaps
+    all_ok = all(_pair_ok(i, j) for i, j in overlap_pairs)
+    if all_ok:
+        # Compress rem_x into earlier idle slots >= base_last_t_x[i] + 1 and rem_z leftwards
+        for idx_op, (i, q, ct) in enumerate(ex_ops):
+            anc = xa0 + i
+            min_t = base_last_t_x.get(i, -1) + 1
+            for cand_t in range(min_t, ct):
+                tu = t_used.setdefault(cand_t, set())
+                if anc in tu or q in tu:
+                    continue
+                x_tick[(i, q)] = cand_t
+                if all(_pair_ok(i, j) for j in x_to_overlaps[i]):
+                    t_used[ct].remove(anc)
+                    t_used[ct].remove(q)
+                    tu.add(anc)
+                    tu.add(q)
+                    ex_ops[idx_op] = (i, q, cand_t)
+                    break
+                x_tick[(i, q)] = ct
+
+        for _pass in range(2):
+            for idx_op, (j, q, ct) in enumerate(ez_ops):
+                anc = za0 + j
+                min_t = base_last_t_z.get(j, -1) + 1
+                for cand_t in range(min_t, ct):
+                    tu = t_used.setdefault(cand_t, set())
+                    if anc in tu or q in tu:
+                        continue
+                    z_tick[(j, q)] = cand_t
+                    if all(_pair_ok(i, j) for i in z_to_overlaps[j]):
+                        t_used[ct].remove(anc)
+                        t_used[ct].remove(q)
+                        tu.add(anc)
+                        tu.add(q)
+                        ez_ops[idx_op] = (j, q, cand_t)
+                        ct = cand_t
+                        break
+                    z_tick[(j, q)] = ct
+
+    max_t = 0
+    for t_v in x_tick.values():
+        if t_v > max_t:
+            max_t = t_v
+    for t_v in z_tick.values():
+        if t_v > max_t:
+            max_t = t_v
+    cand_layers: list[list[tuple[str, int, int]]] = [[] for _ in range(max_t + 1)]
+    for (i, q), t_v in sorted(x_tick.items()):
+        cand_layers[t_v].append(("CX", xa0 + i, q))
+    for (j, q), t_v in sorted(z_tick.items()):
+        cand_layers[t_v].append(("CX", q, za0 + j))
+    cand_layers = [lay for lay in cand_layers if lay]
+
+    if len(cand_layers) >= len(cur_best):
+        return None
+    try:
+        audit_circuit_hooks(cand_layers, n_m, hx_m, hz_m, xa0, za0, total_q, require_pullback=True)
+        return cand_layers
+    except Exception:
+        return None
 
 
 def schedule_css_round(
@@ -310,7 +791,7 @@ def schedule_css_round(
                 "hook_audit": res["hook_audit"],
                 "pullback_verified": True,
             }
-        # Generic Z_P-equivariant search (used cleanly for cold PP184 or any new CPM-PP code)
+        # Generic Z_P-equivariant search (used cleanly for cold PP184 / holdout PP232 or any new CPM-PP code)
         if max_search_restarts > 0:
             num_l = int(code.meta["cpm_pp"]["L"])
             cands = uhr_is.search_interleaved_pp_schedules(
@@ -337,7 +818,35 @@ def schedule_css_round(
                     "pullback_verified": True,
                 }
 
-    # Path 2: General Konig bipartite edge coloring + optional greedy pullback-safe packing
+    # Path 1b: Closed-form 7-CX (9-tick) Bivariate Bicycle schedule
+    if (
+        interleave
+        and code is not None
+        and str((getattr(code, "meta", {}) or {}).get("family", "")) == "bb"
+        and len((getattr(code, "meta", {}) or {}).get("A", ())) == 3
+        and len((getattr(code, "meta", {}) or {}).get("B", ())) == 3
+    ):
+        return schedule_bb_9tick(code, x_anc0=xa0, z_anc0=za0)
+
+    # Path 1c: Group Lifted Product (Mitten etc.) hook-safe schedule
+    if (
+        code is not None
+        and str((getattr(code, "meta", {}) or {}).get("family", "")) == "group_lifted_product"
+    ):
+        layers_glp = lp_schedules._round_layers_group_lp(code, xa0, za0, bad_hook=(not interleave))
+        hook_info_glp = audit_circuit_hooks(
+            layers_glp, n_data, hx_list, hz_list, xa0, za0, total_q, require_pullback=True
+        )
+        return {
+            "source": "group_lp_hook_safe" if interleave else "group_lp_seq",
+            "depth_cnots": len(layers_glp),
+            "ticks_per_round": len(layers_glp) + 2,
+            "round_layers": layers_glp,
+            "hook_audit": hook_info_glp,
+            "pullback_verified": True,
+        }
+
+    # Path 2: General Konig bipartite edge coloring + optional local commutator-exact interleaving
     x_lay = bipartite_edge_color(hx_list, n_data)
     z_lay = bipartite_edge_color(hz_list, n_data)
     if interleave:
@@ -349,7 +858,7 @@ def schedule_css_round(
         ]
         src = "konig_sequential"
     hook_info = audit_circuit_hooks(
-        layers, n_data, hx_list, hz_list, xa0, za0, total_q, require_pullback=(total_q <= 1200)
+        layers, n_data, hx_list, hz_list, xa0, za0, total_q, require_pullback=True
     )
     return {
         "source": src,

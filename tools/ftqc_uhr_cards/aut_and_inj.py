@@ -24,7 +24,7 @@ from .hybrid_bridge import (
     build_tanner_chord_ladder_bridge,
     make_rotated_surface_css,
 )
-from .schedules import schedule_css_round
+from .schedules import schedule_css_round, schedule_merged_css_round
 from .surgery_compiler import (
     _align_surviving_logicals,
     _bits,
@@ -669,8 +669,11 @@ def compile_hybrid_inj_context(
     r_merge: int = 3,
     r_out: int = 3,
     m_layers: int | None = None,
+    c_links: int = 1,
     hybrid_teleport: bool = True,
     interleave: bool = True,
+    preserve_merge_hooks: bool = True,
+    ps_radius: int | None = 6,
     uhr_round_layers_unit: Sequence[Sequence[tuple[str, int, int]]] | None = None,
     bad_postselect_bug: bool = False,
 ) -> TickCircuit:
@@ -678,7 +681,9 @@ def compile_hybrid_inj_context(
 
     Surface patch (`[0, n_s)`) is prepared INSIDE `BODY` tick 0 via Li initialization
     (noisy preparation of corner carrier + deterministic X/Z quadrant regions) and
-    post-selected over `r_ps` rounds (`D_ps = tc.postselect_detectors`).
+    post-selected over `r_ps` rounds (`D_ps = tc.postselect_detectors`). When `ps_radius` is
+    set, only local surface checks within `max(x + y) <= ps_radius` from corner `(0, 0)` enter
+    `D_ps`, while remaining `D_rem` checks stay active inside `tc.detectors`.
     When `hybrid_teleport=True`, bridges surface logical into UHR slot `slot_idx` via
     Tanner chord ladder (`Z_surf Z_uhr` for `basis="X"`, `X_surf X_uhr` for `basis="Z"`),
     preserving injected observable `(log_surf ^ log_uhr[slot_idx] ^ ref[slot_idx])` plus
@@ -688,6 +693,21 @@ def compile_hybrid_inj_context(
         raise CircuitSpecError("INVALID-BASIS", f"Expected 'Z' or 'X', got {basis!r}")
     if r_ps < 2:
         raise CircuitSpecError("INVALID-RPS", f"r_ps must be >= 2 for round-diff checks, got {r_ps}")
+    if ps_radius is not None:
+        min_rad = 4 if basis == "Z" else 3
+        if int(ps_radius) < min_rad:
+            raise CircuitSpecError(
+                "INVALID-PS-RADIUS",
+                f"ps_radius must be >= {min_rad} for basis={basis!r}, got {ps_radius}",
+            )
+
+    def _in_ps_radius(row_mask: int) -> bool:
+        if ps_radius is None:
+            return True
+        qs = _bits(row_mask)
+        if not qs:
+            return False
+        return max((q // d_surface) + (q % d_surface) for q in qs) <= int(ps_radius)
 
     surf = make_rotated_surface_css(d_surface)
     n_s = int(surf["n"])
@@ -737,11 +757,13 @@ def compile_hybrid_inj_context(
         ps_dets: list[int] = []
         if not bad_postselect_bug:
             for i in det_x0_s:
-                ps_dets.append(len(dets))
+                if _in_ps_radius(hx_s[i]):
+                    ps_dets.append(len(dets))
                 dets.append([x_recs[0][i]])
                 det_rounds.append(0)
             for j in det_z0_s:
-                ps_dets.append(len(dets))
+                if _in_ps_radius(hz_s[j]):
+                    ps_dets.append(len(dets))
                 dets.append([z_recs[0][j]])
                 det_rounds.append(0)
         else:
@@ -753,12 +775,12 @@ def compile_hybrid_inj_context(
 
         for t in range(1, r_ps + r_out):
             for i in range(len(hx_s)):
-                if t < r_ps and not bad_postselect_bug:
+                if t < r_ps and not bad_postselect_bug and _in_ps_radius(hx_s[i]):
                     ps_dets.append(len(dets))
                 dets.append([x_recs[t - 1][i], x_recs[t][i]])
                 det_rounds.append(t)
             for j in range(len(hz_s)):
-                if t < r_ps and not bad_postselect_bug:
+                if t < r_ps and not bad_postselect_bug and _in_ps_radius(hz_s[j]):
                     ps_dets.append(len(dets))
                 dets.append([z_recs[t - 1][j], z_recs[t][j]])
                 det_rounds.append(t)
@@ -799,6 +821,7 @@ def compile_hybrid_inj_context(
                 "r_ps": r_ps,
                 "r_out": r_out,
                 "num_rounds": r_ps + r_out,
+                "ps_radius": ps_radius,
                 "n_postselect_detectors": len(ps_dets),
             },
         )
@@ -826,6 +849,7 @@ def compile_hybrid_inj_context(
         op_b=op_u,
         axis=surg_axis,
         m_layers=ladder_m,
+        c_links=c_links,
     )
     n_base = bridge["n_base"]  # n_s + n_u
     n_merged = bridge["n_merged"]
@@ -878,9 +902,20 @@ def compile_hybrid_inj_context(
                 n_lay.append(("CX", uhr_xa_off + (c - n_u), n_s + t))
         uhr_layers_shifted.append(n_lay)
 
-    merge_sched = schedule_css_round(
-        n_merged, hx_m, hz_m, x_anc0=xa0_m, z_anc0=za0_m, interleave=interleave
-    )
+    if preserve_merge_hooks:
+        merge_sched = schedule_merged_css_round(
+            n_merged,
+            hx_m,
+            hz_m,
+            block_shifted_layers=[surf_layers_shifted, uhr_layers_shifted],
+            x_anc0=xa0_m,
+            z_anc0=za0_m,
+            interleave=interleave,
+        )
+    else:
+        merge_sched = schedule_css_round(
+            n_merged, hx_m, hz_m, x_anc0=xa0_m, z_anc0=za0_m, interleave=interleave
+        )
     merge_layers = merge_sched["round_layers"]
 
     # Claim-C1 exact merge/split boundary algebra & split Pauli frames for base = surface (+) UHR
@@ -917,29 +952,101 @@ def compile_hybrid_inj_context(
     ticks: list[tuple[str, list[tuple[Any, ...]]]] = []
     ticks.extend(build_choi_encoder(n_u, hx_u, xb_u, ref0, data_offset=n_s))
 
-    # BODY Tick 0: Noisy surface data Li prep (R/RX)
-    prep_ops: list[tuple[Any, ...]] = []
-    if r_qs_s:
-        prep_ops.append(("R", r_qs_s))
-    if rx_qs_s:
-        prep_ops.append(("RX", rx_qs_s))
-    ticks.append(("BODY", prep_ops))
-
+    # Stage 1: Decoupled native-rate Stage-1 execution
+    # UHR runs r_u_in rounds across D_u = r_u_in * T_u ticks;
+    # Surface runs Li prep + r_ps rounds at native T_s=6 cadence in the LAST D_s = 1 + r_ps * T_s ticks!
     m = 0
-    # Stage 1: r_ps rounds of surface Li injection + UHR MEM in parallel
-    x_in_blk, z_in_blk, m = _compile_synchronized_mem_rounds(
-        ticks,
-        [n_s, n_u],
-        [hx_s, hx_u],
-        [hz_s, hz_u],
-        [surf_xa_off, uhr_xa_off],
-        [surf_za_off, uhr_za_off],
-        [surf_layers_shifted, uhr_layers_shifted],
-        r_ps,
-        m,
-    )
-    x_in = [[rec for b_i in (0, 1) for rec in x_in_blk[t][b_i]] for t in range(r_ps)]
-    z_in = [[rec for b_i in (0, 1) for rec in z_in_blk[t][b_i]] for t in range(r_ps)]
+    t_s_ticks = len(surf_layers_shifted) + 2
+    t_u_ticks = len(uhr_layers_shifted) + 2
+    d_s_ticks = 1 + r_ps * t_s_ticks
+    r_u_in = max(r_ps, (d_s_ticks + t_u_ticks - 1) // t_u_ticks)
+    d_u_ticks = r_u_in * t_u_ticks
+    start_s_tick = d_u_ticks - d_s_ticks
+
+    surf_xa_qs = [surf_xa_off + i for i in range(len(hx_s))]
+    surf_za_qs = [surf_za_off + j for j in range(len(hz_s))]
+    uhr_xa_qs = [uhr_xa_off + i for i in range(len(hx_u))]
+    uhr_za_qs = [uhr_za_off + j for j in range(len(hz_u))]
+
+    st_rx: list[list[int]] = [[] for _ in range(d_u_ticks)]
+    st_r: list[list[int]] = [[] for _ in range(d_u_ticks)]
+    st_cx: list[list[int]] = [[] for _ in range(d_u_ticks)]
+    st_mx: list[list[tuple[int, int, list[int]]]] = [[] for _ in range(d_u_ticks)]
+    st_m: list[list[tuple[int, int, list[int]]]] = [[] for _ in range(d_u_ticks)]
+
+    for t in range(r_u_in):
+        b_tk = t * t_u_ticks
+        if uhr_xa_qs:
+            st_rx[b_tk].extend(uhr_xa_qs)
+        if uhr_za_qs:
+            st_r[b_tk].extend(uhr_za_qs)
+        for l_i, lay in enumerate(uhr_layers_shifted):
+            cx_tk = b_tk + 1 + l_i
+            for _op, c, tg in lay:
+                st_cx[cx_tk].extend((c, tg))
+        m_tk = b_tk + 1 + len(uhr_layers_shifted)
+        if uhr_xa_qs:
+            st_mx[m_tk].append((1, t, uhr_xa_qs))
+        if uhr_za_qs:
+            st_m[m_tk].append((1, t, uhr_za_qs))
+
+    # Overlay Surface Li prep + r_ps native rounds into [start_s_tick, d_u_ticks)
+    if r_qs_s:
+        st_r[start_s_tick].extend(r_qs_s)
+    if rx_qs_s:
+        st_rx[start_s_tick].extend(rx_qs_s)
+    for ts in range(r_ps):
+        b_tk = start_s_tick + 1 + ts * t_s_ticks
+        if surf_xa_qs:
+            st_rx[b_tk].extend(surf_xa_qs)
+        if surf_za_qs:
+            st_r[b_tk].extend(surf_za_qs)
+        for l_i, lay in enumerate(surf_layers_shifted):
+            cx_tk = b_tk + 1 + l_i
+            for _op, c, tg in lay:
+                st_cx[cx_tk].extend((c, tg))
+        m_tk = b_tk + 1 + len(surf_layers_shifted)
+        if surf_xa_qs:
+            st_mx[m_tk].append((0, ts, surf_xa_qs))
+        if surf_za_qs:
+            st_m[m_tk].append((0, ts, surf_za_qs))
+
+    x_in_s: list[list[int]] = [[] for _ in range(r_ps)]
+    z_in_s: list[list[int]] = [[] for _ in range(r_ps)]
+    x_in_u: list[list[int]] = [[] for _ in range(r_u_in)]
+    z_in_u: list[list[int]] = [[] for _ in range(r_u_in)]
+
+    for tk in range(d_u_ticks):
+        t_ops: list[tuple[Any, ...]] = []
+        if st_rx[tk]:
+            t_ops.append(("RX", st_rx[tk]))
+        if st_r[tk]:
+            t_ops.append(("R", st_r[tk]))
+        if st_cx[tk]:
+            t_ops.append(("CX", st_cx[tk]))
+        if st_mx[tk]:
+            mx_all: list[int] = []
+            for blk_id, rnd_i, qs in st_mx[tk]:
+                recs = list(range(m, m + len(qs)))
+                m += len(qs)
+                mx_all.extend(qs)
+                if blk_id == 0:
+                    x_in_s[rnd_i] = recs
+                else:
+                    x_in_u[rnd_i] = recs
+            t_ops.append(("MX", mx_all))
+        if st_m[tk]:
+            m_all: list[int] = []
+            for blk_id, rnd_i, qs in st_m[tk]:
+                recs = list(range(m, m + len(qs)))
+                m += len(qs)
+                m_all.extend(qs)
+                if blk_id == 0:
+                    z_in_s[rnd_i] = recs
+                else:
+                    z_in_u[rnd_i] = recs
+            t_ops.append(("M", m_all))
+        ticks.append(("BODY", t_ops))
 
     # Stage 2: Bridge ancillas prep + r_merge rounds
     surg_anc_qs = list(range(n_base, n_merged))
@@ -954,94 +1061,149 @@ def compile_hybrid_inj_context(
         x_merge.append(xr)
         z_merge.append(zr)
 
-    # Stage 3: Split bridge ancillas -> r_out MEM rounds -> readout
+    # Stage 3: Split bridge ancillas + immediate surface teleportation readout -> r_out UHR MEM -> UHR readout
+    ro_op = "MX" if basis == "X" else "M"
+    surf_data_qs = list(range(n_s))
+    split_body_ops: list[tuple[Any, ...]] = []
     split_recs: list[int] = []
     if surg_anc_qs:
-        ticks.append(("BODY", [(split_op, surg_anc_qs)]))
-        split_recs = list(range(m, m + len(surg_anc_qs)))
-        m += len(surg_anc_qs)
+        if ro_op == split_op:
+            split_body_ops.append((split_op, surg_anc_qs + surf_data_qs))
+            split_recs = list(range(m, m + len(surg_anc_qs)))
+            surf_data_rec = list(range(m + len(surg_anc_qs), m + len(surg_anc_qs) + n_s))
+            m += len(surg_anc_qs) + n_s
+        else:
+            split_body_ops.append((split_op, surg_anc_qs))
+            split_recs = list(range(m, m + len(surg_anc_qs)))
+            m += len(surg_anc_qs)
+            split_body_ops.append((ro_op, surf_data_qs))
+            surf_data_rec = list(range(m, m + n_s))
+            m += n_s
+    else:
+        split_body_ops.append((ro_op, surf_data_qs))
+        surf_data_rec = list(range(m, m + n_s))
+        m += n_s
+    ticks.append(("BODY", split_body_ops))
 
-    x_out_blk, z_out_blk, m = _compile_synchronized_mem_rounds(
+    x_out_u_blk, z_out_u_blk, m = _compile_synchronized_mem_rounds(
         ticks,
-        [n_s, n_u],
-        [hx_s, hx_u],
-        [hz_s, hz_u],
-        [surf_xa_off, uhr_xa_off],
-        [surf_za_off, uhr_za_off],
-        [surf_layers_shifted, uhr_layers_shifted],
+        [n_u],
+        [hx_u],
+        [hz_u],
+        [uhr_xa_off],
+        [uhr_za_off],
+        [uhr_layers_shifted],
         r_out,
         m,
     )
-    x_out = [[rec for b_i in (0, 1) for rec in x_out_blk[t][b_i]] for t in range(r_out)]
-    z_out = [[rec for b_i in (0, 1) for rec in z_out_blk[t][b_i]] for t in range(r_out)]
+    x_out_u = [x_out_u_blk[t][0] for t in range(r_out)]
+    z_out_u = [z_out_u_blk[t][0] for t in range(r_out)]
 
-    ro_op = "MX" if basis == "X" else "M"
-    ticks.append(("READOUT", [(ro_op, list(range(n_base)) + list(range(ref0, nq)))]))
-    surf_data_rec = list(range(m, m + n_s))
-    uhr_data_rec = list(range(m + n_s, m + n_s + n_u))
-    ref_rec = list(range(m + n_s + n_u, m + n_s + n_u + k_u))
-    m += n_base + k_u
+    ticks.append(("READOUT", [(ro_op, list(range(n_s, n_base)) + list(range(ref0, nq)))]))
+    uhr_data_rec = list(range(m, m + n_u))
+    ref_rec = list(range(m + n_u, m + n_u + k_u))
+    m += n_u + k_u
 
     dets: list[list[int]] = []
     det_rounds: list[int] = []
     ps_dets: list[int] = []
 
-    # 1) r_ps rounds: UHR all dets, surface quadrant-0 + diff-(1..r_ps-1) in ps_dets
-    for t in range(r_ps):
+    # 1a) UHR Stage-1 interior rounds 0 .. r_u_in - 1
+    for t in range(r_u_in):
         if t == 0:
+            for i in range(len(hx_u)):
+                dets.append([x_in_u[0][i]])
+                det_rounds.append(0)
+            for j in range(len(hz_u)):
+                dets.append([z_in_u[0][j]])
+                det_rounds.append(0)
+        else:
+            for i in range(len(hx_u)):
+                dets.append([x_in_u[t - 1][i], x_in_u[t][i]])
+                det_rounds.append(t)
+            for j in range(len(hz_u)):
+                dets.append([z_in_u[t - 1][j], z_in_u[t][j]])
+                det_rounds.append(t)
+
+    # 1b) Surface Li prep + r_ps rounds aligned to finish at round r_u_in - 1
+    s_r0 = r_u_in - r_ps
+    for ts in range(r_ps):
+        rd_s = s_r0 + ts
+        if ts == 0:
             if not bad_postselect_bug:
                 for i in det_x0_s:
-                    ps_dets.append(len(dets))
-                    dets.append([x_in_blk[0][0][i]])
-                    det_rounds.append(0)
+                    if _in_ps_radius(hx_s[i]):
+                        ps_dets.append(len(dets))
+                    dets.append([x_in_s[0][i]])
+                    det_rounds.append(rd_s)
                 for j in det_z0_s:
-                    ps_dets.append(len(dets))
-                    dets.append([z_in_blk[0][0][j]])
-                    det_rounds.append(0)
+                    if _in_ps_radius(hz_s[j]):
+                        ps_dets.append(len(dets))
+                    dets.append([z_in_s[0][j]])
+                    det_rounds.append(rd_s)
             else:
                 bad_i = next(i for i in range(len(hx_s)) if i not in det_x0_s)
                 ps_dets.append(len(dets))
-                dets.append([x_in_blk[0][0][bad_i]])
-                det_rounds.append(0)
-            for i in range(len(hx_u)):
-                dets.append([x_in_blk[0][1][i]])
-                det_rounds.append(0)
-            for j in range(len(hz_u)):
-                dets.append([z_in_blk[0][1][j]])
-                det_rounds.append(0)
+                dets.append([x_in_s[0][bad_i]])
+                det_rounds.append(rd_s)
         else:
-            for b_i, nhx_b_blk, nhz_b_blk in ((0, len(hx_s), len(hz_s)), (1, len(hx_u), len(hz_u))):
-                for i in range(nhx_b_blk):
-                    if b_i == 0 and not bad_postselect_bug:
-                        ps_dets.append(len(dets))
-                    dets.append([x_in_blk[t - 1][b_i][i], x_in_blk[t][b_i][i]])
-                    det_rounds.append(t)
-                for j in range(nhz_b_blk):
-                    if b_i == 0 and not bad_postselect_bug:
-                        ps_dets.append(len(dets))
-                    dets.append([z_in_blk[t - 1][b_i][j], z_in_blk[t][b_i][j]])
-                    det_rounds.append(t)
+            for i in range(len(hx_s)):
+                if not bad_postselect_bug and _in_ps_radius(hx_s[i]):
+                    ps_dets.append(len(dets))
+                dets.append([x_in_s[ts - 1][i], x_in_s[ts][i]])
+                det_rounds.append(rd_s)
+            for j in range(len(hz_s)):
+                if not bad_postselect_bug and _in_ps_radius(hz_s[j]):
+                    ps_dets.append(len(dets))
+                dets.append([z_in_s[ts - 1][j], z_in_s[ts][j]])
+                det_rounds.append(rd_s)
 
-    in_same, in_diff = (x_in, z_in) if surg_axis == "Z" else (z_in, x_in)
+    x_in_last = x_in_s[-1] + x_in_u[-1]
+    z_in_last = z_in_s[-1] + z_in_u[-1]
+    in_same_last, in_diff_last = (x_in_last, z_in_last) if surg_axis == "Z" else (z_in_last, x_in_last)
     merge_same, merge_diff = (x_merge, z_merge) if surg_axis == "Z" else (z_merge, x_merge)
-    out_same, out_diff = (x_out, z_out) if surg_axis == "Z" else (z_out, x_out)
+    out_same_u, out_diff_u = (x_out_u, z_out_u) if surg_axis == "Z" else (z_out_u, x_out_u)
 
-    # 2) MERGE rounds (r_ps .. r_ps + r_merge - 1)
+    # Sparse Stage-1 -> MERGE[0] diff helpers
+    ker_T_data = [0] * n_kt
+    for k_i, w in enumerate(ker_T_anc):
+        acc = 0
+        for j in _bits(w):
+            acc ^= T_data[j]
+        ker_T_data[k_i] = acc
+    zero_anc_all = [j for j, ta in enumerate(T_anc) if ta == 0]
+    zero_anc_map: dict[int, int] = {}
+    for j in zero_anc_all:
+        if T_data[j] and T_data[j] not in zero_anc_map:
+            zero_anc_map[T_data[j]] = j
+
+    # 2) MERGE rounds (r_u_in .. r_u_in + r_merge - 1)
     for tm in range(r_merge):
-        rnd = r_ps + tm
+        rnd = r_u_in + tm
         if tm == 0:
             for idx_s, s_d in enumerate(S_data):
-                c_b = _gf2_solve_row_combo(same_h_base, s_d)
+                c_b = _gf2_solve_row_combo(same_h_base, s_d, prefer_idx=idx_s)
                 assert c_b is not None
-                dets.append([merge_same[0][idx_s]] + [in_same[-1][r] for r in _bits(c_b)])
+                dets.append(sorted([merge_same[0][idx_s]] + [in_same_last[r] for r in _bits(c_b)]))
                 det_rounds.append(rnd)
+            for j in zero_anc_all:
+                if T_data[j] == 0:
+                    dets.append([merge_diff[0][j]])
+                    det_rounds.append(rnd)
             for j_b, h_row in enumerate(diff_h_base):
-                c_sol = _gf2_solve_row_combo(ker_T_data, h_row)
-                assert c_sol is not None
-                w_j = 0
-                for idx in _bits(c_sol):
-                    w_j ^= ker_T_anc[idx]
-                dets.append([merge_diff[0][j] for j in _bits(w_j)] + [in_diff[-1][j_b]])
+                if j_b < len(T_anc) and T_anc[j_b] == 0 and T_data[j_b] == h_row:
+                    dets.append([merge_diff[0][j_b], in_diff_last[j_b]])
+                elif h_row in zero_anc_map:
+                    dets.append([merge_diff[0][zero_anc_map[h_row]], in_diff_last[j_b]])
+                else:
+                    c_sol = _gf2_solve_row_combo(
+                        ker_T_data, h_row, prefer_idx=j_b if j_b < n_kt else None
+                    )
+                    assert c_sol is not None
+                    w_j = 0
+                    for idx in _bits(c_sol):
+                        w_j ^= ker_T_anc[idx]
+                    dets.append(sorted([merge_diff[0][j] for j in _bits(w_j)] + [in_diff_last[j_b]]))
                 det_rounds.append(rnd)
         else:
             for i in range(n_hx_m):
@@ -1051,57 +1213,115 @@ def compile_hybrid_inj_context(
                 dets.append([z_merge[tm - 1][j], z_merge[tm][j]])
                 det_rounds.append(rnd)
 
-    # 3) SPLIT & r_out rounds (unified pure-ancilla split detectors at r_split_rd = r_ps + r_merge -> Delta_t_max = 1)
-    r_split_rd = r_ps + r_merge
+    # 3) SPLIT & immediate surface readout (r_split_rd = r_u_in + r_merge) -> UHR r_out rounds
+    r_split_rd = r_u_in + r_merge
+    seen_split_u = gf2.Echelon([])
+    ec_anc_emitted = gf2.Echelon([])
+    base_same_cnt = len(same_h_base)
+    for i, s_dat in enumerate(S_data):
+        if s_dat == 0:
+            d = [merge_same[-1][i]] + [split_recs[a] for a in _bits(S_anc[i])]
+            if d and seen_split_u.add(1 << i):
+                ec_anc_emitted.add(S_anc[i])
+                dets.append(sorted(d))
+                det_rounds.append(r_split_rd)
+
+    split_extra_cands: list[tuple[int, int, int]] = []
     for u in ker_S_data:
         s_anc_comb = 0
+        is_pure_base = True
         for i in _bits(u):
             s_anc_comb ^= S_anc[i]
-        d = [merge_same[-1][i] for i in _bits(u)] + [split_recs[a] for a in _bits(s_anc_comb)]
-        if d:
-            dets.append(sorted(d))
-            det_rounds.append(r_split_rd)
+            if i >= base_same_cnt or S_anc[i] != 0 or S_data[i] != same_h_base[i]:
+                is_pure_base = False
+        if is_pure_base or all(
+            i < base_same_cnt and S_data[i] == same_h_base[i] for i in _bits(u)
+        ):
+            continue
+        if (s_anc_comb == 0 or s_anc_comb in ec_anc_emitted) and u.bit_count() > 12:
+            continue
+        split_extra_cands.append((u.bit_count() + s_anc_comb.bit_count(), u, s_anc_comb))
+    split_extra_cands.sort()
+    for _wt, u, s_anc_comb in split_extra_cands:
+        if seen_split_u.add(u):
+            d = [merge_same[-1][i] for i in _bits(u)] + [split_recs[a] for a in _bits(s_anc_comb)]
+            if d:
+                dets.append(sorted(d))
+                det_rounds.append(r_split_rd)
 
-    for r_i, h_row in enumerate(same_h_base):
-        u_r = _gf2_solve_row_combo(S_data, h_row)
+    # Same-sector split checks: surface terminated into surf_data_rec, UHR continues into out_same_u[0]
+    same_h_s = hx_s if surg_axis == "Z" else hz_s
+    diff_h_s = hz_s if surg_axis == "Z" else hx_s
+    n_same_s = len(same_h_s)
+    n_diff_s = len(diff_h_s)
+    n_same_u = len(hx_u) if surg_axis == "Z" else len(hz_u)
+    n_diff_u = len(hz_u) if surg_axis == "Z" else len(hx_u)
+
+    for r_i, h_row_s in enumerate(same_h_s):
+        u_r = _gf2_solve_row_combo(S_data, h_row_s, prefer_idx=r_i)
         assert u_r is not None
         s_anc_comb = 0
         for i in _bits(u_r):
             s_anc_comb ^= S_anc[i]
         dets.append(
-            sorted([out_same[0][r_i]] + [merge_same[-1][i] for i in _bits(u_r)] + [split_recs[a] for a in _bits(s_anc_comb)])
+            sorted(
+                [surf_data_rec[q] for q in _bits(h_row_s)]
+                + [merge_same[-1][i] for i in _bits(u_r)]
+                + [split_recs[a] for a in _bits(s_anc_comb)]
+            )
         )
         det_rounds.append(r_split_rd)
 
-    for r_j, h_row in enumerate(diff_h_base):
-        c_sol = _gf2_solve_row_combo(ker_T_data, h_row)
-        assert c_sol is not None
-        w_r = 0
-        for idx in _bits(c_sol):
-            w_r ^= ker_T_anc[idx]
-        dets.append(sorted([out_diff[0][r_j]] + [merge_diff[-1][j] for j in _bits(w_r)]))
+    for r_iu in range(n_same_u):
+        r_i = n_same_s + r_iu
+        h_row = same_h_base[r_i]
+        u_r = _gf2_solve_row_combo(S_data, h_row, prefer_idx=r_i)
+        assert u_r is not None
+        s_anc_comb = 0
+        for i in _bits(u_r):
+            s_anc_comb ^= S_anc[i]
+        dets.append(
+            sorted(
+                [out_same_u[0][r_iu]]
+                + [merge_same[-1][i] for i in _bits(u_r)]
+                + [split_recs[a] for a in _bits(s_anc_comb)]
+            )
+        )
+        det_rounds.append(r_split_rd)
+
+    for r_ju in range(n_diff_u):
+        r_j = n_diff_s + r_ju
+        h_row = diff_h_base[r_j]
+        if r_j < len(T_anc) and T_anc[r_j] == 0 and T_data[r_j] == h_row:
+            w_r = 1 << r_j
+        elif h_row in zero_anc_map:
+            w_r = 1 << zero_anc_map[h_row]
+        else:
+            c_sol = _gf2_solve_row_combo(
+                ker_T_data, h_row, prefer_idx=r_j if r_j < n_kt else None
+            )
+            assert c_sol is not None
+            w_r = 0
+            for idx in _bits(c_sol):
+                w_r ^= ker_T_anc[idx]
+        dets.append(sorted([out_diff_u[0][r_ju]] + [merge_diff[-1][j] for j in _bits(w_r)]))
         det_rounds.append(r_split_rd)
 
     for to in range(1, r_out):
-        rnd = r_ps + r_merge + to
-        for i_b in range(n_hx_b):
-            dets.append([x_out[to - 1][i_b], x_out[to][i_b]])
+        rnd = r_split_rd + to
+        for i_u in range(len(hx_u)):
+            dets.append([x_out_u[to - 1][i_u], x_out_u[to][i_u]])
             det_rounds.append(rnd)
-        for j_b in range(n_hz_b):
-            dets.append([z_out[to - 1][j_b], z_out[to][j_b]])
+        for j_u in range(len(hz_u)):
+            dets.append([z_out_u[to - 1][j_u], z_out_u[to][j_u]])
             det_rounds.append(rnd)
 
-    # 4) READOUT checks in `basis`
-    ro_checks_s = hx_s if basis == "X" else hz_s
+    # 4) READOUT checks in `basis` on UHR data
     ro_checks_u = hx_u if basis == "X" else hz_u
-    ro_out_s = x_out_blk[-1][0] if basis == "X" else z_out_blk[-1][0]
-    ro_out_u = x_out_blk[-1][1] if basis == "X" else z_out_blk[-1][1]
-    for i, row in enumerate(ro_checks_s):
-        dets.append(sorted([ro_out_s[i]] + [surf_data_rec[q] for q in _bits(row)]))
-        det_rounds.append(r_ps + r_merge + r_out - 1)
+    ro_out_u = x_out_u[-1] if basis == "X" else z_out_u[-1]
     for i, row in enumerate(ro_checks_u):
         dets.append(sorted([ro_out_u[i]] + [uhr_data_rec[q] for q in _bits(row)]))
-        det_rounds.append(r_ps + r_merge + r_out - 1)
+        det_rounds.append(r_split_rd + r_out - 1)
 
     # Observables with Claim-C1 same-sector split Pauli frame:
     # Since basis != surg_axis, every observable in `basis` lies in same sector and needs T_anc * p_l == s_l
@@ -1144,10 +1364,13 @@ def compile_hybrid_inj_context(
             "d_surface": d_surface,
             "slot_idx": slot_idx,
             "m_layers": ladder_m,
+            "c_links": c_links,
             "r_ps": r_ps,
+            "r_u_in": r_u_in,
             "r_merge": r_merge,
             "r_out": r_out,
-            "num_rounds": r_ps + r_merge + r_out,
+            "num_rounds": r_u_in + r_merge + r_out,
+            "ps_radius": ps_radius,
             "n_postselect_detectors": len(ps_dets),
             "n_bridge_ancillas": bridge["n_bridge_ancillas"],
             "max_wx": bridge["max_wx"],
