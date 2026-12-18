@@ -3,6 +3,7 @@
 ## Unreleased (feat/rs-over-bb-for-uhr-ftqc-2026-12-17)
 
 ### Fixed
+- `ftqc_compose.concat_card.circuit_card_text` wrote `INSTANCE_END` twice when an instance ended on the last `ZONE_BODY` tick (once after the tick, again at the zone change). It is now written once, and an instance that runs past the last body tick is refused (`INSTANCE-UNCLOSED`). Output for every context built by this package is byte-identical (no builder ends an instance on the last body tick). Tests: `TestCircuitCardTextInstanceMarkers` in `test_p9_concat_card_edges.py`.
 - Removed hard-coded personal paths: `ftqc_compose` tests `test_rs_over_bb_gates`, `test_rs_over_bb` and `test_competition_exploits` now take the FTQC_Certificates checkout from `$FTQC_CERTIFICATES_ROOT` (else the sibling checkout) and an optional work registry from `$FTQC_WORK_REGISTRY_MANIFEST`. `ftqc_priced_cards` `export_surface_card` and `export_gross_card` default `repo_root` to `$UHR_COMPETITION_ROOT` (else the sibling `uhr_ftqc_arithmetic_competition`), and the gross builder's default decoder is the competition's bundled `bposd_decoder.cpp`.
 
 - 2026-12-18. Tests only, from the P9 single-defect mutation audit of `yoke_bus`, `concat_card`,
@@ -11,9 +12,7 @@
   (each refusal fires with its own tag, accepted boundary values are accepted, consistency
   guards fire on planted faults) and `test_stim_oracle_yoked.py` (GF(2) solver and minimum-weight
   tables against brute force, pool builders and the ERR-5 epoch on planted pools; skipped without
-  numpy, stim and pymatching). Known and left as is: `concat_card.circuit_card_text` writes
-  `INSTANCE_END` twice when an instance ends on the last `ZONE_BODY` tick, which no context built
-  by this package does (every builder pads at least `d_in` rounds after the instance).
+  numpy, stim and pymatching). The `circuit_card_text` double-`INSTANCE_END` defect found by this audit is fixed below.
 
 - 2026-12-18. Added `ftqc_compose/yoked2d_card.py`. `export_yoked2d_composed_card` writes the
   composed 2D-yoked concat card in the competition referee's format. Its components are a sampled

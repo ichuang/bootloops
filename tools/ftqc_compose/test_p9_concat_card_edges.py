@@ -464,3 +464,40 @@ class TestCli(_Tmp):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestCircuitCardTextInstanceMarkers(unittest.TestCase):
+    """INSTANCE_END is written exactly once, also when the instance ends on the last ZONE_BODY tick."""
+
+    def _ctx(self):
+        from ftqc_compose import concat_card as cc
+        from ftqc_compose.test_concat_card import GRID
+
+        return cc, cc.build_yoke_check_context(3, 3, "Z", GRID, r_pad=3, r_ext=0, r_merge=6)
+
+    def _body_ticks(self, tc) -> int:
+        return sum(1 for z, _ops in tc.ticks if z == "BODY")
+
+    def test_instance_ending_on_last_body_tick(self) -> None:
+        cc, tc = self._ctx()
+        start = int(tc.meta["instance_start_tick"])
+        tc.meta["instance_body_ticks"] = self._body_ticks(tc) - start
+        lines = cc.circuit_card_text(tc).splitlines()
+        self.assertEqual(lines.count("INSTANCE_START"), 1)
+        self.assertEqual(lines.count("INSTANCE_END"), 1)
+        i = lines.index("INSTANCE_END")
+        self.assertEqual(lines[i - 1], "TICK")
+        self.assertEqual(lines[i + 1], "ZONE_READOUT")
+
+    def test_padded_instance_single_end(self) -> None:
+        cc, tc = self._ctx()
+        lines = cc.circuit_card_text(tc).splitlines()
+        self.assertEqual(lines.count("INSTANCE_END"), 1)
+        self.assertLess(lines.index("INSTANCE_END"), lines.index("ZONE_READOUT"))
+
+    def test_instance_past_body_refused(self) -> None:
+        cc, tc = self._ctx()
+        start = int(tc.meta["instance_start_tick"])
+        tc.meta["instance_body_ticks"] = self._body_ticks(tc) - start + 1
+        with self.assertRaisesRegex(cc.ConcatCardError, "INSTANCE-UNCLOSED"):
+            cc.circuit_card_text(tc)
