@@ -214,6 +214,7 @@ def build_tanner_chord_ladder_bridge(
     op_b: int,
     axis: str = "Z",
     m_layers: int = 3,
+    c_links: int = 1,
     l_max: int = 8,
     delta_cap: int = 5,
 ) -> dict[str, Any]:
@@ -226,6 +227,8 @@ def build_tanner_chord_ladder_bridge(
         raise CircuitSpecError("INVALID-AXIS", f"Expected 'Z' or 'X', got {axis!r}")
     if m_layers < 1:
         raise CircuitSpecError("INVALID-LADDER-DEPTH", f"m_layers must be >= 1, got {m_layers}")
+    if c_links < 1:
+        raise CircuitSpecError("INVALID-BRIDGE-LINKS", f"c_links must be >= 1, got {c_links}")
 
     n_0 = n_a + n_b
     hx_0 = [int(r) for r in hx_a] + [int(r) << n_a for r in hx_b]
@@ -288,15 +291,68 @@ def build_tanner_chord_ladder_bridge(
                         q.append(w)
             comps.append(comp)
 
-    comp_ports: list[tuple[int, int]] = []
-    for comp in comps:
-        ranked = sorted(comp, key=lambda u: (degrees[u], u))
-        if len(ranked) >= 2:
-            comp_ports.append((ranked[0], ranked[1]))
+    link_uses = [0] * n_v0
+
+    def _add_comp_links(ca: list[int], cb: list[int], target_cnt: int) -> int:
+        added = 0
+        while added < target_cnt:
+            best_pair: tuple[int, int] | None = None
+            best_key: tuple[int, int, int, int, int, int] | None = None
+            for u in ca:
+                for v in cb:
+                    e = (min(u, v), max(u, v))
+                    if e in edge_to_idx:
+                        continue
+                    key = (
+                        link_uses[u] + link_uses[v],
+                        max(link_uses[u], link_uses[v]),
+                        degrees[u] + degrees[v],
+                        max(degrees[u], degrees[v]),
+                        e[0],
+                        e[1],
+                    )
+                    if best_key is None or key < best_key:
+                        best_key = key
+                        best_pair = e
+            if best_pair is None:
+                break
+            add_edge_0(best_pair[0], best_pair[1])
+            link_uses[best_pair[0]] += 1
+            link_uses[best_pair[1]] += 1
+            added += 1
+        return added
+
+    n_comps = len(comps)
+    if n_comps == 2:
+        _add_comp_links(comps[0], comps[1], int(c_links))
+    elif n_comps > 2:
+        if int(c_links) == 1:
+            comp_ports: list[tuple[int, int]] = []
+            for comp in comps:
+                ranked = sorted(comp, key=lambda u: (degrees[u], u))
+                if len(ranked) >= 2:
+                    comp_ports.append((ranked[0], ranked[1]))
+                else:
+                    comp_ports.append((ranked[0], ranked[0]))
+            for r in range(len(comp_ports) - 1):
+                add_edge_0(comp_ports[r][1], comp_ports[r + 1][0])
         else:
-            comp_ports.append((ranked[0], ranked[0]))
-    for r in range(len(comp_ports) - 1):
-        add_edge_0(comp_ports[r][1], comp_ports[r + 1][0])
+            # Ring across all components guarantees >= 2 * ceil(c_links / 2) >= c_links cut edges
+            ring_k = (int(c_links) + 1) // 2
+            for r in range(n_comps):
+                _add_comp_links(comps[r], comps[(r + 1) % n_comps], ring_k)
+            a_pool = [u for c in comps for u in c if port_qubits[u] < n_a]
+            b_pool = [u for c in comps for u in c if port_qubits[u] >= n_a]
+            if a_pool and b_pool:
+                a_set = set(a_pool)
+                b_set = set(b_pool)
+                cur_ab = sum(
+                    1
+                    for u, v in edges_0
+                    if (u in a_set and v in b_set) or (v in a_set and u in b_set)
+                )
+                if cur_ab < int(c_links):
+                    _add_comp_links(a_pool, b_pool, int(c_links) - cur_ab)
 
     # (c) Horton minimum cycle basis + chord splitting to cycle length <= l_max
     f_0 = _horton_mcb(n_v0, edges_0)
@@ -436,6 +492,7 @@ def build_tanner_chord_ladder_bridge(
     return {
         "axis": axis,
         "m_layers": m_layers,
+        "c_links": c_links,
         "n_a": n_a,
         "n_b": n_b,
         "n_base": n_0,
@@ -463,12 +520,14 @@ def compile_hybrid_surface_uhr_ppm(
     slot_idx: int = 0,
     axis: str = "Z",
     m_layers: int | None = None,
+    c_links: int = 1,
     r_in: int = 3,
     r_merge: int = 3,
     r_out: int = 3,
     readout_basis: str = "Z",
     interleave_uhr_mem: bool = True,
     interleave_merge: bool = True,
+    preserve_merge_hooks: bool = True,
     uhr_round_layers_unit: Sequence[Sequence[tuple[str, int, int]]] | None = None,
 ) -> TickCircuit:
     """Compile a full 3-stage PPM_X_HYBRID circuit bridging a rotated surface patch to a UHR slot."""
@@ -489,6 +548,7 @@ def compile_hybrid_surface_uhr_ppm(
         op_b=op_u,
         axis=axis,
         m_layers=ladder_m,
+        c_links=c_links,
     )
 
     k_u = len(uhr_x_bars)
@@ -551,6 +611,7 @@ def compile_hybrid_surface_uhr_ppm(
         readout_basis=readout_basis,
         interleave_mem=interleave_uhr_mem,
         interleave_merge=interleave_merge,
+        preserve_merge_hooks=preserve_merge_hooks,
         block_partitions=[
             (n_s, 0, surf["hx"], surf["hz"]),
             (uhr_n, n_s, uhr_hx, uhr_hz),
@@ -562,6 +623,7 @@ def compile_hybrid_surface_uhr_ppm(
         "d_surface": d_surface,
         "slot_idx": slot_idx,
         "m_layers": ladder_m,
+        "c_links": c_links,
         "n_bridge_ancillas": bridge["n_bridge_ancillas"],
         "max_wx": bridge["max_wx"],
         "max_wz": bridge["max_wz"],
