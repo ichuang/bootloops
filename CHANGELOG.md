@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (feat/magic-state-factories-for-surface-codes-2026-12-17)
+
+- 2026-12-17. Added `tools/ftqc_priced_cards/factory_card_builder.py` and
+  `lift_schedule_with_factory_card` in `lppm_lifter.py` for zero-Monte-Carlo
+  `uhr-ftqc-factory-card-v1` Factory Price Cards (`analytical_peierls`,
+  `analytical_exact_dm`, `composed_cards`, Claim 03-R Form B
+  `audit_soft_surface_contract`), supporting direct magic-state consumers
+  and `|T>`-fed L-PPM top-stage factory DAGs with optional ZZ interface
+  handoffs.
+
 ## Unreleased (feat/uhr-price-cards-for-competition-2026-12-15)
 
 - 2026-12-17. Added fixed-start whole-lifetime surface placement for

@@ -382,78 +382,27 @@ def _teleport_magic_inputs(comp: Dict[str, Any], dag: Dict[str, Any]) -> Set[str
     return set(destinations)
 
 
-def lift_schedule(
-    comp_in: Dict[str, Any],
-    dag_in: Dict[str, Any],
-    card: Dict[str, Any],
-    contract: Dict[str, Any],
+def _emit_physical_timeline(
+    comp: Dict[str, Any],
+    dag: Dict[str, Any],
     *,
-    board: str,
-    auto_l0: bool = True,
-    l0_factory: Optional[Dict[str, Any]] = None,
-    factory_dir: Optional[Path] = None,
-    factory_card: Optional[Dict[str, Any]] = None,
-    interface_card: Optional[Dict[str, Any]] = None,
+    compute_card: Dict[str, Any],
+    cards: Dict[str, Dict[str, Any]],
+    prims: Dict[str, Dict[str, Any]],
+    block_label_for_qubit: Any,
+    cycle_owner_labels: Any,
+    hybrid: bool,
+    contract: Dict[str, Any],
+    default_d_mem: int,
+    zero_cycle1_done: bool,
+    interface_label: Optional[str] = None,
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
-    """Lift onto one card, or opt in to a surface QROM/LCU lift with a factory card and ZZ interface."""
-    comp = copy.deepcopy(comp_in)
-    dag = copy.deepcopy(dag_in)
-    hybrid = factory_card is not None or interface_card is not None
-    cards = {"cpu": card}
-    if hybrid:
-        if factory_card is None or interface_card is None:
-            raise ValueError("A mixed-distance lift needs both factory_card and interface_card")
-        if comp.get("benchmark_id") not in {"01_qrom_4096x32", "02_lcu_select_256x64", "m01_qrom_16x4"}:
-            raise ValueError("Mixed-distance lifting is available for the QROM and LCU selection benchmarks")
-        if any(raw["family"] != "surface" or int(raw["block"]["k"]) != 1 for raw in (card, factory_card)):
-            raise ValueError("Mixed-distance lifting needs two single-logical-qubit surface cards")
-        party_digests = {party["card_digest"] for party in interface_card["parties"].values()}
-        if len(party_digests) != 2 or party_digests != {raw["card_digest"] for raw in (card, factory_card)}:
-            raise ValueError("The interface must bind the compute and factory cards")
-        cards.update(fac=factory_card, f2c=interface_card)
-        if any(raw["contract"] != contract["contract_name"] for raw in cards.values()):
-            raise ValueError("All cards must use the selected contract")
-
-    prims = {label: {p["primitive"]: p for p in raw["primitives"]} for label, raw in cards.items()}
-    fac_label = "fac" if hybrid else "cpu"
+    """Shared physical block allocation, latency-aware cycle retiming, and physical section emitter."""
     ell = int(contract["reaction_latency_ticks"])
-    target_eps = "1e-6" if board == "anchored" else "1e-3"
-
-    injection = prims[fac_label]["INJ"]
-    inj_err_obj = injection["certified_error"]
-    inj_eps_str = (
-        inj_err_obj.get("measured_upper")
-        if board == "measured" or hybrid
-        else (inj_err_obj.get("anchored_upper") or inj_err_obj.get("measured_upper"))
-    )
-
-    if auto_l0 and inj_eps_str is not None and Decimal(str(inj_eps_str)) > Decimal("0.0015"):
-        dag = prepend_l0_stage(dag, l0_factory=l0_factory, factory_dir=factory_dir)
-
-    if hybrid:
-        dag.pop("p_raw", None)
-        magic_sources = _teleport_magic_inputs(comp, dag)
-    else:
-        dag["p_raw"] = str(inj_eps_str)
-        magic_sources = set()
-    dag["target_epsilon"] = target_eps
-
-    fac_mem = prims[fac_label]["MEM"]
-    fp_mem = int(fac_mem["footprint_qubits"])
-    fac_d_mem = int(fac_mem["duration_ticks"])
     durations = {
         label: {name: int(prim["duration_ticks"]) for name, prim in table.items()}
         for label, table in prims.items()
     }
-
-    for fac in dag.get("factories", []):
-        for inp in fac.get("inputs", []):
-            inp["twirl"] = "M_T=S*X"
-        pcounts, eff_w = count_factory_primitives(fac, d_mem=fac_d_mem)
-        fac["physical_primitive_counts"] = pcounts
-        fac["physical_w_peak"] = eff_w * fp_mem
-        if hybrid:
-            fac["card"] = fac_label
 
     all_qubits: List[str] = list(_flatten_io(comp["io_qubits"]))
     seen_q: Set[str] = set(all_qubits)
@@ -472,7 +421,7 @@ def lift_schedule(
         bid = f"b{idx}"
         blocks[bid] = {"coord": [idx, 0]}
         q_to_block[q] = {"block": bid, "slot": 0}
-        label = fac_label if q in magic_sources else "cpu"
+        label = block_label_for_qubit(q)
         block_labels[bid] = label
         if hybrid:
             blocks[bid]["card"] = label
@@ -506,11 +455,7 @@ def lift_schedule(
                 t0 = max(t0, _cond_ready(op.get("cond")))
         cycle_start_tick[str(ct)] = t0
 
-        cycle_labels = {
-            block_labels[q_to_block[op["q"]]["block"]]
-            for key in ("pre_clif", "post_clif", "meas")
-            for op in cyc.get(key, [])
-        } if hybrid else {"cpu"}
+        cycle_labels = cycle_owner_labels(cyc, block_labels, q_to_block)
         block_busy_until: Dict[str, int] = {}
         max_op_end = t0
         for op in cyc.get("alloc", []):
@@ -544,9 +489,11 @@ def lift_schedule(
             owners = {block_labels[b] for b in supp_blocks}
             cycle_labels.update(owners)
             label = next(iter(owners), "cpu")
-            pmeta = {"t_start": pt0}
+            pmeta: Dict[str, Any] = {"t_start": pt0}
             if len(owners) > 1:
-                label = "f2c"
+                if interface_label is None:
+                    raise ValueError("Cross-card PPM requires an interface_card")
+                label = interface_label
                 pmeta["via"] = label
             pname = "PPM_IN" if len(supp_blocks) <= 1 else "PPM_X"
             if pname == "PPM_X":
@@ -583,12 +530,12 @@ def lift_schedule(
     for b in dag.get("batches", []):
         bid = b["batch_id"]
         if bid in batch_first_use_tick:
-            b["t_done_phys"] = max(0 if hybrid else 1, batch_first_use_tick[bid] - 1)
+            b["t_done_phys"] = max(0 if zero_cycle1_done else 1, batch_first_use_tick[bid] - 1)
         else:
-            b["t_done_phys"] = max(1, int(b["t_done"]) * fac_d_mem)
+            b["t_done_phys"] = max(1, int(b["t_done"]) * default_d_mem)
 
     comp["physical"] = {
-        "card_digest": card["card_digest"],
+        "card_digest": compute_card["card_digest"],
         "blocks": blocks,
         "qubit_to_block": q_to_block,
         "cycle_start_tick": cycle_start_tick,
@@ -602,3 +549,367 @@ def lift_schedule(
             for label, raw in cards.items()
         }
     return comp, dag
+
+
+def lift_schedule(
+    comp_in: Dict[str, Any],
+    dag_in: Dict[str, Any],
+    card: Dict[str, Any],
+    contract: Dict[str, Any],
+    *,
+    board: str,
+    auto_l0: bool = True,
+    l0_factory: Optional[Dict[str, Any]] = None,
+    factory_dir: Optional[Path] = None,
+    factory_card: Optional[Dict[str, Any]] = None,
+    interface_card: Optional[Dict[str, Any]] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Lift onto one card, or opt in to a surface QROM/LCU lift with a factory card and ZZ interface."""
+    comp = copy.deepcopy(comp_in)
+    dag = copy.deepcopy(dag_in)
+    hybrid = factory_card is not None or interface_card is not None
+    cards = {"cpu": card}
+    if hybrid:
+        if factory_card is None or interface_card is None:
+            raise ValueError("A mixed-distance lift needs both factory_card and interface_card")
+        if comp.get("benchmark_id") not in {"01_qrom_4096x32", "02_lcu_select_256x64", "m01_qrom_16x4"}:
+            raise ValueError("Mixed-distance lifting is available for the QROM and LCU selection benchmarks")
+        if any(raw["family"] != "surface" or int(raw["block"]["k"]) != 1 for raw in (card, factory_card)):
+            raise ValueError("Mixed-distance lifting needs two single-logical-qubit surface cards")
+        party_digests = {party["card_digest"] for party in interface_card["parties"].values()}
+        if len(party_digests) != 2 or party_digests != {raw["card_digest"] for raw in (card, factory_card)}:
+            raise ValueError("The interface must bind the compute and factory cards")
+        cards.update(fac=factory_card, f2c=interface_card)
+        if any(raw["contract"] != contract["contract_name"] for raw in cards.values()):
+            raise ValueError("All cards must use the selected contract")
+
+    prims = {label: {p["primitive"]: p for p in raw["primitives"]} for label, raw in cards.items()}
+    fac_label = "fac" if hybrid else "cpu"
+    target_eps = "1e-6" if board == "anchored" else "1e-3"
+
+    injection = prims[fac_label]["INJ"]
+    inj_err_obj = injection["certified_error"]
+    inj_eps_str = (
+        inj_err_obj.get("measured_upper")
+        if board == "measured" or hybrid
+        else (inj_err_obj.get("anchored_upper") or inj_err_obj.get("measured_upper"))
+    )
+
+    if auto_l0 and inj_eps_str is not None and Decimal(str(inj_eps_str)) > Decimal("0.0015"):
+        dag = prepend_l0_stage(dag, l0_factory=l0_factory, factory_dir=factory_dir)
+
+    if hybrid:
+        dag.pop("p_raw", None)
+        magic_sources = _teleport_magic_inputs(comp, dag)
+    else:
+        dag["p_raw"] = str(inj_eps_str)
+        magic_sources = set()
+    dag["target_epsilon"] = target_eps
+
+    fac_mem = prims[fac_label]["MEM"]
+    fp_mem = int(fac_mem["footprint_qubits"])
+    fac_d_mem = int(fac_mem["duration_ticks"])
+
+    for fac in dag.get("factories", []):
+        for inp in fac.get("inputs", []):
+            inp["twirl"] = "M_T=S*X"
+        pcounts, eff_w = count_factory_primitives(fac, d_mem=fac_d_mem)
+        fac["physical_primitive_counts"] = pcounts
+        fac["physical_w_peak"] = eff_w * fp_mem
+        if hybrid:
+            fac["card"] = fac_label
+
+    return _emit_physical_timeline(
+        comp,
+        dag,
+        compute_card=card,
+        cards=cards,
+        prims=prims,
+        block_label_for_qubit=lambda q: fac_label if q in magic_sources else "cpu",
+        cycle_owner_labels=lambda cyc, bl, q2b: (
+            {bl[q2b[op["q"]]["block"]] for key in ("pre_clif", "post_clif", "meas") for op in cyc.get(key, [])}
+            if hybrid else {"cpu"}
+        ),
+        hybrid=hybrid,
+        contract=contract,
+        default_d_mem=fac_d_mem,
+        zero_cycle1_done=hybrid,
+        interface_label="f2c" if hybrid else None,
+    )
+
+
+def lift_schedule_with_factory_card(
+    comp_in: Dict[str, Any],
+    dag_in: Optional[Dict[str, Any]],
+    *,
+    compute_card: Dict[str, Any],
+    factory_card: Dict[str, Any],
+    output_card: Optional[Dict[str, Any]] = None,
+    interface_card: Optional[Dict[str, Any]] = None,
+    contract: Dict[str, Any],
+    board: str = "anchored",
+    track: str = "track1",
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Lift a compute schedule (+ optional top-stage L-PPM DAG) onto a Factory Price Card (v2)."""
+    if factory_card.get("schema_version") != "uhr-ftqc-factory-card-v1":
+        raise ValueError("factory_card must have schema_version='uhr-ftqc-factory-card-v1'")
+    if board not in (factory_card.get("board_eligibility") or []):
+        raise ValueError(f"Factory card {factory_card.get('card_id')!r} not eligible for board={board!r}")
+    out_card = output_card if output_card is not None else compute_card
+    if out_card["card_digest"] != factory_card["output_card"]["card_digest"]:
+        raise ValueError("output_card digest disagrees with factory_card.output_card")
+    if int(compute_card["block"]["k"]) != 1 or int(out_card["block"]["k"]) != 1:
+        raise ValueError("lift_schedule_with_factory_card requires k=1 slot-0 component cards")
+
+    same_output_card = (out_card["card_digest"] == compute_card["card_digest"])
+    cards: Dict[str, Dict[str, Any]] = {"cpu": compute_card, "fac": factory_card}
+    out_label = "cpu"
+    iface_label: Optional[str] = None
+    if not same_output_card:
+        if interface_card is None or interface_card.get("schema_version") != "uhr-ftqc-interface-v1":
+            raise ValueError("Cross-card delivery requires a certified uhr-ftqc-interface-v1 interface_card")
+        party_digests = {p["card_digest"] for p in interface_card["parties"].values()}
+        if party_digests != {compute_card["card_digest"], out_card["card_digest"]}:
+            raise ValueError("interface_card party digests do not match compute_card and output_card")
+        out_label = "out"
+        iface_label = "f2c"
+        cards["out"] = out_card
+        cards["f2c"] = interface_card
+
+    cname = contract.get("contract_name") or contract.get("contract_id")
+    for lbl, raw in cards.items():
+        if cname and raw["contract"] != cname:
+            raise ValueError(f"Card {lbl!r} contract {raw['contract']!r} != {cname!r}")
+
+    prims = {
+        lbl: {p["primitive"]: p for p in raw["primitives"]}
+        for lbl, raw in cards.items()
+        if raw.get("schema_version") != "uhr-ftqc-factory-card-v1"
+    }
+    cpu_mem = prims["cpu"]["MEM"]
+    cpu_fp_mem = int(cpu_mem["footprint_qubits"])
+    cpu_d_mem = int(cpu_mem["duration_ticks"])
+    target_eps = "1e-6" if board == "anchored" else "1e-3"
+
+    comp = copy.deepcopy(comp_in)
+    out_st = factory_card["output_state"]
+    fc_stype = str(out_st["state_type"])
+    fc_width = int(out_st["width"])
+    fc_mF = int(out_st["m_F"])
+    fc_id = f"fc_{factory_card['card_id']}"
+
+    comp_magic_types = {
+        str(op.get("state_type", fc_stype))
+        for cyc in comp["cycles"]
+        for op in cyc.get("alloc", [])
+        if op.get("op") == "MAGIC_IN"
+    }
+
+    # Mode A: factory_card directly supplies all compute MAGIC_IN states (matching state_type)
+    if dag_in is None or comp_magic_types == {fc_stype}:
+        magic_ops = [
+            (int(cyc["t"]), op)
+            for cyc in comp["cycles"]
+            for op in cyc.get("alloc", [])
+            if op.get("op") == "MAGIC_IN"
+        ]
+        # Assign m_F slots sequentially across magic events, keeping batches unique within each logical cycle
+        batches: List[Dict[str, Any]] = []
+        cur_bid = ""
+        cur_t = -1
+        cur_slot = fc_mF
+        b_idx = 0
+        for ct, op in magic_ops:
+            if cur_slot >= fc_mF or ct == cur_t:
+                cur_bid = f"{fc_id}_b{b_idx}"
+                b_idx += 1
+                cur_slot = 0
+                cur_t = ct
+                batches.append({"batch_id": cur_bid, "factory_id": fc_id, "t_done": max(0, ct - 1)})
+            op["batch_id"] = cur_bid
+            op["state_idx"] = cur_slot
+            op["state_type"] = fc_stype
+            if "qubits" in op and len(op["qubits"]) == 1 and "q" not in op and fc_width == 1:
+                pass
+            cur_slot += 1
+
+        dag: Dict[str, Any] = {
+            "schema_version": "lppm-factory-dag-v1",
+            "track": track,
+            "target_epsilon": target_eps,
+            "factories": [{
+                "id": fc_id,
+                "factory_card": "fac",
+                "inputs": [],
+                "outputs": {
+                    "m_F": fc_mF,
+                    "states": [
+                        {"state_type": fc_stype, "qubits": [f"o_{si}_{qi}" for qi in range(fc_width)]}
+                        for si in range(fc_mF)
+                    ],
+                },
+            }],
+            "batches": batches,
+            "inter_stage_links": [],
+        }
+        magic_sources = _teleport_magic_inputs(comp, dag) if not same_output_card else set()
+        return _emit_physical_timeline(
+            comp,
+            dag,
+            compute_card=compute_card,
+            cards=cards,
+            prims=prims,
+            block_label_for_qubit=lambda q: out_label if q in magic_sources else "cpu",
+            cycle_owner_labels=lambda cyc, bl, q2b: {
+                bl[q2b[op["q"]]["block"]] for key in ("pre_clif", "post_clif", "meas") for op in cyc.get(key, [])
+            },
+            hybrid=True,
+            contract=contract,
+            default_d_mem=int(prims[out_label]["MEM"]["duration_ticks"]),
+            zero_cycle1_done=True,
+            interface_label=iface_label,
+        )
+
+    # Mode B: factory_card supplies |T> inputs into an existing top L-PPM factory DAG stage
+    if fc_stype != "T" or fc_width != 1:
+        raise ValueError(
+            f"Direct MAGIC_IN mismatch ({comp_magic_types} vs {fc_stype}) and cannot act as |T> L0 feeder"
+        )
+    dag = copy.deepcopy(dag_in)
+    dag.pop("p_raw", None)
+    dag["target_epsilon"] = target_eps
+    orig_facs = {f["id"]: f for f in dag.get("factories", [])}
+    batch_by_id = {b["batch_id"]: b for b in dag.get("batches", [])}
+
+    # Find which factories in dag feed top-level compute or consume RAW_T/L0 |T>
+    consumed_by_comp = {
+        str(op["batch_id"])
+        for cyc in comp["cycles"]
+        for op in cyc.get("alloc", [])
+        if op.get("op") == "MAGIC_IN"
+    }
+    top_fids = {batch_by_id[bid]["factory_id"] for bid in consumed_by_comp if bid in batch_by_id}
+    # If all top_fids take inputs from upstream |T> factories or RAW_T, replace upstream |T> subtree with fc_id:
+    keep_fids = set(top_fids)
+    # Include intermediate non-T factories if needed; replace any T-producing child (or RAW_T) directly with fc_id!
+    top_facs: List[Dict[str, Any]] = []
+    replaced_t_fids: Set[str] = set()
+    for fid in orig_facs:
+        f = orig_facs[fid]
+        out_types = {s.get("state_type") for s in (f.get("outputs") or {}).get("states", [])}
+        if fid not in top_fids and out_types == {"T"}:
+            replaced_t_fids.add(fid)
+
+    # Rewire remaining factories to consume from fc_id wherever they previously consumed RAW_T or a replaced T feeder
+    parent_demand_slots: List[Tuple[int, str, int, int, int]] = []  # (t_use, pb_id, port, idx, slot_rank)
+    tau_cache: Dict[str, List[Tuple[int, int, int]]] = {}
+
+    for fid, f in orig_facs.items():
+        if fid in replaced_t_fids:
+            continue
+        fc = copy.deepcopy(f)
+        fc["card"] = "cpu"
+        t_ports: Set[int] = set()
+        for pi, inp in enumerate(fc.get("inputs", [])):
+            inp["twirl"] = "M_T=S*X"
+            if inp["source"] == "RAW_T" or inp["source"] in replaced_t_fids:
+                inp["source"] = fc_id
+                if iface_label is not None:
+                    inp["handoff_interface"] = iface_label
+                t_ports.add(pi)
+        tau_list: List[Tuple[int, int, int]] = []
+        for cyc in fc["schedule"]["cycles"]:
+            new_alloc = []
+            for op in cyc.get("alloc", []):
+                kind = op.get("op")
+                pi = int(op.get("input_port", 0))
+                if kind == "RAW_T" or (kind == "MAGIC_IN" and pi in t_ports):
+                    ii = int(op["input_idx"])
+                    tau_list.append((pi, ii, int(cyc["t"])))
+                    new_alloc.append({
+                        "op": "MAGIC_IN",
+                        "qubits": op["qubits"] if "qubits" in op else [op["q"]],
+                        "state_type": "T",
+                        "input_port": pi,
+                        "input_idx": ii,
+                    })
+                else:
+                    new_alloc.append(op)
+            cyc["alloc"] = new_alloc
+        tau_cache[fid] = sorted(tau_list)
+        pcounts, eff_w = count_factory_primitives(fc, d_mem=cpu_d_mem)
+        fc["physical_primitive_counts"] = pcounts
+        fc["physical_w_peak"] = eff_w * cpu_fp_mem
+        top_facs.append(fc)
+
+    kept_batches = [copy.deepcopy(b) for b in dag.get("batches", []) if b["factory_id"] not in replaced_t_fids]
+    kept_links = [
+        copy.deepcopy(l) for l in dag.get("inter_stage_links", [])
+        if batch_by_id[l["from_batch"]]["factory_id"] not in replaced_t_fids
+        and batch_by_id[l["to_batch"]]["factory_id"] not in replaced_t_fids
+    ]
+
+    for b in kept_batches:
+        pb_id = b["batch_id"]
+        pfid = b["factory_id"]
+        ptd = int(b["t_done"])
+        t_run = int(orig_facs[pfid]["schedule"]["T_run"])
+        for rnk, (pi, ii, tau) in enumerate(tau_cache[pfid]):
+            parent_demand_slots.append((ptd - t_run + tau, rnk, pb_id, pi, ii))
+    parent_demand_slots.sort()
+
+    # Pack m_F slots across distinct parent batches (zero batch-sharing inside the same parent batch!)
+    new_fc_batches: List[Dict[str, Any]] = []
+    new_fc_links: List[Dict[str, Any]] = []
+    fc_groups: List[Tuple[List[Tuple[str, int, int, int]], Set[str]]] = []
+    for t_use, _rnk, pb_id, pi, ii in parent_demand_slots:
+        placed = False
+        for grp_slots, grp_parents in fc_groups:
+            if len(grp_slots) < fc_mF and pb_id not in grp_parents:
+                grp_slots.append((pb_id, pi, ii, t_use))
+                grp_parents.add(pb_id)
+                placed = True
+                break
+        if not placed:
+            fc_groups.append(([(pb_id, pi, ii, t_use)], {pb_id}))
+    for idx_b, (grp_slots, _) in enumerate(fc_groups):
+        bid = f"{fc_id}_b{idx_b}"
+        td = max(0, min(x[3] for x in grp_slots) - 1)
+        new_fc_batches.append({"batch_id": bid, "factory_id": fc_id, "t_done": td, "t_done_phys": max(0, td * cpu_d_mem)})
+        for si, (pb_id, pi, ii, _) in enumerate(grp_slots):
+            new_fc_links.append({
+                "from_batch": bid,
+                "from_state_idx": si,
+                "to_batch": pb_id,
+                "to_input_port": pi,
+                "to_input_idx": ii,
+            })
+
+    fc_decl = {
+        "id": fc_id,
+        "factory_card": "fac",
+        "inputs": [],
+        "outputs": {
+            "m_F": fc_mF,
+            "states": [{"state_type": "T", "qubits": [f"t_{si}"]} for si in range(fc_mF)],
+        },
+    }
+    dag["factories"] = [fc_decl] + top_facs
+    dag["batches"] = new_fc_batches + kept_batches
+    dag["inter_stage_links"] = new_fc_links + kept_links
+    dag["track"] = track
+
+    return _emit_physical_timeline(
+        comp,
+        dag,
+        compute_card=compute_card,
+        cards=cards,
+        prims=prims,
+        block_label_for_qubit=lambda _q: "cpu",
+        cycle_owner_labels=lambda _cyc, _bl, _q2b: {"cpu"},
+        hybrid=True,
+        contract=contract,
+        default_d_mem=cpu_d_mem,
+        zero_cycle1_done=True,
+        interface_label=None,
+    )

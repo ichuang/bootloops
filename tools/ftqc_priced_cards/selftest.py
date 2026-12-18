@@ -342,6 +342,45 @@ def main(competition: Path | None = None) -> int:
         assert len(st) == 1
         assert next(iter(st)) == (a_v | (b_v << 1) | ((c_v ^ (a_v & b_v)) << 2))
     print(f"PASS miniature_builders + lppm_lifter ({time.monotonic() - t0:.2f}s)")
+    # Factory Price Card builder & Claim 03-R audit checks
+    from ftqc_priced_cards.factory_card_builder import audit_soft_surface_contract
+    from ftqc_priced_cards.lppm_lifter import lift_schedule_with_factory_card
+
+    ss_res = audit_soft_surface_contract(
+        p_acc_cult="0.8", d0_err="0.0005", d_grow_err="0.0001", p_escape_transfer="0.0001", delta_clif="0.001"
+    )
+    assert Decimal(ss_res["p_acc_lo"]) < Decimal("0.8")
+    assert Decimal(ss_res["eps_out_upper"]) >= Decimal("0.00195")
+
+    if competition is not None:
+        from ftqc_priced_cards.factory_card_builder import export_exact_dm_factory_card, export_peierls_factory_card
+        from verifier.io_utils import load_json_strict as _ljs
+        with tempfile.TemporaryDirectory(prefix="factory-card-selftest-") as ftd:
+            froot = Path(ftd)
+            out_comp = export_surface_card(
+                froot / "comp", 3, contract="grid", tier="measured",
+                repo_root=competition,
+                cpp_source=competition / "cards/surface_d21_free_anchored/decoders/mwpm_decoder.cpp",
+            )
+            f_dm = export_exact_dm_factory_card(
+                froot / "fac_dm", out_comp, card_id="fac_dm_self",
+                dm_circuit_text="QUBIT_COORDS(0,0) 0\nR 0\nTICK\nH 0\nTICK\nT 0\n",
+                target_state="T", output_qubits=(0,), contract_name="grid",
+            )
+            f_peierls = export_peierls_factory_card(
+                froot / "fac_peierls", out_comp, card_id="fac_peierls_self",
+                contract_name="grid", method="rm15_exact", d0=5, d_body=7, r_inj=3, clif_windows_stage1=2, comp_root=competition,
+            )
+            comp_c = _ljs(out_comp / "card.json")
+            fac_c = _ljs(f_peierls / "card.json")
+            q_fc, dag_fc = lift_schedule_with_factory_card(
+                qrom, qrom_dag, compute_card=comp_c, factory_card=fac_c,
+                contract=dict(contract, contract_name="grid"), board="measured", track="track1",
+            )
+            assert q_fc["physical"]["schema"] == "uhr-ftqc-physical-v2"
+            assert any(f.get("factory_card") == "fac" for f in dag_fc["factories"])
+            print("PASS factory_card_builder + lift_schedule_with_factory_card (--competition)")
+
     print("ftqc_priced_cards selftest: ALL PASS")
     return 0
 

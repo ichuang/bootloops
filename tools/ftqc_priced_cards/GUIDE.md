@@ -16,8 +16,13 @@ the Open Champions FTQC Arithmetic competition (`uhr_ftqc_arithmetic_competition
 - `miniature_builders.py` — Eight Measured Board miniature benchmark builders (`m01`–`m08`)
   reusing `lppm_reference` reversible arithmetic gadgets.
 - `lppm_lifter.py` — Compiles logical L-PPM compute & factory DAG schedules onto certified
-  Price Cards with conflict-free block/tile scheduling, reaction-latency (`ell=10`) timing,
-  mandatory `M_T=S*X` twirl annotations, and factory `physical_primitive_counts`.
+  Price Cards and Factory Price Cards (`lift_schedule`, `lift_schedule_with_factory_card`) with
+  conflict-free block/tile scheduling, reaction-latency (`ell=10`) timing, mandatory `M_T=S*X` twirl
+  annotations, and factory `physical_primitive_counts`.
+- `factory_card_builder.py` — Zero-Monte-Carlo `uhr-ftqc-factory-card-v1` Factory Price Card
+  builders (`export_peierls_factory_card`, `export_exact_dm_factory_card`, `export_composed_factory_card`,
+  `solve_peierls_cw_witness`, `audit_soft_surface_contract`) wrapping `matching_peierls` CW bounds,
+  exact `Q(omega_8)` DM replay, and Claim 03-R Form B composition.
 
 ## Staging a surface interface
 
