@@ -6,6 +6,7 @@ import ast
 import copy
 import importlib.util
 import json
+import os
 import sys
 import unittest
 from fractions import Fraction
@@ -31,7 +32,7 @@ class TestRSOverBB(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.cert_root = Path(__file__).resolve().parents[3] / "FTQC_Certificates"
-        work_man = Path("/t3/ike/qeccert-work/logic-gate-on-rs-over-bb/work_registry/registry_manifest.json")
+        work_man = Path(os.environ.get("FTQC_WORK_REGISTRY_MANIFEST", "/nonexistent"))
         cls.manifest_path = work_man if work_man.is_file() else (cls.cert_root / "registry" / "registry_manifest.json")
         cls.prob_a1_path = cls.cert_root / "problems_arith" / "A1_cq_add8__concat_a2a.problem.json"
         cls.prob_a1 = json.loads(cls.prob_a1_path.read_text(encoding="utf-8"))

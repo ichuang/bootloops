@@ -2,6 +2,9 @@
 
 ## Unreleased (feat/rs-over-bb-for-uhr-ftqc-2026-12-17)
 
+### Fixed
+- Removed hard-coded personal paths: `ftqc_compose` tests `test_rs_over_bb_gates`, `test_rs_over_bb` and `test_competition_exploits` now take the FTQC_Certificates checkout from `$FTQC_CERTIFICATES_ROOT` (else the sibling checkout) and an optional work registry from `$FTQC_WORK_REGISTRY_MANIFEST`. `ftqc_priced_cards` `export_surface_card` and `export_gross_card` default `repo_root` to `$UHR_COMPETITION_ROOT` (else the sibling `uhr_ftqc_arithmetic_competition`), and the gross builder's default decoder is the competition's bundled `bposd_decoder.cpp`.
+
 - 2026-12-18. Tests only, from the P9 single-defect mutation audit of `yoke_bus`, `concat_card`,
   `yoked2d_card`, `rs_concat_card` and `stim_oracle_yoked`: `test_p9_yoke_bus_edges.py`,
   `test_p9_concat_card_edges.py`, `test_p9_yoked2d_edges.py`, `test_p9_rs_concat_card_edges.py`
