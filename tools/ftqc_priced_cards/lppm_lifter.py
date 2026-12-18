@@ -814,6 +814,8 @@ def lift_schedule_with_factory_card(
             inp["twirl"] = "M_T=S*X"
             if inp["source"] == "RAW_T" or inp["source"] in replaced_t_fids:
                 inp["source"] = fc_id
+                inp["state_type"] = "T"
+                inp["width"] = 1
                 if iface_label is not None:
                     inp["handoff_interface"] = iface_label
                 t_ports.add(pi)
