@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 L_ = 12
 M_ = 6
@@ -207,19 +207,35 @@ def build_gross_circuit(
     return "\n".join(lines) + "\n"
 
 
+def _competition_root(repo_root):
+    """The competition checkout: the argument, else $UHR_COMPETITION_ROOT, else a sibling of this repository."""
+    if repo_root is not None:
+        return Path(repo_root)
+    import os
+    env = os.environ.get("UHR_COMPETITION_ROOT")
+    cand = Path(env) if env else Path(__file__).resolve().parents[3] / "uhr_ftqc_arithmetic_competition"
+    if not (cand / "verify_card.py").is_file():
+        raise FileNotFoundError(
+            f"competition checkout not found at {cand}: pass repo_root or set UHR_COMPETITION_ROOT")
+    return cand
+
+
 def export_gross_card(
     out_dir: Path,
     *,
     schedule: str = "interleaved",
     tier: str = "measured",
-    repo_root: Path = Path("/home/ike/work/uhr-ftqc-comp/repo"),
-    cpp_source: Path = Path("/home/ike/work/uhr-ftqc-comp/decoders/bposd_decoder.cpp"),
+    repo_root: Optional[Path] = None,
+    cpp_source: Optional[Path] = None,
     card_id: str | None = None,
     target_shots: int = 2_000,
     anchor_shots: int = 500,
     anchors: Sequence[str] | None = None,
 ) -> Path:
     """Export Season-0 [[144,12,12]] gross-code memory benchmark card (free contract, MEM + IO)."""
+    repo_root = _competition_root(repo_root)
+    if cpp_source is None:
+        cpp_source = repo_root / "cards" / "gross_144_12_12_seq_free_anchored" / "decoders" / "bposd_decoder.cpp"
     import sys
     if str(repo_root) not in sys.path:
         sys.path.insert(0, str(repo_root))

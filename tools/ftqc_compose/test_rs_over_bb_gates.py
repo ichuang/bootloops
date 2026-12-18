@@ -10,6 +10,7 @@ import copy
 from fractions import Fraction
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import unittest
@@ -34,22 +35,29 @@ PARENT_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _find_cert_root() -> Path:
-    for cand in (
-        PARENT_ROOT / "FTQC_Certificates",
-        Path("/t3/ike/qeccert-work/logic-gate-on-rs-over-bb/FTQC_Certificates"),
-        Path("/t3/ike/qeccert-work/algebraic-codes-over-bb/FTQC_Certificates"),
-    ):
+    """The FTQC_Certificates checkout: $FTQC_CERTIFICATES_ROOT if set, else a sibling of this repository."""
+    cands = []
+    if os.environ.get("FTQC_CERTIFICATES_ROOT"):
+        cands.append(Path(os.environ["FTQC_CERTIFICATES_ROOT"]))
+    cands.append(PARENT_ROOT / "FTQC_Certificates")
+    for cand in cands:
         if (cand / "registry" / "registry_manifest.json").is_file():
             return cand
-    raise FileNotFoundError("FTQC_Certificates checkout not found")
+    raise FileNotFoundError(
+        "FTQC_Certificates checkout not found: set FTQC_CERTIFICATES_ROOT or place it beside this repository"
+    )
 
 
 class TestRSOverBBGates(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.cert_root = _find_cert_root()
-        work_reg = Path("/t3/ike/qeccert-work/logic-gate-on-rs-over-bb/work_registry/registry_manifest.json")
-        cls.manifest_path = work_reg if work_reg.is_file() else (cls.cert_root / "registry" / "registry_manifest.json")
+        # Optional work-in-progress registry manifest (FTQC_WORK_REGISTRY_MANIFEST); else the checkout's own.
+        work_reg = Path(os.environ.get("FTQC_WORK_REGISTRY_MANIFEST", ""))
+        cls.manifest_path = (
+            work_reg if os.environ.get("FTQC_WORK_REGISTRY_MANIFEST") and work_reg.is_file()
+            else (cls.cert_root / "registry" / "registry_manifest.json")
+        )
         cls.prob_a1 = json.loads((cls.cert_root / "problems_arith" / "A1_cq_add8__concat_a2a.problem.json").read_text(encoding="utf-8"))
         old_a1_spec = json.loads(
             (cls.cert_root / "submissions_arith" / "A1_cq_add8__qldpc_a2a_circ__bb144_w4_inblock_oratomic5" / "spec.json").read_text(encoding="utf-8")

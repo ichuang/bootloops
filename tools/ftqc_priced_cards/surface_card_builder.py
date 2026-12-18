@@ -979,13 +979,26 @@ def build_surface_inj(d: int, basis: str, *, r_ps: int = 2, ps_radius: int = 6) 
 
 
 
+def _competition_root(repo_root):
+    """The competition checkout: the argument, else $UHR_COMPETITION_ROOT, else a sibling of this repository."""
+    if repo_root is not None:
+        return Path(repo_root)
+    import os
+    env = os.environ.get("UHR_COMPETITION_ROOT")
+    cand = Path(env) if env else Path(__file__).resolve().parents[3] / "uhr_ftqc_arithmetic_competition"
+    if not (cand / "verify_card.py").is_file():
+        raise FileNotFoundError(
+            f"competition checkout not found at {cand}: pass repo_root or set UHR_COMPETITION_ROOT")
+    return cand
+
+
 def export_surface_card(
     out_dir: Path,
     d: int,
     *,
     contract: str = "grid",
     tier: str = "measured",
-    repo_root: Path = Path("/home/ike/work/uhr-ftqc-comp/repo"),
+    repo_root: Optional[Path] = None,
     cpp_source: Optional[Path] = None,
     card_id: str | None = None,
     target_shots: int = 20_000,
@@ -995,6 +1008,7 @@ def export_surface_card(
     ps_radius: int = 6,
 ) -> Path:
     """Export a complete standalone rotated surface-code Price Card directory."""
+    repo_root = _competition_root(repo_root)
     import sys
     if str(repo_root) not in sys.path:
         sys.path.insert(0, str(repo_root))
