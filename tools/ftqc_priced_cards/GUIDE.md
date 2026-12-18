@@ -46,6 +46,30 @@ The acceptance battery compares an ordinary QROM lift and a mixed-distance
 one on a coherent two-branch input, and checks the factory placement of each
 source and the routing of each transfer.
 
+## Fixed-start lifetime placement
+
+Use `placement_groups(compute)` on a homogeneous surface timeline with a
+dedicated slot-zero patch for each qubit. It groups prepared and measured
+scratch connected by products that cannot cross an unconditional ZZ
+interface. With `include_io=True`, it also admits I/O patches that are
+present at the start and survive to the output. Raw injections and
+factory deliveries stay on the high-distance card.
+
+Call `place_lifetimes(compute, dag, high, low, interface, selected)` with
+a union of complete groups. The output pair uses v2 card declarations
+and inserts `via` on each existing cross-card ZZ product. Pass the same
+`include_io` option to place an I/O group. An empty selection emits a
+one-component v2 control. Original logical operations, grid tile
+declarations and physical starts are shared read-only. A legacy batch
+completion of 1 becomes 0 when its first use is at physical tick 1 and
+the batch is logically available. Other completion ticks are preserved.
+
+An incomplete group, invalid card binding or a mixed selection without
+an interface use raises `ValueError`. Run the referee to check window
+overlap, reaction timing and exact cost on the resulting candidate.
+The opt-in tests compare each legal small selection to a dense tick tally
+under both contracts and check the slot, binding and allocation guards.
+
 ## Acceptance Battery
 
 Run from the BootLoops repository root:
@@ -61,7 +85,7 @@ miniature schedules (`m01`–`m08`) against `lppm_reference.sim`, and physical l
 The mixed-distance checks pin guard failures, factory-card injection and
 memory prices, and the timing of a transfer followed by a conditional
 measurement. To also check the exported d=5/3 grid interface with an
-independent referee, run:
+independent referee and run the placement controls, use:
 
 ```bash
 python3 tools/ftqc_priced_cards/selftest.py --competition /path/to/competition
