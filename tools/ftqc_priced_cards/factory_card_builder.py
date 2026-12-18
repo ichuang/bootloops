@@ -337,7 +337,7 @@ def _finalize_factory_card(
     # First pass with loose bounds so verify_factory_card computes exact Claim 03-R values
     probe_card = copy.deepcopy(card)
     probe_card["certified_error"] = {
-        "p_acc_lo": "0.000000001",
+        "p_acc_lo": "0." + "0" * 59 + "1",
         "eps_out_upper": "1",
         "alpha": str(card["certified_error"]["alpha"]),
     }
@@ -470,7 +470,7 @@ def export_peierls_factory_card(
         "output_card": {
             "card_id": out_card["card_id"],
             "card_digest": out_card["card_digest"],
-            "output_slots": list(range(width)),
+            "output_slots": [0] if int(out_card["block"]["k"]) == 1 else list(range(min(width, int(out_card["block"]["k"])))),
             "seam_circuits": ["circuits/seam.stim"],
         },
         "output_state": {
@@ -577,7 +577,7 @@ def export_exact_dm_factory_card(
         "output_card": {
             "card_id": out_card["card_id"],
             "card_digest": out_card["card_digest"],
-            "output_slots": [0] if w == 1 else list(range(w)),
+            "output_slots": [0] if int(out_card["block"]["k"]) == 1 else list(range(min(w, int(out_card["block"]["k"])))),
             "seam_circuits": ["circuits/seam.stim"],
         },
         "output_state": {
@@ -686,7 +686,7 @@ def export_composed_factory_card(
         "output_card": {
             "card_id": out_card["card_id"],
             "card_digest": out_card["card_digest"],
-            "output_slots": list(range(width)),
+            "output_slots": [0] if int(out_card["block"]["k"]) == 1 else list(range(min(width, int(out_card["block"]["k"])))),
             "seam_circuits": ["circuits/seam.stim"],
         },
         "output_state": {

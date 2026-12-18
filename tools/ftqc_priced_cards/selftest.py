@@ -328,6 +328,36 @@ def main(competition: Path | None = None) -> int:
             l0_to_mids.setdefault(lnk["from_batch"], set()).add(lnk["to_batch"])
     assert len(l0_to_mids) == 2, l0_to_mids
     assert all(not ({"mid_0", "mid_1"} <= mids) for mids in l0_to_mids.values()), l0_to_mids
+    # Verify P9 boundary assertions on prepend_l0_stage (m_F=1), count_factory_primitives (PPM_IN), and 1-block PPM routing
+    l0_1_out = prepend_l0_stage(toy_dag)
+    from collections import Counter
+    l0_1_counts = Counter(lnk["from_batch"] for lnk in l0_1_out["inter_stage_links"] if lnk["from_batch"].startswith("L0_"))
+    assert all(c == 1 for c in l0_1_counts.values()), l0_1_counts
+    p_in_cnt, _ = count_factory_primitives({
+        "schedule": {"T_run": 1, "W_peak": 1, "cycles": [{"t": 1, "alloc": [{"op": "RAW_T", "q": "q0"}], "ppms": [{"pauli": {"q0": "Z"}}]}]},
+    })
+    assert p_in_cnt.get("PPM_IN") == 1 and "PPM_X" not in p_in_cnt, p_in_cnt
+    single_comp = {
+        "schema_version": "lppm-compute-v1", "benchmark_id": "toy", "T_comp": 1,
+        "io_qubits": {"X": ["x0"], "Y": []}, "ancilla_qubits": [], "pauli_frame_bits": [], "classical_bits": [],
+        "cycles": [{"t": 1, "ppms": [{"pauli": {"x0": "Z"}, "out": "m0"}]}],
+    }
+    single_l, _ = lift_schedule(single_comp, {"schema_version": "lppm-factory-dag-v1", "track": "track1", "factories": [], "batches": [], "inter_stage_links": []}, fake_card, contract, board="measured")
+    assert "routing_tiles" not in single_l["physical"]["ppm_ops"]["1"][0], single_l["physical"]["ppm_ops"]
+    try:
+        lift_schedule(qrom, qrom_dag, cpu, hybrid_contract, board="measured", factory_card=fac, interface_card=None)
+        raise AssertionError("expected ValueError when interface_card is None")
+    except ValueError:
+        pass
+    from ftqc_priced_cards.lppm_lifter import _load_json_exact
+    with tempfile.TemporaryDirectory(prefix="lppm-float-") as ftd_json:
+        bp = Path(ftd_json) / "bad.json"
+        bp.write_text('{"x": 1.5}\n', encoding="utf-8")
+        try:
+            _load_json_exact(bp)
+            raise AssertionError("expected ValueError for float JSON literal")
+        except ValueError:
+            pass
     # Check Sim on a compact 3-qubit Toffoli gadget (< 1 MB RAM)
     from lppm_reference.prog import P, Prog
     rng = random.Random(7)
@@ -351,10 +381,27 @@ def main(competition: Path | None = None) -> int:
     )
     assert Decimal(ss_res["p_acc_lo"]) < Decimal("0.8")
     assert Decimal(ss_res["eps_out_upper"]) >= Decimal("0.00195")
+    for bad_kw in (
+        {"p_acc_cult": "0", "d0_err": "0.0005", "d_grow_err": "0.0001", "p_escape_transfer": "0.0001", "delta_clif": "0.001"},
+        {"p_acc_cult": "1.1", "d0_err": "0.0005", "d_grow_err": "0.0001", "p_escape_transfer": "0.0001", "delta_clif": "0.001"},
+        {"p_acc_cult": "0.5", "d0_err": "0.0005", "d_grow_err": "0.0001", "p_escape_transfer": "0.0001", "delta_clif": "0.5"},
+    ):
+        try:
+            audit_soft_surface_contract(**bad_kw)
+            raise AssertionError(f"expected ValueError for {bad_kw}")
+        except ValueError:
+            pass
 
     if competition is not None:
-        from ftqc_priced_cards.factory_card_builder import export_exact_dm_factory_card, export_peierls_factory_card
+        from ftqc_priced_cards.factory_card_builder import (
+            _require_comp_verifier,
+            export_exact_dm_factory_card,
+            export_peierls_factory_card,
+            solve_peierls_cw_witness,
+        )
         from verifier.io_utils import load_json_strict as _ljs
+        _require_comp_verifier(None)
+        assert "None" not in sys.path
         with tempfile.TemporaryDirectory(prefix="factory-card-selftest-") as ftd:
             froot = Path(ftd)
             out_comp = export_surface_card(
@@ -362,6 +409,25 @@ def main(competition: Path | None = None) -> int:
                 repo_root=competition,
                 cpp_source=competition / "cards/surface_d21_free_anchored/decoders/mwpm_decoder.cpp",
             )
+            from fractions import Fraction as _Frac
+            try:
+                solve_peierls_cw_witness(
+                    {"num_detectors": 2, "edge_probs": {(0, 1, 0): _Frac(1, 2), (1, -1, 1): _Frac(1, 2), (0, -1, 0): _Frac(1, 2)}},
+                    sqrt_t_candidates=("4",),
+                    comp_root=competition,
+                )
+                raise AssertionError("expected ValueError when no CW witness converges")
+            except ValueError:
+                pass
+            try:
+                export_exact_dm_factory_card(
+                    froot / "bad_dm", out_comp, card_id="bad_dm",
+                    dm_circuit_text="QUBIT_COORDS(0,0) 0\nQUBIT_COORDS(5,0) 1\nR 0 1\nTICK\nCX 0 1\n",
+                    target_state="T", output_qubits=(0,), contract_name="grid",
+                )
+                raise AssertionError("expected ValueError for invalid nonlocal DM grid gate")
+            except ValueError as exc:
+                assert "DM circuit invalid" in str(exc), str(exc)
             f_dm = export_exact_dm_factory_card(
                 froot / "fac_dm", out_comp, card_id="fac_dm_self",
                 dm_circuit_text="QUBIT_COORDS(0,0) 0\nR 0\nTICK\nH 0\nTICK\nT 0\n",
@@ -371,6 +437,20 @@ def main(competition: Path | None = None) -> int:
                 froot / "fac_peierls", out_comp, card_id="fac_peierls_self",
                 contract_name="grid", method="rm15_exact", d0=5, d_body=7, r_inj=3, clif_windows_stage1=2, comp_root=competition,
             )
+            assert _ljs(f_peierls / "card.json")["output_state"]["state_type"] == "T"
+            f_peierls_ccz = export_peierls_factory_card(
+                froot / "fac_peierls_ccz", out_comp, card_id="fac_peierls_ccz_self",
+                contract_name="grid", method="ccz8_exact", d0=5, d_body=7, r_inj=3, clif_windows_stage1=2, comp_root=competition,
+            )
+            assert _ljs(f_peierls_ccz / "card.json")["output_state"]["state_type"] == "CCZ"
+            f_peierls_2st = export_peierls_factory_card(
+                froot / "fac_peierls_2st", out_comp, card_id="fac_peierls_2st_self",
+                contract_name="grid", method="rm15_exact", stage2_method="ccz8_exact",
+                d0=5, d_body=7, r_inj=3, clif_windows_stage1=2, stage2_clif_windows=2, comp_root=competition,
+            )
+            c_2st = _ljs(f_peierls_2st / "card.json")
+            assert len(c_2st["certificate"]["stages"]) == 2
+            assert c_2st["certificate"]["stages"][1]["input_copies"] == 8
             comp_c = _ljs(out_comp / "card.json")
             fac_c = _ljs(f_peierls / "card.json")
             q_fc, dag_fc = lift_schedule_with_factory_card(
@@ -379,6 +459,17 @@ def main(competition: Path | None = None) -> int:
             )
             assert q_fc["physical"]["schema"] == "uhr-ftqc-physical-v2"
             assert any(f.get("factory_card") == "fac" for f in dag_fc["factories"])
+            assert all(op.get("op") != "RAW_T" for f in dag_fc["factories"] for cyc in f.get("schedule", {}).get("cycles", []) for op in cyc.get("alloc", []))
+            assert len(dag_fc["inter_stage_links"]) >= 8
+            for bad_kwargs in (
+                {"compute_card": dict(comp_c, block={"k": 2}), "output_card": comp_c, "contract": dict(contract, contract_name="grid")},
+                {"compute_card": comp_c, "output_card": comp_c, "contract": dict(contract, contract_name="free")},
+            ):
+                try:
+                    lift_schedule_with_factory_card(qrom, qrom_dag, factory_card=fac_c, board="measured", track="track1", **bad_kwargs)
+                    raise AssertionError(f"expected ValueError for {bad_kwargs}")
+                except ValueError:
+                    pass
             print("PASS factory_card_builder + lift_schedule_with_factory_card (--competition)")
 
     print("ftqc_priced_cards selftest: ALL PASS")
