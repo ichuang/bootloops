@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import sys
 import unittest
 from fractions import Fraction
@@ -215,6 +216,113 @@ class TestCompetitionParser(unittest.TestCase):
         rep = cc.verify_noiseless(tc, GRID, tableau=False)
         ours = sorted((str(p), m) for p, m in merge_dem(rep["_mechs"]))
         self.assertEqual(theirs, ours)
+
+
+_HAS_REFEREE = (_COMP / "verify_card.py").is_file() and (_COMP / "cards" / "surface_d15_grid_anchored").is_dir()
+
+
+@unittest.skipUnless(_HAS_REFEREE, "competition repository not present")
+class TestYokeCheckCard(unittest.TestCase):
+    """`export_yoke_check_card` at w=4, d_in=3: structure, digest, and the referee's own verify."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import tempfile
+
+        cls._td = tempfile.TemporaryDirectory(prefix="yoke_card_")
+        cls.dir = Path(cls._td.name) / "card"
+        cls.res = cc.export_yoke_check_card(
+            4, 3, "Z", _CONTRACT, cls.dir, anchors=["0.0060", "0.0045", "0.0034"], anchor_shots=[200, 400, 800],
+            referee_root=_COMP,
+        )
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._td.cleanup()
+
+    @staticmethod
+    def _referee():
+        sys.path.insert(0, str(_COMP))
+        try:
+            import verify_card as vc
+        finally:
+            sys.path.pop(0)
+        return vc
+
+    def test_structure(self) -> None:
+        card = self.res["card"]
+        self.assertEqual(card["schema_version"], "uhr-ftqc-card-v1")
+        self.assertEqual((card["d_window"], card["block"]["k"], card["block"]["n_physical"]), (3, 4, 36))
+        (p,) = card["primitives"]
+        self.assertEqual((p["primitive"], p["evidence_tier"], p["n_inst"]), ("PPM_IN", "anchored", 1))
+        self.assertNotIn("certified_error", p)
+        self.assertEqual(p["duration_ticks"], 12 * 3 + 2)
+        got = [(c["context_id"], c["basis"], c["expected_ref_paulis"]) for c in p["contexts"]]
+        self.assertEqual(got, [
+            ("ppm_in_z", "Z", ["ZIII", "IZII", "IIZI", "IIIZ", "ZIII"]),
+            ("ppm_in_z_wit", "Z", ["ZIII", "IIII"]),
+            ("ppm_in_x", "X", ["ZIII", "IXII", "IIXI", "IIIX"]),
+            ("ppm_in_x_wit", "X", ["ZIII", "IIII"]),
+        ])
+        for c in p["contexts"]:
+            self.assertEqual((c["r_in_rounds"], c["r_out_rounds"], c["k_logical"], c["n_data_out"]), (6, 6, 4, 36))
+            self.assertEqual(c["anchor_shots"], 2000 if c["context_id"].endswith("_wit") else [200, 400, 800])
+        self.assertTrue(self.dir.joinpath("decoders", "mwpm_decoder.cpp").is_file())
+
+    def test_digest_is_referees(self) -> None:
+        vc = self._referee()
+        card = json.loads(self.dir.joinpath("card.json").read_text(encoding="utf-8"))
+        self.assertTrue(self.res["referee_digest_checked"])
+        self.assertEqual(card["card_digest"], vc.compute_card_digest(self.dir, card))
+        # provenance is outside the referee digest; a circuit byte is not
+        card2 = dict(card, provenance={"x": 1})
+        self.assertEqual(vc.compute_card_digest(self.dir, card2), card["card_digest"])
+        self.assertEqual(cc._referee_card_digest(card, self.res["files_hashes"]), card["card_digest"])
+        fh = dict(self.res["files_hashes"])
+        fh["circuits/ppm_in_wit.stim"] = "0" * 64
+        self.assertNotEqual(cc._referee_card_digest(card, fh), card["card_digest"])
+
+    def test_referee_verify_passes(self) -> None:
+        vc = self._referee()
+        rep = vc.verify_card(self.dir)
+        self.assertEqual(rep["errors"], [])
+        pr = rep["primitives"]["PPM_IN"]
+        self.assertEqual(pr["witness_cids"], ["ppm_in_x_wit", "ppm_in_z_wit"])
+        self.assertEqual(pr["union_factor"], 2)
+        self.assertEqual(pr["min_fault_witness_weight"], 3)
+
+    def test_planted_witness_tamper_refused(self) -> None:
+        import shutil
+        import tempfile
+
+        vc = self._referee()
+        with tempfile.TemporaryDirectory() as td:
+            d = Path(td) / "c"
+            shutil.copytree(self.dir, d)
+            # planted: the witness reads out the outcome only, so no context is nondeterministic
+            p = d.joinpath("circuits", "ppm_in_wit.stim")
+            txt = [ln for ln in p.read_text(encoding="utf-8").splitlines() if not ln.startswith("OBSERVABLE_INCLUDE(1)")]
+            p.write_text("\n".join(txt) + "\n", encoding="utf-8")
+            card = json.loads(d.joinpath("card.json").read_text(encoding="utf-8"))
+            for c in card["primitives"][0]["contexts"]:
+                if c["context_id"].endswith("_wit"):
+                    c["expected_ref_paulis"] = c["expected_ref_paulis"][:1]
+                    c["noiseless_obs_pred"] = [0]
+            d.joinpath("card.json").write_text(json.dumps(card), encoding="utf-8")
+            rep = vc.verify_card(d)
+            self.assertTrue(any("card_digest mismatch" in e for e in rep["errors"]))
+            self.assertTrue(any(e.startswith("E02") for e in rep["errors"]))
+
+    def test_refusals(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(cc.ConcatCardError):
+                cc.export_yoke_check_card(4, 3, "Z", _CONTRACT, td, anchors=["0.006"], anchor_shots=[1, 2])
+            with self.assertRaises(cc.ConcatCardError):
+                cc.export_yoke_check_card(4, 3, "Y", _CONTRACT, td, anchors=["0.006"], anchor_shots=[1])
+            with self.assertRaises(cc.ConcatCardError):
+                cc.export_yoke_check_card(4, 3, "Z", _CONTRACT, td, anchors=["6e-3"], anchor_shots=[1])
 
 
 class TestZeroFloat(unittest.TestCase):

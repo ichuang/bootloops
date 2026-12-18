@@ -915,6 +915,341 @@ def export_yoked2d_card(
     return {"card": card, "receipt": receipt, "eps_chk": eps_chk, "eps_B": eps_B, "eps_I": eps_I, "bound": bound}
 
 
+# ------------------------------------------------------- yoke-check component card (PPM_IN)
+
+
+COMPONENT_SCHEMA = "uhr-ftqc-card-v1"
+
+
+def _referee_card_digest(card: dict[str, Any], files_hashes: dict[str, str]) -> str:
+    """Reproduction of the competition referee's `verify_card.compute_card_digest` for a
+    `uhr-ftqc-card-v1` card (non-interface branch): the listed top-level keys only, every
+    primitive minus `certified_error`, and the SHA-256 of every context circuit and decoder file."""
+    frozen = {
+        "schema_version": card["schema_version"],
+        "card_id": card["card_id"],
+        "contract": card["contract"],
+        "d_window": card["d_window"],
+        "block": card["block"],
+        "decoder": card.get("decoder") or {},
+        "primitives": [{k: v for k, v in p.items() if k != "certified_error"} for p in card["primitives"]],
+        "files_hashes": files_hashes,
+    }
+    return canonical_json_sha256(frozen)
+
+
+def _readout_ref_bases(tc: TickCircuit) -> dict[int, tuple[int, str]]:
+    """Measurement index -> (reference position, basis) for every reference-qubit measurement."""
+    refs = sorted(tc.noiseless_qubits)
+    pos = {q: i for i, q in enumerate(refs)}
+    out: dict[int, tuple[int, str]] = {}
+    m = 0
+    for _z, ops in tc.ticks:
+        for op in ops:
+            if op[0] in ("M", "MX"):
+                for q in op[1]:
+                    if q in pos:
+                        out[m] = (pos[q], "Z" if op[0] == "M" else "X")
+                    m += 1
+    return out
+
+
+def _ref_paulis(tc: TickCircuit) -> list[str]:
+    """Pauli string on the reference qubits of each observable, read off its reference records
+    (the referee's Claim 01-R check reads them the same way)."""
+    info = _readout_ref_bases(tc)
+    nref = len(tc.noiseless_qubits)
+    out: list[str] = []
+    for ob in tc.observables:
+        acc = ["I"] * nref
+        for r in ob:
+            if r in info:
+                i, b = info[r]
+                if acc[i] == "I":
+                    acc[i] = b
+                elif acc[i] == b:
+                    acc[i] = "I"
+                else:
+                    raise ConcatCardError("REF-PAULI-MIXED", f"reference {i} measured in two bases")
+        out.append("".join(acc))
+    return out
+
+
+def _body_qubits(tc: TickCircuit) -> list[int]:
+    qs: set[int] = set()
+    for z, ops in tc.ticks:
+        if z == "BODY":
+            for op in ops:
+                qs.update(op[1])
+    return sorted(qs)
+
+
+def _text_instance_ticks(text: str) -> int:
+    inside = False
+    n = 0
+    for line in text.splitlines():
+        if line == "INSTANCE_START":
+            inside = True
+        elif line == "INSTANCE_END":
+            inside = False
+        elif inside and line == "TICK":
+            n += 1
+    return n
+
+
+def _witness_context(tc_dual: TickCircuit, w: int, n_base: int, dual_bar: int) -> TickCircuit:
+    """E02 witness: the readout-dual context with observables [outcome, single-patch dual logical
+    on the data alone].  Same ZONE_ENCODE and ZONE_BODY (the same compiled ticks)."""
+    n_meas = tc_dual.n_meas()
+    m0 = n_meas - n_base - w
+    dual = sorted(m0 + q for q in range(n_base) if (dual_bar >> q) & 1)
+    wit = TickCircuit(
+        nq=tc_dual.nq,
+        ticks=tc_dual.ticks,
+        detectors=tc_dual.detectors,
+        observables=[list(tc_dual.observables[0]), dual],
+        det_rounds=tc_dual.det_rounds,
+        noiseless_qubits=tc_dual.noiseless_qubits,
+        live_body_qubits=tc_dual.live_body_qubits,
+        grid_coords=tc_dual.grid_coords,
+        meta=dict(tc_dual.meta, observable_labels=["outcome", "witness_dual_patch0"]),
+    )
+    return wit
+
+
+def export_yoke_check_card(
+    w: int,
+    d_in: int,
+    axis: str,
+    contract_path: str | Path,
+    out_dir: str | Path,
+    *,
+    anchors: Sequence[str],
+    anchor_shots: Sequence[int],
+    witness_shots: int = 2000,
+    geometry: str = "linear",
+    line: str = "row",
+    index: int = 0,
+    bus_height: int | None = None,
+    card_id: str | None = None,
+    decoder_dir: str | Path | None = None,
+    referee_root: str | Path | None = None,
+    check_noiseless: bool = True,
+    bootloops_commit: str = "unknown",
+) -> dict[str, Any]:
+    """Export ONE yoke-check super-instance as a competition `uhr-ftqc-card-v1` card offering
+    only `PPM_IN` (anchored), for certification by `verify_card.py --certify` and binding by
+    digest as the `eps_chk` component of a `concat-yoked2d` card.
+
+    Block: k = w rotated surface patches of distance d_in, `n_physical = w d_in^2` (data qubits,
+    as the shipped surface cards count them), `d_window = d_in`.  The circuit is the ERR-5 /
+    Downgrade-A super-instance of `build_yoke_check_context` (r_in = r_out = 2 d_in MEM rounds,
+    merge of 2 d_in rounds between INSTANCE_START/END; `r_in_rounds = r_out_rounds = 2 d_in`).
+
+    Contexts (all share ZONE_ENCODE and ZONE_BODY byte for byte):
+
+      * `ppm_in_z`  basis "Z": Z readout of data and references.
+      * `ppm_in_x`  basis "X": X readout (the axis reference, which carries the outcome, stays
+        in the axis basis).
+        Primary, deterministic.  Observable 0 is the outcome m ^ P_ref; the others are the w-1
+        surviving logicals in the readout basis (and, readout = axis, the product at readout).
+        Both are sampled.  They carry different basis tags so that the referee's union factor
+        is 2: it pools the two contexts' shots and failures, and 2 x pooled rate = the sum of
+        the two readout sectors' failure rates (tagging both with the axis would halve that).
+      * `ppm_in_z_wit`, `ppm_in_x_wit`: E02 witnesses, one per basis tag, both pointing at one
+        circuit `circuits/ppm_in_wit.stim`: the readout-dual-of-axis context with observables
+        [outcome, dual logical of patch 0 on the data alone] (reference Pauli identity), which
+        is nondeterministic.  Choice forced by the referee: observable 0 must stay the
+        deterministic outcome in every PPM context, so the axis reference is read in the axis
+        basis and the destroyed Choi stabilizer (dual_0 (x) its reference partner) cannot be
+        formed; the data-only dual logical is the shipped surface convention
+        (`surface_card_builder.build_surface_ppm_in_dual`, expected `[P, "I"]`).  For k = w the
+        witness patch is a choice; patch 0 is used (its dual logical anticommutes with the
+        measured product).
+
+    `provenance` (top level) is tolerated by the referee and is NOT in its digest; everything
+    that fixes the circuit is bound through the circuit-file hashes.  `card_digest` reproduces
+    the referee's `compute_card_digest`; when the competition referee is importable (from
+    `referee_root`, default: two levels above `contract_path`) the two are asserted equal.
+    """
+    if axis not in ("Z", "X"):
+        raise ConcatCardError("INVALID-AXIS", f"axis must be 'Z' or 'X', got {axis!r}")
+    anchors_l = [str(a) for a in anchors]
+    shots_l = [int(s) for s in anchor_shots]
+    if len(anchors_l) != len(shots_l) or not anchors_l:
+        raise ConcatCardError("ANCHOR-SHOTS", f"{len(anchors_l)} anchors vs {len(shots_l)} shot counts")
+    for a in anchors_l:
+        Fraction(a)  # decimal string, refused if malformed
+        if "e" in a.lower() or "." not in a:
+            raise ConcatCardError("ANCHOR-FORMAT", f"anchor {a!r} must be a plain decimal string")
+    cpath = Path(contract_path)
+    spec, cmeta = load_contract(cpath)
+    cname = str(cmeta.get("contract_name") or spec.connectivity)
+    if cname not in ("grid", "free"):
+        raise ConcatCardError("INVALID-CONTRACT", f"contract_name {cname!r} not one of the referee's grid/free")
+    comp_root = cpath.resolve().parent.parent
+    dec_src = Path(decoder_dir) if decoder_dir is not None else comp_root.joinpath("cards", f"surface_d15_{cname}_anchored", "decoders")
+    out = Path(out_dir)
+    timings: dict[str, int] = {}
+
+    t0 = time.perf_counter_ns()
+    kw = dict(geometry=geometry, line=line, index=index, bus_height=bus_height)
+    tcs = {ro: build_yoke_check_context(w, d_in, axis, spec, readout_basis=ro, **kw) for ro in ("Z", "X")}
+    bc = _check_code(w, d_in, axis, geometry, line, index, bus_height)
+    dual_ax = "X" if axis == "Z" else "Z"
+    dual_bar = (bc["x_bars"] if axis == "Z" else bc["z_bars"])[0]
+    if not bin(dual_bar & bc["target_ops"][0]).count("1") & 1:
+        raise ConcatCardError("WITNESS-COMMUTES", "patch-0 dual logical commutes with the measured product")
+    wit = _witness_context(tcs[dual_ax], w, bc["n_base"], dual_bar)
+    timings["compile_ns"] = time.perf_counter_ns() - t0
+
+    if [t for t in tcs["Z"].ticks if t[0] != "READOUT"] != [t for t in tcs["X"].ticks if t[0] != "READOUT"]:
+        raise ConcatCardError("ENCODE-BODY-DIFFER", "Z- and X-readout contexts differ outside ZONE_READOUT")
+
+    if check_noiseless:
+        t0 = time.perf_counter_ns()
+        for ro in ("Z", "X"):
+            verify_noiseless(tcs[ro], spec, tableau=True)
+        flat, _m = compile_contract_circuit(wit, spec)
+        nondet, _mechs = backward_sweep(flat, wit.nq, wit.detectors, wit.observables)
+        n_det = len(wit.detectors)
+        if nondet != (1 << (n_det + 1)):
+            raise ConcatCardError("WITNESS-NOT-NONDET", f"witness nondet bits {nondet:#x}, want only observable 1")
+        timings["noiseless_ns"] = time.perf_counter_ns() - t0
+
+    texts = {
+        "circuits/ppm_in_z.stim": circuit_card_text(tcs["Z"]),
+        "circuits/ppm_in_x.stim": circuit_card_text(tcs["X"]),
+        "circuits/ppm_in_wit.stim": circuit_card_text(wit),
+    }
+    durs = {_text_instance_ticks(t) for t in texts.values()}
+    fps = {len(_body_qubits(tc)) for tc in (tcs["Z"], tcs["X"], wit)}
+    if len(durs) != 1 or len(fps) != 1:
+        raise ConcatCardError("FOOTPRINT-DURATION", f"durations {durs}, footprints {fps}")
+    duration = durs.pop()
+    footprint = fps.pop()
+    if duration != int(tcs["Z"].meta["instance_body_ticks"]):
+        raise ConcatCardError("DURATION-MISMATCH", f"{duration} != {tcs['Z'].meta['instance_body_ticks']}")
+
+    n_data = w * d_in * d_in
+    if bc["n_base"] != n_data:
+        raise ConcatCardError("N-BASE", f"n_base={bc['n_base']} != w d_in^2 = {n_data}")
+    r_side = int(tcs["Z"].meta["r_ext"]) + int(tcs["Z"].meta["r_pad"])
+    refs = {"Z": _ref_paulis(tcs["Z"]), "X": _ref_paulis(tcs["X"]), "wit": _ref_paulis(wit)}
+    ax_ref = refs[axis][0]
+    if ax_ref.count("I") != w - 1 or axis not in ax_ref or refs["wit"] != [ax_ref, "I" * w]:
+        raise ConcatCardError("REF-PAULI-SHAPE", f"unexpected reference Paulis {refs}")
+
+    def _ctx(cid: str, basis: str, path: str, tc: TickCircuit, ref_ps: list[str], shots: Any) -> dict[str, Any]:
+        return {
+            "context_id": cid,
+            "basis": basis,
+            "circuit_path": path,
+            "r_in_rounds": r_side,
+            "r_out_rounds": r_side,
+            "k_logical": w,
+            "n_data_out": n_data,
+            "expected_ref_paulis": ref_ps,
+            "noiseless_obs_pred": [0] * len(tc.observables),
+            "anchor_shots": shots,
+        }
+
+    contexts = [
+        _ctx("ppm_in_z", "Z", "circuits/ppm_in_z.stim", tcs["Z"], refs["Z"], list(shots_l)),
+        _ctx("ppm_in_z_wit", "Z", "circuits/ppm_in_wit.stim", wit, refs["wit"], int(witness_shots)),
+        _ctx("ppm_in_x", "X", "circuits/ppm_in_x.stim", tcs["X"], refs["X"], list(shots_l)),
+        _ctx("ppm_in_x_wit", "X", "circuits/ppm_in_wit.stim", wit, refs["wit"], int(witness_shots)),
+    ]
+    files: dict[str, bytes] = {p: t.encode("utf-8") for p, t in texts.items()}
+    dec_files = ["decoders/run_mwpm.py", "decoders/mwpm_decoder.cpp"]
+    for rel in dec_files:
+        files[rel] = dec_src.joinpath(Path(rel).name).read_bytes()
+    decoder = {"command": ["python3", "decoders/run_mwpm.py"], "deterministic": True, "source_files": dec_files}
+
+    geo = geometry if geometry == "linear" else f"{geometry}-{line}{index}"
+    card: dict[str, Any] = {
+        "schema_version": COMPONENT_SCHEMA,
+        "card_id": card_id or f"yoke_check_w{w}_d{d_in}_{axis.lower()}_{geo}_{cname}",
+        "contract": cname,
+        "family": "surface-yoke-check",
+        "d_window": d_in,
+        "block": {"k": w, "n_physical": n_data, "module_permanently_attached": False, "module_footprint_qubits": 0},
+        "decoder": decoder,
+        "primitives": [
+            {
+                "primitive": "PPM_IN",
+                "n_inst": 1,
+                "footprint_qubits": footprint,
+                "duration_ticks": duration,
+                "evidence_tier": "anchored",
+                "anchors": anchors_l,
+                "concurrency_per_block": 1,
+                "contexts": contexts,
+            }
+        ],
+        "provenance": {
+            "role": "component card: eps_chk of a concat-yoked2d card (ERR-5 super-instance)",
+            "exporter": "ftqc_compose/concat_card.py:export_yoke_check_card",
+            "bootloops_commit": bootloops_commit,
+            "w": w,
+            "d_in": d_in,
+            "axis": axis,
+            "geometry": geometry,
+            "line": line,
+            "index": index,
+            "bus_height": bus_height,
+            "bus_code": tcs["Z"].meta["bus_code"]["name"],
+            "n_merged": bc["n_merged"],
+            "r_ext": tcs["Z"].meta["r_ext"],
+            "r_pad": tcs["Z"].meta["r_pad"],
+            "r_merge_rounds": tcs["Z"].meta["r_merge_rounds"],
+            "contract_id": cmeta.get("contract_id"),
+            "observable_labels": {"ppm_in_z": tcs["Z"].meta["observable_labels"],
+                                  "ppm_in_x": tcs["X"].meta["observable_labels"],
+                                  "ppm_in_wit": wit.meta["observable_labels"]},
+            "witness": f"data-only {dual_ax}-logical of patch 0, readout {dual_ax}",
+            "digest_note": "provenance is outside the referee digest; the circuits are bound by hash",
+        },
+    }
+    files_hashes = {p: _sha_bytes(files[p]) for p in sorted(set(c["circuit_path"] for c in contexts)) + dec_files}
+    digest = _referee_card_digest(card, files_hashes)
+
+    out.mkdir(parents=True, exist_ok=True)
+    for p, b in files.items():
+        fp_ = out.joinpath(p)
+        fp_.parent.mkdir(parents=True, exist_ok=True)
+        fp_.write_bytes(b)
+    out.joinpath("decoders", "run_mwpm.py").chmod(0o755)
+    card["card_digest"] = digest
+    out.joinpath("card.json").write_text(json.dumps(card, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    ref_root = Path(referee_root) if referee_root is not None else comp_root
+    referee_checked = False
+    if ref_root.joinpath("verify_card.py").is_file():
+        import sys
+
+        sys.path.insert(0, str(ref_root))
+        try:
+            from verify_card import compute_card_digest as _rcd  # type: ignore[import-not-found]
+            from verifier.io_utils import load_json_strict as _ljs  # type: ignore[import-not-found]
+        finally:
+            sys.path.pop(0)
+        theirs = _rcd(out, _ljs(out.joinpath("card.json"), allow_floats=False))
+        if theirs != digest:
+            raise ConcatCardError("DIGEST-MISMATCH", f"referee digest {theirs} != ours {digest}")
+        referee_checked = True
+    elif referee_root is not None:
+        raise ConcatCardError("REFEREE-MISSING", f"no verify_card.py under {ref_root}")
+    return {
+        "card": card,
+        "card_dir": str(out),
+        "card_digest": digest,
+        "referee_digest_checked": referee_checked,
+        "files_hashes": files_hashes,
+        "timings_ns": timings,
+    }
+
+
 __all__ = [
     "ConcatCardError",
     "build_patch_window_context",
@@ -926,6 +1261,7 @@ __all__ = [
     "card_digest",
     "circuit_card_text",
     "circuit_stim_noisy_text",
+    "export_yoke_check_card",
     "export_yoked2d_card",
     "load_contract",
     "outer_check_patches",
