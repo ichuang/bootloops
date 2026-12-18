@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased (feat/magic-state-factories-for-surface-codes-2026-12-17)
+
+- 2026-12-17. Added `tools/ftqc_priced_cards/factory_card_builder.py` and
+  `lift_schedule_with_factory_card` in `lppm_lifter.py` for zero-Monte-Carlo
+  `uhr-ftqc-factory-card-v1` Factory Price Cards (`analytical_peierls`,
+  `analytical_exact_dm`, `composed_cards`, Claim 03-R Form B
+  `audit_soft_surface_contract`), supporting direct magic-state consumers
+  and `|T>`-fed L-PPM top-stage factory DAGs with optional ZZ interface
+  handoffs.
 ## Unreleased (feat/uhr-closing-price-cards-2026-12-16)
 
 - Upgraded `tools/ftqc_uhr_cards/` for end-to-end closed `Program-League` UHR price cards at `p = 1/1000`: added `compact_surgery.py` (`reduce_coset_weight`, `build_joint_low_weight_symplectic_basis`), `program_pricing.py` (exact `[[15,1,3]]` 2-stage factory & `Program-League` pricer), `schedule_bb_9tick` (Bravyi-Cross-Yoder 9-tick BB extraction), hook-preserving `schedule_merged_css_round`, local-corner `ps_radius=6` `INJ_HYBRID` retaining `D_rem`, strict 3-anchor Rule 7.6 (`u_1 <= 0.10`, `k_min >= 20`), expanded portfolio (`BB288`, `BB360`, `BB756`, `mitten540`, `mitten975`, holdout `PP232`, baselines `SURF19`/`SURF29`), and upgraded `accel/` (`uhr_telescope_dec`, `uhr_oracle_runner --mode mwpm|telescope|relay` with exact Kuo/Gabow Blossom and column-wise incremental GF(2) OSD-CS).
