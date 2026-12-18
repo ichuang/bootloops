@@ -225,6 +225,9 @@ def check_p2_all_primitives_clean(full_mode: bool = False) -> None:
     # Verify joint low-weight symplectic basis + static bridge bounds + merged hook preservation
     xb_jw, zb_jw = build_joint_low_weight_symplectic_basis(n, hx, hz, xb, zb)
     assert reduce_coset_weight(xb_jw[0], hx).bit_count() == xb_jw[0].bit_count()
+    s_inflate = next(s for s in hx if (xb_jw[0] ^ s).bit_count() > xb_jw[0].bit_count())
+    inflated_x = xb_jw[0] ^ s_inflate
+    assert reduce_coset_weight(inflated_x, hx).bit_count() <= xb_jw[0].bit_count()
     # Exercise chord splitting on a m > 10 face bridge (d_surface=5)
     res_hyb5 = build_tanner_chord_ladder_bridge(
         n_a=n, hx_a=hx, hz_a=hz, op_a=int(zb[0]),
