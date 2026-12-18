@@ -404,6 +404,57 @@ def _emit_physical_timeline(
         for label, table in prims.items()
     }
 
+    fac_label_e = "fac" if hybrid else next(iter(prims))
+    dur_fac = durations[fac_label_e]
+
+    def _factory_t_run_phys(fac_obj: Dict[str, Any]) -> int:
+        sched_f = fac_obj.get("schedule") or {}
+        tr_f = int(sched_f.get("T_run", 1))
+        by_t_f = {int(c["t"]): c for c in sched_f.get("cycles", [])}
+        tot_p = 0
+        for tf in range(1, tr_f + 1):
+            cf = by_t_f.get(tf)
+            cdur = dur_fac["MEM"]
+            if cf:
+                for opf in cf.get("alloc", []):
+                    k_f = opf.get("op")
+                    if k_f == "INIT":
+                        cdur = max(cdur, dur_fac["IO"])
+                    elif k_f == "RAW_T":
+                        cdur = max(cdur, dur_fac["INJ"])
+                for opf in cf.get("ppms", []):
+                    sf = set((opf.get("pauli") or {}).keys()) | set((opf.get("cond_pauli") or {}).keys())
+                    cdur = max(cdur, dur_fac["PPM_IN"] if len(sf) <= 1 else dur_fac["PPM_X"])
+                if cf.get("meas"):
+                    cdur = max(cdur, dur_fac["IO"])
+            tot_p += cdur
+        return tot_p
+
+    fac_t_run_phys: Dict[str, int] = {
+        str(fac["id"]): _factory_t_run_phys(fac) for fac in dag.get("factories", [])
+    }
+    batches_map = {str(b["batch_id"]): b for b in dag.get("batches", [])}
+    feeders_by_to: Dict[str, List[str]] = defaultdict(list)
+    for lnk in dag.get("inter_stage_links", []):
+        feeders_by_to[str(lnk["to_batch"])].append(str(lnk["from_batch"]))
+    earliest_td_cache: Dict[str, int] = {}
+
+    def _earliest_td(bid: str) -> int:
+        if bid in earliest_td_cache:
+            return earliest_td_cache[bid]
+        bobj = batches_map.get(bid)
+        if not bobj:
+            return 1
+        trp = fac_t_run_phys.get(str(bobj["factory_id"]), 0)
+        max_in = max((_earliest_td(fb) for fb in feeders_by_to.get(bid, [])), default=0)
+        res = (max_in + trp) if trp > 0 else max(1, max_in)
+        earliest_td_cache[bid] = res
+        return res
+
+    if not zero_cycle1_done:
+        for bid in batches_map:
+            _earliest_td(bid)
+
     all_qubits: List[str] = list(_flatten_io(comp["io_qubits"]))
     seen_q: Set[str] = set(all_qubits)
     for cyc in comp["cycles"]:
@@ -441,6 +492,12 @@ def _emit_physical_timeline(
     for cyc in comp["cycles"]:
         ct = int(cyc["t"])
         t0 = prev_end + 1
+        if not zero_cycle1_done:
+            for op in cyc.get("alloc", []):
+                if op.get("op") == "MAGIC_IN":
+                    bid_op = str(op["batch_id"])
+                    if bid_op in earliest_td_cache:
+                        t0 = max(t0, earliest_td_cache[bid_op] + 1)
         for op in cyc.get("pre_clif", []):
             t0 = max(t0, _cond_ready(op.get("cond")))
         for op in cyc.get("post_clif", []):
@@ -528,11 +585,33 @@ def _emit_physical_timeline(
         prev_end = max(t0 + cycle_min - 1, max_op_end)
 
     for b in dag.get("batches", []):
-        bid = b["batch_id"]
-        if bid in batch_first_use_tick:
-            b["t_done_phys"] = max(0 if zero_cycle1_done else 1, batch_first_use_tick[bid] - 1)
+        bid = str(b["batch_id"])
+        if zero_cycle1_done:
+            if bid in batch_first_use_tick:
+                b["t_done_phys"] = max(0, batch_first_use_tick[bid] - 1)
+            else:
+                b["t_done_phys"] = max(1, int(b["t_done"]) * default_d_mem)
         else:
-            b["t_done_phys"] = max(1, int(b["t_done"]) * default_d_mem)
+            min_td = earliest_td_cache.get(bid, 1)
+            if bid in batch_first_use_tick:
+                b["t_done_phys"] = max(min_td, batch_first_use_tick[bid] - 1)
+            else:
+                b["t_done_phys"] = max(min_td, int(b["t_done"]) * default_d_mem)
+
+    if not zero_cycle1_done:
+        for _ in range(len(batches_map) + 1):
+            changed = False
+            for lnk in dag.get("inter_stage_links", []):
+                fb, tb = str(lnk["from_batch"]), str(lnk["to_batch"])
+                if fb in batches_map and tb in batches_map:
+                    tb_f = str(batches_map[tb]["factory_id"])
+                    tr_to = fac_t_run_phys.get(tb_f, 0)
+                    req_to = int(batches_map[fb]["t_done_phys"]) + tr_to
+                    if int(batches_map[tb]["t_done_phys"]) < req_to:
+                        batches_map[tb]["t_done_phys"] = req_to
+                        changed = True
+            if not changed:
+                break
 
     comp["physical"] = {
         "card_digest": compute_card["card_digest"],
@@ -915,3 +994,219 @@ def lift_schedule_with_factory_card(
         zero_cycle1_done=True,
         interface_label=None,
     )
+
+
+def lift_hybrid_gross_surface(
+    comp_in: Dict[str, Any],
+    dag_in: Dict[str, Any],
+    compute_card: Dict[str, Any],
+    storage_card: Dict[str, Any],
+    contract: Dict[str, Any],
+    *,
+    board: str = "measured",
+    auto_l0: bool = True,
+    l0_factory: Optional[Dict[str, Any]] = None,
+    factory_dir: Optional[Path] = None,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Minimal Iteration-1 Two-Card Hybrid Lifter (F37, Claim I2').
+
+    Packs persistent `io_qubits` onto compressed `role="storage"` blocks of `storage_card`
+    (up to k_S logical qubits per storage block, continuously charged MEM_S over full life),
+    keeps dynamic magic/scratch on `role="compute"` blocks of `compute_card`, and emits explicit
+    `transfers` (`IO_S + IO_C + PPM_X_C`, staggered sequentially on each storage block) just before
+    each storage qubit's first active operation!
+    """
+    comp, dag = lift_schedule(
+        comp_in, dag_in, compute_card, contract,
+        board=board, auto_l0=auto_l0, l0_factory=l0_factory, factory_dir=factory_dir,
+    )
+    s_prims = {p["primitive"]: p for p in storage_card["primitives"]}
+    c_prims = {p["primitive"]: p for p in compute_card["primitives"]}
+    k_s = int(storage_card["block"]["k"])
+    d_io_s = int(s_prims["IO"]["duration_ticks"])
+    d_io_c = int(c_prims["IO"]["duration_ticks"])
+    d_ppm_x = int(c_prims["PPM_X"]["duration_ticks"])
+    d_xfer = max(d_io_s, d_io_c) + d_ppm_x
+
+    io_list = list(_flatten_io(comp["io_qubits"]))
+    first_use_cyc_idx: Dict[str, int] = {}
+    for c_i, cyc in enumerate(comp["cycles"]):
+        touched: Set[str] = set()
+        for op in cyc.get("ppms", []):
+            touched.update(str(q) for q in (op.get("pauli") or {}).keys())
+            touched.update(str(q) for q in (op.get("cond_pauli") or {}).keys())
+        for op in cyc.get("meas", []):
+            touched.add(str(op["q"]))
+        for q in touched:
+            if q in io_list and q not in first_use_cyc_idx:
+                first_use_cyc_idx[q] = c_i
+
+    # Order persistent qubits by first use so staggered transfers start cleanly
+    io_ordered = sorted(io_list, key=lambda q: (first_use_cyc_idx.get(q, 10**9), q))
+    blocks: Dict[str, Dict[str, Any]] = {}
+    q_to_block: Dict[str, Dict[str, Any]] = {}
+    stor_free_tick: Dict[str, int] = {}
+
+    # Pack io_ordered onto role="storage" blocks up to k_s slots per block
+    stor_slot_of_q: Dict[str, Tuple[str, int]] = {}
+    comp_stage_of_q: Dict[str, Tuple[str, int]] = {}
+    n_stor_blks = max(1, (len(io_ordered) + k_s - 1) // k_s)
+    for b_idx in range(n_stor_blks):
+        sb = f"s{b_idx}"
+        blocks[sb] = {"role": "storage", "coord": [-b_idx - 1, 0]}
+        stor_free_tick[sb] = 1
+    next_comp_idx = 0
+    for idx_q, q in enumerate(io_ordered):
+        sb = f"s{idx_q // k_s}"
+        ss = idx_q % k_s
+        q_to_block[q] = {"block": sb, "slot": ss}
+        stor_slot_of_q[q] = (sb, ss)
+        cb = f"c_io_{next_comp_idx}"
+        next_comp_idx += 1
+        blocks[cb] = {"role": "compute", "coord": [next_comp_idx, 0]}
+        comp_stage_of_q[q] = (cb, 0)
+
+    # Dynamic alloc qubits directly on compute blocks
+    for cyc in comp["cycles"]:
+        for op in cyc.get("alloc", []):
+            qs = [str(x) for x in op["qubits"]] if "qubits" in op else [str(op["q"])]
+            for q in qs:
+                if q not in q_to_block:
+                    cb = f"c_dyn_{next_comp_idx}"
+                    next_comp_idx += 1
+                    blocks[cb] = {"role": "compute", "coord": [next_comp_idx, 0]}
+                    q_to_block[q] = {"block": cb, "slot": 0}
+
+    # Schedule non-overlapping transfers S -> C and shift cycle_start_tick / ppm_ops if needed
+    transfers: List[Dict[str, Any]] = []
+    q_ready_tick: Dict[str, int] = {}
+    for q in io_ordered:
+        sb, ss = stor_slot_of_q[q]
+        cb, cs = comp_stage_of_q[q]
+        tx = stor_free_tick[sb]
+        stor_free_tick[sb] = tx + max(d_io_s, d_io_c) + 1
+        transfers.append({
+            "q": q,
+            "from_block": sb,
+            "from_slot": ss,
+            "to_block": cb,
+            "to_slot": cs,
+            "t_start": tx,
+            "routing_tiles": [f"xfer_tile_{q}"],
+        })
+        q_ready_tick[q] = tx + d_xfer
+
+    # Shift cycle timings forward cleanly so every cycle starts AFTER required qubit transfers finish AND maintains order & latency
+    c_prims = {p["primitive"]: p for p in compute_card["primitives"]}
+    ell = int(contract["reaction_latency_ticks"])
+    d_mem_c = int(c_prims["MEM"]["duration_ticks"])
+    d_ppm_in_c = int(c_prims["PPM_IN"]["duration_ticks"])
+    d_ppm_x_c = int(c_prims["PPM_X"]["duration_ticks"])
+    d_inj_c = int(c_prims["INJ"]["duration_ticks"])
+    d_io_c2 = int(c_prims["IO"]["duration_ticks"])
+
+    orig_starts = comp["physical"]["cycle_start_tick"]
+    orig_ppms = comp["physical"]["ppm_ops"]
+    bit_meas_tick: Dict[str, int] = {}
+    new_starts: Dict[str, int] = {}
+    new_ppms: Dict[str, List[Dict[str, Any]]] = {}
+    batches_map = {str(b["batch_id"]): b for b in dag.get("batches", [])}
+    batch_first_use_new: Dict[str, int] = {}
+    prev_end = 0
+
+    for cyc in comp["cycles"]:
+        ct = str(cyc["t"])
+        t0 = max(prev_end + 1, int(orig_starts[ct]))
+        for op in cyc.get("alloc", []):
+            if op.get("op") == "MAGIC_IN":
+                bid = str(op["batch_id"])
+                if bid in batches_map:
+                    t0 = max(t0, int(batches_map[bid]["t_done_phys"]) + 1)
+        for op in cyc.get("pre_clif", []):
+            for v in _expr_vars(op.get("cond")):
+                t0 = max(t0, bit_meas_tick[v] + ell + 1)
+        for op in cyc.get("ppms", []):
+            supp = list((op.get("pauli") or {}).keys()) + list((op.get("cond_pauli") or {}).keys())
+            for sq in supp:
+                if sq in q_ready_tick:
+                    t0 = max(t0, q_ready_tick[sq] + 1)
+        for op in cyc.get("meas", []):
+            if str(op["q"]) in q_ready_tick:
+                t0 = max(t0, q_ready_tick[str(op["q"])] + 1)
+
+        new_starts[ct] = t0
+        block_busy: Dict[str, int] = {}
+        max_op_end = t0
+        for op in cyc.get("alloc", []):
+            kind = op["op"]
+            if kind == "MAGIC_IN":
+                bid = str(op["batch_id"])
+                batch_first_use_new.setdefault(bid, t0)
+                continue
+            qs = [str(x) for x in op["qubits"]] if "qubits" in op else [str(op["q"])]
+            dur_a = d_inj_c if kind == "RAW_T" else d_io_c2
+            a_end = t0 + dur_a - 1
+            for q in qs:
+                b = q_to_block[q]["block"]
+                block_busy[b] = max(block_busy.get(b, t0 - 1), a_end)
+            max_op_end = max(max_op_end, a_end)
+
+        c_ppm_list: List[Dict[str, Any]] = []
+        for idx_p, op in enumerate(cyc.get("ppms", [])):
+            pt0 = t0
+            for v in _expr_vars(op.get("cond")):
+                pt0 = max(pt0, bit_meas_tick[v] + ell + 1)
+            for _, ent in (op.get("cond_pauli") or {}).items():
+                for v in _expr_vars(ent.get("cond")):
+                    pt0 = max(pt0, bit_meas_tick[v] + ell + 1)
+            supp_q = [str(x) for x in (list((op.get("pauli") or {}).keys()) + list((op.get("cond_pauli") or {}).keys()))]
+            supp_b = {comp_stage_of_q[q][0] if q in comp_stage_of_q else q_to_block[q]["block"] for q in supp_q}
+            for b in supp_b:
+                if b in block_busy:
+                    pt0 = max(pt0, block_busy[b] + 1)
+            if len(supp_b) <= 1:
+                pt1 = pt0 + d_ppm_in_c - 1
+                c_ppm_list.append({"t_start": pt0})
+            else:
+                pt1 = pt0 + d_ppm_x_c - 1
+                c_ppm_list.append({"t_start": pt0, "routing_tiles": [f"htile_c{ct}_p{idx_p}"]})
+            for b in supp_b:
+                block_busy[b] = pt1
+            bit_meas_tick[str(op["out"])] = pt1
+            max_op_end = max(max_op_end, pt1)
+        if c_ppm_list:
+            new_ppms[ct] = c_ppm_list
+
+        for op in cyc.get("post_clif", []):
+            for v in _expr_vars(op.get("cond")):
+                max_op_end = max(max_op_end, bit_meas_tick[v] + ell + 1)
+
+        has_pre = bool(cyc.get("ppms") or cyc.get("alloc"))
+        meas_list = cyc.get("meas", [])
+        if meas_list:
+            mt0 = (max_op_end + 1) if has_pre else t0
+            for op in meas_list:
+                for v in _expr_vars(op.get("cond")):
+                    mt0 = max(mt0, bit_meas_tick[v] + ell + 1)
+            mt1 = mt0 + d_io_c2 - 1
+            for op in meas_list:
+                bit_meas_tick[str(op["out"])] = mt1
+            max_op_end = max(max_op_end, mt1)
+
+        prev_end = max(t0 + d_mem_c - 1, max_op_end)
+
+    for b in dag.get("batches", []):
+        bid = str(b["batch_id"])
+        if bid in batch_first_use_new:
+            b["t_done_phys"] = max(int(b["t_done_phys"]), batch_first_use_new[bid] - 1)
+
+    comp["physical"] = {
+        "card_digest": compute_card["card_digest"],
+        "storage_card_digest": storage_card["card_digest"],
+        "blocks": blocks,
+        "qubit_to_block": q_to_block,
+        "transfers": transfers,
+        "cycle_start_tick": new_starts,
+        "ppm_ops": new_ppms,
+    }
+    return comp, dag
