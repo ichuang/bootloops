@@ -2,6 +2,14 @@
 
 ## Unreleased (feat/rs-over-bb-for-uhr-ftqc-2026-12-17)
 
+- 2026-12-18. Added `ftqc_compose/rs_concat_card.py`, the RS-over-gross `grs_qudit` concat-card
+  exporter: GF(2^11) GRS outer spec with Cauchy `beta_hat`, the frozen `rs_round_schedule`
+  generator in the referee's `rs_over_gross` format, the exact ERR-7 fallback bound (nu-mixed or
+  Tier 1; flat or, informationally, [W] Claim 4 cat tails), the ERR-7 cap rule, and
+  declared-component stubs. `MEM` only; `IO` is 1 and not priced. Tests in
+  `test_rs_concat_card.py`, including exact agreement with the competition referee when its
+  checkout is present.
+
 - 2026-12-17. Added `ftqc_compose/yoke_bus.py`, grid Litinski-bus merged codes for w-patch Z and X
   products, linear and on a fixed w x w array, with a product-only audit and the exact merged
   distance. Added `ftqc_compose/concat_card.py`: padded yoke-check and patch-window contexts,

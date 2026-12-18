@@ -942,3 +942,41 @@ The CLI is `python3 -m ftqc_compose.concat_card export|time ...`. `stim_oracle_y
 uncertified Stim and PyMatching epoch oracle; it needs `uv run --with stim --with pymatching
 --with numpy`. At w=4, d=3 and p=1e-3 the Peierls component bounds saturate, so the card's
 bound is 1.
+
+## Composed RS-over-gross storage cards (`concat-rs-over-gross`, `uhr-ftqc-concat-card-v1`)
+
+`rs_concat_card.py` exports a `grs_qudit` concat card: an `m x n` grid of gross blocks whose
+`m-2` data rows each hold one `[[n, n-2(d-1), d]]` GRS codeword over GF(2^11) (`t^11+t^2+1`), with
+`11 (m-2) (n-2(d-1))` logical qubits. The card certifies `MEM` per outer round of the module.
+`IO` is carried as the trivial value 1 and marked "not priced".
+
+- **`grs_outer_spec`** sets `v_x = 1` and the standard dual multipliers `v_z`. It uses a Cauchy
+  `beta_hat` (`M x (d-1)`, every square minor nonzero) and the normal self-dual basis generated
+  by 97. The card never fixes `nu`: the referee draws it after the freeze.
+- **`rs_round_schedule`** is the frozen generator. It emits the referee's `rs_over_gross` event
+  lists for one outer round of one codeword:
+  - the static part: the block's 6 tau_ZZ of teleports, then idle for the worst-case rounds of
+    the other `m-3` data rows;
+  - per sector, `L = d-1+M` serial checks. Each check has a cat slot of `T` tries while every
+    block idles, then one qudit XX/ZZ consumption per block.
+
+  Combination checks and their cats follow the last regular consumption (H-sep, H-late). The
+  duration is the capped worst case `D = (m-2)(6 tau_ZZ + R_cap (A_X + A_Z))`. Each pricing
+  role (`idle`, `zz`, `teleport`, `cat`) maps to component indices and window counts, so the same
+  generator serves placeholder rates and bound competition cards. One [W] cycle is one contract
+  round, so tau_Meas is 90 ticks.
+- **`rs_fallback_bound`** is the exact ERR-7 referee fallback per outer round per block:
+  - RS-A instance-cover space term with one chain `H` per sector;
+  - cat-exhaustion and round-exhaustion tails;
+  - the time-like term, either nu-mixed `T_att^nu` (`mixing=True`) or Tier 1 `B2 + B1`.
+
+  Cat slots price `eps_try / (1 - eps_try)` with a flat weight tail. `cat_tail="claim4"` gives
+  the [W] Claim 4 tails instead; that value is informational and not referee-recomputable.
+- **`choose_caps`** picks `(T, R_cap)` minimising the uncapped module `eps_MEM` times `D`.
+- **`export_rs_card`** writes `card.json`, `schedule/round.json` and `receipt.json`. It also
+  writes `declared_components/*.json` stubs for component cards that do not exist yet. The digest
+  uses the referee's convention. A missing component price leaves `MEM = "1"`; for a would-be
+  price, call `rs_fallback_bound` with the prices directly.
+
+At [W]'s Table 3 rates the referee fallback is vacuous (`MEM = 1`). The flat cat tail puts the
+first-order cat failure probability into the space term once per cat slot.
