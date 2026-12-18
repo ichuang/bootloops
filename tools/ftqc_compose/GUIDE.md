@@ -903,3 +903,132 @@ For physical syndrome rounds, bypassed rejected ancillas and scheduled CCZ consu
 - **Universal physical clock conservation (`lowering_audit.py`, `compat.py`):** Schedules declare `clock_unit` (`"surface_rounds"` with `clock_kappa = 6` physical ticks per round, or `"physical_ticks"` with `clock_kappa = 1`), producing `D_phys_ticks = clock_kappa * D_ticks` and `V_phys = Q_peak * D_phys_ticks`. Surface-round factories (`SURFACE_ROUND_FACTORY_SCHEMES`) embedded in physical-tick divisions must convert `unit_ticks` by `6x` (`MIXED-CLOCK-FACTORY-UNIT`).
 - **Complete GF(2) transversal-CCZ verification and compiled qLDPC factories (`transversal_ccz_verify.py`, `qldpc_magic_factories.py`):** `verify_css_transversal_ccz` checks the three-tuple support-intersection IFF condition for diagonal transversal `CCZ` (including `[m,1,m]_X` fan-out and swapped 3D tricycle codes) and requires circuit-level `cluster_cert` (`t_cl >= 1`) on `oratomic-5block-ccz` and `compiled_inblock_witness` on `pinnacle-inblock-distill`. Tracks F1–F4 certify multi-block transversal-CNOT distillation (`certify_qldpc_transversal_cnot_distill`), swapped 3D tricycle CCZ + CSS surgery (`certify_qldpc_3d_tricycle_factory`), triorthogonal/GF(2^s)-trace distillation, and `soft-d3-twirled` vs `d0` corner Stage-0 seeds (`C85`–`C94` in `test_depth_and_factory_controls.py`).
 - **UHR non-Clifford gadget extensions (`ftqc_uhr_gadgets`, `concat-rs-uhr`):** `algorithm_cert.py`, `rs_over_bb_gates.py`, and `qldpc_magic_factories.py` integrate `uhr-transversal-cnot-distill` (supporting `uhr_convolved_injection` Stage-0 seeds and `stage2_staged_prep`), `uhr-two-tier-rs-ccz` (supporting $6 \mid k_{\mathrm{in}}$ parallel $GF(2^6)$ GRS lanes, live Tier-1 seed verification, sound Bayes `[8,1,2]_8` postselection, and `unpack_to_inner_uhr` pricing), and `uhr-native-ccz` (`GPRW_64_6_4_2CCZ` and custom asymmetric depth-1 CCZ CSS codes with dual-sector circuit `t_cl >= 1`). See `../ftqc_uhr_gadgets/GUIDE.md`.
+
+## Composed 2D-yoked surface storage cards (`concat-yoked2d`, `uhr-ftqc-concat-card-v1`)
+
+`yoke_bus.py` builds the merged code of a Litinski-bus product measurement on grid connectivity.
+`build_bus_code(d, patch_origins, bus_cells, axis)` merges rotated distance-d patches (global
+checkerboard, patch origins of even parity) with a routing region. A Z-product bus abuts the
+patches' X-type (horizontal) boundaries and is itself bounded by Z-type edges; an X-product bus
+is the transpose. Bus cells that no check of the other type covers are trimmed until none remain;
+otherwise a convex bus corner leaves a weight-one logical. `linear_yoke_bus(w, d, axis)` places the
+patches in a line. `array_yoke_bus(w, d, axis, line, index)` works on the fixed w x w array of
+`array_layout`, with row, col, bicol and birow checks matching `yoked_surface.build_2d_yoked_code`.
+A strip cut along the hook direction is 2d-1 thick (`strip`). At thickness d, the merged code
+distance is d but the circuit distance drops to 2: the bus distance is the length of the
+hook-aligned cut. `audit_yoke_bus` checks commutation and k = w-1. It checks that the product is
+measured and that no proper sub-product (in particular no pair Zbar_1 Zbar_2) is measured, and it
+returns the merged distance from `ftqc_codes.minweight`. `merged_tuple` returns
+`(n_merged, hx_merged, hz_merged, target_ops)`, and `surgery_layers` gives the
+`compile_three_stage_surgery` overrides.
+
+`concat_card.py`:
+
+- **`build_yoke_check_context`** compiles the ERR-5 check super-instance: `r_ext` rounds on each
+  side, `r_pad` Downgrade A padding, and `r_merge >= 2 d_in`. A smaller `r_merge` is refused with
+  `C62-HOOK-DISTANCE-VIOLATION`. Every patch logical is an observable: the outcome, the w-1
+  surviving logicals and, in the axis readout, the product at readout.
+- **`build_patch_window_context`** builds the padded whole-stretch memory window.
+- **`peierls_price`** extracts the contract DEM by exact backward sweep. Each observable gets one
+  `matching_peierls` certificate in its own sector, and the bound is their exact sum. Non-graphlike
+  projections and the Bernoulli MGF under local-stochastic noise are refused.
+- **`yoked_epoch_bound`** is ERR-5. `c2(4) = 90` by enumeration, and the closed form holds for
+  4 | w >= 8; with `tie_coins="fixed"` it uses C(w^2, 2).
+- **`export_yoked2d_card`** writes `card.json`, the competition-format circuits, the witnesses,
+  `schedule/epoch.json.gz` and `receipt.json`, with stage timings in nanoseconds. Each array family
+  is priced on its index-0 member, since translates are isomorphic.
+
+The CLI is `python3 -m ftqc_compose.concat_card export|time ...`. `stim_oracle_yoked.py` is the
+uncertified Stim and PyMatching epoch oracle; it needs `uv run --with stim --with pymatching
+--with numpy`. At w=4, d=3 and p=1e-3 the Peierls component bounds saturate, so the card's
+bound is 1.
+
+**Superseded for competition cards (2026-12-18):** the competition referee refuses
+`export_yoked2d_card` bundles. They predate the referee schema, carry Peierls components, hash a
+digest structure the referee does not compute, and hash gzip bytes. Use `yoked2d_card.py`, below.
+`export_yoked2d_card` stays for the archived Peierls bundles and the `concat_card export` CLI.
+
+### Composed 2D-yoked cards from sampled component cards (`yoked2d_card.py`)
+
+**What it does.** `export_yoked2d_composed_card(out_dir, *, w, d_in, contract, mem_card_dir,
+check_card_dirs={"X": ..., "Z": ...}, epochs=1, r_out=1, memory_windows=None,
+decode_delay_ticks=None, tie_coins="uniform", card_id=None, physical_qubits=None,
+bootloops_commit="unknown")` writes a `uhr-ftqc-concat-card-v1` bundle (`card.json`,
+`schedule/epoch.json`, `receipt.json`) in the format the competition referee
+(`verifier/concat_card.py`) accepts. The outer code is css_gf2 `[[w^2, w^2-4w+2, 4]]`, 4 | w, with
+hard decoding and the ERR-5 abstaining decoder rule. Three components are bound by card digest:
+a surface `MEM` card (k = 1, `d_window = d_in`) and the X and Z yoke-check `PPM_IN` cards from
+`export_yoke_check_card` (k >= w). There are no Peierls components. `read_component_card`
+recomputes each component's digest, without the referee, and refuses an uncertified primitive, a
+wrong role, contract or sector, and a component without a matching `receipt.json`.
+
+The epoch is `r_out` repetitions of four abutting layers (X rows, X columns, Z bi-columns,
+Z bi-rows). Each layer partitions the patches and runs its w checks in parallel, one PPM_IN window
+each. A memory block of L MEM windows follows, so eps_I = 0 and eps_B = L p_MEM. **Epoch rule:**
+L is the smallest integer >= max(1, ceil(decode_delay / D_MEM)) that minimises the exact rate
+B_ep(L) / E(L), with E(L) = T_check + L D_MEM. The decode delay defaults to the contract's
+reaction latency. The rate is strictly quasiconvex, so `choose_memory_windows` uses exponential
+then binary search. The bound is ERR-5 in exact Fractions (`concat_card.yoked_epoch_bound`), with
+eps_chk = max(p_X, p_Z). The card carries upward-rounded decimals and the referee's term names
+`check`, `static_pair`, `static_triple` and `idle`. `IO` is 1 and not priced.
+
+The digest is the referee's §3a structure, `{"card", "files_hashes", "component_digests"}`,
+computed by `rs_concat_card.concat_card_digest`. The schedule is canonical JSON with no compressed
+bytes, and no written file contains a timestamp or timing, so two exports with the same inputs are
+byte-identical.
+
+**When to reach for it.** For any 2D-yoked storage card meant for the competition referee. For the
+analytic Peierls route (archived, refused by the referee) use `concat_card.export_yoked2d_card`.
+For RS over gross use `rs_concat_card.py`.
+
+**What its output means.** `certified_error.MEM` is an upper bound on outer failure over `epochs`
+epochs of the module. It is conditional on H1 inner containment, on each yoke-check card pricing
+every check of its sector, and on parallel layers using disjoint buses (`conditional_on`). The tier
+is the components' tier: anchored components give an anchored (model) card. **A MEM of 1 is a
+vacuous bound, not a failure.** `receipt.json` holds the exact Fractions, the per logical
+qubit-round rate and the epoch-rule probe. The probe holds the rate at L-1, L and L+1.
+
+**Believe it when.** `test_yoked2d_card.py` passes on the w = 4, d_in = 3 grid fixture: the referee
+accepts the card through checks 1-5, its exact bound equals the exporter's Fraction, the digests
+are equal, two exports are byte-identical, and planted corruptions are refused. The plants are an
+understated eps_chk, a component re-certified higher and an edited schedule byte. Each real card
+is assembled and refereed by the campaign script `scripts/build_yoked_card.py`, which repeats the
+parity and determinism checks.
+
+## Composed RS-over-gross storage cards (`concat-rs-over-gross`, `uhr-ftqc-concat-card-v1`)
+
+`rs_concat_card.py` exports a `grs_qudit` concat card: an `m x n` grid of gross blocks whose
+`m-2` data rows each hold one `[[n, n-2(d-1), d]]` GRS codeword over GF(2^11) (`t^11+t^2+1`), with
+`11 (m-2) (n-2(d-1))` logical qubits. The card certifies `MEM` per outer round of the module.
+`IO` is carried as the trivial value 1 and marked "not priced".
+
+- **`grs_outer_spec`** sets `v_x = 1` and the standard dual multipliers `v_z`. It uses a Cauchy
+  `beta_hat` (`M x (d-1)`, every square minor nonzero) and the normal self-dual basis generated
+  by 97. The card never fixes `nu`: the referee draws it after the freeze.
+- **`rs_round_schedule`** is the frozen generator. It emits the referee's `rs_over_gross` event
+  lists for one outer round of one codeword:
+  - the static part: the block's 6 tau_ZZ of teleports, then idle for the worst-case rounds of
+    the other `m-3` data rows;
+  - per sector, `L = d-1+M` serial checks. Each check has a cat slot of `T` tries while every
+    block idles, then one qudit XX/ZZ consumption per block.
+
+  Combination checks and their cats follow the last regular consumption (H-sep, H-late). The
+  duration is the capped worst case `D = (m-2)(6 tau_ZZ + R_cap (A_X + A_Z))`. Each pricing
+  role (`idle`, `zz`, `teleport`, `cat`) maps to component indices and window counts, so the same
+  generator serves placeholder rates and bound competition cards. One [W] cycle is one contract
+  round, so tau_Meas is 90 ticks.
+- **`rs_fallback_bound`** is the exact ERR-7 referee fallback per outer round per block:
+  - RS-A instance-cover space term with one chain `H` per sector;
+  - cat-exhaustion and round-exhaustion tails;
+  - the time-like term, either nu-mixed `T_att^nu` (`mixing=True`) or Tier 1 `B2 + B1`.
+
+  Cat slots price `eps_try / (1 - eps_try)` with a flat weight tail. `cat_tail="claim4"` gives
+  the [W] Claim 4 tails instead; that value is informational and not referee-recomputable.
+- **`choose_caps`** picks `(T, R_cap)` minimising the uncapped module `eps_MEM` times `D`.
+- **`export_rs_card`** writes `card.json`, `schedule/round.json` and `receipt.json`. It also
+  writes `declared_components/*.json` stubs for component cards that do not exist yet. The digest
+  uses the referee's convention. A missing component price leaves `MEM = "1"`; for a would-be
+  price, call `rs_fallback_bound` with the prices directly.
+
+At [W]'s Table 3 rates the referee fallback is vacuous (`MEM = 1`). The flat cat tail puts the
+first-order cat failure probability into the space term once per cat slot.

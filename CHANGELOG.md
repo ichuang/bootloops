@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased (feat/rs-over-bb-for-uhr-ftqc-2026-12-17)
+
+- 2026-12-18. Tests only, from the P9 single-defect mutation audit of `yoke_bus`, `concat_card`,
+  `yoked2d_card`, `rs_concat_card` and `stim_oracle_yoked`: `test_p9_yoke_bus_edges.py`,
+  `test_p9_concat_card_edges.py`, `test_p9_yoked2d_edges.py`, `test_p9_rs_concat_card_edges.py`
+  (each refusal fires with its own tag, accepted boundary values are accepted, consistency
+  guards fire on planted faults) and `test_stim_oracle_yoked.py` (GF(2) solver and minimum-weight
+  tables against brute force, pool builders and the ERR-5 epoch on planted pools; skipped without
+  numpy, stim and pymatching). Known and left as is: `concat_card.circuit_card_text` writes
+  `INSTANCE_END` twice when an instance ends on the last `ZONE_BODY` tick, which no context built
+  by this package does (every builder pads at least `d_in` rounds after the instance).
+
+- 2026-12-18. Added `ftqc_compose/yoked2d_card.py`. `export_yoked2d_composed_card` writes the
+  composed 2D-yoked concat card in the competition referee's format. Its components are a sampled
+  surface `MEM` card and the X and Z yoke-check `PPM_IN` cards, bound by card digest, with no
+  Peierls components. The schedule is the referee's `yoked2d` format, written as canonical JSON.
+  The epoch length is chosen by a stated rule: it minimises the exact ERR-5 rate per tick. The
+  digest is the referee's §3a structure. Tests are in `test_yoked2d_card.py`: the referee accepts
+  the card, the bound and the digest agree exactly, two exports are byte-identical, and planted
+  corruptions are refused. `concat_card.export_yoked2d_card` is unchanged but superseded for
+  competition cards. The referee refuses its bundles: its digest hashes
+  `{"card", "files", "components"}` and gzip bytes, and it binds Peierls components.
+
+- 2026-12-18. Added `ftqc_compose/rs_concat_card.py`, the RS-over-gross `grs_qudit` concat-card
+  exporter: GF(2^11) GRS outer spec with Cauchy `beta_hat`, the frozen `rs_round_schedule`
+  generator in the referee's `rs_over_gross` format, the exact ERR-7 fallback bound (nu-mixed or
+  Tier 1; flat or, informationally, [W] Claim 4 cat tails), the ERR-7 cap rule, and
+  declared-component stubs. `MEM` only; `IO` is 1 and not priced. Tests in
+  `test_rs_concat_card.py`, including exact agreement with the competition referee when its
+  checkout is present.
+
+- 2026-12-17. Added `ftqc_compose/yoke_bus.py`, grid Litinski-bus merged codes for w-patch Z and X
+  products, linear and on a fixed w x w array, with a product-only audit and the exact merged
+  distance. Added `ftqc_compose/concat_card.py`: padded yoke-check and patch-window contexts,
+  sector-union `matching_peierls` pricing, the ERR-5 epoch bound with c2(4) = 90, and the
+  `uhr-ftqc-concat-card-v1` exporter. Added `stim_oracle_yoked.py`, an uncertified Monte Carlo
+  oracle. The `ftqc_uhr_cards` grid adjacency check now binds `ZONE_BODY` only, as the
+  competition referee does.
+
 ## Unreleased (feat/magic-state-factories-for-surface-codes-2026-12-17)
 
 - 2026-12-17. Added `tools/ftqc_priced_cards/factory_card_builder.py` and
