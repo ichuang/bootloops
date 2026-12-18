@@ -562,8 +562,6 @@ def circuit_card_text(tc: TickCircuit) -> str:
     zname = {"ENCODE": "ZONE_ENCODE", "BODY": "ZONE_BODY", "READOUT": "ZONE_READOUT"}
     for z, ops in tc.ticks:
         if z != zone:
-            if zone == "BODY" and body_idx == stop:
-                lines.append("INSTANCE_END")
             lines.append(zname[z])
             zone = z
         if z == "BODY" and body_idx == start:
@@ -575,6 +573,11 @@ def circuit_card_text(tc: TickCircuit) -> str:
             body_idx += 1
             if body_idx == stop:
                 lines.append("INSTANCE_END")
+    if body_idx < stop:
+        raise ConcatCardError(
+            "INSTANCE-UNCLOSED",
+            f"instance [{start}, {stop}) runs past the last ZONE_BODY tick ({body_idx} body ticks)",
+        )
     nm = tc.n_meas()
     for det in tc.detectors:
         lines.append("DETECTOR " + " ".join(f"rec[{r - nm}]" for r in det))
