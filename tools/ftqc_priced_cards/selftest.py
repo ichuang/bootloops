@@ -176,6 +176,9 @@ def main(competition: Path | None = None) -> int:
     print("PASS mixed-distance interface routing and duration")
     if competition is not None:
         _check_interface_export(competition)
+        sys.path.insert(0, str(competition.resolve()))
+        from ftqc_priced_cards.placement_test import run as check_placement
+        check_placement()
 
     # 2. Gross [[144,12,12]] code invariants (seq & interleaved)
     hx, hz, px, pz = _symplectic_logical_pairs()

@@ -2,6 +2,11 @@
 
 ## Unreleased (feat/uhr-price-cards-for-competition-2026-12-15)
 
+- 2026-12-17. Added fixed-start whole-lifetime surface placement for
+  dedicated patches. Existing v1 witnesses can emit one-component
+  controls or a mixed v2 schedule with the original logical trace and
+  actual interface use. The default lifter behavior is unchanged.
+
 - 2026-12-17. Extended the priced-card selftest with exact mixed-distance
   factory and transfer timing controls and an opt-in referee interface
   export check.
