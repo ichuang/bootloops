@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (feat/rs-over-bb-for-uhr-ftqc-2026-12-17)
+
+- 2026-12-17. Added `ftqc_compose/yoke_bus.py`, grid Litinski-bus merged codes for w-patch Z and X
+  products, linear and on a fixed w x w array, with a product-only audit and the exact merged
+  distance. Added `ftqc_compose/concat_card.py`: padded yoke-check and patch-window contexts,
+  sector-union `matching_peierls` pricing, the ERR-5 epoch bound with c2(4) = 90, and the
+  `uhr-ftqc-concat-card-v1` exporter. Added `stim_oracle_yoked.py`, an uncertified Monte Carlo
+  oracle. The `ftqc_uhr_cards` grid adjacency check now binds `ZONE_BODY` only, as the
+  competition referee does.
+
 ## Unreleased (feat/magic-state-factories-for-surface-codes-2026-12-17)
 
 - 2026-12-17. Added `tools/ftqc_priced_cards/factory_card_builder.py` and

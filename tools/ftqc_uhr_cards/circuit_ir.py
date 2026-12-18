@@ -125,7 +125,9 @@ def _validate_and_expand_tick_ops(
                 a, b = qs[idx], qs[idx + 1]
                 if a == b:
                     raise CircuitSpecError("SELF-LOOP-2Q", f"{kind} on same qubit {a}")
-                if connectivity == "grid":
+                # Grid adjacency binds noisy ZONE_BODY gates only, as in the competition
+                # referee (`verifier/card_parser.py`); noiseless Choi ENCODE CXs are exempt.
+                if connectivity == "grid" and zone == "BODY":
                     if grid_coords is None or a not in grid_coords or b not in grid_coords:
                         raise CircuitSpecError("MISSING-GRID-COORDS", f"Grid connectivity missing coords for {a},{b}")
                     xa, ya = grid_coords[a]

@@ -903,3 +903,42 @@ For physical syndrome rounds, bypassed rejected ancillas and scheduled CCZ consu
 - **Universal physical clock conservation (`lowering_audit.py`, `compat.py`):** Schedules declare `clock_unit` (`"surface_rounds"` with `clock_kappa = 6` physical ticks per round, or `"physical_ticks"` with `clock_kappa = 1`), producing `D_phys_ticks = clock_kappa * D_ticks` and `V_phys = Q_peak * D_phys_ticks`. Surface-round factories (`SURFACE_ROUND_FACTORY_SCHEMES`) embedded in physical-tick divisions must convert `unit_ticks` by `6x` (`MIXED-CLOCK-FACTORY-UNIT`).
 - **Complete GF(2) transversal-CCZ verification and compiled qLDPC factories (`transversal_ccz_verify.py`, `qldpc_magic_factories.py`):** `verify_css_transversal_ccz` checks the three-tuple support-intersection IFF condition for diagonal transversal `CCZ` (including `[m,1,m]_X` fan-out and swapped 3D tricycle codes) and requires circuit-level `cluster_cert` (`t_cl >= 1`) on `oratomic-5block-ccz` and `compiled_inblock_witness` on `pinnacle-inblock-distill`. Tracks F1–F4 certify multi-block transversal-CNOT distillation (`certify_qldpc_transversal_cnot_distill`), swapped 3D tricycle CCZ + CSS surgery (`certify_qldpc_3d_tricycle_factory`), triorthogonal/GF(2^s)-trace distillation, and `soft-d3-twirled` vs `d0` corner Stage-0 seeds (`C85`–`C94` in `test_depth_and_factory_controls.py`).
 - **UHR non-Clifford gadget extensions (`ftqc_uhr_gadgets`, `concat-rs-uhr`):** `algorithm_cert.py`, `rs_over_bb_gates.py`, and `qldpc_magic_factories.py` integrate `uhr-transversal-cnot-distill` (supporting `uhr_convolved_injection` Stage-0 seeds and `stage2_staged_prep`), `uhr-two-tier-rs-ccz` (supporting $6 \mid k_{\mathrm{in}}$ parallel $GF(2^6)$ GRS lanes, live Tier-1 seed verification, sound Bayes `[8,1,2]_8` postselection, and `unpack_to_inner_uhr` pricing), and `uhr-native-ccz` (`GPRW_64_6_4_2CCZ` and custom asymmetric depth-1 CCZ CSS codes with dual-sector circuit `t_cl >= 1`). See `../ftqc_uhr_gadgets/GUIDE.md`.
+
+## Composed 2D-yoked surface storage cards (`concat-yoked2d`, `uhr-ftqc-concat-card-v1`)
+
+`yoke_bus.py` builds the merged code of a Litinski-bus product measurement on grid connectivity.
+`build_bus_code(d, patch_origins, bus_cells, axis)` merges rotated distance-d patches (global
+checkerboard, patch origins of even parity) with a routing region. A Z-product bus abuts the
+patches' X-type (horizontal) boundaries and is itself bounded by Z-type edges; an X-product bus
+is the transpose. Bus cells that no check of the other type covers are trimmed until none remain;
+otherwise a convex bus corner leaves a weight-one logical. `linear_yoke_bus(w, d, axis)` places the
+patches in a line. `array_yoke_bus(w, d, axis, line, index)` works on the fixed w x w array of
+`array_layout`, with row, col, bicol and birow checks matching `yoked_surface.build_2d_yoked_code`.
+A strip cut along the hook direction is 2d-1 thick (`strip`). At thickness d, the merged code
+distance is d but the circuit distance drops to 2: the bus distance is the length of the
+hook-aligned cut. `audit_yoke_bus` checks commutation and k = w-1. It checks that the product is
+measured and that no proper sub-product (in particular no pair Zbar_1 Zbar_2) is measured, and it
+returns the merged distance from `ftqc_codes.minweight`. `merged_tuple` returns
+`(n_merged, hx_merged, hz_merged, target_ops)`, and `surgery_layers` gives the
+`compile_three_stage_surgery` overrides.
+
+`concat_card.py`:
+
+- **`build_yoke_check_context`** compiles the ERR-5 check super-instance: `r_ext` rounds on each
+  side, `r_pad` Downgrade A padding, and `r_merge >= 2 d_in`. A smaller `r_merge` is refused with
+  `C62-HOOK-DISTANCE-VIOLATION`. Every patch logical is an observable: the outcome, the w-1
+  surviving logicals and, in the axis readout, the product at readout.
+- **`build_patch_window_context`** builds the padded whole-stretch memory window.
+- **`peierls_price`** extracts the contract DEM by exact backward sweep. Each observable gets one
+  `matching_peierls` certificate in its own sector, and the bound is their exact sum. Non-graphlike
+  projections and the Bernoulli MGF under local-stochastic noise are refused.
+- **`yoked_epoch_bound`** is ERR-5. `c2(4) = 90` by enumeration, and the closed form holds for
+  4 | w >= 8; with `tie_coins="fixed"` it uses C(w^2, 2).
+- **`export_yoked2d_card`** writes `card.json`, the competition-format circuits, the witnesses,
+  `schedule/epoch.json.gz` and `receipt.json`, with stage timings in nanoseconds. Each array family
+  is priced on its index-0 member, since translates are isomorphic.
+
+The CLI is `python3 -m ftqc_compose.concat_card export|time ...`. `stim_oracle_yoked.py` is the
+uncertified Stim and PyMatching epoch oracle; it needs `uv run --with stim --with pymatching
+--with numpy`. At w=4, d=3 and p=1e-3 the Peierls component bounds saturate, so the card's
+bound is 1.
