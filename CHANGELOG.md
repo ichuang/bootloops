@@ -2,6 +2,16 @@
 
 ## Unreleased (feat/rs-over-bb-for-uhr-ftqc-2026-12-17)
 
+- 2026-12-18. Tests only, from the P9 single-defect mutation audit of `yoke_bus`, `concat_card`,
+  `yoked2d_card`, `rs_concat_card` and `stim_oracle_yoked`: `test_p9_yoke_bus_edges.py`,
+  `test_p9_concat_card_edges.py`, `test_p9_yoked2d_edges.py`, `test_p9_rs_concat_card_edges.py`
+  (each refusal fires with its own tag, accepted boundary values are accepted, consistency
+  guards fire on planted faults) and `test_stim_oracle_yoked.py` (GF(2) solver and minimum-weight
+  tables against brute force, pool builders and the ERR-5 epoch on planted pools; skipped without
+  numpy, stim and pymatching). Known and left as is: `concat_card.circuit_card_text` writes
+  `INSTANCE_END` twice when an instance ends on the last `ZONE_BODY` tick, which no context built
+  by this package does (every builder pads at least `d_in` rounds after the instance).
+
 - 2026-12-18. Added `ftqc_compose/yoked2d_card.py`. `export_yoked2d_composed_card` writes the
   composed 2D-yoked concat card in the competition referee's format. Its components are a sampled
   surface `MEM` card and the X and Z yoke-check `PPM_IN` cards, bound by card digest, with no
