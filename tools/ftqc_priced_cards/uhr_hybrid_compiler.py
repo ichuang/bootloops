@@ -193,10 +193,11 @@ def _retime_schedule(
     first_use: Dict[str, int] = {}
     new_starts: Dict[str, int] = {}
     new_ppm_ops: Dict[str, List[Dict[str, Any]]] = {}
+    lead = (min(int(v) for v in starts.values()) - 1) if starts else 0
 
     for cyc in comp2["cycles"]:
         ct = str(cyc["t"])
-        orig_t0 = int(starts[ct])
+        orig_t0 = int(starts[ct]) - lead
         t0 = max(orig_t0 + min_shift, prev_end + 1)
         for op in cyc.get("alloc", []):
             if op.get("op") == "MAGIC_IN":

@@ -489,6 +489,43 @@ class TestUhrHybridCompiler(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incompatible"):
             uhc.compile_matched_surface_control(comp, dag, surf, factory_card=t_fac, factory_mode="single_ccz")
 
+    def test_retime_reclaims_faster_factory_lead(self) -> None:
+        """Verify _retime_schedule reclaims stale factory-lead ticks (kills M11_lead_reclaim_drop)."""
+        surf = _make_surf_card()
+        ccz_fac = {
+            "schema_version": "uhr-ftqc-factory-card-v1",
+            "card_id": "ccz_fac_lead",
+            "card_digest": "e" * 64,
+            "contract": "free/sd/p=1e-3/latency=10",
+            "output_state": {"state_type": "CCZ", "width": 3, "m_F": 1},
+            "duration_ticks": 240,
+            "footprint_qubits": 7931,
+            "output_card": {"card_id": surf["card_id"], "card_digest": surf["card_digest"]},
+        }
+        comp = {
+            "benchmark_id": "lead_reclaim_synth",
+            "io_qubits": {"X": ["a", "b", "c"]},
+            "T_comp": 2,
+            "cycles": [
+                {
+                    "t": 1,
+                    "alloc": [{"op": "MAGIC_IN", "state_type": "CCZ", "batch_id": "b0", "state_idx": 0, "qubits": ["a", "b", "c"]}],
+                    "ppms": [{"op": "PPM", "pauli": {"a": "Z"}, "out": "m0"}],
+                },
+                {
+                    "t": 2,
+                    "ppms": [{"op": "PPM", "pauli": {"a": "Z"}, "out": "m1"}],
+                },
+            ],
+        }
+        _attach_surf_physical(comp, surf, ["a", "b", "c"])
+        # Inject stale 1150-tick factory lead (e.g., from unrecycled L0 factory prior to swap)
+        comp["physical"]["cycle_start_tick"] = {"1": 1151, "2": 1271}
+        dag = {"factories": [{"id": "f0"}], "batches": [{"batch_id": "b0", "factory_id": "f0", "t_done": 0, "t_done_phys": 0}], "inter_stage_links": []}
+        cc, _, _, _ = uhc.compile_matched_surface_control(comp, dag, surf, factory_card=ccz_fac, factory_mode="single_ccz")
+        self.assertEqual(cc["physical"]["cycle_start_tick"]["1"], 241)
+        self.assertEqual(cc["physical"]["cycle_start_tick"]["2"], 361)
+
 
 if __name__ == "__main__":
     unittest.main()
