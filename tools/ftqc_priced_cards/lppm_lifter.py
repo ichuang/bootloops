@@ -404,10 +404,15 @@ def _emit_physical_timeline(
         for label, table in prims.items()
     }
 
-    fac_label_e = "fac" if hybrid else next(iter(prims))
+    # REVERIFY_V2_CAUSAL_PATCH
+    fac_label_e = "fac" if (hybrid and "fac" in durations) else ("cpu" if "cpu" in durations else next(iter(durations)))
     dur_fac = durations[fac_label_e]
 
     def _factory_t_run_phys(fac_obj: Dict[str, Any]) -> int:
+        if "factory_card" in fac_obj:
+            fc_lbl = str(fac_obj["factory_card"])
+            if fc_lbl in cards and "duration_ticks" in cards[fc_lbl]:
+                return int(cards[fc_lbl]["duration_ticks"])
         sched_f = fac_obj.get("schedule") or {}
         tr_f = int(sched_f.get("T_run", 1))
         by_t_f = {int(c["t"]): c for c in sched_f.get("cycles", [])}
@@ -712,7 +717,7 @@ def lift_schedule(
         hybrid=hybrid,
         contract=contract,
         default_d_mem=fac_d_mem,
-        zero_cycle1_done=hybrid,
+        zero_cycle1_done=False,
         interface_label="f2c" if hybrid else None,
     )
 
@@ -845,7 +850,7 @@ def lift_schedule_with_factory_card(
             hybrid=True,
             contract=contract,
             default_d_mem=int(prims[out_label]["MEM"]["duration_ticks"]),
-            zero_cycle1_done=True,
+            zero_cycle1_done=False,
             interface_label=iface_label,
         )
 
@@ -991,7 +996,7 @@ def lift_schedule_with_factory_card(
         hybrid=True,
         contract=contract,
         default_d_mem=cpu_d_mem,
-        zero_cycle1_done=True,
+        zero_cycle1_done=False,
         interface_label=None,
     )
 
