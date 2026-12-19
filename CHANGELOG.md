@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (feat/uhr-competition-entries-2026-12-19)
+
+### Added
+- `tools/ftqc_priced_cards/uhr_hybrid_compiler.py` (zero float, zero `ast.Div`): `compile_matched_surface_control`, `compute_comp_waveform`, `compile_uhr_storage_hybrid` (exact prefix/suffix peak-clearance valley placement with transfer-spike tracking and `blk_freed_at` late-transfer extension), `compile_slot0_zz_hybrid` (`H`-conjugated `pre_clif`-append / `post_clif`-prepend with same-cycle shared-qubit collision guard), and `build_m03_theta_column_comp` (45-cycle Keccak-f[25] sharing `C`/`D`/`B`). Unit/P0-P6 suite in `uhr_hybrid_compiler_test.py` wired into `selftest.py`.
+- `tools/ftqc_uhr_cards/competition_export.py`: `_reduce_coset_weight_multistart` and `export_uhr_surface_multislot_interface_card` emitting strict-`v2` multi-slot `ZZ` interface cards with shared `maps/{A,B}.json` and exact equal `footprint_qubits`/`duration_ticks` across all `3*k` contexts. Structural test added to `tools/ftqc_uhr_cards/tests/test_competition_export.py`.
+
 ## Unreleased (feat/rs-over-bb-for-uhr-ftqc-2026-12-17)
 
 ### Fixed

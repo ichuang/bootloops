@@ -595,5 +595,29 @@ class TestCompetitionExport(unittest.TestCase):
             self.assertLess(rep_ad["primitives"]["PPM_X"]["footprint_qubits"], 1500)
 
 
+    def test_multislot_interface_export(self) -> None:
+        c_bb = self.tmp.joinpath("bb144_ms_party")
+        ce.export_uhr_component_card(
+            "BB144", c_bb, card_id="bb144_ms_party",
+            d_window=3, ppm_in_m_layers=2, include_ppm_in=True, include_ppm_x=False,
+            r_merge=3, target_shots=100, allow_placeholder_decoder=True,
+        )
+        c_ms = self.tmp.joinpath("iface_bb144_m2_surf3")
+        info = ce.export_uhr_surface_multislot_interface_card(
+            c_bb, self.surf3, c_ms,
+            card_id="iface_bb144_m2_surf3",
+            slots_a=(0, 1), slot_b=0,
+            m_layers=2, r_merge=3, c_links=2,
+            target_shots=100, allow_placeholder_decoder=True,
+        )
+        self.assertEqual(info["n_contexts"], 6)
+        v_ms = _run_verify(c_ms, "--party-card-a", str(c_bb), "--party-card-b", str(self.surf3))
+        self.assertEqual(v_ms.returncode, 0, msg=v_ms.stdout + v_ms.stderr)
+        card = ce.load_json_strict(c_ms.joinpath("card.json"), allow_floats=False)
+        prim = card["primitives"][0]
+        self.assertEqual(len(prim["contexts"]), 6)
+        self.assertEqual(prim["operator_classes"]["A"][0]["slots"], [0, 1])
+
+
 if __name__ == "__main__":
     unittest.main()

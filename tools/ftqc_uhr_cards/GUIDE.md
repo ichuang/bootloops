@@ -39,3 +39,13 @@ make
 - Non-deterministic detectors or wrong split Pauli frames fail `backward_sweep` (`BACKWARD-NONDET`) and `SignedTableau`.
 - Sliding-window decoding with `w_buf < Delta_t_max` fails explicitly (`REFUSE [C3-BUFFER-VIOLATION]`).
 - Local-corner `ps_radius < 3` (X) or `< 4` (Z) fails (`INVALID-PS-RADIUS`); correlated Stage-1 inputs fail (`CORRELATED-STAGE1-FORBIDDEN`); wrong twirl gates fail (`INVALID-MAGIC-TWIRL`).
+
+## Multi-Slot UHR–Surface Interface Export
+
+`competition_export.py` provides `export_uhr_surface_multislot_interface_card` (with
+multi-start coset reduction `_reduce_coset_weight_multistart`) to emit strict-`v2`
+`uhr-ftqc-interface-v1` cards certifying `ZZ` across multiple logical slots `slots_a`
+using a single shared `maps/{A,B}.json`. All `3 * |slots_a|` contexts are padded to
+exact equal `footprint_qubits` (via disconnected `RX`/`MX` ancillas inside
+`INSTANCE_START..INSTANCE_END`) and exact equal `duration_ticks` (via trailing idle
+ticks), satisfying `verify_card.py` cross-context equality checks.
