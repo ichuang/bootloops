@@ -1700,10 +1700,10 @@ def export_uhr_component_card(
     eff_ppm_x_m = d_win if ppm_x_m_layers is None else _require_int(ppm_x_m_layers, "ppm_x_m_layers")
     if eff_r_merge < d_win:
         raise ValueError(f"r_merge={eff_r_merge} must be >= d_window={d_win}")
-    if include_ppm_in and eff_ppm_in_m < d_win:
-        raise ValueError(f"ppm_in_m_layers={eff_ppm_in_m} must be >= d_window={d_win}")
-    if include_ppm_x and eff_ppm_x_m < d_win:
-        raise ValueError(f"ppm_x_m_layers={eff_ppm_x_m} must be >= d_window={d_win}")
+    if include_ppm_in and eff_ppm_in_m < 2:
+        raise ValueError(f"ppm_in_m_layers={eff_ppm_in_m} must be >= 2")
+    if include_ppm_x and eff_ppm_x_m < 2:
+        raise ValueError(f"ppm_x_m_layers={eff_ppm_x_m} must be >= 2")
 
     cdir = Path(out_dir)
     if cdir.exists():

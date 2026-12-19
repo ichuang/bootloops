@@ -294,7 +294,7 @@ class TestCompetitionExport(unittest.TestCase):
         with self.assertRaises(ValueError):
             ce.export_uhr_component_card("Surf3", self.tmp.joinpath("bad_m"), r_merge=2, allow_placeholder_decoder=True)
         with self.assertRaises(ValueError):
-            ce.export_uhr_component_card("Surf3", self.tmp.joinpath("bad_ml"), ppm_in_m_layers=2, allow_placeholder_decoder=True)
+            ce.export_uhr_component_card("Surf3", self.tmp.joinpath("bad_ml"), ppm_in_m_layers=1, allow_placeholder_decoder=True)
 
     def test_p2_noiseless_zero_fires_and_zero_obs_errors(self) -> None:
         for cdir in (self.surf3, self.steane, self.iface_s3_s3, self.iface_st_s3):
@@ -565,6 +565,34 @@ class TestCompetitionExport(unittest.TestCase):
         self.assertEqual(r2.returncode, 0, msg=r2.stdout + r2.stderr)
         v = _run_verify(cli_if, "--party-card-a", str(cli_a), "--party-card-b", str(cli_a))
         self.assertEqual(v.returncode, 0, msg=v.stdout + v.stderr)
+
+
+    def test_v21_compact_adapter_and_ppm_in(self) -> None:
+        comp_root = Path.home() / "work/uhr-competition-price-cards-2026-12-18/comp"
+        gross = comp_root / "cards/gross_144_12_12_interleaved_free_measured"
+        surf19 = comp_root / "cards/surface_d19_free_measured"
+        c_bb = self.tmp.joinpath("bb144_compact_m3")
+        ce.export_uhr_component_card(
+            "BB144", c_bb, card_id="bb144_compact_m3",
+            ppm_in_m_layers=3, include_ppm_in=True, include_ppm_x=False,
+            target_shots=100, allow_placeholder_decoder=True,
+        )
+        v_bb = _run_verify(c_bb)
+        self.assertEqual(v_bb.returncode, 0, msg=v_bb.stdout + v_bb.stderr)
+        rep_bb = json.loads(v_bb.stdout)
+        self.assertEqual(rep_bb["primitives"]["PPM_IN"]["min_fault_witness_weight"], 12)
+        if gross.is_dir() and surf19.is_dir():
+            c_ad = self.tmp.joinpath("gross_d19_adapter_c12_m2")
+            ce.export_uhr_surface_interface_card(
+                gross, surf19, c_ad, card_id="gross_d19_adapter_c12_m2",
+                m_layers=2, r_merge=12, c_links=12,
+                target_shots=100, allow_placeholder_decoder=True,
+            )
+            v_ad = _run_verify(c_ad, "--party-card-a", str(gross), "--party-card-b", str(surf19))
+            self.assertEqual(v_ad.returncode, 0, msg=v_ad.stdout + v_ad.stderr)
+            rep_ad = json.loads(v_ad.stdout)
+            self.assertEqual(rep_ad["primitives"]["PPM_X"]["min_fault_witness_weight"], 12)
+            self.assertLess(rep_ad["primitives"]["PPM_X"]["footprint_qubits"], 1500)
 
 
 if __name__ == "__main__":
