@@ -395,6 +395,40 @@ class TestUhrHybridCompiler(unittest.TestCase):
                 surf, uhr, iface_319, ["p0", "p1"], factory_mode="none",
             )
 
+    def test_m08b_post_shift_no_free(self) -> None:
+        """Verify last-on-block transfer credits freeing the UHR block (post_shift = fp_s - fp_u, kills M08b)."""
+        surf = _make_surf_card(fp=721)
+        uhr = _make_uhr_card(k=4, fp=576)
+        iface = _make_iface_card(uhr, surf, slots_a=(0, 1), dur=254, fp=1640)
+        # V1 [1..4]: 0 extra; S [5..9]: 4 extra (+2884); V2 [10..13]: 2 extra (+1442); use [14]: p0, p1
+        cy = [{"t": i, "ppms": [{"op": "PPM", "pauli": {"a0": "Z", "a1": "Z"}, "out": f"m{i}"}]} for i in range(1, 15)]
+        cy[0]["alloc"] = [{"op": "INIT", "q": "a0"}, {"op": "INIT", "q": "a1"}]
+        cy[4]["alloc"] = [{"op": "INIT", "q": f"s{i}"} for i in range(4)]
+        cy[8]["meas"] = [
+            {"op": "MEAS_1Q", "q": "s2", "basis": "X", "out": "ms2"},
+            {"op": "MEAS_1Q", "q": "s3", "basis": "X", "out": "ms3"},
+        ]
+        cy[13]["meas"] = [
+            {"op": "MEAS_1Q", "q": "s0", "basis": "X", "out": "ms0"},
+            {"op": "MEAS_1Q", "q": "s1", "basis": "X", "out": "ms1"},
+        ]
+        cy[13]["ppms"].extend([
+            {"op": "PPM", "pauli": {"p0": "Z", "a0": "Z"}, "out": "u0"},
+            {"op": "PPM", "pauli": {"p1": "Z", "a1": "Z"}, "out": "u1"},
+        ])
+        all_q = ["p0", "p1", "a0", "a1", "s0", "s1", "s2", "s3"]
+        comp = _attach_surf_physical(
+            {"benchmark_id": "m08b_kill", "io_qubits": {"X": ["p0", "p1"]}, "T_comp": len(cy), "cycles": cy},
+            surf, all_q,
+        )
+        ch, _, cards, _ = uhc.compile_uhr_storage_hybrid(
+            comp, {"factories": [], "batches": [], "inter_stage_links": []},
+            surf, uhr, iface, ["p0", "p1"], factory_mode="none",
+        )
+        xfs = [(x["q"], x["t_start"]) for x in ch["physical"]["transfers"]]
+        self.assertEqual(xfs, [("p1", 185), ("p0", 1385)])
+        self.assertEqual(_dense_peak_with_transfers(ch, cards)[0], 5821)
+
     def test_p5_causal_shift_guard(self) -> None:
         comp = {
             "cycles": [{"t": 1, "alloc": [{"op": "MAGIC_IN", "batch_id": "b1"}]}],
