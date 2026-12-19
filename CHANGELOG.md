@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (B3)
+
+Added a single-sheet CSS Z adapter and small graph tests.
+
+
 ## Unreleased (feat/rs-over-bb-for-uhr-ftqc-2026-12-17)
 
 ### Fixed

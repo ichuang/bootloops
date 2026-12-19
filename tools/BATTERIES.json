@@ -149,6 +149,10 @@
     "cmd": "python3 tools/ftqc_qldpc_msd/selftest.py",
     "cwd": "root"
   },
+  "genecs_adapter_bridges_2026_12_18": {
+    "cmd": "python3 -B tools/genecs_adapter_bridges_2026_12_18/selftest.py",
+    "cwd": "root"
+  },
   "ftqc_uhr_cards": {
     "cmd": "python3 -B tools/ftqc_uhr_cards/selftest.py",
     "cwd": "root"
