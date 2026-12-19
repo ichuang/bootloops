@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-18
+
+Added a standalone Z-bridge graph analyzer with exact terminal cuts, bounded exhaustive expansion search and rational spectral intervals. Existing builders are unchanged.
+
 ## Unreleased (feat/rs-over-bb-for-uhr-ftqc-2026-12-17)
 
 ### Fixed
