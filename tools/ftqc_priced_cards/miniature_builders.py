@@ -154,6 +154,88 @@ def _gf16_mul_const(u: int, v: int) -> int:
     return (p ^ wq) | ((r ^ p) << 2)
 
 
+def build_m03_parallel(repo_root: Optional[Path] = None) -> Prog:
+    """Wave-parallel Keccak-f[25] round 0: factor theta via column parities and run all 25 Chi Toffolis concurrently."""
+    del repo_root
+    io = {"X": [f"x{i}" for i in range(25)], "Y": [f"y{i}" for i in range(25)]}
+    prog = Prog(io, prefix="_")
+    xs = [prog.io[f"x{i}"] for i in range(25)]
+    ys = [prog.io[f"y{i}"] for i in range(25)]
+
+    def idx(x: int, y: int) -> int:
+        return 5 * y + x
+
+    # Step 1: 5 disjoint column parities C[x] = XOR_y x_{x,y}
+    C = [prog.copy_new(P(*[xs[idx(x, y)] for y in range(5)])) for x in range(5)]
+    # Step 2: D[x] = C[x-1] ^ C[x+1], then fan each D[x] into 5 zero-init copies simultaneously
+    D = [prog.copy_new(P(C[(x - 1) % 5], C[(x + 1) % 5])) for x in range(5)]
+    t_df = max(d.free_at for d in D)
+    D_fan = [[prog.new_qubit(t_df, "0", "df") for _ in range(5)] for _ in range(5)]
+    for x in range(5):
+        prog.cx_multi(P(D[x]), D_fan[x])
+
+    # Step 3: Build 25 disjoint B[o] = x_{x,y} ^ D_fan[x][y] where o = idx(y, (2x+3y)%5)
+    B = [None] * 25
+    b_map = [None] * 25
+    for x in range(5):
+        for y in range(5):
+            nx, ny = y, (2 * x + 3 * y) % 5
+            o = idx(nx, ny)
+            B[o] = prog.copy_new(P(xs[idx(x, y)], D_fan[x][y]))
+            b_map[o] = (x, y)
+
+    # Step 4: Fan each B[o] into (B1[o], B2[o]) simultaneously (all 25 B[o] are disjoint!)
+    t_bf = max(b.free_at for b in B)
+    B1 = [prog.new_qubit(t_bf, "0", "b1") for _ in range(25)]
+    B2 = [prog.new_qubit(t_bf, "0", "b2") for _ in range(25)]
+    for o in range(25):
+        prog.cx_multi(P(B[o]), [B1[o], B2[o]])
+
+    # Step 5: First XOR linear B[o] ^ rc into ys[o] (all 25 disjoint!)
+    for y in range(5):
+        for x in range(5):
+            o = idx(x, y)
+            rc = 1 if (x == 0 and y == 0 and (RC[0] & 1)) else 0
+            prog.xor_into(ys[o], P(B[o], const=rc))
+
+    # Step 6: All 25 Chi ANDs in parallel! Note: B1[o1] and B2[o2] are pairwise disjoint across all 25 o!
+    W = [None] * 25
+    for y in range(5):
+        for x in range(5):
+            o = idx(x, y)
+            o1 = idx((x + 1) % 5, y)
+            o2 = idx((x + 2) % 5, y)
+            W[o] = prog.and_new(P(B1[o1]).neg(), P(B2[o2]))
+
+    # Step 7: XOR W[o] into ys[o] in parallel, then unand W[o] in parallel!
+    for y in range(5):
+        for x in range(5):
+            o = idx(x, y)
+            prog.xor_into(ys[o], P(W[o]))
+    for y in range(5):
+        for x in range(5):
+            o = idx(x, y)
+            o1 = idx((x + 1) % 5, y)
+            o2 = idx((x + 2) % 5, y)
+            prog.unand(W[o], P(B1[o1]).neg(), P(B2[o2]))
+
+    # Step 8: Uncompute B1, B2, B, D_fan, D, C cleanly
+    for o in range(25):
+        prog.uncopy(B2[o], P(B[o]))
+        prog.uncopy(B1[o], P(B[o]))
+    for o in range(25):
+        x, y = b_map[o]
+        prog.uncopy(B[o], P(xs[idx(x, y)], D_fan[x][y]))
+    for x in range(5):
+        for y in range(5):
+            prog.uncopy(D_fan[x][y], P(D[x]))
+    for x in range(5):
+        prog.uncopy(D[x], P(C[(x - 1) % 5], C[(x + 1) % 5]))
+    for x in range(5):
+        prog.uncopy(C[x], P(*[xs[idx(x, y)] for y in range(5)]))
+    return prog
+
+
 def build_m04(repo_root: Optional[Path] = None) -> Prog:
     """Compact 36-AND tower-field GF((2^4)^2) AES S-box with reverse unand."""
     del repo_root
