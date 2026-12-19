@@ -575,7 +575,8 @@ def compile_uhr_storage_hybrid(
     _, fp_u, _ = _prim_tuple(u_prims["MEM"])
     _, fp_s, _ = _prim_tuple(s_prims["MEM"])
     d_x, fp_x, _ = _prim_tuple(i_prim)
-    d_xfer = max(d_io_u, d_io_s) + d_x
+    cross_card = uhr_card["card_digest"] != surf_card["card_digest"]
+    d_xfer = d_x if cross_card else (max(d_io_u, d_io_s) + d_x)
 
     park_list = list(dict.fromkeys(str(q) for q in park_qubits))
     if not park_list:
@@ -686,8 +687,8 @@ def compile_uhr_storage_hybrid(
             raise ValueError(f"No non-overlapping transfer slot for {q!r} before tick {ft}")
 
         # Exact scan of all valid starts using step=1 for small D or fine grid (step=1 is fast for D<=40000!)
-        d_min_io = min(d_io_u, d_io_s)
-        d_max_io = max(d_io_u, d_io_s)
+        d_min_io = 0 if cross_card else min(d_io_u, d_io_s)
+        d_max_io = 0 if cross_card else max(d_io_u, d_io_s)
         fp_long = fp_io_u if d_io_u > d_io_s else fp_io_s
         step = 1 if d_ticks <= 8000 else max(1, d_ticks // 2500)
         best_choice: Optional[Tuple[int, int, int, int]] = None  # (global_peak, loc_max, -tx, tx)
@@ -768,6 +769,7 @@ def compile_uhr_storage_hybrid(
             "to_block": ob,
             "to_slot": os_,
             "t_start": chosen_tx,
+            "basis": "Z",
             "via": "iface",
             "routing_tiles": [],
         })

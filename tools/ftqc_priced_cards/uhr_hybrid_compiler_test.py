@@ -132,17 +132,19 @@ def _dense_peak_with_transfers(comp: Dict[str, Any], cards: Dict[str, Dict[str, 
         d_io_s, fp_io_s, _ = uhc._prim_tuple(prims[blocks[cb]["card"]]["IO"])
         _, fp_s, _ = uhc._prim_tuple(prims[blocks[cb]["card"]]["MEM"])
         d_x, fp_x, _ = uhc._prim_tuple(prims[xf["via"]]["PPM_X"])
-        d_max = max(d_io_u, d_io_s)
+        cross_card = cards[blocks[sb]["card"]]["card_digest"] != cards[blocks[cb]["card"]]["card_digest"]
+        d_max = 0 if cross_card else max(d_io_u, d_io_s)
         tx_end = tx + d_max + d_x - 1
         blk_alloc[sb] = min(blk_alloc.get(sb, tx), tx)
         blk_free[sb] = max(blk_free.get(sb, 0), tx_end)
         # Subtract surface idle MEM before q arrives on surface at tx_end + 1
         for t in range(1, min(d_ticks, tx_end) + 1):
             q_tot[t] -= fp_s
-        for t in range(tx, min(d_ticks, tx + d_io_u - 1) + 1):
-            q_tot[t] += fp_io_u
-        for t in range(tx, min(d_ticks, tx + d_io_s - 1) + 1):
-            q_tot[t] += fp_io_s
+        if not cross_card:
+            for t in range(tx, min(d_ticks, tx + d_io_u - 1) + 1):
+                q_tot[t] += fp_io_u
+            for t in range(tx, min(d_ticks, tx + d_io_s - 1) + 1):
+                q_tot[t] += fp_io_s
         for t in range(tx + d_max, min(d_ticks, tx_end) + 1):
             q_tot[t] += fp_x
     for b, bm in blocks.items():
@@ -359,13 +361,15 @@ class TestUhrHybridCompiler(unittest.TestCase):
         self.assertEqual(len(xfs), 2)
         self.assertGreater(d_t, 0)
         self.assertGreater(pk, 0)
-        # Ensure transfer windows are strictly disjoint
-        w0 = (xfs[0]["t_start"], xfs[0]["t_start"] + 162 + 254 - 1)
-        w1 = (xfs[1]["t_start"], xfs[1]["t_start"] + 162 + 254 - 1)
+        # Ensure transfer windows are strictly disjoint (PR #30 cross-card d_xfer = d_x = 254)
+        w0 = (xfs[0]["t_start"], xfs[0]["t_start"] + 254 - 1)
+        w1 = (xfs[1]["t_start"], xfs[1]["t_start"] + 254 - 1)
         self.assertLess(w0[1], w1[0])
+        self.assertEqual(xfs[0].get("basis"), "Z")
+        self.assertEqual(xfs[1].get("basis"), "Z")
 
     def test_m09_tight_adjacent_transfer_windows(self) -> None:
-        """Exact inclusive boundary test: dur=318 passes back-to-back (gap=480), dur=319 fails (kills off-by-1 overlap)."""
+        """Exact inclusive boundary test (PR #30 cross-card d_xfer = d_x): dur=480 passes back-to-back, dur=481 fails."""
         surf = _make_surf_card(fp=721)
         uhr = _make_uhr_card(k=4, fp=576)
         cycles = [{"t": i, "ppms": [{"op": "PPM", "pauli": {"a0": "Z", "a1": "Z"}, "out": f"m{i}"}]} for i in range(1, 13)]
@@ -379,27 +383,29 @@ class TestUhrHybridCompiler(unittest.TestCase):
             {"benchmark_id": "m09_boundary", "io_qubits": {"X": ["p0", "p1"]}, "T_comp": len(cycles), "cycles": cycles},
             surf, all_qs,
         )
-        iface_318 = _make_iface_card(uhr, surf, slots_a=(0, 1), dur=318, fp=1640)
+        iface_480 = _make_iface_card(uhr, surf, slots_a=(0, 1), dur=480, fp=1640)
         ch, _, cards, _ = uhc.compile_uhr_storage_hybrid(
             comp, {"factories": [], "batches": [], "inter_stage_links": []},
-            surf, uhr, iface_318, ["p0", "p1"], factory_mode="none",
+            surf, uhr, iface_480, ["p0", "p1"], factory_mode="none",
         )
         xfs = [(x["q"], x["t_start"]) for x in ch["physical"]["transfers"]]
         self.assertEqual(xfs, [("p1", 121), ("p0", 601)])
-        self.assertEqual(xfs[1][1] - xfs[0][1], 162 + 318)
+        self.assertEqual(xfs[1][1] - xfs[0][1], 480)
+        self.assertEqual([x.get("basis") for x in ch["physical"]["transfers"]], ["Z", "Z"])
         self.assertGreater(_dense_peak_with_transfers(ch, cards)[0], 0)
-        iface_319 = _make_iface_card(uhr, surf, slots_a=(0, 1), dur=319, fp=1640)
+        iface_481 = _make_iface_card(uhr, surf, slots_a=(0, 1), dur=481, fp=1640)
         with self.assertRaisesRegex(ValueError, "No non-overlapping transfer slot"):
             uhc.compile_uhr_storage_hybrid(
                 comp, {"factories": [], "batches": [], "inter_stage_links": []},
-                surf, uhr, iface_319, ["p0", "p1"], factory_mode="none",
+                surf, uhr, iface_481, ["p0", "p1"], factory_mode="none",
             )
 
     def test_m08b_post_shift_no_free(self) -> None:
         """Verify last-on-block transfer credits freeing the UHR block (post_shift = fp_s - fp_u, kills M08b)."""
         surf = _make_surf_card(fp=721)
         uhr = _make_uhr_card(k=4, fp=576)
-        iface = _make_iface_card(uhr, surf, slots_a=(0, 1), dur=254, fp=1640)
+        # PR #30 cross-card d_xfer = d_x; use dur=416 (same total duration as legacy 162+254) so V1 holds 1 transfer and V2 holds 1
+        iface = _make_iface_card(uhr, surf, slots_a=(0, 1), dur=416, fp=1640)
         # V1 [1..4]: 0 extra; S [5..9]: 4 extra (+2884); V2 [10..13]: 2 extra (+1442); use [14]: p0, p1
         cy = [{"t": i, "ppms": [{"op": "PPM", "pauli": {"a0": "Z", "a1": "Z"}, "out": f"m{i}"}]} for i in range(1, 15)]
         cy[0]["alloc"] = [{"op": "INIT", "q": "a0"}, {"op": "INIT", "q": "a1"}]
