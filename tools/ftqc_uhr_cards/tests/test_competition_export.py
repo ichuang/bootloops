@@ -617,6 +617,22 @@ class TestCompetitionExport(unittest.TestCase):
         prim = card["primitives"][0]
         self.assertEqual(len(prim["contexts"]), 6)
         self.assertEqual(prim["operator_classes"]["A"][0]["slots"], [0, 1])
+        # Negative guard tests (P9): duplicate, out-of-range, and m_layers < 2 must fail loudly.
+        with self.assertRaises(ValueError):
+            ce.export_uhr_surface_multislot_interface_card(
+                c_bb, self.surf3, self.tmp.joinpath("bad_ms_dup"),
+                slots_a=(0, 0), slot_b=0, m_layers=2, r_merge=3, allow_placeholder_decoder=True,
+            )
+        with self.assertRaises(ValueError):
+            ce.export_uhr_surface_multislot_interface_card(
+                c_bb, self.surf3, self.tmp.joinpath("bad_ms_oob"),
+                slots_a=(0, 99), slot_b=0, m_layers=2, r_merge=3, allow_placeholder_decoder=True,
+            )
+        with self.assertRaises(ValueError):
+            ce.export_uhr_surface_multislot_interface_card(
+                c_bb, self.surf3, self.tmp.joinpath("bad_ms_ml"),
+                slots_a=(0, 1), slot_b=0, m_layers=1, r_merge=3, allow_placeholder_decoder=True,
+            )
 
 
 if __name__ == "__main__":
