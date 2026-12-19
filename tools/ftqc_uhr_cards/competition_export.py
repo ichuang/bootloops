@@ -2519,6 +2519,608 @@ def export_uhr_surface_interface_card(
     }
 
 
+
+
+def _reduce_coset_weight_multistart(op: int, stabs: Sequence[int], n_trials: int = 8) -> int:
+    """Deterministic greedy + rotated-order stabilizer coset weight minimization."""
+    def _greedy(cur: int, rows: Sequence[int]) -> int:
+        improved = True
+        while improved:
+            improved = False
+            best_op = cur
+            best_w = cur.bit_count()
+            for r in rows:
+                cand = cur ^ r
+                cw = cand.bit_count()
+                if cw < best_w:
+                    best_w = cw
+                    best_op = cand
+            if best_w < cur.bit_count():
+                cur = best_op
+                improved = True
+        return cur
+
+    best = _greedy(int(op), stabs)
+    best_w = best.bit_count()
+    n_s = len(stabs)
+    if n_s == 0:
+        return best
+    # Deterministic pairwise kicks across distinct starting shifts
+    for t_idx in range(n_trials):
+        cur = best
+        seed_idx = (t_idx * 37) % n_s
+        for off in range(min(3, n_s)):
+            cand_k = _greedy(cur ^ int(stabs[(seed_idx + off) % n_s]), stabs)
+            if cand_k.bit_count() < best_w:
+                best = cand_k
+                best_w = cand_k.bit_count()
+                cur = cand_k
+    return best
+
+
+def export_uhr_surface_multislot_interface_card(
+    party_a_dir: str | Path,
+    party_b_dir: str | Path,
+    out_dir: str | Path,
+    *,
+    slots_a: Sequence[int] | None = None,
+    slot_b: int = 0,
+    card_id: str | None = None,
+    contract: str = FREE_CONTRACT_ID,
+    evidence_tier: str = "measured",
+    m_layers: int | None = None,
+    r_merge: int | None = None,
+    c_links: int = 1,
+    target_shots: int = 10000,
+    anchors: Sequence[str] | None = None,
+    anchor_shots: int | Sequence[int] = 20000,
+    decoder_src_dir: str | Path | None = None,
+    allow_placeholder_decoder: bool = False,
+) -> dict[str, Any]:
+    """Export a strict v2 multi-slot ZZ interface card sharing ONE maps/{A,B}.json across all slots.
+
+    All contexts share identical fixed indices for party A+B data/ancillas/refs, identical
+    `footprint_qubits` (via disconnected RX/MX ancilla padding inside INSTANCE_START..END),
+    and identical `duration_ticks` (via trailing idle ticks inside INSTANCE_START..END),
+    satisfying verify_card.py L403-405 exact-equality checks across all slots.
+    """
+    if contract != FREE_CONTRACT_ID:
+        raise ValueError(f"Only contract={FREE_CONTRACT_ID!r} is supported by competition_export")
+    if evidence_tier not in ("measured", "anchored"):
+        raise ValueError(f"Unsupported evidence_tier={evidence_tier!r}")
+
+    party_a = extract_party_from_card(party_a_dir, contract=contract)
+    party_b = extract_party_from_card(party_b_dir, contract=contract)
+    n_a, k_a, d_a = party_a["n"], party_a["k"], party_a["d"]
+    n_b, k_b, d_b = party_b["n"], party_b["k"], party_b["d"]
+    slot_list = list(range(k_a)) if slots_a is None else [int(s) for s in slots_a]
+    if not slot_list or len(set(slot_list)) != len(slot_list):
+        raise ValueError("slots_a must be a nonempty list of distinct slot indices")
+    if any(not (0 <= s < k_a) for s in slot_list) or not (0 <= slot_b < k_b):
+        raise ValueError(f"Slots out of range: slots_a={slot_list} (k_a={k_a}), slot_b={slot_b} (k_b={k_b})")
+
+    eff_m = min(d_a, d_b) if m_layers is None else _require_int(m_layers, "m_layers")
+    eff_r = min(d_a, d_b) if r_merge is None else _require_int(r_merge, "r_merge")
+    if eff_m < 2 or eff_r < 2:
+        raise ValueError(f"m_layers={eff_m} and r_merge={eff_r} must both be >= 2")
+
+    hx_a, hz_a = party_a["hx"], party_a["hz"]
+    hx_b, hz_b = party_b["hx"], party_b["hz"]
+    xb_a, zb_a = party_a["x_bars"], party_a["z_bars"]
+    xb_b, zb_b = party_b["x_bars"], party_b["z_bars"]
+    n_base = n_a + n_b
+    k_tot = k_a + k_b
+
+    # Pass 1: build bridges for every requested slot with deterministic coset weight reduction
+    slot_plans: list[dict[str, Any]] = []
+    max_anc_surg = 0
+    max_hx_extra = 0
+    max_hz_extra = 0
+    for sa in slot_list:
+        op_a_red = _reduce_coset_weight_multistart(int(zb_a[sa]), hz_a)
+        bridge = build_tanner_chord_ladder_bridge(
+            n_a=n_a,
+            hx_a=hx_a,
+            hz_a=hz_a,
+            op_a=op_a_red,
+            n_b=n_b,
+            hx_b=hx_b,
+            hz_b=hz_b,
+            op_b=int(zb_b[slot_b]),
+            axis="Z",
+            m_layers=eff_m,
+            c_links=c_links,
+        )
+        n_m = int(bridge["n_merged"])
+        hx_m = [int(r) for r in bridge["hx_merged"]]
+        hz_m = [int(r) for r in bridge["hz_merged"]]
+        n_anc_s = n_m - n_base
+        hx_ex = len(hx_m) - len(hx_a) - len(hx_b)
+        hz_ex = len(hz_m) - len(hz_a) - len(hz_b)
+        if hx_ex < 0 or hz_ex < 0:
+            raise AssertionError("Bridge check count smaller than base codes")
+        max_anc_surg = max(max_anc_surg, n_anc_s)
+        max_hx_extra = max(max_hx_extra, hx_ex)
+        max_hz_extra = max(max_hz_extra, hz_ex)
+        slot_plans.append({
+            "slot_a": sa,
+            "bridge": bridge,
+            "n_merged": n_m,
+            "n_anc_surg": n_anc_s,
+            "hx_m": hx_m,
+            "hz_m": hz_m,
+            "hx_base": [int(r) for r in bridge["hx_base"]],
+            "hz_base": [int(r) for r in bridge["hz_base"]],
+            "hx_ex": hx_ex,
+            "hz_ex": hz_ex,
+        })
+
+    # Fixed shared qubit layout (party A+B qubits first, slot-specific surgery qubits after, refs last!)
+    xa_a_off = n_base
+    xa_b_off = xa_a_off + len(hx_a)
+    za_a_off = xa_b_off + len(hx_b)
+    za_b_off = za_a_off + len(hz_a)
+    surg0 = za_b_off + len(hz_b)
+    exa0 = surg0 + max_anc_surg
+    eza0 = exa0 + max_hx_extra
+    ref0 = eza0 + max_hz_extra
+    ref_qs = [ref0 + i for i in range(k_tot)]
+    fp = ref0
+
+    map_a: dict[int, int] = {q: i for i, q in enumerate(party_a["data_qs"])}
+    for i, q in enumerate(party_a["xa_qs"]):
+        map_a[q] = xa_a_off + i
+    for j, q in enumerate(party_a["za_qs"]):
+        map_a[q] = za_a_off + j
+    for r_i, q in enumerate(party_a["refs"]):
+        map_a[q] = ref0 + r_i
+
+    map_b: dict[int, int] = {q: n_a + i for i, q in enumerate(party_b["data_qs"])}
+    for i, q in enumerate(party_b["xa_qs"]):
+        map_b[q] = xa_b_off + i
+    for j, q in enumerate(party_b["za_qs"]):
+        map_b[q] = za_b_off + j
+    for r_i, q in enumerate(party_b["refs"]):
+        map_b[q] = ref0 + k_a + r_i
+
+    layers_a = [[("CX", map_a[c], map_a[t]) for _op, c, t in lay] for lay in party_a["round_layers"]]
+    layers_b = [[("CX", map_b[c], map_b[t]) for _op, c, t in lay] for lay in party_b["round_layers"]]
+
+    # Helper to remap bridge qubit indices (n_base..n_m-1 -> surg0..surg0+n_anc_s-1)
+    def _remap_row(row: int) -> int:
+        low_mask = (1 << n_base) - 1
+        out_r = row & low_mask
+        hi = row >> n_base
+        if hi:
+            out_r |= hi << surg0
+        return out_r
+
+    def _remap_cx(c_i: int, t_i: int, xm_map: dict[int, int], zm_map: dict[int, int]) -> tuple[str, int, int]:
+        def _mq(q_i: int) -> int:
+            if q_i < n_base:
+                return q_i
+            if q_i < n_base + (xm_map["_n_anc"]):
+                return surg0 + (q_i - n_base)
+            if q_i in xm_map:
+                return xm_map[q_i]
+            return zm_map[q_i]
+        return ("CX", _mq(c_i), _mq(t_i))
+
+    # Pass 2: schedule merged CSS rounds for all slots to compute exact max duration_ticks!
+    max_dur = 0
+    for sp in slot_plans:
+        n_anc_s = sp["n_anc_surg"]
+        hx_m = sp["hx_m"]
+        hz_m = sp["hz_m"]
+        n_local_xa = len(hx_m)
+        n_local_za = len(hz_m)
+        # Map bridge's temporary ancilla indices onto our fixed layout
+        # (xa: first len(hx_a) -> xa_a_off, next len(hx_b) -> xa_b_off, rest -> exa0..)
+        local_xa0 = sp["n_merged"]
+        local_za0 = local_xa0 + n_local_xa
+        xa_m_qs = (
+            [xa_a_off + i for i in range(len(hx_a))]
+            + [xa_b_off + i for i in range(len(hx_b))]
+            + [exa0 + i for i in range(sp["hx_ex"])]
+        )
+        za_m_qs = (
+            [za_a_off + j for j in range(len(hz_a))]
+            + [za_b_off + j for j in range(len(hz_b))]
+            + [eza0 + j for j in range(sp["hz_ex"])]
+        )
+        xm_map: dict[int, int] = {"_n_anc": n_anc_s}
+        for i, q_phys in enumerate(xa_m_qs):
+            xm_map[local_xa0 + i] = q_phys
+        zm_map: dict[int, int] = {}
+        for j, q_phys in enumerate(za_m_qs):
+            zm_map[local_za0 + j] = q_phys
+
+        # Remap party layers into local indices before scheduling merged round.
+        inv_xa = {q_phys: local_xa0 + i for i, q_phys in enumerate(xa_m_qs)}
+        inv_za = {q_phys: local_za0 + j for j, q_phys in enumerate(za_m_qs)}
+        inv_all = {**inv_xa, **inv_za}
+        la_loc = [[("CX", inv_all.get(c, c), inv_all.get(t, t)) for _op, c, t in lay] for lay in layers_a]
+        lb_loc = [[("CX", inv_all.get(c, c), inv_all.get(t, t)) for _op, c, t in lay] for lay in layers_b]
+        merge_sched = schedule_merged_css_round(
+            sp["n_merged"],
+            hx_m,
+            hz_m,
+            block_shifted_layers=[la_loc, lb_loc],
+            x_anc0=local_xa0,
+            z_anc0=local_za0,
+            interleave=True,
+            bad_hook=False,
+        )
+        remapped_layers = [
+            [_remap_cx(c_i, t_i, xm_map, zm_map) for _op, c_i, t_i in lay]
+            for lay in merge_sched["round_layers"]
+        ]
+        # Instance ticks: [RX surg+pad] + eff_r * (round_width + 2) + [MX surg+pad]
+        width_m = len(remapped_layers) + 2
+        dur_s = 2 + eff_r * width_m
+        max_dur = max(max_dur, dur_s)
+        sp["xa_m_qs"] = xa_m_qs
+        sp["za_m_qs"] = za_m_qs
+        sp["merge_layers"] = remapped_layers
+        sp["width_m"] = width_m
+
+    idir = Path(out_dir)
+    if idir.exists():
+        shutil.rmtree(idir)
+    idir.joinpath("circuits").mkdir(parents=True, exist_ok=True)
+    idir.joinpath("maps").mkdir(parents=True, exist_ok=True)
+    decoder_cfg = _stage_decoder_files(
+        idir, decoder_src_dir, allow_placeholder_decoder=allow_placeholder_decoder
+    )
+    dump_json_strict({str(k_i): v for k_i, v in sorted(map_a.items())}, idir.joinpath("maps", "A.json"))
+    dump_json_strict({str(k_i): v for k_i, v in sorted(map_b.items())}, idir.joinpath("maps", "B.json"))
+
+    w_a = int(party_a["width"])
+    w_b = int(party_b["width"])
+    lcm_w = math.lcm(w_a, w_b)
+    min_ticks = max(d_a * w_a, d_b * w_b)
+    k_seam = (min_ticks + lcm_w - 1) // lcm_w
+    seam_ticks = k_seam * lcm_w
+    r_in_a = seam_ticks // w_a
+    r_in_b = seam_ticks // w_b
+    r_out_a = r_in_a
+    r_out_b = r_in_b
+
+    def _combine_encs(enc_a: Sequence[Any], enc_b: Sequence[Any]) -> list[list[tuple[str, Sequence[int]]]]:
+        max_len = max(len(enc_a), len(enc_b))
+        out: list[list[tuple[str, Sequence[int]]]] = []
+        for idx in range(max_len):
+            tk: list[tuple[str, Sequence[int]]] = []
+            if idx < len(enc_a):
+                for op, qargs in _project_tick(enc_a[idx], map_a, ordered=True):
+                    tk.append((op, list(qargs)))
+            if idx < len(enc_b):
+                for op, qargs in _project_tick(enc_b[idx], map_b, ordered=True):
+                    tk.append((op, list(qargs)))
+            if tk:
+                out.append(tk)
+        return out
+
+    enc_z_ticks = _combine_encs(party_a["enc_z"], party_b["enc_z"])
+    enc_x_ticks = _combine_encs(party_a["enc_x"], party_b["enc_x"])
+    rticks_a = [[(op, [map_a[q] for q in qargs]) for op, qargs in tk] for tk in party_a["round0"]]
+    rticks_b = [[(op, [map_b[q] for q in qargs]) for op, qargs in tk] for tk in party_b["round0"]]
+    xa_a_idx = {xa_a_off + i: i for i in range(len(hx_a))}
+    za_a_idx = {za_a_off + j: j for j in range(len(hz_a))}
+    xa_b_idx = {xa_b_off + i: i for i in range(len(hx_b))}
+    za_b_idx = {za_b_off + j: j for j in range(len(hz_b))}
+
+    def _build_lcm_seam(m_start: int):
+        tks: list[list[tuple[str, Sequence[int]]]] = []
+        x_a_hist: list[list[int]] = []
+        z_a_hist: list[list[int]] = []
+        x_b_hist: list[list[int]] = []
+        z_b_hist: list[list[int]] = []
+        cur_xa = [-1] * len(hx_a)
+        cur_za = [-1] * len(hz_a)
+        cur_xb = [-1] * len(hx_b)
+        cur_zb = [-1] * len(hz_b)
+        m = m_start
+        for tk_i in range(seam_ticks):
+            ops: list[tuple[str, Sequence[int]]] = []
+            ops.extend(rticks_a[tk_i % w_a])
+            ops.extend(rticks_b[tk_i % w_b])
+            tks.append(ops)
+            for op, qs in ops:
+                if op == "MX":
+                    for q in qs:
+                        if q in xa_a_idx:
+                            cur_xa[xa_a_idx[q]] = m
+                        elif q in xa_b_idx:
+                            cur_xb[xa_b_idx[q]] = m
+                        m += 1
+                elif op == "M":
+                    for q in qs:
+                        if q in za_a_idx:
+                            cur_za[za_a_idx[q]] = m
+                        elif q in za_b_idx:
+                            cur_zb[za_b_idx[q]] = m
+                        m += 1
+            if (tk_i + 1) % w_a == 0:
+                x_a_hist.append(cur_xa)
+                z_a_hist.append(cur_za)
+                cur_xa = [-1] * len(hx_a)
+                cur_za = [-1] * len(hz_a)
+            if (tk_i + 1) % w_b == 0:
+                x_b_hist.append(cur_xb)
+                z_b_hist.append(cur_zb)
+                cur_xb = [-1] * len(hx_b)
+                cur_zb = [-1] * len(hz_b)
+        return tks, x_a_hist, z_a_hist, x_b_hist, z_b_hist, m
+
+    xb_full = [int(v) for v in xb_a] + [int(v) << n_a for v in xb_b]
+    zb_full = [int(v) for v in zb_a] + [int(v) << n_a for v in zb_b]
+    data_qs = list(range(n_base))
+    ro_z_ops = [("M", data_qs + ref_qs)]
+    ro_x_ops = [("MX", data_qs + ref_qs)]
+    data_mask = (1 << n_base) - 1
+
+    ctx_entries: list[dict[str, Any]] = []
+    for sp in slot_plans:
+        sa = sp["slot_a"]
+        n_anc_s = sp["n_anc_surg"]
+        hx_m = sp["hx_m"]
+        hz_m = sp["hz_m"]
+        hx_base = sp["hx_base"]
+        hz_base = sp["hz_base"]
+        xa_m_qs = sp["xa_m_qs"]
+        za_m_qs = sp["za_m_qs"]
+        merge_layers = sp["merge_layers"]
+
+        surg_anc_qs = [surg0 + i for i in range(n_anc_s)]
+        pad_qs = (
+            [surg0 + i for i in range(n_anc_s, max_anc_surg)]
+            + [exa0 + i for i in range(sp["hx_ex"], max_hx_extra)]
+            + [eza0 + i for i in range(sp["hz_ex"], max_hz_extra)]
+        )
+
+        m = 0
+        r_in_ticks, x_in_a, z_in_a, x_in_b, z_in_b, m = _build_lcm_seam(m)
+
+        inst_ticks: list[list[tuple[str, Sequence[int]]]] = []
+        init_rx = surg_anc_qs + pad_qs
+        inst_ticks.append([("RX", init_rx)] if init_rx else [])
+        x_merge: list[list[int]] = []
+        z_merge: list[list[int]] = []
+        for _mr in range(eff_r):
+            tks, xr, zr, m = _emit_css_round_ticks_raw(merge_layers, xa_m_qs, za_m_qs, m)
+            inst_ticks.extend(tks)
+            x_merge.append(xr)
+            z_merge.append(zr)
+        split_recs: list[int] = []
+        end_mx = surg_anc_qs + pad_qs
+        if end_mx:
+            inst_ticks.append([("MX", end_mx)])
+            split_recs = list(range(m, m + len(surg_anc_qs)))
+            m += len(end_mx)
+        else:
+            inst_ticks.append([])
+        while len(inst_ticks) < max_dur:
+            inst_ticks.append([])
+
+        r_out_ticks, x_out_a, z_out_a, x_out_b, z_out_b, m = _build_lcm_seam(m)
+        data_rec = list(range(m, m + n_base))
+        ref_rec = list(range(m + n_base, m + n_base + k_tot))
+        m_total = m + n_base + k_tot
+
+        S_data = [r & data_mask for r in hx_m]
+        S_anc = [r >> n_base for r in hx_m]
+        T_data = [r & data_mask for r in hz_m]
+        T_anc = [r >> n_base for r in hz_m]
+        ker_T_anc = _gf2_nullspace_left(T_anc)
+        ker_T_data = []
+        for w in ker_T_anc:
+            acc = 0
+            for j in _bits(w):
+                acc ^= T_data[j]
+            ker_T_data.append(acc)
+
+        mid_dets, _zm, _ax = _build_merge_boundary_dets(
+            same_h_base=hx_base,
+            diff_h_base=hz_base,
+            S_data=S_data,
+            S_anc=S_anc,
+            T_data=T_data,
+            T_anc=T_anc,
+            ker_T_anc=ker_T_anc,
+            ker_T_data=ker_T_data,
+            in_same_last=x_in_a[-1] + x_in_b[-1],
+            in_diff_last=z_in_a[-1] + z_in_b[-1],
+            merge_same=x_merge,
+            merge_diff=z_merge,
+            out_same_first=x_out_a[0] + x_out_b[0],
+            out_diff_first=z_out_a[0] + z_out_b[0],
+            split_recs=split_recs,
+            r_merge=eff_r,
+            axis="Z",
+        )
+
+        def _mem_dets(basis: str) -> list[list[int]]:
+            dets: list[list[int]] = []
+            for t in range(r_in_a):
+                if t == 0:
+                    dets.extend(([z_in_a[0][j]] for j in range(len(hz_a))) if basis == "Z" else ([x_in_a[0][i]] for i in range(len(hx_a))))
+                else:
+                    dets.extend([x_in_a[t - 1][i], x_in_a[t][i]] for i in range(len(hx_a)))
+                    dets.extend([z_in_a[t - 1][j], z_in_a[t][j]] for j in range(len(hz_a)))
+            for t in range(r_in_b):
+                if t == 0:
+                    dets.extend(([z_in_b[0][j]] for j in range(len(hz_b))) if basis == "Z" else ([x_in_b[0][i]] for i in range(len(hx_b))))
+                else:
+                    dets.extend([x_in_b[t - 1][i], x_in_b[t][i]] for i in range(len(hx_b)))
+                    dets.extend([z_in_b[t - 1][j], z_in_b[t][j]] for j in range(len(hz_b)))
+            dets.extend(mid_dets)
+            for t in range(1, r_out_a):
+                dets.extend([x_out_a[t - 1][i], x_out_a[t][i]] for i in range(len(hx_a)))
+                dets.extend([z_out_a[t - 1][j], z_out_a[t][j]] for j in range(len(hz_a)))
+            for t in range(1, r_out_b):
+                dets.extend([x_out_b[t - 1][i], x_out_b[t][i]] for i in range(len(hx_b)))
+                dets.extend([z_out_b[t - 1][j], z_out_b[t][j]] for j in range(len(hz_b)))
+            if basis == "Z":
+                for j, row in enumerate(hz_a):
+                    dets.append(sorted([z_out_a[-1][j]] + [data_rec[q] for q in _bits(row)]))
+                for j, row in enumerate(hz_b):
+                    dets.append(sorted([z_out_b[-1][j]] + [data_rec[n_a + q] for q in _bits(row)]))
+            else:
+                for i, row in enumerate(hx_a):
+                    dets.append(sorted([x_out_a[-1][i]] + [data_rec[q] for q in _bits(row)]))
+                for i, row in enumerate(hx_b):
+                    dets.append(sorted([x_out_b[-1][i]] + [data_rec[n_a + q] for q in _bits(row)]))
+            return dets
+
+        z_target = zb_full[sa] ^ zb_full[k_a + slot_b]
+        r_outcome, _wa, _ya = _solve_outcome_recs(
+            t_op=z_target,
+            diff_h_base=hz_base,
+            ker_T_anc=ker_T_anc,
+            ker_T_data=ker_T_data,
+            merge_diff_first=z_merge[0],
+            in_diff_last=z_in_a[-1] + z_in_b[-1],
+        )
+        obs_zz_z: list[list[int]] = [sorted(r_outcome + [ref_rec[sa], ref_rec[k_a + slot_b]])]
+        ref_paulis_zz_z: list[str] = ["".join("Z" if idx in (sa, k_a + slot_b) else "I" for idx in range(k_tot))]
+        for l in range(k_tot):
+            obs_zz_z.append(sorted([data_rec[q] for q in _bits(zb_full[l])] + [ref_rec[l]]))
+            ref_paulis_zz_z.append("".join("Z" if idx == l else "I" for idx in range(k_tot)))
+
+        def _solve_split_frame(p_op: int) -> int:
+            s_l = 0
+            for j, td in enumerate(T_data):
+                if _dot(p_op, td):
+                    s_l |= 1 << j
+            p_l = _gf2_solve_col_linear(T_anc, n_anc_s, s_l)
+            if p_l is None:
+                raise AssertionError(f"Fredholm split_frame_Z solvability failed on slot {sa}")
+            return p_l
+
+        obs_zz_x: list[list[int]] = []
+        ref_paulis_zz_x: list[str] = []
+        x_pair = xb_full[sa] ^ xb_full[k_a + slot_b]
+        pf_pair = _solve_split_frame(x_pair)
+        obs_zz_x.append(
+            sorted(
+                [data_rec[q] for q in _bits(x_pair)]
+                + [ref_rec[sa], ref_rec[k_a + slot_b]]
+                + [split_recs[a] for a in _bits(pf_pair)]
+            )
+        )
+        ref_paulis_zz_x.append("".join("X" if idx in (sa, k_a + slot_b) else "I" for idx in range(k_tot)))
+        for j in range(k_tot):
+            if j in (sa, k_a + slot_b):
+                continue
+            p_spec = xb_full[j]
+            pf_j = _solve_split_frame(p_spec)
+            obs_zz_x.append(
+                sorted(
+                    [data_rec[q] for q in _bits(p_spec)]
+                    + [ref_rec[j]]
+                    + [split_recs[a] for a in _bits(pf_j)]
+                )
+            )
+            ref_paulis_zz_x.append("".join("X" if idx == j else "I" for idx in range(k_tot)))
+
+        obs_zz_x_wit = [sorted([data_rec[q] for q in _bits(xb_full[sa])] + [ref_rec[sa]])]
+        ref_paulis_wit = ["".join("X" if idx == sa else "I" for idx in range(k_tot))]
+
+        dets_z = _mem_dets("Z")
+        dets_x = _mem_dets("X")
+        p_z = f"circuits/s{sa}_zz_z.stim"
+        p_x = f"circuits/s{sa}_zz_x.stim"
+        p_w = f"circuits/s{sa}_zz_x_wit.stim"
+        idir.joinpath(p_z).write_text(
+            _render_stim_zones(ref_qs, enc_z_ticks, r_in_ticks, inst_ticks, r_out_ticks, ro_z_ops, dets_z, obs_zz_z, m_total),
+            encoding="utf-8",
+        )
+        idir.joinpath(p_x).write_text(
+            _render_stim_zones(ref_qs, enc_x_ticks, r_in_ticks, inst_ticks, r_out_ticks, ro_x_ops, dets_x, obs_zz_x, m_total),
+            encoding="utf-8",
+        )
+        idir.joinpath(p_w).write_text(
+            _render_stim_zones(ref_qs, enc_x_ticks, r_in_ticks, inst_ticks, r_out_ticks, ro_x_ops, dets_x, obs_zz_x_wit, m_total),
+            encoding="utf-8",
+        )
+        ctx_op = {"A": {"slot": sa, "basis": "Z"}, "B": {"slot": slot_b, "basis": "Z"}}
+        for cid, chk, cpath, rp, npred in (
+            (f"s{sa}_zz_z", "outcome", p_z, ref_paulis_zz_z, len(obs_zz_z)),
+            (f"s{sa}_zz_x", "survival", p_x, ref_paulis_zz_x, len(obs_zz_x)),
+            (f"s{sa}_zz_x_wit", "witness", p_w, ref_paulis_wit, 1),
+        ):
+            ctx_entries.append({
+                "context_id": cid,
+                "basis": "Z",
+                "check": chk,
+                "circuit_path": cpath,
+                "operator_classes": ctx_op,
+                "k_logical": k_tot,
+                "n_data_out": n_base,
+                "expected_ref_paulis": rp,
+                "noiseless_obs_pred": [0] * npred,
+                "r_in_rounds": {"A": r_in_a, "B": r_in_b},
+                "r_out_rounds": {"A": r_out_a, "B": r_out_b},
+            })
+
+    routing_tile = fp - (n_a + len(hx_a) + len(hz_a) + n_b + len(hx_b) + len(hz_b))
+    op_cls = {
+        "A": [{"slots": list(slot_list), "bases": ["Z"]}],
+        "B": [{"slots": [slot_b], "bases": ["Z"]}],
+    }
+    prim_entry: dict[str, Any] = {
+        "primitive": "PPM_X",
+        "n_inst": 1,
+        "support": {"A": 1, "B": 1},
+        "footprint_qubits": fp,
+        "duration_ticks": max_dur,
+        "routing_tile_qubits": routing_tile,
+        "operator_classes": op_cls,
+        "contexts": ctx_entries,
+    }
+    _attach_tier_fields(
+        prim_entry,
+        ctx_entries,
+        evidence_tier=evidence_tier,
+        target_shots=target_shots,
+        anchors=anchors,
+        anchor_shots=anchor_shots,
+    )
+    cid_out = (
+        f"iface_m{len(slot_list)}_{party_a['card']['card_id']}_{party_b['card']['card_id']}_{contract}_{evidence_tier}"
+        if card_id is None
+        else str(card_id)
+    )
+    card: dict[str, Any] = {
+        "schema_version": INTERFACE_SCHEMA,
+        "card_id": cid_out,
+        "contract": contract,
+        "parties": {
+            "A": {"card_digest": party_a["card"]["card_digest"], "block_qubit_map": "maps/A.json"},
+            "B": {"card_digest": party_b["card"]["card_digest"], "block_qubit_map": "maps/B.json"},
+        },
+        "decoder": decoder_cfg,
+        "primitives": [prim_entry],
+    }
+    card["card_digest"] = compute_card_digest(idir, card)
+    dump_json_strict(card, idir.joinpath("card.json"))
+    return {
+        "card_id": cid_out,
+        "card_dir": str(idir),
+        "card_digest": card["card_digest"],
+        "slots_a": slot_list,
+        "m_layers": eff_m,
+        "r_merge": eff_r,
+        "footprint_qubits": fp,
+        "duration_ticks": max_dur,
+        "routing_tile_qubits": routing_tile,
+        "n_contexts": len(ctx_entries),
+        "seam_ticks": seam_ticks,
+        "r_in": (r_in_a, r_in_b),
+    }
+
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------

@@ -98,3 +98,22 @@ python3 tools/ftqc_priced_cards/selftest.py --competition /path/to/competition
 
 The referee test builds both parties and the interface in a temporary
 directory and checks their binding, geometry, and noiseless channel.
+
+## UHR Hybrid Entry Compiler (`uhr_hybrid_compiler.py`)
+
+Zero-float (`Decimal` + `Fraction`, zero `ast.Div`) compiler for competition-verified
+strict-`v2` UHR-surface hybrid entries and matched all-surface controls:
+
+- `compile_matched_surface_control`: emits causal all-surface `v2` controls for any factory
+  mode (`none`, `recycled_l0`, `single_ccz`) and optional `target_d_ticks` (`C_0^{equal-D}`).
+- `compile_uhr_storage_hybrid`: packs persistent idle I/O qubits onto UHR `role="storage"`
+  block(s) with exact prefix/suffix peak-clearance valley placement (`S -> C` transfers),
+  handling transfer-window occupancy spikes and `blk_freed_at` late-transfer extensions.
+- `compile_slot0_zz_hybrid`: strict `slot=0`, zero-transfer direct `via="iface"` `ZZ`
+  entries with `H`-conjugation (`pre_clif`-append / `post_clif`-prepend) and same-cycle
+  shared-qubit collision guards.
+- `build_m03_theta_column_comp`: compact 45-cycle `m03_keccak_f25` builder sharing
+  `C[0..4]`, `D[0..4]`, and `B[0..24]` with 0-T HMR uncomputation (`25` TOF gates).
+
+Run `python3 -m unittest tools/ftqc_priced_cards/uhr_hybrid_compiler_test.py` (also run
+automatically inside `selftest.py`).

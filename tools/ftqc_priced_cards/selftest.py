@@ -472,6 +472,13 @@ def main(competition: Path | None = None) -> int:
                     pass
             print("PASS factory_card_builder + lift_schedule_with_factory_card (--competition)")
 
+    import unittest
+    from ftqc_priced_cards import uhr_hybrid_compiler_test as _uhct
+    _suite = unittest.defaultTestLoader.loadTestsFromModule(_uhct)
+    _res = unittest.TextTestRunner(verbosity=1).run(_suite)
+    assert _res.wasSuccessful(), f"uhr_hybrid_compiler_test failed: {_res.failures} {_res.errors}"
+    print("PASS uhr_hybrid_compiler_test (P0-P6, C2 H-conjugation, m03 theta-col)")
+
     print("ftqc_priced_cards selftest: ALL PASS")
     return 0
 
