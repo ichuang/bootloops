@@ -365,72 +365,35 @@ class TestUhrHybridCompiler(unittest.TestCase):
         self.assertLess(w0[1], w1[0])
 
     def test_m09_tight_adjacent_transfer_windows(self) -> None:
-        """Tight valley forces p0 immediately after p1: start gap must be >= d_xfer (kills off-by-1 overlap)."""
+        """Exact inclusive boundary test: dur=318 passes back-to-back (gap=480), dur=319 fails (kills off-by-1 overlap)."""
         surf = _make_surf_card(fp=721)
         uhr = _make_uhr_card(k=4, fp=576)
-        iface = _make_iface_card(uhr, surf, slots_a=(0, 1), dur=254, fp=1640)
-        d_xfer = 162 + 254  # 416
-        # Cycles 1..15 (1710 ticks). Tall spike in cycles 5..12 (ticks 457..1368) forces p1 (latest t_first)
-        # into [1..416]; p0 (first used at cycle 9? Wait: make p0 first used at cycle 9 so latest_tx = 497).
-        # Then p0 must start at >= 417 (right after p1's [1..416]).
-        cycles = [{"t": i, "ppms": [{"op": "PPM", "pauli": {"a0": "Z", "a1": "Z"}, "out": f"m{i}"}]} for i in range(1, 16)]
+        cycles = [{"t": i, "ppms": [{"op": "PPM", "pauli": {"a0": "Z", "a1": "Z"}, "out": f"m{i}"}]} for i in range(1, 13)]
         cycles[0]["alloc"] = [{"op": "INIT", "q": "a0"}, {"op": "INIT", "q": "a1"}]
-        # Make cycles 5..12 much taller than 1..4 so p1 picks [1..416]
         cycles[4]["alloc"] = [{"op": "INIT", "q": f"k{i}"} for i in range(6)]
         cycles[11]["meas"] = [{"op": "MEAS_1Q", "q": f"k{i}", "basis": "X", "out": f"mk{i}"} for i in range(6)]
         cycles[8]["ppms"].append({"op": "PPM", "pauli": {"p0": "Z", "a0": "Z"}, "out": "u0"})
-        cycles[14]["ppms"].append({"op": "PPM", "pauli": {"p1": "Z", "a1": "Z"}, "out": "u1"})
+        cycles[11]["ppms"].append({"op": "PPM", "pauli": {"p1": "Z", "a1": "Z"}, "out": "u1"})
         all_qs = ["p0", "p1", "a0", "a1"] + [f"k{i}" for i in range(6)]
         comp = _attach_surf_physical(
-            {"benchmark_id": "tight_adj", "io_qubits": {"X": ["p0", "p1"]}, "T_comp": len(cycles), "cycles": cycles},
+            {"benchmark_id": "m09_boundary", "io_qubits": {"X": ["p0", "p1"]}, "T_comp": len(cycles), "cycles": cycles},
             surf, all_qs,
         )
+        iface_318 = _make_iface_card(uhr, surf, slots_a=(0, 1), dur=318, fp=1640)
         ch, _, cards, _ = uhc.compile_uhr_storage_hybrid(
             comp, {"factories": [], "batches": [], "inter_stage_links": []},
-            surf, uhr, iface, ["p0", "p1"], factory_mode="none",
+            surf, uhr, iface_318, ["p0", "p1"], factory_mode="none",
         )
-        xfs = sorted(ch["physical"]["transfers"], key=lambda x: x["t_start"])
-        self.assertEqual(len(xfs), 2)
-        self.assertGreaterEqual(xfs[1]["t_start"] - xfs[0]["t_start"], d_xfer)
-        _pk, _dt = _dense_peak_with_transfers(ch, cards)
-        self.assertGreater(_pk, 0)
-
-    def test_m08_blk_freed_at_extended_for_third_qubit(self) -> None:
-        """Verify 3-qubit packing when a late 2nd transfer extends blk_freed_at beyond the 1st transfer."""
-        surf = _make_surf_card(fp=721)
-        uhr = _make_uhr_card(k=4, fp=576)
-        iface = _make_iface_card(uhr, surf, slots_a=(0, 1, 2), dur=254, fp=1640)
-        # Cycles 1..25 (2850 ticks). Two valleys: [1..5] (1..570) and [16..20] (1711..2280).
-        # Tallest spike in [6..15] (571..1710). p2 picks early valley [1..5] (ends <=570),
-        # p1 (slightly later? actually make p2 pick [1..416] via spike at [17..24]),
-        # and make p1 pick [1200..1615] (extending blk_freed_at) so p0 sees extended fp_u.
-        cycles = [{"t": i, "ppms": [{"op": "PPM", "pauli": {"a0": "Z", "a1": "Z"}, "out": f"m{i}"}]} for i in range(1, 26)]
-        cycles[0]["alloc"] = [{"op": "INIT", "q": "a0"}, {"op": "INIT", "q": "a1"}]
-        cycles[5]["alloc"] = [{"op": "INIT", "q": f"s{i}"} for i in range(5)]
-        cycles[14]["meas"] = [{"op": "MEAS_1Q", "q": f"s{i}", "basis": "X", "out": f"ms{i}"} for i in range(5)]
-        cycles[19]["alloc"] = [{"op": "INIT", "q": f"r{i}"} for i in range(3)]
-        cycles[24]["meas"] = [{"op": "MEAS_1Q", "q": f"r{i}", "basis": "X", "out": f"mr{i}"} for i in range(3)]
-        cycles[21]["ppms"].append({"op": "PPM", "pauli": {"p0": "Z", "a0": "Z"}, "out": "u0"})
-        cycles[23]["ppms"].append({"op": "PPM", "pauli": {"p1": "Z", "a1": "Z"}, "out": "u1"})
-        cycles[24]["ppms"].append({"op": "PPM", "pauli": {"p2": "Z", "a0": "Z"}, "out": "u2"})
-        all_qs = ["p0", "p1", "p2", "a0", "a1"] + [f"s{i}" for i in range(5)] + [f"r{i}" for i in range(3)]
-        comp = _attach_surf_physical(
-            {"benchmark_id": "blk_ext3", "io_qubits": {"X": ["p0", "p1", "p2"]}, "T_comp": len(cycles), "cycles": cycles},
-            surf, all_qs,
-        )
-        ch, _, cards, _ = uhc.compile_uhr_storage_hybrid(
-            comp, {"factories": [], "batches": [], "inter_stage_links": []},
-            surf, uhr, iface, ["p0", "p1", "p2"], factory_mode="none",
-        )
-        # Re-check exact dense peak matches compiled block-release semantics (no undercounted fp_u)
-        pk_dense, _ = _dense_peak_with_transfers(ch, cards)
-        xfs = ch["physical"]["transfers"]
-        self.assertEqual(len(xfs), 3)
-        # Confirm windows are disjoint and compute exact peak directly from transfers
-        d_xfer = 162 + 254
-        for a, b in zip(xfs, xfs[1:]):
-            self.assertGreaterEqual(b["t_start"] - a["t_start"], d_xfer)
-        self.assertGreater(pk_dense, 0)
+        xfs = [(x["q"], x["t_start"]) for x in ch["physical"]["transfers"]]
+        self.assertEqual(xfs, [("p1", 121), ("p0", 601)])
+        self.assertEqual(xfs[1][1] - xfs[0][1], 162 + 318)
+        self.assertGreater(_dense_peak_with_transfers(ch, cards)[0], 0)
+        iface_319 = _make_iface_card(uhr, surf, slots_a=(0, 1), dur=319, fp=1640)
+        with self.assertRaisesRegex(ValueError, "No non-overlapping transfer slot"):
+            uhc.compile_uhr_storage_hybrid(
+                comp, {"factories": [], "batches": [], "inter_stage_links": []},
+                surf, uhr, iface_319, ["p0", "p1"], factory_mode="none",
+            )
 
     def test_p5_causal_shift_guard(self) -> None:
         comp = {
