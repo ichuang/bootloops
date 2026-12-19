@@ -450,6 +450,9 @@ def _emit_physical_timeline(
         bobj = batches_map.get(bid)
         if not bobj:
             return 1
+        if "factory_id" not in bobj:
+            earliest_td_cache[bid] = 0
+            return 0
         trp = fac_t_run_phys.get(str(bobj["factory_id"]), 0)
         max_in = max((_earliest_td(fb) for fb in feeders_by_to.get(bid, [])), default=0)
         res = (max_in + trp) if trp > 0 else max(1, max_in)
@@ -597,7 +600,7 @@ def _emit_physical_timeline(
             else:
                 b["t_done_phys"] = max(1, int(b["t_done"]) * default_d_mem)
         else:
-            min_td = earliest_td_cache.get(bid, 1)
+            min_td = earliest_td_cache.get(bid, 0 if "factory_id" not in b else 1)
             if bid in batch_first_use_tick:
                 b["t_done_phys"] = max(min_td, batch_first_use_tick[bid] - 1)
             else:
