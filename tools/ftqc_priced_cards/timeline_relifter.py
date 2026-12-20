@@ -300,6 +300,47 @@ def _compute_cycle_shifts_for_cards(
 
     phys["cycle_start_tick"] = new_cstarts
     phys["ppm_ops"] = new_ppm_ops
+
+    # Re-stamp causal `t_done_phys` for batches on the upgraded card and shift any consuming cycles forward
+    batches_map = {str(b["batch_id"]): b for b in dag_new.get("batches", [])}
+    feeders_by_to: Dict[str, List[str]] = defaultdict(list)
+    for lnk in dag_new.get("inter_stage_links", []):
+        feeders_by_to[str(lnk["to_batch"])].append(str(lnk["from_batch"]))
+    td_cache: Dict[str, int] = {}
+
+    def _earliest_td(bid: str) -> int:
+        if bid in td_cache:
+            return td_cache[bid]
+        bobj = batches_map[bid]
+        tr = fac_phys[str(bobj["factory_id"])][0]
+        mx = max((_earliest_td(fb) for fb in feeders_by_to.get(bid, []) if fb in batches_map), default=0)
+        val = mx + tr
+        td_cache[bid] = val
+        return val
+
+    for bid, bobj in batches_map.items():
+        bobj["t_done_phys"] = _earliest_td(bid)
+
+    # Shift compute cycles monotonically so every MAGIC_IN satisfies t0 > t_done_phys
+    shift = 0
+    for cyc in comp_new["cycles"]:
+        ct = int(cyc["t"])
+        sct = str(ct)
+        old_t0 = new_cstarts[sct]
+        req_t0 = old_t0 + shift
+        for op in cyc.get("alloc", []):
+            if op.get("op") == "MAGIC_IN":
+                bid = str(op["batch_id"])
+                if bid in td_cache and td_cache[bid] + 1 > req_t0:
+                    req_t0 = td_cache[bid] + 1
+        delta = req_t0 - old_t0
+        shift = delta
+        if delta > 0:
+            new_cstarts[sct] = req_t0
+            if sct in new_ppm_ops:
+                for pm in new_ppm_ops[sct]:
+                    pm["t_start"] = int(pm["t_start"]) + delta
+
     return comp_new, dag_new, fac_phys
 
 
