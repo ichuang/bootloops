@@ -303,3 +303,5 @@ The license changes are listed under Changed above.
 - Added `placed_schema.py`, `placed_compiler.py`, `placed_verify.py` (strictly independent pure-stdlib verifier), and `baseline_all2all.py`.
 - Fixed multi-`terminal_obs` pullback folding in `lop_projector.py`, dual-sector `XZ` CW partitions + `certify_surface_cw_periodic_bound` in `correlated_cert.py`, `active_support_size` checks in `registry.py`, and multi-block internal LOP factory certification in `aft_factories.py`.
 - Kept `aft-correlated-cert-1` backward-compatible tagged `window_binding='unbound-legacy'`; added `P0`–`P7` and `C123`–`C130` in `ftqc_compose.test_aft_placed_controls`.
+
+- **2026-12-20 (`ftqc_priced_cards`):** Added zero-float `timeline_relifter.py` (coupled EDF factory-cap scheduler, 2-pass backward right-shift buffer minimizer, and `FastTimelineModel` exact C2v2 evaluator) plus `timeline_relifter_test.py` (P0-P2, P7).
