@@ -117,3 +117,10 @@ strict-`v2` UHR-surface hybrid entries and matched all-surface controls:
 
 Run `python3 -m unittest tools/ftqc_priced_cards/uhr_hybrid_compiler_test.py` (also run
 automatically inside `selftest.py`).
+
+## Factory-Occupancy Timeline Re-Lifter (`timeline_relifter.py`)
+
+- **What it does:** Zero-float (`int`, `Decimal`, `Fraction`) coupled forward EDF list scheduler with two-pass backward right-shift buffer minimization that compiles an existing valid `v1` or `v2` Season 0 `(compute, dag)` pair onto explicit per-factory instance caps `K_f` (`dag.instances`, `t_start_phys`, `t_done_phys`) under monotonic cycle shifts (Claim C2v2).
+- **When to reach for it:** Re-scheduling an entry to minimize standing-factory spacetime volume `V_phys_timeline` without altering the logical circuit or sampling new price cards. Use `lppm_lifter.py` instead for initial logical-to-physical lifting.
+- **What its output means:** `FastTimelineModel.evaluate_fast(cap)` returns exact integers `D_ticks`, `Q_peak_present`, `V_phys_present`, `Q_peak_timeline`, `V_phys_timeline`, `peak_factory_qubits`, `peak_concurrent_copies`, `eps_total`, and boolean `feasible` (`eps_total <= target_eps`). A `feasible == False` output means the stretched idle MEM gaps exceeded the board error budget; escalate to a higher-distance registry card.
+- **Acceptance test:** Run `python3 -m unittest tools/ftqc_priced_cards/timeline_relifter_test.py` (included in `selftest.py`), and always validate materialized winners through unmodified `verify.py`.

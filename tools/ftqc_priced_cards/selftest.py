@@ -478,6 +478,11 @@ def main(competition: Path | None = None) -> int:
     _res = unittest.TextTestRunner(verbosity=1).run(_suite)
     assert _res.wasSuccessful(), f"uhr_hybrid_compiler_test failed: {_res.failures} {_res.errors}"
     print("PASS uhr_hybrid_compiler_test (P0-P6, C2 H-conjugation, m03 theta-col)")
+    from ftqc_priced_cards import timeline_relifter_test as _trt
+    _tsuite = unittest.defaultTestLoader.loadTestsFromModule(_trt)
+    _tres = unittest.TextTestRunner(verbosity=1).run(_tsuite)
+    assert _tres.wasSuccessful(), f"timeline_relifter_test failed: {_tres.failures} {_tres.errors}"
+    print("PASS timeline_relifter_test (P0-P2, P7 zero-float, explicit instances)")
 
     print("ftqc_priced_cards selftest: ALL PASS")
     return 0
