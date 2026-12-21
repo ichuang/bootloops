@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (HGP storage candidates)
+
+- Add reciprocal-circulant HGP450 and HGP882 code loaders. Distance claims require independent certification.
+
 ## Unreleased (feat/season0-cd1-ftqc-distance-tools-2026-12-21)
 
 ### Added

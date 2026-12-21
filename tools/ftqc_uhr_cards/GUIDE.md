@@ -49,3 +49,7 @@ using a single shared `maps/{A,B}.json`. All `3 * |slots_a|` contexts are padded
 exact equal `footprint_qubits` (via disconnected `RX`/`MX` ancillas inside
 `INSTANCE_START..INSTANCE_END`) and exact equal `duration_ticks` (via trailing idle
 ticks), satisfying `verify_card.py` cross-context equality checks.
+
+### HGP storage candidates
+
+`HGP450` and `HGP882` use the full circulant of the reciprocal check polynomial and `ftqc_codes.constructions.hgp`. Their distances remain claims pending independent certification.

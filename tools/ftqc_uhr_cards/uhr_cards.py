@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Any, Sequence
 
-from ftqc_codes import codes, families_highrate as fh, gf2, lp_mitten, packet_basis
+from ftqc_codes import codes, constructions, families_highrate as fh, gf2, lp_mitten, packet_basis
 from ftqc_extractors import mitten_ports
 from ftqc_gadgets import conv_surgery, lifted_surgery
 from ftqc_non_css import roster as non_css_roster
@@ -65,6 +65,8 @@ from .witness_audit import find_fault_witness
 
 
 UHR_ROSTER: dict[str, dict[str, Any]] = {
+    "HGP450": {"n": 450, "k": 32, "d_claim": 8, "family": "hgp", "tier": "primary_full", "pricing_track": "measured", "is_css": True, "holdout": False, "default_rounds": 4, "d_surface_hybrid": 19},
+    "HGP882": {"n": 882, "k": 50, "d_claim": 10, "family": "hgp", "tier": "primary_full", "pricing_track": "measured", "is_css": True, "holdout": False, "default_rounds": 4, "d_surface_hybrid": 19},
     "PP104": {
         "n": 104,
         "k": 30,
@@ -373,6 +375,14 @@ def _complete_paired_basis(
     return xs, zs
 
 
+def _hgp_cyclic_seed(n: int, offsets: tuple[int, ...], name: str):
+    # Full circulant of the reciprocal check polynomial.
+    degree = max(offsets)
+    reciprocal = tuple(degree - i for i in offsets)
+    rows = [sum(1 << ((i + j) % n) for j in reciprocal) for i in range(n)]
+    return constructions.hgp(rows, n, rows, n, name=name)
+
+
 def load_uhr_code(
     code_name: str,
     *,
@@ -402,6 +412,8 @@ def load_uhr_code(
         }
 
     loaders = {
+        "HGP450": lambda: _hgp_cyclic_seed(15, (0, 3, 4), "HGP450"),
+        "HGP882": lambda: _hgp_cyclic_seed(21, (0, 1, 5), "HGP882"),
         "PP104": fh.pp104_30,
         "PP184": fh.pp184_50,
         "PP232": fh.pp232_62,
