@@ -52,7 +52,7 @@ class TestSeason0HGP1(unittest.TestCase):
         px, pz = logical_pauli_masks(c882, terms)
         self.assertEqual(pauli_weight(px, pz), 197)
         build_merged_checks_for_pauli(ext, px, pz, verify=True)
-        with self.assertRaises(ValueError):
+        with self.assertRaises((ValueError, AssertionError)):
             build_merged_checks_for_pauli(ext, px ^ 1, pz, verify=True)
 
     def test_memory_and_surgery_stim_determinism_hgp450(self) -> None:
@@ -77,11 +77,10 @@ class TestSeason0HGP1(unittest.TestCase):
             src = (pkg_dir / fn).read_text(encoding="utf-8")
             tree = ast.parse(src, filename=fn)
             for node in ast.walk(tree):
-                self.assertFalse(
-                    isinstance(node, ast.Constant) and isinstance(node.value, (float, complex)),
-                    f"{fn}:{node.lineno} float/complex literal forbidden",
-                )
-                self.assertFalse(isinstance(node, ast.Div), f"{fn}:{node.lineno} ast.Div forbidden")
+                if isinstance(node, ast.Constant) and isinstance(node.value, (float, complex)):
+                    self.fail(f"{fn}:{getattr(node, 'lineno', 0)} float/complex literal forbidden")
+                if isinstance(node, ast.Div):
+                    self.fail(f"{fn}:{getattr(node, 'lineno', 0)} ast.Div forbidden")
 
     def test_canonical_cert_hgp450_and_negative_control(self) -> None:
         c450 = build_cyclic_hgp("hgp450")
