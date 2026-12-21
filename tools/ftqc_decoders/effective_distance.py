@@ -85,11 +85,52 @@ def run_decoder(
             pre_iters=int(cfg.get("pre_iters", 20)),
             num_relays=int(cfg.get("num_relays", 16)),
             iters_per_relay=int(cfg.get("iters_per_relay", 20)),
+            gamma0=Fraction(cfg["gamma0"]) if "gamma0" in cfg and cfg["gamma0"] is not None else None,
             gamma_min=Fraction(cfg.get("gamma_min", "-1/4")),
             gamma_max=Fraction(cfg.get("gamma_max", "3/4")),
             alpha=Fraction(cfg.get("alpha", "3/4")),
             stop_n_solutions=int(cfg.get("stop_n_solutions", 1)),
             seed=int(cfg.get("seed", 20260601)),
+            memory_mode=str(cfg.get("memory_mode", "legacy")),
+            schedule=str(cfg.get("schedule", "parallel")),
+            prng=str(cfg.get("prng", "sha256")),
+            cap_msg=int(cfg["cap_msg"]) if "cap_msg" in cfg and cfg["cap_msg"] is not None else None,
+        )
+    if alg == "open_ilp":
+        from .open_ilp import decode_open_ilp
+
+        return decode_open_ilp(
+            problem,
+            syndrome,
+            backend=str(cfg.get("backend", "highs")),
+            timeout_sec=int(cfg.get("timeout_sec", 60)),
+            seed=int(cfg.get("seed", 20260601)),
+            tie_break=bool(cfg.get("tie_break", False)),
+            decompose_components=bool(cfg.get("decompose_components", True)),
+            use_unit_weights=bool(cfg.get("use_unit_weights", False)),
+        )
+    if alg == "relay_bp_table7":
+        from .relay_bp import BLUE_2026_TABLE7_PARAMS
+        from .two_stage import decode_two_stage
+
+        return decode_two_stage(
+            problem,
+            syndrome,
+            stage2=str(cfg.get("stage2", "highs_ilp")),
+            seed=int(cfg.get("seed", 20260601)),
+            gamma0=cfg.get("gamma0", BLUE_2026_TABLE7_PARAMS["gamma0"]),
+            pre_iters=int(cfg.get("pre_iters", BLUE_2026_TABLE7_PARAMS["pre_iters"])),
+            num_relays=int(cfg.get("num_relays", BLUE_2026_TABLE7_PARAMS["num_relays"])),
+            iters_per_relay=int(cfg.get("iters_per_relay", BLUE_2026_TABLE7_PARAMS["iters_per_relay"])),
+            gamma_min=cfg.get("gamma_min", BLUE_2026_TABLE7_PARAMS["gamma_min"]),
+            gamma_max=cfg.get("gamma_max", BLUE_2026_TABLE7_PARAMS["gamma_max"]),
+            alpha=cfg.get("alpha", BLUE_2026_TABLE7_PARAMS["alpha"]),
+            stop_n_solutions=int(cfg.get("stop_n_solutions", BLUE_2026_TABLE7_PARAMS["stop_n_solutions"])),
+            schedule=str(cfg.get("schedule", BLUE_2026_TABLE7_PARAMS["schedule"])),
+            prng=str(cfg.get("prng", BLUE_2026_TABLE7_PARAMS["prng"])),
+            ilp_timeout_sec=int(cfg.get("ilp_timeout_sec", 60)),
+            ilp_tie_break=bool(cfg.get("ilp_tie_break", False)),
+            osd_search_depth=int(cfg.get("osd_search_depth", 10)),
         )
     if alg == "localized":
         from .linked_cluster import decode_localized

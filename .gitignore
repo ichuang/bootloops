@@ -25,6 +25,7 @@ tools/ellipticus/battery_results.json
 tools/eichler/mirror6_work/
 /surd_work/
 tools/ftqc_decoders/accel/orbit_cluster_enum
+tools/ftqc_decoders/accel/relay_bp_exact
 tools/ftqc_codes/accel/orbit_minweight_fast
 tools/ftqc_non_css/accel/symplectic_minweight
 tools/ftqc_non_css/accel/symplectic_cluster_enum
