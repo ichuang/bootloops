@@ -6,6 +6,7 @@ import ast
 import importlib.util
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HAS_NX = importlib.util.find_spec("networkx") is not None
 if HAS_NX:
@@ -29,6 +30,8 @@ from season0_hgp1_rebuild_and_reproduce_2026_12_20.codes import (
 )
 if HAS_NX:
     from season0_hgp1_rebuild_and_reproduce_2026_12_20.extractor_builder import (
+        MergedCheck,
+        _verify_all_commute,
         build_full_extractor,
         build_merged_checks_for_pauli,
     )
@@ -44,13 +47,18 @@ class TestSeason0HGP1(unittest.TestCase):
     def test_codes_and_table1_dimensions(self) -> None:
         for key, spec in CYCLIC_HGP_SPECS.items():
             c = build_cyclic_hgp(key)
-            ext = build_full_extractor(c, keep_info_z_coupler=True)
+            ext = build_full_extractor(c)
+            self.assertTrue(ext.keep_info_z_coupler)
             self.assertEqual(c.n_data, 2 * spec["n_c"] * spec["n_c"])
             self.assertEqual(c.k_log, 2 * spec["k_c"] * spec["k_c"])
             self.assertEqual(ext.n_ext_total_eq88, spec["eq88_extractor_qubits"])
             self.assertEqual(ext.bell_split_count, spec["bell_ancillas"])
             self.assertEqual(ext.n_tot_with_bell, spec["table1_ntot"])
             self.assertEqual(ext.lambda_g, 4)
+        c450 = build_cyclic_hgp("hgp450")
+        ext_with = build_full_extractor(c450, keep_info_z_coupler=True)
+        ext_without = build_full_extractor(c450, keep_info_z_coupler=False)
+        self.assertNotEqual(ext_with.degree_hist, ext_without.degree_hist)
 
     @unittest.skipUnless(HAS_NX, "networkx not installed")
     def test_p1_weight_197_and_commutation(self) -> None:
@@ -59,7 +67,17 @@ class TestSeason0HGP1(unittest.TestCase):
         terms = _p1_terms_mapped()
         px, pz = logical_pauli_masks(c882, terms)
         self.assertEqual(pauli_weight(px, pz), 197)
-        build_merged_checks_for_pauli(ext, px, pz, verify=True)
+        with mock.patch(
+            "season0_hgp1_rebuild_and_reproduce_2026_12_20.extractor_builder._verify_all_commute",
+            wraps=_verify_all_commute,
+        ) as spy_commute:
+            build_merged_checks_for_pauli(ext, px, pz, verify=True)
+            spy_commute.assert_called_once()
+        with self.assertRaises(AssertionError):
+            _verify_all_commute([
+                MergedCheck(label="X0", kind="VX", x_mask=1, z_mask=0),
+                MergedCheck(label="Z0", kind="VZ", x_mask=0, z_mask=1),
+            ])
         with self.assertRaises((ValueError, AssertionError)):
             build_merged_checks_for_pauli(ext, px ^ 1, pz, verify=True)
 
