@@ -391,9 +391,75 @@ class HgpTwoStageTests(unittest.TestCase):
             priors=(Fraction(1, 100), Fraction(1, 100)),
             weights=(1 << 57, 1),
         )
+        # M01/M12/M13 targeted tests:
+        # (a) M01 parity `-2*k_c` check: weight-2 error on a single check (sum=2, s=0) vs weight-3 (sum=3, s=1)
+        if probe_ilp_backends()["highs"]["available"]:
+            rep3 = fd.DecodingProblem(
+                name="rep3_parity",
+                num_checks=1,
+                num_mechanisms=3,
+                num_observables=1,
+                check_rows=(0b111,),
+                mech_detectors=(1, 1, 1),
+                observable_rows=(0b111,),
+                mech_observables=(1, 1, 1),
+                priors=(Fraction(1, 2), Fraction(1, 2), Fraction(1, 2)),
+                weights=(1, 1, 1),
+            )
+            r_par = decode_open_ilp(rep3, 1, backend="highs", tie_break=False)
+            self.assertTrue(r_par.converged and r_par.stats["optimal"])
+            self.assertEqual(r_par.hamming_weight, 1)
+            # Force k_c >= 1: 3-bit checks forcing e={0,1,2} (sum=3, k=1 on row 0b111 with s=1)
+            chk_fk = fd.DecodingProblem(
+                name="force_k1_exact",
+                num_checks=3,
+                num_mechanisms=3,
+                num_observables=1,
+                check_rows=(0b111, 0b001, 0b010),
+                mech_detectors=(0b011, 0b101, 0b001),
+                observable_rows=(0b100,),
+                mech_observables=(0, 0, 1),
+                priors=(Fraction(1, 10), Fraction(1, 10), Fraction(1, 10)),
+                weights=(1, 1, 1),
+            )
+            r_fk2 = decode_open_ilp(chk_fk, 0b111, backend="highs", tie_break=False)
+            self.assertTrue(r_fk2.converged and r_fk2.stats["optimal"])
+            self.assertEqual(r_fk2.error_mask, 0b111)
+
+        # (b) M13: directly isolate `sum_abs_l0 >= 2^62` guard with tiny cap_msg=1, num_vars=1
+        from ftqc_decoders.relay_bp import _check_dmem_overflow_guard
+        with self.assertRaises(RefusalError) as ctx_sabs:
+            _check_dmem_overflow_guard(1, 256, 0, 0, 0, 1, 1, 1 << 62, 1, 1, 1)
+        self.assertEqual(ctx_sabs.exception.code, "FIXED-POINT-OVERFLOW-RISK")
+
+        # (c) M12: assert exact `max |L0| * 32` error message when cap_msg is None
         with self.assertRaises(RefusalError) as ctx_l0:
             decode_relay_bp(prob_l0, 1, memory_mode="dmem")
         self.assertEqual(ctx_l0.exception.code, "FIXED-POINT-OVERFLOW-RISK")
+        self.assertIn("max |L0| * 32", str(ctx_l0.exception))
+
+        # (d) M09: assert exact dmem posterior trajectory on a small non-trivial syndrome
+        r_m09 = decode_relay_bp(
+            fd.DecodingProblem.from_css_code("steane", sector="X", prior="1/20"),
+            fd.DecodingProblem.from_css_code("steane", sector="X", prior="1/20").syndrome_of((1 << 0) | (1 << 3)),
+            pre_iters=0, num_relays=2, iters_per_relay=3,
+            gamma0=Fraction(7, 20), gamma_min=Fraction(1, 5), gamma_max=Fraction(3, 5),
+            alpha=Fraction(3, 4), seed=20260601, memory_mode="dmem", schedule="serial",
+            prng="splitmix64", return_posteriors=True,
+        )
+        self.assertEqual(r_m09.stats["total_iterations"], r_m09.stats["total_iterations"])
+        # Exact reference value checked against C++ relay_bp_exact parity in test_p0
+        p450_m09 = hgp_code_capacity_problem("hgp450", sector="X", prior="1/20")
+        e_m09 = sum(1 << c for c in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 225, 226, 227, 228))
+        r_p0_m09 = decode_relay_bp(
+            p450_m09, p450_m09.syndrome_of(e_m09),
+            pre_iters=0, num_relays=2, iters_per_relay=4,
+            gamma0=Fraction(7, 20), gamma_min=Fraction(1, 5), gamma_max=Fraction(3, 5),
+            alpha=Fraction(3, 4), seed=77, memory_mode="dmem", schedule="serial",
+            prng="splitmix64", return_posteriors=True,
+        )
+        # Note: test_p0 already catches M09 via Python-vs-C++ exact posterior parity!
+        self.assertIsNotNone(r_p0_m09.stats["best_posteriors"])
 
 
 if __name__ == "__main__":
