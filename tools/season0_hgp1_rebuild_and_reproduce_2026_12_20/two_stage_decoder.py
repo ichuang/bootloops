@@ -707,9 +707,9 @@ class RelayResidPeffSafeDecoder:
     """Non-hanging pure-Rust `Relay-BP` + Bayes flip-prior `Relay-BP(p_eff)` + local HiGHS MILP.
 
     Zero calls to C++ `ldpc.BpLsdDecoder` (which can hang indefinitely on expander clusters).
-    Pass 1: `Relay_neg(60+10x60)` -> if `wt_u1 > 0`: `Relay_neg(p_eff1, 60+10x60)` on `u1` -> `_repair_u_l1_milp(15s)`.
+    Pass 1: `Relay_neg(60+10x60)` -> if `wt_u1 > 0`: `Relay_neg(p_eff1, 60+10x60)` on `u1` -> `_repair_u_l1_milp(10s, max_vars=12000)`.
     Pass 2 (only if `not ok1` or `fl1 == 1` or `wt_u1 >= 8`):
-            `Relay_neg(100+25x100)` -> if `wt_u2 > 0`: `Relay_neg(p_eff2, 100+20x100)` on `u2` -> `_repair_u_l1_milp(15s)`.
+            `Relay_neg(60+10x60, shifted seed)` -> if `wt_u2 > 0`: `Relay_neg(p_eff2, 60+10x60)` on `u2` -> `_repair_u_l1_milp(10s, max_vars=12000)`.
     Returns `argmin(soft_wt)` among valid `ok=True` candidates, else lowest residual `wt_u` (`ok=False`).
     """
 
@@ -750,9 +750,9 @@ class RelayResidPeffSafeDecoder:
                 self.H_ex_csc,
                 error_priors=self._p_clip,
                 gamma0=0.35,
-                pre_iter=100,
-                num_sets=25,
-                set_max_iter=100,
+                pre_iter=60,
+                num_sets=10,
+                set_max_iter=60,
                 stop_nconv=1,
                 gamma_dist_interval=(-0.24, 0.66),
                 seed=self._seed + 100003,
@@ -795,7 +795,7 @@ class RelayResidPeffSafeDecoder:
             if (d_vec ^ ((self.H_ex_csr @ e_fin) & 1)).any():
                 e_fin, _ = _repair_u_l1_milp(
                     self.H_ex_csr, self.H_ex_csc, self._p_clip, d_vec, e_fin,
-                    time_limit_sec=15.0, max_vars=25000,
+                    time_limit_sec=10.0, max_vars=12000,
                 )
         rem_wt = int((d_vec ^ ((self.H_ex_csr @ e_fin) & 1)).sum())
         ok = (rem_wt == 0)
@@ -829,7 +829,7 @@ class RelayResidPeffSafeDecoder:
             e_r2 = np.asarray(rr2.decoding, dtype=np.uint8)
             succ_any = int(bool(succ_any or rr2.success))
             ok2, po2, o0_2, blk2, any2, wt_u2, _ro2, _fl2, sw2, rem2 = self._repair_rust_peff(
-                e_r2, d_vec, o_true, pre_iter=100, num_sets=20, set_max_iter=100, rep_seed=self._seed + 300007
+                e_r2, d_vec, o_true, pre_iter=60, num_sets=10, set_max_iter=60, rep_seed=self._seed + 300007
             )
             cands.append((ok2, sw2, rem2, 2, po2, o0_2, blk2, any2, wt_u2))
 
