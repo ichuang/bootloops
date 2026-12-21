@@ -285,6 +285,29 @@ class TestComposedFixture(unittest.TestCase):
             card_id="tyoke_contrib_x", check_noiseless=False,
         )
         self.assertEqual(r_chk["card_digest"], r_plain["card_digest"])
+        # Invalid contributor guards (empty str and non-str)
+        for bad in ("", 123):
+            with self.assertRaises(yc.YokedCardError):
+                self._export(self.root.joinpath(f"bad_y_{bad!r}"), contributed_by=bad)  # type: ignore[arg-type]
+            with self.assertRaises(cc.ConcatCardError):
+                cc.export_yoke_check_card(
+                    W, D, "X", _CONTRACT, self.root.joinpath(f"bad_c_{bad!r}"),
+                    anchors=["0.0060"], anchor_shots=[100],
+                    card_id="tyoke_bad", check_noiseless=False, contributed_by=bad,  # type: ignore[arg-type]
+                )
+        # CLI flags: --contributed-by, --no-write-receipt, --receipt-out
+        cli_out = self.root.joinpath("card_cli")
+        cli_rec = self.root.joinpath("cli_rec", "assembly_receipt.json")
+        rc = yc._main([
+            "--out", str(cli_out), "--w", str(W), "--d", str(D), "--contract", str(_CONTRACT),
+            "--mem-card", str(self.comp["MEM"]), "--check-x-card", str(self.comp["X"]),
+            "--check-z-card", str(self.comp["Z"]), "--contributed-by", "tester",
+            "--no-write-receipt", "--receipt-out", str(cli_rec),
+        ])
+        self.assertEqual(rc, 0)
+        self.assertFalse(cli_out.joinpath("receipt.json").exists())
+        self.assertTrue(cli_rec.is_file())
+        self.assertEqual(json.loads(cli_out.joinpath("card.json").read_text())["contributed_by"], "tester")
 
 
 if __name__ == "__main__":
