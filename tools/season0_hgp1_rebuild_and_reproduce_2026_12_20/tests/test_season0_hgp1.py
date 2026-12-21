@@ -3,18 +3,23 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import unittest
 from pathlib import Path
 
-from season0_hgp1_rebuild_and_reproduce_2026_12_20.canonical_cert import (
-    certify_canonical_extractor,
-    certify_single_column_thm17_sat,
-)
-from season0_hgp1_rebuild_and_reproduce_2026_12_20.circuit_builder import (
-    build_memory_circuit,
-    build_surgery_circuit,
-    export_three_zone_memory_context,
-)
+HAS_NX = importlib.util.find_spec("networkx") is not None
+if HAS_NX:
+    from season0_hgp1_rebuild_and_reproduce_2026_12_20.canonical_cert import (
+        certify_canonical_extractor,
+        certify_single_column_thm17_sat,
+    )
+HAS_STIM = importlib.util.find_spec("stim") is not None
+if HAS_STIM:
+    from season0_hgp1_rebuild_and_reproduce_2026_12_20.circuit_builder import (
+        build_memory_circuit,
+        build_surgery_circuit,
+        export_three_zone_memory_context,
+    )
 from season0_hgp1_rebuild_and_reproduce_2026_12_20.codes import (
     CYCLIC_HGP_SPECS,
     P1_EQ89_TERMS,
@@ -22,10 +27,11 @@ from season0_hgp1_rebuild_and_reproduce_2026_12_20.codes import (
     logical_pauli_masks,
     pauli_weight,
 )
-from season0_hgp1_rebuild_and_reproduce_2026_12_20.extractor_builder import (
-    build_full_extractor,
-    build_merged_checks_for_pauli,
-)
+if HAS_NX:
+    from season0_hgp1_rebuild_and_reproduce_2026_12_20.extractor_builder import (
+        build_full_extractor,
+        build_merged_checks_for_pauli,
+    )
 
 
 def _p1_terms_mapped() -> dict[int, str]:
@@ -34,6 +40,7 @@ def _p1_terms_mapped() -> dict[int, str]:
 
 
 class TestSeason0HGP1(unittest.TestCase):
+    @unittest.skipUnless(HAS_NX, "networkx not installed")
     def test_codes_and_table1_dimensions(self) -> None:
         for key, spec in CYCLIC_HGP_SPECS.items():
             c = build_cyclic_hgp(key)
@@ -45,6 +52,7 @@ class TestSeason0HGP1(unittest.TestCase):
             self.assertEqual(ext.n_tot_with_bell, spec["table1_ntot"])
             self.assertEqual(ext.lambda_g, 4)
 
+    @unittest.skipUnless(HAS_NX, "networkx not installed")
     def test_p1_weight_197_and_commutation(self) -> None:
         c882 = build_cyclic_hgp("hgp882")
         ext = build_full_extractor(c882, keep_info_z_coupler=True)
@@ -55,6 +63,7 @@ class TestSeason0HGP1(unittest.TestCase):
         with self.assertRaises((ValueError, AssertionError)):
             build_merged_checks_for_pauli(ext, px ^ 1, pz, verify=True)
 
+    @unittest.skipUnless(HAS_STIM, "stim not installed")
     def test_memory_and_surgery_stim_determinism_hgp450(self) -> None:
         c450 = build_cyclic_hgp("hgp450")
         ext = build_full_extractor(c450, keep_info_z_coupler=True)
@@ -65,6 +74,7 @@ class TestSeason0HGP1(unittest.TestCase):
         self.assertFalse(d0.any())
         self.assertFalse(o0.any())
 
+    @unittest.skipUnless(HAS_STIM, "stim not installed")
     def test_three_zone_export(self) -> None:
         c450 = build_cyclic_hgp("hgp450")
         tz = export_three_zone_memory_context(c450, r_in=2, r_inst=2, r_out=2)
@@ -82,6 +92,7 @@ class TestSeason0HGP1(unittest.TestCase):
                 if isinstance(node, ast.Div):
                     self.fail(f"{fn}:{getattr(node, 'lineno', 0)} ast.Div forbidden")
 
+    @unittest.skipUnless(HAS_NX, "networkx not installed")
     def test_canonical_cert_hgp450_and_negative_control(self) -> None:
         c450 = build_cyclic_hgp("hgp450")
         ext = build_full_extractor(c450, keep_info_z_coupler=True)
