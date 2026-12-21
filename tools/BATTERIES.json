@@ -245,6 +245,10 @@
     "cmd": "python3 -m pytest tools/ratfit -x -q -p no:cacheprovider",
     "cwd": "root"
   },
+  "season0_hgp1_rebuild_and_reproduce_2026_12_20": {
+    "cmd": "PYTHONPATH=tools python3 -m unittest discover -s tools/season0_hgp1_rebuild_and_reproduce_2026_12_20/tests",
+    "cwd": "root"
+  },
   "seedling": {
     "cmd": "python3 -m pytest tools/seedling -x -q -rs -p no:cacheprovider",
     "cwd": "root"

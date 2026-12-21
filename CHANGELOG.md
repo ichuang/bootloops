@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (feat/season0-hgp1-rebuild-and-reproduce-2026-12-20)
+
+### Added
+- `tools/season0_hgp1_rebuild_and_reproduce_2026_12_20/`: zero-float cyclic HGP code builders (`codes.py`), single-column extractor builder (`extractor_builder.py`), canonical fault-distance certifier (`canonical_cert.py`), compressed merged-surgery & 3-zone `TickCircuit` builder (`circuit_builder.py`), and two-stage open-source decoder (`two_stage_decoder.py`) with `RelayResidDecoder` (negative-gamma Relay-BP + residual `BpLsd`) and `BpLsd3WayDecoder`.
+
 ## Unreleased (feat/season0-hgp2-decoder-admissibility-2026-12-20)
 
 ### Added
