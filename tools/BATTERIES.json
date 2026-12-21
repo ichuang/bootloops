@@ -150,7 +150,7 @@
     "cwd": "root"
   },
   "ftqc_uhr_cards": {
-    "cmd": "python3 -B tools/ftqc_uhr_cards/selftest.py",
+    "cmd": "python3 -B tools/ftqc_uhr_cards/selftest.py && PYTHONPATH=tools python3 -B -m unittest ftqc_uhr_cards.tests.test_hgp_roster",
     "cwd": "root"
   },
   "ftqc_uhr_gadgets": {

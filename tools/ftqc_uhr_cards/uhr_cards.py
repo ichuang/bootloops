@@ -376,6 +376,8 @@ def _complete_paired_basis(
 
 
 def _hgp_cyclic_seed(n: int, offsets: tuple[int, ...], name: str):
+    if n < 1 or not offsets or len(set(offsets)) != len(offsets) or any(i < 0 or i >= n for i in offsets) or 0 not in offsets:
+        raise ValueError("invalid cyclic check polynomial")
     # Full circulant of the reciprocal check polynomial.
     degree = max(offsets)
     reciprocal = tuple(degree - i for i in offsets)
