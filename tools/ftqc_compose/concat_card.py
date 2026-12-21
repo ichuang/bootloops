@@ -1044,6 +1044,7 @@ def export_yoke_check_card(
     referee_root: str | Path | None = None,
     check_noiseless: bool = True,
     bootloops_commit: str = "unknown",
+    contributed_by: str | None = None,
 ) -> dict[str, Any]:
     """Export ONE yoke-check super-instance as a competition `uhr-ftqc-card-v1` card offering
     only `PPM_IN` (anchored), for certification by `verify_card.py --certify` and binding by
@@ -1219,6 +1220,10 @@ def export_yoke_check_card(
             "digest_note": "provenance is outside the referee digest; the circuits are bound by hash",
         },
     }
+    if contributed_by is not None:
+        if not isinstance(contributed_by, str) or not contributed_by:
+            raise ConcatCardError("INVALID-CONTRIBUTOR", f"contributed_by must be a nonempty string, got {contributed_by!r}")
+        card["contributed_by"] = contributed_by
     files_hashes = {p: _sha_bytes(files[p]) for p in sorted(set(c["circuit_path"] for c in contexts)) + dec_files}
     digest = _referee_card_digest(card, files_hashes)
 

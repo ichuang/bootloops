@@ -299,6 +299,8 @@ def export_yoked2d_composed_card(
     card_id: str | None = None,
     physical_qubits: int | None = None,
     bootloops_commit: str = "unknown",
+    contributed_by: str | None = None,
+    write_receipt: bool = True,
 ) -> dict[str, Any]:
     """Build, bound and write one `concat-yoked2d` card bundle bound to sampled component cards.
 
@@ -429,6 +431,10 @@ def export_yoked2d_composed_card(
         "provenance": {"bootloops_commit": bootloops_commit, "exporter": EXPORTER,
                        "check_card_geometry": {s: chk[s]["provenance"].get("geometry") for s in ("X", "Z")}},
     }
+    if contributed_by is not None:
+        if not isinstance(contributed_by, str) or not contributed_by:
+            raise YokedCardError("INVALID-CONTRIBUTOR", f"contributed_by must be a nonempty string, got {contributed_by!r}")
+        card["contributed_by"] = contributed_by
     files_hashes = {p: hashlib.sha256(b).hexdigest() for p, b in files.items()}
     comp_digests = [c["card_digest"] for c in comps]
     card["card_digest"] = concat_card_digest(card, files_hashes, comp_digests)
@@ -463,7 +469,8 @@ def export_yoked2d_composed_card(
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_bytes(b)
     out.joinpath("card.json").write_text(json.dumps(card, sort_keys=True, indent=1) + "\n", encoding="utf-8")
-    out.joinpath("receipt.json").write_text(json.dumps(receipt, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+    if write_receipt:
+        out.joinpath("receipt.json").write_text(json.dumps(receipt, sort_keys=True, indent=1) + "\n", encoding="utf-8")
     return {"card": card, "schedule": sched, "receipt": receipt, "bound": total, "MEM": mem_cert,
             "terms": terms, "eps_chk": eps_chk, "eps_B": eps_B, "eps_I": eps_I, "memory_windows": L,
             "epoch_ticks": E}
@@ -485,11 +492,19 @@ def _main(argv: Sequence[str] | None = None) -> int:
     ap.add_argument("--memory-windows", type=int, default=None)
     ap.add_argument("--card-id", default=None)
     ap.add_argument("--bootloops-commit", default="unknown")
+    ap.add_argument("--contributed-by", default=None)
+    ap.add_argument("--no-write-receipt", action="store_true")
+    ap.add_argument("--receipt-out", default=None)
     a = ap.parse_args(argv)
     res = export_yoked2d_composed_card(a.out, w=a.w, d_in=a.d, contract=a.contract, mem_card_dir=a.mem_card,
                                        check_card_dirs={"X": a.check_x_card, "Z": a.check_z_card}, epochs=a.epochs,
                                        r_out=a.r_out, memory_windows=a.memory_windows, card_id=a.card_id,
-                                       bootloops_commit=a.bootloops_commit)
+                                       bootloops_commit=a.bootloops_commit, contributed_by=a.contributed_by,
+                                       write_receipt=not a.no_write_receipt)
+    if a.receipt_out is not None:
+        rp = Path(a.receipt_out)
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        rp.write_text(json.dumps(res["receipt"], sort_keys=True, indent=1) + "\n", encoding="utf-8")
     print(json.dumps({"card_id": res["card"]["card_id"], "card_digest": res["card"]["card_digest"],
                       "MEM": res["card"]["certified_error"]["MEM"], "memory_windows": res["memory_windows"],
                       "epoch_ticks": res["epoch_ticks"]}, indent=1, sort_keys=True))

@@ -260,5 +260,32 @@ class TestComposedFixture(unittest.TestCase):
         self.assertEqual(cm.exception.code, "COMPONENT-UNCERTIFIED")
 
 
+    def test_contributed_by_and_no_receipt(self) -> None:
+        out_c = self.root.joinpath("card_contrib")
+        res_c = self._export(out_c, contributed_by="tester", write_receipt=False)
+        self.assertFalse(out_c.joinpath("receipt.json").exists())
+        card_c = json.loads(out_c.joinpath("card.json").read_text())
+        self.assertEqual(card_c["contributed_by"], "tester")
+        self.assertEqual(self.rcc.compute_concat_digest(out_c, card_c), card_c["card_digest"])
+        self.assertNotEqual(card_c["card_digest"], self.res["card"]["card_digest"])
+        rep = self.rcc.verify_concat_card(out_c, self.cards)
+        self.assertEqual(rep["checks_passed"], [1, 2, 3, 4, 5])
+        self.assertEqual(Fraction(rep["bound"]["MEM_bound_exact"]), res_c["MEM"])
+        # yoke-check card with contributed_by preserves referee digest
+        chk_out = self.root.joinpath("chk_contrib")
+        r_chk = cc.export_yoke_check_card(
+            W, D, "X", _CONTRACT, chk_out, anchors=["0.0060"], anchor_shots=[100],
+            card_id="tyoke_contrib_x", check_noiseless=False, contributed_by="tester",
+        )
+        self.assertTrue(r_chk["referee_digest_checked"])
+        self.assertEqual(json.loads(chk_out.joinpath("card.json").read_text())["contributed_by"], "tester")
+        chk_plain = self.root.joinpath("chk_plain")
+        r_plain = cc.export_yoke_check_card(
+            W, D, "X", _CONTRACT, chk_plain, anchors=["0.0060"], anchor_shots=[100],
+            card_id="tyoke_contrib_x", check_noiseless=False,
+        )
+        self.assertEqual(r_chk["card_digest"], r_plain["card_digest"])
+
+
 if __name__ == "__main__":
     unittest.main()
