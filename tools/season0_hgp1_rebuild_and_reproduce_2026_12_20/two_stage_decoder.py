@@ -627,6 +627,220 @@ class RelayResidPeffDecoder:
         return False, best[3], best[4], best[5], best[6], best[7], raw_o0_1, succ_any, n_passes, 0
 
 
+def _components_for_u(
+    H_csr: sparse.csr_matrix,
+    H_csc: sparse.csc_matrix,
+    u: np.ndarray,
+    hops_merge: int = 1,
+) -> list[list[int]]:
+    seed_dets = [int(x) for x in np.flatnonzero(u)]
+    if not seed_dets:
+        return []
+    seed_owner: dict[int, int] = {}
+    parent = list(range(len(seed_dets)))
+
+    def find(a: int) -> int:
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def union(a: int, b: int) -> None:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[rb] = ra
+
+    for si, sd in enumerate(seed_dets):
+        d1, _ = _expand_hops(H_csr, H_csc, [sd], hops_merge)
+        for d in d1:
+            prev = seed_owner.get(d)
+            if prev is None:
+                seed_owner[d] = si
+            else:
+                union(si, prev)
+
+    comps: dict[int, list[int]] = {}
+    for si, sd in enumerate(seed_dets):
+        comps.setdefault(find(si), []).append(sd)
+    return list(comps.values())
+
+
+def _repair_u_l1_milp(
+    H_csr: sparse.csr_matrix,
+    H_csc: sparse.csc_matrix,
+    p_clip: np.ndarray,
+    d_vec: np.ndarray,
+    e_r: np.ndarray,
+    *,
+    time_limit_sec: float = 15.0,
+    max_vars: int = 25000,
+) -> tuple[np.ndarray, bool]:
+    u = (d_vec ^ ((H_csr @ e_r) & 1)).astype(np.uint8)
+    if not u.any():
+        return e_r.copy(), True
+    comps = _components_for_u(H_csr, H_csc, u, hops_merge=1)
+    e_fin = e_r.copy()
+    deadline = time.monotonic() + time_limit_sec
+    for c_seeds in comps:
+        if time.monotonic() >= deadline:
+            break
+        for hops in (1, 2):
+            rem_t = deadline - time.monotonic()
+            if rem_t <= 0.0:
+                break
+            d_list, v_list = _expand_hops(H_csr, H_csc, c_seeds, hops)
+            if len(v_list) > max_vars:
+                continue
+            delta_sub, status = _solve_sub_milp(
+                H_csc, p_clip, u, e_fin, d_list, v_list, max(0.5, rem_t)
+            )
+            if delta_sub is not None and status == 0:
+                e_fin[v_list] ^= delta_sub
+                rem_u = (d_vec ^ ((H_csr @ e_fin) & 1)).astype(np.uint8)
+                if not rem_u[c_seeds].any():
+                    break
+    ok = bool(np.array_equal((H_csr @ e_fin) & 1, d_vec))
+    return e_fin, ok
+
+
+class RelayResidPeffSafeDecoder:
+    """Non-hanging pure-Rust `Relay-BP` + Bayes flip-prior `Relay-BP(p_eff)` + local HiGHS MILP.
+
+    Zero calls to C++ `ldpc.BpLsdDecoder` (which can hang indefinitely on expander clusters).
+    Pass 1: `Relay_neg(60+10x60)` -> if `wt_u1 > 0`: `Relay_neg(p_eff1, 60+10x60)` on `u1` -> `_repair_u_l1_milp(15s)`.
+    Pass 2 (only if `not ok1` or `fl1 == 1` or `wt_u1 >= 8`):
+            `Relay_neg(100+25x100)` -> if `wt_u2 > 0`: `Relay_neg(p_eff2, 100+20x100)` on `u2` -> `_repair_u_l1_milp(15s)`.
+    Returns `argmin(soft_wt)` among valid `ok=True` candidates, else lowest residual `wt_u` (`ok=False`).
+    """
+
+    def __init__(
+        self,
+        H_ex_csc: sparse.csc_matrix,
+        H_ex_csr: sparse.csr_matrix,
+        O_ex_csr: sparse.csr_matrix,
+        priors_ex: np.ndarray,
+        *,
+        seed: int = 0,
+    ) -> None:
+        import relay_bp
+
+        self.H_ex_csc = H_ex_csc
+        self.H_ex_csr = H_ex_csr
+        self.O_ex_csr = O_ex_csr
+        self._p_clip = np.clip(np.asarray(priors_ex, dtype=np.float64), 1e-15, 0.499999)
+        self._w_ex = np.log((1.0 - self._p_clip) / self._p_clip)
+        self._seed = int(seed)
+        self._r1 = relay_bp.RelayDecoderF32(
+            H_ex_csc,
+            error_priors=self._p_clip,
+            gamma0=0.35,
+            pre_iter=60,
+            num_sets=10,
+            set_max_iter=60,
+            stop_nconv=1,
+            gamma_dist_interval=(-0.24, 0.66),
+            seed=self._seed,
+        )
+        self._r2 = None
+
+    def _get_r2(self):
+        if self._r2 is None:
+            import relay_bp
+            self._r2 = relay_bp.RelayDecoderF32(
+                self.H_ex_csc,
+                error_priors=self._p_clip,
+                gamma0=0.35,
+                pre_iter=100,
+                num_sets=25,
+                set_max_iter=100,
+                stop_nconv=1,
+                gamma_dist_interval=(-0.24, 0.66),
+                seed=self._seed + 100003,
+            )
+        return self._r2
+
+    def _repair_rust_peff(
+        self,
+        e_r: np.ndarray,
+        d_vec: np.ndarray,
+        o_true: np.ndarray,
+        *,
+        pre_iter: int,
+        num_sets: int,
+        set_max_iter: int,
+        rep_seed: int,
+    ) -> tuple[bool, np.ndarray, int, int, int, int, int, int, float, int]:
+        import relay_bp
+
+        u = (d_vec ^ ((self.H_ex_csr @ e_r) & 1)).astype(np.uint8)
+        wt_u = int(u.sum())
+        po_raw, raw_o0, _raw_blk, _raw_any = _apply_obs_check(self.O_ex_csr, e_r, o_true)
+        if wt_u == 0:
+            e_fin = e_r
+        else:
+            p_eff = np.where(e_r == 1, 0.45, self._p_clip)
+            r_rep = relay_bp.RelayDecoderF32(
+                self.H_ex_csc,
+                error_priors=p_eff,
+                gamma0=0.35,
+                pre_iter=pre_iter,
+                num_sets=num_sets,
+                set_max_iter=set_max_iter,
+                stop_nconv=1,
+                gamma_dist_interval=(-0.24, 0.66),
+                seed=rep_seed,
+            )
+            delta = np.asarray(r_rep.decode_detailed(u).decoding, dtype=np.uint8)
+            e_fin = (e_r ^ delta).astype(np.uint8)
+            if (d_vec ^ ((self.H_ex_csr @ e_fin) & 1)).any():
+                e_fin, _ = _repair_u_l1_milp(
+                    self.H_ex_csr, self.H_ex_csc, self._p_clip, d_vec, e_fin,
+                    time_limit_sec=15.0, max_vars=25000,
+                )
+        rem_wt = int((d_vec ^ ((self.H_ex_csr @ e_fin) & 1)).sum())
+        ok = (rem_wt == 0)
+        po_fin, o0_f, blk_f, any_f = _apply_obs_check(self.O_ex_csr, e_fin, o_true)
+        sw = float(self._w_ex[e_fin == 1].sum())
+        fl = int(len(po_fin) > 0 and po_fin[0] != po_raw[0])
+        return ok, po_fin, o0_f, blk_f, any_f, wt_u, raw_o0, fl, sw, rem_wt
+
+    def decode_shot(
+        self,
+        d_vec: np.ndarray,
+        o_true: np.ndarray,
+    ) -> tuple[bool, np.ndarray, int, int, int, int, int, int, int, int]:
+        """Return `(ok, pred_obs, o0_err, blk_err, any_err, wt_u_best, raw_o0_1, succ_any, n_passes, winner_pass)`."""
+        rr1 = self._r1.decode_detailed(d_vec)
+        e_r1 = np.asarray(rr1.decoding, dtype=np.uint8)
+        ok1, po1, o0_1, blk1, any1, wt_u1, raw_o0_1, fl1, sw1, rem1 = self._repair_rust_peff(
+            e_r1, d_vec, o_true, pre_iter=60, num_sets=10, set_max_iter=60, rep_seed=self._seed + 200003
+        )
+        succ_any = int(rr1.success)
+        if wt_u1 == 0 and ok1:
+            return True, po1, o0_1, blk1, any1, 0, raw_o0_1, succ_any, 1, 1
+
+        cands: list[tuple[bool, float, int, int, np.ndarray, int, int, int, int]] = [
+            (ok1, sw1, rem1, 1, po1, o0_1, blk1, any1, wt_u1)
+        ]
+        n_passes = 1
+        if (not ok1) or fl1 == 1 or wt_u1 >= 8:
+            n_passes = 2
+            rr2 = self._get_r2().decode_detailed(d_vec)
+            e_r2 = np.asarray(rr2.decoding, dtype=np.uint8)
+            succ_any = int(bool(succ_any or rr2.success))
+            ok2, po2, o0_2, blk2, any2, wt_u2, _ro2, _fl2, sw2, rem2 = self._repair_rust_peff(
+                e_r2, d_vec, o_true, pre_iter=100, num_sets=20, set_max_iter=100, rep_seed=self._seed + 300007
+            )
+            cands.append((ok2, sw2, rem2, 2, po2, o0_2, blk2, any2, wt_u2))
+
+        valid = [c for c in cands if c[0]]
+        if valid:
+            best = min(valid, key=lambda c: c[1])
+            return True, best[4], best[5], best[6], best[7], best[8], raw_o0_1, succ_any, n_passes, best[3]
+        best = min(cands, key=lambda c: (c[2], c[1]))
+        return False, best[4], best[5], best[6], best[7], best[2], raw_o0_1, succ_any, n_passes, 0
+
+
 def decode_batch_relay_and_ilp(
     H_ex: sparse.csc_matrix,
     O_ex: sparse.csc_matrix,
