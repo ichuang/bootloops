@@ -80,7 +80,15 @@ from .orbit_pilot import (
     validate_pilot_manifest_and_shards,
 )
 from .web_series import exact_eigenvalue, per_round_series
-from .relay_bp import decode_relay_bp
+from .hgp_benchmarks import (
+    HGP_TABLE2_SPECS,
+    build_cyclic_hgp_code,
+    hgp_code_capacity_problem,
+    hgp_phenomenological_problem,
+)
+from .open_ilp import decode_open_ilp, probe_ilp_backends
+from .relay_bp import BLUE_2026_TABLE7_PARAMS, decode_relay_bp
+from .two_stage import decode_two_stage, export_problem_txt, find_relay_bp_exact_bin
 from .sat_mwd import (
     SyndromeFormula,
     build_weight0_lrat_proof,
@@ -149,7 +157,17 @@ __all__ = [
     "decode_external",
     "decode_mwpm",
     "decode_open_record_probe",
+    "BLUE_2026_TABLE7_PARAMS",
+    "HGP_TABLE2_SPECS",
+    "build_cyclic_hgp_code",
+    "decode_open_ilp",
     "decode_relay_bp",
+    "decode_two_stage",
+    "export_problem_txt",
+    "find_relay_bp_exact_bin",
+    "hgp_code_capacity_problem",
+    "hgp_phenomenological_problem",
+    "probe_ilp_backends",
     "decode_sat_mwd",
     "decode_small_set_flip",
     "decode_tanner_local",

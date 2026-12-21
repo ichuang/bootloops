@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased (feat/season0-hgp2-decoder-admissibility-2026-12-20)
+
+### Added
+- `tools/ftqc_decoders/relay_bp.py`: exact integer `memory_mode="dmem"` with `BLUE_2026_TABLE7_PARAMS`, `SplitMix64` PRNG, check-layered `serial`/`parallel` schedules, and strict `2^62` overflow guards (default `memory_mode="legacy"` unchanged).
+- `tools/ftqc_decoders/accel/relay_bp_exact.cpp`: zero-float C++17 DMem Relay-BP + GF(2) column-RREF `osd_0`, `osd_cs_10`, `osd_e_10`, `--stage2 all` batch runner, and `T:<u64>` threshold support for merged Stim DEM probabilities (bit-exact with Python).
+- `tools/ftqc_decoders/open_ilp.py`: zero-float untrusted-solver HiGHS / CP-SAT minimum-soft-weight decoder with connected-component decomposition, IEEE-754 `sum |c_j| <= 2^53` ceiling guard, and direct syndrome verification.
+- `tools/ftqc_decoders/two_stage.py`, `hgp_benchmarks.py`, `test_hgp_two_stage.py` (registered in `tools/BATTERIES.json`, `tools/README.md`, `tools/ftqc_decoders/GUIDE.md`, and wired into `effective_distance.py`, `certify.py`, `__init__.py`).
+
 ## Unreleased (feat/uhr-competition-entries-2026-12-19)
 
 ### Added

@@ -579,6 +579,28 @@ duplication (`C61-UNSOUND-HYPEREDGE-SPLIT`):
   directly on unsplit $\mathcal{E}$ (handling 5-rate `dep_multiplicities` and integer
   `location_multiplicities`), explicitly tagged `bound_valid_for_mwpm=False`.
 
+
+## Two-Stage HGP Relay-BP + Open ILP/OSD (`two_stage.py`, `open_ilp.py`, `hgp_benchmarks.py`)
+
+Implements the zero-float disordered-memory Relay-BP parameterization of Table 7 of
+Blue, He, Zhou, and Chuang (arXiv:2606.03507v2) paired with auditable open-source
+Stage-2 decoders (replacing commercial Gurobi):
+
+- `relay_bp.py` (`memory_mode="dmem"`, `BLUE_2026_TABLE7_PARAMS`): exact integer
+  DMem-BP with `SplitMix64` (or `SHA-256`) PRNG, `serial`/`parallel` schedules,
+  clamped posteriors, and strict `2^62` signed overflow guards.
+- `accel/relay_bp_exact.cpp`: clean-room C++17 engine with bit-exact parity
+  against `relay_bp.py`, GF(2) column-RREF `osd_0`, `osd_cs_10`, `osd_e_10`,
+  `--stage2 all` shared Stage-1 batch mode, and `T:<u64>` bounded-precision
+  Bernoulli thresholds for merged Stim DEM rational probabilities.
+- `open_ilp.py`: zero-float untrusted-solver wrapper over HiGHS
+  (`scipy.optimize.milp`) and OR-Tools CP-SAT (`ortools.sat.python.cp_model`)
+  with active connected-component decomposition, IEEE-754 binary64 objective
+  ceiling (`sum |c_j| <= 2^53` for HiGHS), and independent syndrome re-check.
+- `hgp_benchmarks.py`: cyclic HGP Table 2 builders (`[[450,32,8]]`,
+  `[[882,50,10]]`, `[[1922,50,16]]`) and code-capacity / phenomenological memory
+  problem generators.
+
 ## License
 
 MIT License. Copyright (c) 2026 MIT. Documentation is

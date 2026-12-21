@@ -79,6 +79,20 @@ def load_problem_from_spec(prob_spec: dict[str, Any], *, base_dir: Path | None =
         return bb72_problem(sector=sector, prior=prior)
     if kind == "bb144":
         return bb144_gross_problem(sector=sector, prior=prior)
+    if kind == "hgp_capacity":
+        from .hgp_benchmarks import hgp_code_capacity_problem
+
+        return hgp_code_capacity_problem(str(prob_spec["code"]), sector=sector, prior=prior)
+    if kind == "hgp_phenom":
+        from .hgp_benchmarks import hgp_phenomenological_problem
+
+        return hgp_phenomenological_problem(
+            str(prob_spec["code"]),
+            rounds=int(prob_spec.get("rounds", 15)),
+            sector=sector,
+            p_data=prob_spec.get("p_data", prior),
+            p_meas=prob_spec.get("p_meas", prior),
+        )
     if kind == "repetition":
         return repetition_problem(int(prob_spec["distance"]), prior=prior)
     if kind == "toric":
