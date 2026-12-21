@@ -481,6 +481,152 @@ class RelayResidDecoder:
         return ok, po_fin, o0_f, blk_f, any_f, wt_u, raw_o0, int(rr.success)
 
 
+class RelayResidPeffDecoder:
+    """Conditional 3-pass negative-gamma `Relay-BP` + Bayes flip-prior `p_eff` residual `BpLsd`.
+
+    Pass 1: `Relay_neg(60+10x60, (-0.24, 0.66))` + `p_eff = where(e_r==1, 0.45, pr)` in `BpLsd(u, o2)`.
+    Pass 2 (only if `wt_u1 > 0` and `(fl1 == 1 or wt_u1 >= 8)`): `Relay_neg(100+15x100)` + `p_eff_lsd(u, o2)`.
+    Pass 3 (only if Pass 2 ran and `(po1[0] != po2[0] or fl2 == 1)`): global `BpLsd(m100, ms=0.8, o10)`.
+    Returns `argmin(soft_wt)` over valid syndrome-satisfying passes.
+    """
+
+    def __init__(
+        self,
+        H_ex_csc: sparse.csc_matrix,
+        H_ex_csr: sparse.csr_matrix,
+        O_ex_csr: sparse.csr_matrix,
+        priors_ex: np.ndarray,
+        *,
+        seed: int = 0,
+    ) -> None:
+        import relay_bp
+
+        self.H_ex_csc = H_ex_csc
+        self.H_ex_csr = H_ex_csr
+        self.O_ex_csr = O_ex_csr
+        self._p_clip = np.clip(np.asarray(priors_ex, dtype=np.float64), 1e-15, 0.499999)
+        self._w_ex = np.log((1.0 - self._p_clip) / self._p_clip)
+        self._seed = int(seed)
+        self._r1 = relay_bp.RelayDecoderF32(
+            H_ex_csc,
+            error_priors=self._p_clip,
+            gamma0=0.35,
+            pre_iter=60,
+            num_sets=10,
+            set_max_iter=60,
+            stop_nconv=1,
+            gamma_dist_interval=(-0.24, 0.66),
+            seed=self._seed,
+        )
+        self._r2 = None
+        self._lsd_p3 = None
+
+    def _get_r2(self):
+        if self._r2 is None:
+            import relay_bp
+            self._r2 = relay_bp.RelayDecoderF32(
+                self.H_ex_csc,
+                error_priors=self._p_clip,
+                gamma0=0.35,
+                pre_iter=100,
+                num_sets=15,
+                set_max_iter=100,
+                stop_nconv=1,
+                gamma_dist_interval=(-0.24, 0.66),
+                seed=self._seed + 100003,
+            )
+        return self._r2
+
+    def _get_lsd_p3(self):
+        if self._lsd_p3 is None:
+            from ldpc.bplsd_decoder import BpLsdDecoder
+            self._lsd_p3 = BpLsdDecoder(
+                self.H_ex_csc,
+                error_channel=list(self._p_clip),
+                max_iter=100,
+                bp_method="minimum_sum",
+                ms_scaling_factor=0.8,
+                lsd_order=10,
+            )
+        return self._lsd_p3
+
+    def _repair_peff(
+        self,
+        e_r: np.ndarray,
+        d_vec: np.ndarray,
+        o_true: np.ndarray,
+    ) -> tuple[bool, np.ndarray, int, int, int, int, int, int, float]:
+        u = (d_vec ^ ((self.H_ex_csr @ e_r) & 1)).astype(np.uint8)
+        wt_u = int(u.sum())
+        po_raw, raw_o0, _raw_blk, _raw_any = _apply_obs_check(self.O_ex_csr, e_r, o_true)
+        if wt_u == 0:
+            e_fin = e_r
+        else:
+            from ldpc.bplsd_decoder import BpLsdDecoder
+            p_eff = np.where(e_r == 1, 0.45, self._p_clip)
+            lsd_rep = BpLsdDecoder(
+                self.H_ex_csc,
+                error_channel=list(p_eff),
+                max_iter=60,
+                bp_method="minimum_sum",
+                ms_scaling_factor=0.75,
+                lsd_order=2,
+            )
+            delta = np.asarray(lsd_rep.decode(u), dtype=np.uint8)
+            e_fin = (e_r ^ delta).astype(np.uint8)
+        ok = bool(np.array_equal((self.H_ex_csr @ e_fin) & 1, d_vec))
+        po_fin, o0_f, blk_f, any_f = _apply_obs_check(self.O_ex_csr, e_fin, o_true)
+        sw = float(self._w_ex[e_fin == 1].sum())
+        fl = int(len(po_fin) > 0 and po_fin[0] != po_raw[0])
+        return ok, po_fin, o0_f, blk_f, any_f, wt_u, raw_o0, fl, sw
+
+    def decode_shot(
+        self,
+        d_vec: np.ndarray,
+        o_true: np.ndarray,
+    ) -> tuple[bool, np.ndarray, int, int, int, int, int, int, int, int]:
+        """Return `(ok, pred_obs, o0_err, blk_err, any_err, wt_u_best, raw_o0_1, succ_any, n_passes, winner_pass)`."""
+        rr1 = self._r1.decode_detailed(d_vec)
+        e_r1 = np.asarray(rr1.decoding, dtype=np.uint8)
+        ok1, po1, o0_1, blk1, any1, wt_u1, raw_o0_1, fl1, sw1 = self._repair_peff(e_r1, d_vec, o_true)
+        succ_any = int(rr1.success)
+        if wt_u1 == 0 and ok1:
+            return True, po1, o0_1, blk1, any1, 0, raw_o0_1, succ_any, 1, 1
+
+        cands: list[tuple[bool, float, int, np.ndarray, int, int, int, int]] = [
+            (ok1, sw1, 1, po1, o0_1, blk1, any1, wt_u1)
+        ]
+        n_passes = 1
+        ran_p2 = False
+        po2 = po1
+        fl2 = 0
+        if wt_u1 > 0 and (fl1 == 1 or wt_u1 >= 8):
+            ran_p2 = True
+            n_passes = 2
+            rr2 = self._get_r2().decode_detailed(d_vec)
+            e_r2 = np.asarray(rr2.decoding, dtype=np.uint8)
+            succ_any = int(bool(succ_any or rr2.success))
+            ok2, po2, o0_2, blk2, any2, wt_u2, _ro2, fl2, sw2 = self._repair_peff(e_r2, d_vec, o_true)
+            cands.append((ok2, sw2, 2, po2, o0_2, blk2, any2, wt_u2))
+
+        if ran_p2 and (
+            (len(po1) > 0 and len(po2) > 0 and po1[0] != po2[0]) or fl2 == 1
+        ):
+            n_passes = 3
+            e3 = np.asarray(self._get_lsd_p3().decode(d_vec), dtype=np.uint8)
+            ok3 = bool(np.array_equal((self.H_ex_csr @ e3) & 1, d_vec))
+            po3, o0_3, blk3, any3 = _apply_obs_check(self.O_ex_csr, e3, o_true)
+            sw3 = float(self._w_ex[e3 == 1].sum())
+            cands.append((ok3, sw3, 3, po3, o0_3, blk3, any3, 0))
+
+        valid = [c for c in cands if c[0]]
+        if valid:
+            best = min(valid, key=lambda c: c[1])
+            return True, best[3], best[4], best[5], best[6], best[7], raw_o0_1, succ_any, n_passes, best[2]
+        best = min(cands, key=lambda c: c[1])
+        return False, best[3], best[4], best[5], best[6], best[7], raw_o0_1, succ_any, n_passes, 0
+
+
 def decode_batch_relay_and_ilp(
     H_ex: sparse.csc_matrix,
     O_ex: sparse.csc_matrix,
@@ -586,19 +732,19 @@ def decode_batch_relay_and_ilp(
 
     pred_hash = hashlib.sha256()
     n_ilp_attempted = 0
-    relay_resid: RelayResidDecoder | None = None
+    relay_peff: RelayResidPeffDecoder | None = None
     nc_shot_idxs: list[int] = []
     nc_dets_list: list[np.ndarray] = []
     nc_obs_list: list[np.ndarray] = []
     save_nc = bool(skip_ilp and nc_out_path is not None)
 
-    def _get_relay_resid() -> RelayResidDecoder:
-        nonlocal relay_resid
-        if relay_resid is None:
-            relay_resid = RelayResidDecoder(
+    def _get_relay_peff() -> RelayResidPeffDecoder:
+        nonlocal relay_peff
+        if relay_peff is None:
+            relay_peff = RelayResidPeffDecoder(
                 H_ex_csc, H_ex_csr, O_ex_csr, p_ex_w, seed=100000 + int(seed)
             )
-        return relay_resid
+        return relay_peff
 
     for sh in range(n_shots):
         d_vec = dets_u8[sh]
@@ -693,8 +839,8 @@ def decode_batch_relay_and_ilp(
             n_ilp_attempted += 1
             ts2 = time.monotonic_ns()
             if decoder_mode == "cascade":
-                # Negative-gamma Relay-BP + residual BpLsd(u) Stage 2
-                solved, po_fin, o0_f, blk_f, any_f, _wtu, _ro0, _su = _get_relay_resid().decode_shot(d_vec, o_true)
+                # Conditional 3-pass negative-gamma Relay-BP + p_eff flip-prior residual BpLsd Stage 2
+                solved, po_fin, o0_f, blk_f, any_f, _wtu, _ro0, _su, _np, _wp = _get_relay_peff().decode_shot(d_vec, o_true)
             else:
                 e_fin, solved, max_v = solve_ilp_residual_components(
                     H_ex_csr,
@@ -707,7 +853,7 @@ def decode_batch_relay_and_ilp(
                 )
                 po_fin, o0_f, blk_f, any_f = _apply_obs_check(O_ex_csr, e_fin, o_true)
                 if not solved:
-                    ok_rr, po_rr, o0_rr, blk_rr, any_rr, _wtu, _ro0, _su = _get_relay_resid().decode_shot(d_vec, o_true)
+                    ok_rr, po_rr, o0_rr, blk_rr, any_rr, _wtu, _ro0, _su, _np, _wp = _get_relay_peff().decode_shot(d_vec, o_true)
                     if ok_rr:
                         solved = True
                         po_fin, o0_f, blk_f, any_f = po_rr, o0_rr, blk_rr, any_rr
