@@ -14,7 +14,7 @@ class HgpRosterTests(unittest.TestCase):
 
     def test_invalid_seeds(self):
         for n, offsets in [(0, (0,)), (3, ()), (3, (0, 0)), (3, (0, 3)), (3, (-1, 0)), (3, (1, 2))]:
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "invalid cyclic check polynomial"):
                 _hgp_cyclic_seed(n, offsets, "invalid")
 
 if __name__ == "__main__":
