@@ -321,6 +321,29 @@ class TestUhrHybridCompiler(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "slot=0 Z-Z"):
             uhc.compile_slot0_zz_hybrid(c1, d1, surf, uhr, iface_s1, ["u0"], factory_mode="none")
 
+    def test_slot0_touch_contract(self) -> None:
+        surf = _make_surf_card()
+        uhr = _make_uhr_card(k=4, fp=576)
+        iface = _make_iface_card(uhr, surf, slots_a=(0,))
+        comp, dag = _slot0_program(surf, basis="Z", second_touch=True)
+
+        def compile_with(count):
+            return uhc.compile_slot0_zz_hybrid(
+                comp, dag, surf, uhr, iface, ["u0"], factory_mode="none", required_touches=count
+            )
+
+        compiled, _, _, meta = compile_with(2)
+        self.assertEqual(meta["transfers"], 0)
+        self.assertEqual([compiled["physical"]["ppm_ops"][t][0]["via"] for t in ("1", "2")], ["iface", "iface"])
+        for invalid in (0, -1, True, "2"):
+            with self.assertRaisesRegex(ValueError, "positive integer"):
+                compile_with(invalid)
+        with self.assertRaisesRegex(ValueError, "expected exactly 3"):
+            compile_with(3)
+        comp["cycles"][0]["ppms"].append(comp["cycles"][1]["ppms"].pop())
+        with self.assertRaisesRegex(ValueError, "Repeated link"):
+            compile_with(2)
+
     def test_c2_h_conjugation_order(self) -> None:
         surf = _make_surf_card()
         uhr = _make_uhr_card(k=4, fp=576)
