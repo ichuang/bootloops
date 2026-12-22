@@ -65,7 +65,6 @@ def _is_decomposable_subset(
     k = len(ds)
     if k < 2:
         return False
-    # Fast check for k <= 6: enumerate proper subsets containing ds[0]
     if k > 6:
         return True  # conservatively exclude large-weight mechanisms from atomic union seeds
     rest = ds[1:]
@@ -81,12 +80,10 @@ def _is_decomposable_subset(
                 b_list.append(rest[idx])
         if not b_list:
             continue
-        ta = tuple(a_list)
-        oa = sig_to_obs.get(ta)
+        oa = sig_to_obs.get(tuple(a_list))
         if oa is None:
             continue
-        tb = tuple(b_list)
-        ob = sig_to_obs.get(tb)
+        ob = sig_to_obs.get(tuple(b_list))
         if ob is None:
             continue
         for o1 in oa:
@@ -105,16 +102,7 @@ def split_raw_dem_css_sectors(
     *,
     max_atomic_weight: int = 6,
 ) -> dict[str, Any] | None:
-    """Split raw DEM into verified CSS sectors; return None if non-CSS or unverified.
-
-    Returns dict with keys:
-      'sectors': list of sector dicts (each has 'det_indices', 'det_map', 'obs_bits',
-                 'm_sec', 'n_sec', 'col_dets', 'col_obs', 'col_obs_masks',
-                 'p_nums', 'p_dens', 'weights', 'row_cols')
-      'n_components': int
-      'n_mixed_verified': int
-      'n_atomic_edges': int
-    """
+    """Split raw DEM into verified CSS sectors; return None if non-CSS or unverified."""
     from .decimal_bounds import scaled_log_odds_int
     from fractions import Fraction
 
@@ -124,16 +112,14 @@ def split_raw_dem_css_sectors(
 
     norm_dets: list[tuple[int, ...]] = []
     sig_to_obs: dict[tuple[int, ...], set[int]] = {}
-    full_sigs: set[tuple[tuple[int, ...], int]] = set()
     for j in range(n_col):
         ds = tuple(sorted(set(int(d) for d in col_dets[j])))
         om = int(col_obs_masks[j])
         norm_dets.append(ds)
         if ds:
             sig_to_obs.setdefault(ds, set()).add(om)
-            full_sigs.add((ds, om))
 
-    # Build connected components of atomic mechanisms (weight 2..max_atomic_weight)
+    # Phase 1: connected components of atomic mechanisms (weight 2..max_atomic_weight)
     parent = list(range(m))
     rank = [0] * m
     n_atomic = 0
@@ -149,13 +135,122 @@ def split_raw_dem_css_sectors(
         for d in ds[1:]:
             _union(parent, rank, d0, d)
 
+    # Phase 2: absorb isolated singleton detectors deterministically (e.g. X-sector surgery
+    # ancilla checks whose spatial faults broke off via boundary weight-1 faults).
+    # Rule A (exact): if a singleton sd appears in any non-decomposable mechanism (comp_ds
+    # not in sig_to_obs) whose remaining detectors lie in one big component r, sd MUST
+    # share sector r.
+    # Rule B (exact for 2-sector CSS): if sd still remains unassigned and appears in a
+    # mechanism carrying an observable owned by big component r_obs with (comp_ds, om)
+    # present in pure r_obs, sd belongs to the opposite non-observable big component
+    # (verified strictly by Phase 3's exact lifting check across ALL mechanisms).
+    comp_sizes: dict[int, int] = {}
+    for d in range(m):
+        r = _find_parent(parent, d)
+        comp_sizes[r] = comp_sizes.get(r, 0) + 1
+    big_roots = sorted(r for r, sz in comp_sizes.items() if sz > 1)
+    singletons = {d for d in range(m) if comp_sizes[_find_parent(parent, d)] == 1}
+    if singletons and len(big_roots) >= 2:
+        big_set = set(big_roots)
+        # Identify which big components own any observable bit in pure mechanisms
+        big_obs_owners: set[int] = set()
+        for j in range(n_col):
+            ds = norm_dets[j]
+            om = int(col_obs_masks[j])
+            if not ds or om == 0:
+                continue
+            rs = {_find_parent(parent, d) for d in ds}
+            if len(rs) == 1:
+                r0 = next(iter(rs))
+                if r0 in big_set:
+                    big_obs_owners.add(r0)
+        non_obs_big = [r for r in big_roots if r not in big_obs_owners]
+
+        assigned: dict[int, int] = {}
+        # Pass A: non-decomposable attachments to a single big component (excluding other singletons)
+        for j in range(n_col):
+            ds = norm_dets[j]
+            if len(ds) < 2:
+                continue
+            s_here = [d for d in ds if d in singletons]
+            if len(s_here) != 1:
+                continue
+            sd = s_here[0]
+            comp_ds = tuple(d for d in ds if d != sd)
+            other_roots = {_find_parent(parent, d) for d in comp_ds}
+            if len(other_roots) != 1:
+                continue
+            r0 = next(iter(other_roots))
+            if r0 not in big_set:
+                continue
+            if comp_ds not in sig_to_obs:
+                prev = assigned.get(sd)
+                if prev is not None and prev != r0:
+                    assigned[sd] = -1  # conflict -> leave unassigned for lifting check to fail closed
+                else:
+                    assigned[sd] = r0
+        # Pass B: remaining singletons attached via Y-faults (sd + pure-obs-sector edge)
+        if len(non_obs_big) == 1:
+            opp_r = non_obs_big[0]
+            for j in range(n_col):
+                ds = norm_dets[j]
+                om = int(col_obs_masks[j])
+                if len(ds) < 2 or om == 0:
+                    continue
+                s_here = [d for d in ds if d in singletons and d not in assigned]
+                if len(s_here) != 1:
+                    continue
+                sd = s_here[0]
+                comp_ds = tuple(d for d in ds if d != sd)
+                other_roots = {_find_parent(parent, d) for d in comp_ds}
+                if len(other_roots) == 1:
+                    r0 = next(iter(other_roots))
+                    if r0 in big_obs_owners and om in sig_to_obs.get(comp_ds, set()):
+                        assigned[sd] = opp_r
+        # Pass C: time-like chain among remaining singletons (e.g. 18963-20667)
+        changed = True
+        while changed:
+            changed = False
+            for j in range(n_col):
+                ds = norm_dets[j]
+                if len(ds) != 2 or int(col_obs_masks[j]) != 0:
+                    continue
+                a, b = ds
+                if a in singletons and b in singletons:
+                    ra = assigned.get(a, -1)
+                    rb = assigned.get(b, -1)
+                    if ra >= 0 and b not in assigned:
+                        assigned[b] = ra
+                        changed = True
+                    elif rb >= 0 and a not in assigned:
+                        assigned[a] = rb
+                        changed = True
+        # Pass D: any still-unassigned singleton attached to a unique big component via obs=0 edge
+        for sd in sorted(singletons):
+            if sd in assigned:
+                continue
+            cand_r: set[int] = set()
+            for j in range(n_col):
+                ds = norm_dets[j]
+                if sd not in ds or int(col_obs_masks[j]) != 0 or len(ds) < 2:
+                    continue
+                ot = {_find_parent(parent, d) for d in ds if d != sd}
+                if len(ot) == 1:
+                    r0 = next(iter(ot))
+                    if r0 in big_set:
+                        cand_r.add(r0)
+            if len(cand_r) == 1:
+                assigned[sd] = next(iter(cand_r))
+        for sd, tr in sorted(assigned.items()):
+            if tr >= 0:
+                _union(parent, rank, sd, tr)
+
     comp_of_det = [_find_parent(parent, d) for d in range(m)]
     comps = sorted(set(comp_of_det))
     if len(comps) < 2:
         return None
 
-    # Check that each observable bit lives strictly in ONE component across all pure mechanisms,
-    # and verify exact lifting condition for EVERY mixed mechanism!
+    # Phase 3: verify exact CSS observable isolation and lifting across EVERY mechanism!
     comp_to_idx = {c: idx for idx, c in enumerate(comps)}
     n_comp = len(comps)
     pure_sigs_by_c: list[set[tuple[tuple[int, ...], int]]] = [set() for _ in range(n_comp)]
@@ -186,12 +281,10 @@ def split_raw_dem_css_sectors(
         else:
             mixed_cols.append((j, by_c, om))
 
-    # Every observable bit must belong to exactly one component in pure mechanisms!
     for b in range(n_obs):
         if obs_comp_mask[b].bit_count() > 1:
             return None
 
-    # Verify exact lifting for EVERY mixed mechanism
     for _j, by_c, om in mixed_cols:
         active_obs_c: dict[int, int] = {}
         tmp = om
@@ -205,7 +298,6 @@ def split_raw_dem_css_sectors(
                 active_obs_c[ci_o] = active_obs_c.get(ci_o, 0) | (1 << b)
             tmp >>= 1
             b += 1
-        # Check every observable-carrying component is in by_c
         for ci_o in active_obs_c:
             if ci_o not in by_c:
                 return None
@@ -214,7 +306,6 @@ def split_raw_dem_css_sectors(
             if (tuple(sub_ds), sub_om) not in pure_sigs_by_c[ci]:
                 return None
 
-    # Keep only components that carry at least one observable bit!
     active_comps = sorted({
         obs_comp_mask[b].bit_length() - 1
         for b in range(n_obs)
@@ -222,9 +313,6 @@ def split_raw_dem_css_sectors(
     })
     if not active_comps:
         return None
-    if len(active_comps) == n_comp:
-        # All components carry observables; still helpful if >=2 disconnected CSS sectors!
-        pass
 
     sectors_out: list[dict[str, Any]] = []
     for ci in active_comps:
@@ -277,23 +365,23 @@ def split_raw_dem_css_sectors(
                 sec_row_cols[r].append(local_j)
 
         sectors_out.append({
-            'comp_idx': ci,
-            'det_indices': det_indices,
-            'obs_bits': obs_bits,
-            'm_sec': m_sec,
-            'n_sec': len(items),
-            'col_dets': sec_col_dets,
-            'col_obs': sec_col_obs,
-            'col_obs_masks': sec_col_obs_masks,
-            'p_nums': sec_p_nums,
-            'p_dens': sec_p_dens,
-            'weights': sec_weights,
-            'row_cols': sec_row_cols,
+            "comp_idx": ci,
+            "det_indices": det_indices,
+            "obs_bits": obs_bits,
+            "m_sec": m_sec,
+            "n_sec": len(items),
+            "col_dets": sec_col_dets,
+            "col_obs": sec_col_obs,
+            "col_obs_masks": sec_col_obs_masks,
+            "p_nums": sec_p_nums,
+            "p_dens": sec_p_dens,
+            "weights": sec_weights,
+            "row_cols": sec_row_cols,
         })
 
     return {
-        'sectors': sectors_out,
-        'n_components': n_comp,
-        'n_mixed_verified': len(mixed_cols),
-        'n_atomic_edges': n_atomic,
+        "sectors": sectors_out,
+        "n_components": n_comp,
+        "n_mixed_verified": len(mixed_cols),
+        "n_atomic_edges": n_atomic,
     }
