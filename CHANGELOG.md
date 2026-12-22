@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (feat/season0-cd1-ftqc-distance-tools-2026-12-21)
+
+### Added
+- `tools/ftqc_distance/`: referee-DEM-native circuit-distance toolchain wrapping tropidist, QEDist (`qedist_exact`), SAT+LRAT, HiGHS, host-gated Gurobi (Cannon / `origami-vm`), BP-OSD random-eta, evolutionary ISD, and GPU sQetch with CSS lifting check, dual-lineage replay, triangular-root sharding, and strict zero-float `ftqc_distance-cert-1` receipts (`P2`, `P3`, `P4`, `P6`, `P7`, `P8`).
+- `tools/ftqc_faults/audit/`: optional leg `T` (`tropidist`) and leg `Q` (`qedist`).
+
 ## Unreleased (feat/season0-hgp1-rebuild-and-reproduce-2026-12-20)
 
 ### Added

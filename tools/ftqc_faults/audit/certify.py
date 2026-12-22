@@ -93,6 +93,10 @@ def distance(model, kind, max_weight, legs=("A",), cap=3_000_000, workdir=None, 
         res["evidence"].append(ev)
     if "B" in legs:
         _leg_b(model, kind, cols, back, res, max_weight, workdir, sat_timeout)
+    if "T" in legs:
+        _leg_ext("T", "tropidist", model, kind, cols, back, res, max_weight, sat_timeout)
+    if "Q" in legs:
+        _leg_ext("Q", "qedist", model, kind, cols, back, res, max_weight, sat_timeout)
     res["exact"] = res["lower"] is not None and res["lower"] == res["upper"]
     return res
 
@@ -295,3 +299,57 @@ def summary(receipt):
     if "census" in res:
         parts.append(f"hook-capable locations {res['census']['hook_capable']}")
     return "; ".join(parts)
+
+
+def _leg_ext(leg_id, engine, model, kind, cols, back, res, max_weight, timeout):
+    """Optional external exact-distance leg (T=tropidist, Q=QEDist) via ftqc_distance."""
+    base = dict(leg=leg_id, method=f"external exact engine ({engine}) via ftqc_distance")
+    if not cols:
+        return
+    try:
+        from ftqc_distance.lower import run_qedist_native, run_tropidist_lower
+    except ImportError as exc:
+        res["evidence"].append(dict(base, status="skipped", reason=f"ftqc_distance unavailable: {exc}"))
+        return
+    ndet = max((c[0].bit_length() for c in cols), default=0)
+    obs_rows = []
+    for part in range(1, len(cols[0])):
+        nb = max((c[part].bit_length() for c in cols), default=0)
+        obs_rows.extend(range(nb))
+    n_obs = max(len(obs_rows), 1)
+    # Build (det_tuple, obs_mask) list matching ftqc_distance format
+    dem_cols = []
+    for c in cols:
+        d_bits = c[0]
+        ds = []
+        x = d_bits
+        while x:
+            lsb = x & -x
+            ds.append(lsb.bit_length() - 1)
+            x ^= lsb
+        o_mask = 0
+        shift = 0
+        for part in range(1, len(c)):
+            nb = max((cc[part].bit_length() for cc in cols), default=0)
+            o_mask |= c[part] << shift
+            shift += nb
+        dem_cols.append((tuple(ds), o_mask))
+    n_obs_total = sum(max((cc[p].bit_length() for cc in cols), default=0) for p in range(1, len(cols[0])))
+    if engine == "tropidist":
+        out = run_tropidist_lower(ndet, n_obs_total, dem_cols, cutoff=max_weight, time_limit_s=timeout)
+    else:
+        out = run_qedist_native(ndet, n_obs_total, dem_cols, cutoff=max_weight, seconds=timeout)
+    if out.get("completed") is not True:
+        res["evidence"].append(dict(base, status="skipped", reason=str(out.get("error") or out.get("decision"))))
+        return
+    dec = out.get("decision")
+    if dec == "excluded":
+        res["lower"] = max(res["lower"] or 0, max_weight + 1)
+        res["evidence"].append(dict(base, status="proved", claim=f">= {max_weight + 1}"))
+        if res["upper"] is not None and res["lower"] > res["upper"]:
+            raise Refusal(f"leg {leg_id} proves >= {res['lower']} above witness {res['upper']}: legs disagree")
+    elif dec == "found_witness":
+        wit = out.get("witness_dem_indices") or []
+        faults = _faults(model, [back[i] for i in wit])
+        _set_upper(model, kind, res, faults)
+        res["evidence"].append(dict(base, status="witness", reason=f"found weight-{len(faults)} fault set"))

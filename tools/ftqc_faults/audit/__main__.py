@@ -93,8 +93,8 @@ def main(argv=None, *, prog="ftqc_faults audit"):
                 sys.stdout.write(txt)
             return 0
         legs = [x.strip().upper() for x in args.legs.split(",") if x.strip()]
-        if set(legs) - {"A", "B", "S"}:
-            raise CircuitError("--legs takes a subset of A,B,S")
+        if set(legs) - {"A", "B", "S", "T", "Q"}:
+            raise CircuitError("--legs takes a subset of A,B,S,T,Q")
         heavier = tuple(int(x) for x in args.heavier.split(",") if x.strip())
         rec, model = certify.build(circ, args.max_weight, args.strict, legs, args.cap,
                                    args.workdir, args.sat_timeout, heavier=heavier)
