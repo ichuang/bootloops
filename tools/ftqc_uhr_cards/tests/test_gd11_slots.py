@@ -1,6 +1,7 @@
 import unittest
 from ftqc_uhr_cards.schedules import schedule_bb_9tick, import_tropidist_bb6_slots
 from ftqc_uhr_cards.circuit_ir import CircuitSpecError
+from ftqc_decoders.decimal_bounds import RefusalError
 
 class SlotTableTests(unittest.TestCase):
     def test_original_slots_preserve_layers(self):
@@ -21,7 +22,7 @@ class SlotTableTests(unittest.TestCase):
         self.assertTrue(schedule_bb_9tick(*args, slot_table=table)['pullback_verified'])
         swapped = dict(table, AT=(0, 1, 5))
         self.assertEqual(set(table['AT']), set(swapped['AT']))
-        with self.assertRaises(CircuitSpecError):
+        with self.assertRaisesRegex(RefusalError, "LP-CYCLE-COMMUTATION-FAILED"):
             schedule_bb_9tick(*args, slot_table=swapped)
 
     def test_invalid_input_rejected(self):
