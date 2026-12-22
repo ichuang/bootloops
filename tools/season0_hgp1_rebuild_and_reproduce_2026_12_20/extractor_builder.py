@@ -129,7 +129,10 @@ def build_full_extractor(
     if edges is None:
         d1, d2 = DEFAULT_CIRCULANT_STEPS[code.key]
         edges = make_circulant_edges(n, d1, d2)
-    edges = sorted((min(u, v), max(u, v)) for u, v in edges)
+    if cycles_override is None and t_paths_override is None:
+        edges = sorted((min(u, v), max(u, v)) for u, v in edges)
+    else:
+        edges = [(min(u, v), max(u, v)) for u, v in edges]
     ne = len(edges)
     G, sp_mask = _shortest_path_masks(n, edges)
     if not nx.is_connected(G):
