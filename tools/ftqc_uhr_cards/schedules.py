@@ -292,6 +292,24 @@ def _greedy_interleave_css(
     return best
 
 
+def import_tropidist_bb6_slots(tx: Sequence[int], tz: Sequence[int]) -> dict[str, tuple[int, ...]]:
+    """Translate tropidist papers/bb6_depth7.py depth-seven slots to BB term groups.
+
+    The sequences index X-left, X-right and Z-left, Z-right terms respectively.
+    Invalid collisions and check commutation orderings are rejected.
+    """
+    if any(len(t) != 6 or any(type(v) is not int or not 0 <= v < 7 for v in t)
+           or len(set(t)) != 6 for t in (tx, tz)):
+        raise CircuitSpecError("BAD-SLOTS", "Expected six distinct slots in 0..6 per basis")
+    if set(tx[:3]) & set(tz[:3]) or set(tx[3:]) & set(tz[3:]):
+        raise CircuitSpecError("BAD-SLOTS", "X and Z overlap on a data side")
+    if any((tx[i] < tz[j]) != (tx[3 + j] < tz[3 + i])
+           for i in range(3) for j in range(3)):
+        raise CircuitSpecError("BAD-SLOTS", "Check commutation ordering failed")
+    return {"A": tuple(tx[:3]), "B": tuple(tx[3:]),
+            "BT": tuple(tz[:3]), "AT": tuple(tz[3:])}
+
+
 def schedule_bb_9tick(
     code_or_l: Any,
     m: int | None = None,
@@ -300,6 +318,7 @@ def schedule_bb_9tick(
     *,
     x_anc0: int | None = None,
     z_anc0: int | None = None,
+    slot_table: dict[str, Sequence[int]] | None = None,
 ) -> dict[str, Any]:
     """Exact 7-CNOT (9-tick) pullback-verified Bivariate Bicycle round schedule.
 
@@ -361,23 +380,26 @@ def schedule_bb_9tick(
             hx_list.append(mx)
             hz_list.append(mz)
 
+    # Indexed slots map each polynomial term to its CNOT layer.
+    # The default preserves the original Bravyi ordering exactly.
+    table = slot_table if slot_table is not None else {
+        "A": (0, 1, 5), "B": (2, 3, 4),
+        "BT": (2, 3, 4), "AT": (5, 6, 1),
+    }
+    if set(table) != {"A", "B", "BT", "AT"}:
+        raise CircuitSpecError("BAD-SLOTS", "Expected A, B, BT, AT slot groups")
+    for name, slots in table.items():
+        if len(slots) != 3 or any(type(t) is not int or not 0 <= t < 7 for t in slots):
+            raise CircuitSpecError("BAD-SLOTS", f"Invalid {name} slots: {slots!r}")
     layers: list[list[tuple[str, int, int]]] = [[] for _ in range(7)]
-    for idx, tick in enumerate((0, 1, 5)):
-        p = a_p[idx]
-        for r in range(n_half):
-            layers[tick].append(("CX", xa0 + r, p[r]))
-    for idx, tick in enumerate((2, 3, 4)):
-        p = b_p[idx]
-        for r in range(n_half):
-            layers[tick].append(("CX", xa0 + r, n_half + p[r]))
-    for idx, tick in enumerate((2, 3, 4)):
-        p = bt_p[idx]
-        for r in range(n_half):
-            layers[tick].append(("CX", p[r], za0 + r))
-    for p_idx, tick in zip((2, 0, 1), (1, 5, 6)):
-        p = at_p[p_idx]
-        for r in range(n_half):
-            layers[tick].append(("CX", n_half + p[r], za0 + r))
+    # Retain original AT append order for byte-for-byte default circuit output.
+    for name, perms, order in (("A", a_p, (0, 1, 2)), ("B", b_p, (0, 1, 2)),
+                               ("BT", bt_p, (0, 1, 2)), ("AT", at_p, (2, 0, 1))):
+        for idx in order:
+            for r in range(n_half):
+                q = perms[idx][r] + (n_half if name in ("B", "AT") else 0)
+                op = ("CX", xa0 + r, q) if name in ("A", "B") else ("CX", q, za0 + r)
+                layers[table[name][idx]].append(op)
 
     hook_info = audit_circuit_hooks(layers, n_data, hx_list, hz_list, xa0, za0, total_q, require_pullback=True)
     return {
