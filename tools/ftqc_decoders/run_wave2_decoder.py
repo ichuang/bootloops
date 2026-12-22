@@ -126,7 +126,7 @@ def _write_relay_problem(
         ds = col_dets[j]
         ol = col_obs[j]
         d_part = f"D {len(ds)} " + " ".join(str(d) for d in ds) if ds else "D 0"
-        l_part = "L " + " ".join(str(o) for o in ol) if ol else "L"
+        l_part = f"L {len(ol)} " + " ".join(str(o) for o in ol) if ol else "L 0"
         lines.append(f"{weights[j]} T:{t_val} {d_part} {l_part}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
