@@ -171,3 +171,36 @@ def verify_spec_topology(spec: dict[str, Any]) -> dict[str, Any]:
         "n_cycles_listed": len(spec["cycle_edge_lists"]),
         "t_rows_nonempty": all(bool(r) for r in spec["t_support_rows"]),
     }
+
+
+def build_extractor_from_spec(
+    spec_path: str | Path,
+    *,
+    keep_info_z_coupler: bool = True,
+) -> tuple[Any, dict[str, Any]]:
+    """Load a derived extractor spec JSON and build an exact Table-6-matching FullExtractor."""
+    from season0_hgp1_rebuild_and_reproduce_2026_12_20.codes import build_cyclic_hgp
+    from season0_hgp1_rebuild_and_reproduce_2026_12_20.extractor_builder import build_full_extractor
+
+    spec = load_hgp_extractor_spec(spec_path)
+    code = build_cyclic_hgp(spec["code_id"])
+    cycle_masks: list[int] = []
+    for cyc in spec["cycle_edge_lists"]:
+        mask = 0
+        for ei in cyc:
+            mask |= 1 << int(ei)
+        cycle_masks.append(mask)
+    t_masks: list[int] = []
+    for row in spec["t_support_rows"]:
+        mask = 0
+        for ei in row:
+            mask |= 1 << int(ei)
+        t_masks.append(mask)
+    ext = build_full_extractor(
+        code,
+        edges=spec["edges"],
+        cycles_override=cycle_masks,
+        t_paths_override=t_masks,
+        keep_info_z_coupler=keep_info_z_coupler,
+    )
+    return ext, spec

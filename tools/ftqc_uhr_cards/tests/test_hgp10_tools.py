@@ -23,9 +23,9 @@ class TestHgp10ToolsStdlib(unittest.TestCase):
             tree = ast.parse(src, filename=fn)
             for node in ast.walk(tree):
                 if isinstance(node, ast.Constant) and isinstance(node.value, (float, complex)):
-                    self.fail(f"{fn}:{getattr(node, lineno, 0)} float/complex literal forbidden")
+                    self.fail(f"{fn}:{getattr(node, "lineno", 0)} float/complex literal forbidden")
                 if isinstance(node, ast.Div):
-                    self.fail(f"{fn}:{getattr(node, lineno, 0)} ast.Div forbidden")
+                    self.fail(f"{fn}:{getattr(node, "lineno", 0)} ast.Div forbidden")
 
     def test_circuit_diff_catches_dropped_cz(self) -> None:
         a = "RX 2\nTICK\nCZ 2 0 2 1\nDEPOLARIZE2(0.001) 2 0 2 1\nDEPOLARIZE1(0.0001) 3\nTICK\nMX 2\nDETECTOR rec[-1]\nOBSERVABLE_INCLUDE(0) rec[-1]\n"

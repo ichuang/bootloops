@@ -86,6 +86,7 @@ def build_authors_artifact_p1_circuit(
     p: Fraction = Fraction(1, 1000),
     use_bell_checks: bool = True,
     merged_sched_json: str | Path | None = None,
+    use_schedule_bell_splits: bool = False,
     drop_one_cz: bool = False,
     verify_dem: bool = True,
 ) -> tuple[Any, dict[str, Any]]:
@@ -119,15 +120,20 @@ def build_authors_artifact_p1_circuit(
     p_idle = float(p_idle_frac)
 
     sched_meta: dict[str, Any] | None = None
+    sched_bx_bell_set: set[int] | None = None
     if merged_sched_json is not None:
         ms = load_measurement_schedule(merged_sched_json)
+        bell_idxs = [i for i, dt_row in enumerate(ms["data_times"]) if len(dt_row) == 2]
         sched_meta = {
             "file_name": ms["file_name"],
             "cnot_ticks": ms["cnot_ticks"],
             "n_checks": ms["n_checks"],
             "bell_split_count": ms["bell_split_count"],
+            "bell_split_bx_indices": bell_idxs,
             "schedule_file_sha256": ms["schedule_file_sha256"],
         }
+        if use_schedule_bell_splits:
+            sched_bx_bell_set = set(bell_idxs)
 
     code = ext.code
     n_data = code.n_data
@@ -147,11 +153,21 @@ def build_authors_artifact_p1_circuit(
     bell_pairs: list[tuple[int, int]] = []
     all_anc_a: list[int] = []
     all_anc_b: list[int] = []
+    p1_dynamic_bell_count = sum(1 for ch in checks if ch.bell_split)
+    bx_pos = 0
     for ch in checks:
         a = next_q
         next_q += 1
         all_anc_a.append(a)
-        if use_bell_checks and ch.bell_split:
+        if sched_bx_bell_set is not None:
+            if ch.kind == "BX":
+                want_split = (bx_pos in sched_bx_bell_set)
+                bx_pos += 1
+            else:
+                want_split = False
+        else:
+            want_split = bool(ch.bell_split)
+        if use_bell_checks and want_split:
             b = next_q
             next_q += 1
             bell_pairs.append((a, b))
@@ -412,6 +428,8 @@ def build_authors_artifact_p1_circuit(
         "n_ext_data": n_ext,
         "n_merged_checks": m_checks,
         "n_bell_pairs": len(bell_pairs),
+        "p1_bell_splits_from_deg_gt_10": p1_dynamic_bell_count,
+        "use_schedule_bell_splits": bool(sched_bx_bell_set is not None),
         "reuses_base_ancillas": True,
         "extra_base_ancillas": 0,
         "n_rounds": n_rounds,

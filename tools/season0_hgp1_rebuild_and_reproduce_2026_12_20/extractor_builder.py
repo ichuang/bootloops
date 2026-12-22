@@ -120,6 +120,7 @@ def build_full_extractor(
     edges: list[tuple[int, int]] | None = None,
     *,
     cycles_override: list[int] | None = None,
+    t_paths_override: list[int] | None = None,
     keep_info_z_coupler: bool = True,
 ) -> FullExtractor:
     """Assemble the full extractor (App. F.1-F.3) for a cyclic HGP code."""
@@ -155,7 +156,12 @@ def build_full_extractor(
     cycles = list(cycles_override) if cycles_override is not None else _min_cycle_basis_masks(G, edges)
     if len(cycles) != ne - n + 1:
         raise ValueError(f"Expected {ne - n + 1} cycles, got {len(cycles)}")
-    t_paths = [sp_mask[(i, i + 1)] for i in range(k - 1)]
+    if t_paths_override is not None:
+        if len(t_paths_override) < k - 1:
+            raise ValueError(f"Expected at least {k - 1} t_paths, got {len(t_paths_override)}")
+        t_paths = [int(m) for m in t_paths_override[: k - 1]]
+    else:
+        t_paths = [sp_mask[(i, i + 1)] for i in range(k - 1)]
 
     # Assign contiguous extractor data qubit indices (0 .. n_ext_data - 1)
     idx = 0
