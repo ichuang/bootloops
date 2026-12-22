@@ -284,5 +284,9 @@
   "winnow": {
     "cmd": "sh tools/winnow/tests/run_tests.sh",
     "cwd": "root"
+  },
+  "ftqc_distance": {
+    "cmd": "python3 -B -m unittest ftqc_distance.selftest",
+    "cwd": "root"
   }
 }

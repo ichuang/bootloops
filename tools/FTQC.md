@@ -1494,3 +1494,7 @@ See [`ftqc_qldpc_msd/GUIDE.md`](ftqc_qldpc_msd/GUIDE.md) for 3D abelian group-al
 ## 13. Certified UHR competition price cards: `ftqc_uhr_cards`
 
 See [`ftqc_uhr_cards/GUIDE.md`](ftqc_uhr_cards/GUIDE.md) for 3-zone ticked Clifford IR, 3-stage surgery boundary certification (`Claim C1`), Tanner-chord surface-UHR hybrid bridges (`Claim C2`), Claim-C3 sliding-window Relay-BP+OSD decoding, Rule 7.6 fault-witness auditing, and zero-float competition price cards (`P0`–`P8`).
+
+## Circuit distance at scale (`ftqc_distance`)
+
+For competition-scale Stim circuits (10^4 to 10^5 detectors, hyperedge faults, distances 10 to 33), use [`tools/ftqc_distance/`](ftqc_distance/GUIDE.md). It exports the referee's exact merged DEM (with `n_det > 512` vs `<= 512` column-order parity and Stim symptom-set cross-check), checks CSS sector lifting independently before splitting, runs external exact engines (`tropidist`, `qedist_exact`, `sat_lrat`, `highs`, host-gated `gurobi`) and heuristic upper-bound searches (`stim`, `bposd`, `isd`, `sqetch`), replays every witness through two lineages, and splits `qedist` cutoffs into idempotent triangular root shards for `remote-cluster` execution with strict zero-float `ftqc_distance-cert-1` receipts.

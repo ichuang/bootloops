@@ -356,29 +356,28 @@ def search_sqetch_gpu(
             if (o >> j) & 1:
                 L[j, c_idx] = 1
 
-    # Inspect sqetch API dynamically to stay compatible with its exact signature
     try:
-        res = sqetch.estimate_distance(H, L, n_trials=num_trials, k_sub=k_sub, seed=seed)
-    except TypeError:
-        res = sqetch.estimate_distance(H, L)
+        wt_opt, cw = sqetch.recover_codeword(
+            H, L, num_trials=num_trials, k_sub=min(k_sub, max(1, n_cols)), batch_size=min(num_trials, 50000), seed=seed
+        )
+    except Exception as exc:
+        return {"engine": "sqetch", "found": False, "error": str(exc)[:300], "elapsed_ms": (time.time_ns() - t0) // 1_000_000}
 
     elapsed_ms = (time.time_ns() - t0) // 1_000_000
     best_wit: Optional[List[int]] = None
     best_wt: Optional[int] = None
-    if isinstance(res, dict):
-        w_vec = res.get("witness") or res.get("best_vector") or res.get("codeword")
-        if w_vec is not None:
-            cand = [int(i) for i in np.flatnonzero(np.asarray(w_vec, dtype=np.uint8))]
-            ok, _, _ = replay_referee_dem(columns, n_det, n_obs, cand)
-            if ok:
-                best_wit = cand
-                best_wt = len(cand)
-        if best_wit is None and "distance" in res:
+    if cw is not None:
+        cand = [int(i) for i in np.flatnonzero(np.asarray(cw, dtype=np.uint8))]
+        ok, _, _ = replay_referee_dem(columns, n_det, n_obs, cand)
+        if ok:
+            best_wit = cand
+            best_wt = len(cand)
+        else:
             return {
                 "engine": "sqetch",
                 "found": False,
-                "reported_upper_unverified": int(res["distance"]),
-                "error": "sqetch did not return replayable witness vector",
+                "reported_upper_unverified": int(wt_opt) if wt_opt is not None else None,
+                "error": "sqetch codeword failed referee DEM replay",
                 "elapsed_ms": elapsed_ms,
             }
     return {
