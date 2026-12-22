@@ -20,6 +20,7 @@ from __future__ import annotations
 from fractions import Fraction
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -143,7 +144,7 @@ def _run_relay_batch(
     seed: int = 20261222,
     timeout_sec: int = 600,
 ) -> list[int]:
-    bpath = find_relay_bp_exact_bin()
+    bpath = shutil.which("relay_bp_exact") or find_relay_bp_exact_bin()
     if not bpath:
         raise RuntimeError("relay_bp_exact binary not found")
     payload = "".join(_bits_to_hex_lsb(s) + "\n" for s in syn_list)
