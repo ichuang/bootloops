@@ -1159,6 +1159,9 @@ int main(int argc, char **argv) {
         bool dump_obs_fails = false;
         std::string obs_fail_out_path;
         bool dump_leg_hist = false;
+        bool dump_nc_submip = false;
+        std::string nc_submip_out_path;
+        int nc_submip_k = 0;
         Params pr;
 
         for (int i = 1; i < argc; ++i) {
@@ -1188,6 +1191,12 @@ int main(int argc, char **argv) {
             else if (a == "--dump-fails") { dump_fail_syns = true; fail_out_path = need(a); }
             else if (a == "--dump-obs-fails") { dump_obs_fails = true; obs_fail_out_path = need(a); }
             else if (a == "--dump-leg-hist") dump_leg_hist = true;
+            else if (a == "--dump-nc-submip") {
+                dump_nc_submip = true;
+                nc_submip_out_path = need(a);
+                nc_submip_k = std::stoi(need(a));
+                if (nc_submip_k <= 0) throw std::runtime_error("nc_submip_k must be > 0");
+            }
             else throw std::runtime_error("Unknown arg: " + a);
         }
         if (prob_path.empty()) throw std::runtime_error("--problem required");
@@ -1263,6 +1272,13 @@ int main(int argc, char **argv) {
                 fout_obs_fail.open(obs_fail_out_path);
                 if (!fout_obs_fail) throw std::runtime_error("Cannot open obs-fail dump: " + obs_fail_out_path);
             }
+            std::ofstream fout_nc_submip;
+            if (dump_nc_submip) {
+                fout_nc_submip.open(nc_submip_out_path);
+                if (!fout_nc_submip) throw std::runtime_error("Cannot open nc-submip dump: " + nc_submip_out_path);
+            }
+            std::vector<int> e_osd_cs_idx;
+            e_osd_cs_idx.reserve(512);
 
             uint64_t s1_conv_cnt = 0;
             uint64_t s1_conv_wrong_obs_cnt = 0, s1_conv_wrong_obs0_cnt = 0, s1_conv_wrong_surv_cnt = 0;
@@ -1488,6 +1504,20 @@ int main(int argc, char **argv) {
                                                 mode_obs_h[1], mode_sw[1], mode_hw[1],
                                                 mode_obs_h[2], mode_sw[2], mode_hw[2]);
                         }
+                        if (dump_nc_submip && basis_ok && outs[1].ok) {
+                            e_osd_cs_idx.clear();
+                            for (int v = 0; v < P.n; ++v) {
+                                if (outs[1].e[v]) e_osd_cs_idx.push_back(v);
+                            }
+                            fout_nc_submip << sid << " " << bits_to_hex(syn) << " " << bits_to_hex(obs_true) << " "
+                                           << true_sw << " " << true_hw << " " << join_int_csv(e_osd_cs_idx) << " ";
+                            const int lim = std::min(nc_submip_k, P.n);
+                            for (int i = 0; i < lim; ++i) {
+                                if (i) fout_nc_submip << ',';
+                                fout_nc_submip << ow.order[i];
+                            }
+                            fout_nc_submip << "\n";
+                        }
                     } else if (pr.stage2 != "none") {
                         s2_called_cnt += 1;
                         std::vector<uint8_t> e2;
@@ -1525,6 +1555,7 @@ int main(int argc, char **argv) {
             }
             if (dump_fail_syns) fout_fail.flush();
             if (dump_obs_fails) fout_obs_fail.flush();
+            if (dump_nc_submip) fout_nc_submip.flush();
 
             std::cout << "{"
                       << "\"shots\":" << shot_count
