@@ -322,7 +322,7 @@ def schedule_bb_9tick(
 ) -> dict[str, Any]:
     """Exact 7-CNOT (9-tick) pullback-verified Bivariate Bicycle round schedule.
 
-    Validated at full distance (w_wit = 12 for BB144 MEM_X and MEM_Z, nondet = 0):
+    Default slot ordering (pullback checks do not certify circuit distance):
     xl=(0,1,5) A[0,1,2], xr=(2,3,4) B[0,1,2], zl=(2,3,4) BT[0,1,2], zr=(1,5,6) AT[2,0,1].
     """
     if hasattr(code_or_l, "meta") and m is None:

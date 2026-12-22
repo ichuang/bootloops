@@ -14,6 +14,16 @@ class SlotTableTests(unittest.TestCase):
         result = schedule_bb_9tick(12, 6, ['x3', 'y1', 'y2'], ['y3', 'x1', 'x2'], slot_table=table)
         self.assertTrue(result['pullback_verified'])
 
+    def test_crossing_swap_rejected_without_importer(self):
+        # P2. Preserve all per-side slot sets while changing the crossing order.
+        args = (12, 6, ['x3', 'y1', 'y2'], ['y3', 'x1', 'x2'])
+        table = import_tropidist_bb6_slots((5, 1, 6, 3, 2, 4), (2, 3, 4, 0, 5, 1))
+        self.assertTrue(schedule_bb_9tick(*args, slot_table=table)['pullback_verified'])
+        swapped = dict(table, AT=(0, 1, 5))
+        self.assertEqual(set(table['AT']), set(swapped['AT']))
+        with self.assertRaises(CircuitSpecError):
+            schedule_bb_9tick(*args, slot_table=swapped)
+
     def test_invalid_input_rejected(self):
         for tx, tz in [((0, 0, 1, 2, 3, 4), (0, 1, 2, 3, 4, 5)),
                        ((5, 1, 6, 3, 2, 4), (2, 3, 4, 0, 1, 5))]:
