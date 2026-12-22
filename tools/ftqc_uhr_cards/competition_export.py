@@ -1674,6 +1674,7 @@ def export_uhr_component_card(
     decoder_src_dir: str | Path | None = None,
     allow_placeholder_decoder: bool = False,
     joint_low_weight_basis: bool = True,
+    round_layers_override: Sequence[Sequence[tuple[str, int, int]]] | None = None,
 ) -> dict[str, Any]:
     """Export a strict competition v2 component card (`MEM`, `IO`, `PPM_IN`, optional `PPM_X`, no `INJ`)."""
     if contract != FREE_CONTRACT_ID:
@@ -1722,7 +1723,7 @@ def export_uhr_component_card(
         sched = {"round_layers": _sl, "source": "surface_4tick", "ticks_per_round": len(_sl) + 2}
     else:
         sched = schedule_css_round(n, hx, hz, interleave=interleave)
-    unit_layers = sched["round_layers"]
+    unit_layers = [list(lay) for lay in round_layers_override] if round_layers_override is not None else sched["round_layers"]
     t_u = len(unit_layers) + 2
     fp_block = n + len(hx) + len(hz)
     rank_hz = gf2.rank(hz)
