@@ -288,5 +288,17 @@
   "ftqc_distance": {
     "cmd": "python3 -B -m unittest ftqc_distance.selftest",
     "cwd": "root"
+  },
+  "season0_inblock_gadgets_lpu_genecs_2026_12_22": {
+    "cmd": "PYTHONPATH=tools python3 -m unittest season0_inblock_gadgets_lpu_genecs_2026_12_22.selftest",
+    "cwd": "root"
+  },
+  "ftqc_extractors_lpu": {
+    "cmd": "PYTHONPATH=tools python3 -m pytest tools/ftqc_extractors/test_lpu.py -q -p no:cacheprovider",
+    "cwd": "root"
+  },
+  "genecs_synth": {
+    "cmd": "PYTHONPATH=tools:tools/season0_inblock_gadgets_lpu_genecs_2026_12_22 python3 -m pytest tools/season0_inblock_gadgets_lpu_genecs_2026_12_22/test_genecs.py -q -p no:cacheprovider",
+    "cwd": "root"
   }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (feat/season0-inblock-gadgets-lpu-genecs-2026-12-22)
+
+### Added
+- `tools/ftqc_extractors/lpu.py`, `lpu_cycle.py`, `lpu_probes.py`, `test_lpu.py`: IBM Logical Processing Unit (LPU, Yoder et al. `arXiv:2506.03094`) builders for gross `[[144,12,12]]` (90q) and two-gross `[[288,12,18]]` (158q), full and half-LPU modes, 9-tick embedded schedules, Stim export, and Yoder Eq. (84) `.lp` export (C2 verified, 16/16 pytest).
+- `tools/season0_inblock_gadgets_lpu_genecs_2026_12_22/`: GeneCS synthesizer (`genecs.py`, `test_genecs.py`, 24/24 pytest), BB shift-automorphism operator coverage (`coverage.py`), gadget-to-DEM pipeline (`pipeline.py`), `P0`–`P8` selftests (`selftest.py`, 8/8 OK), and `GUIDE.md`.
+- Registered in `tools/README.md` and `tools/BATTERIES.json`.
+
 ## Unreleased (HGP storage candidates)
 
 - Add reciprocal-circulant HGP450 and HGP882 code loaders. Distance claims require independent certification.
