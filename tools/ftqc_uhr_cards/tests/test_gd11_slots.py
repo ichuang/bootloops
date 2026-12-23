@@ -9,6 +9,14 @@ class SlotTableTests(unittest.TestCase):
         default = schedule_bb_9tick(*args)
         explicit = schedule_bb_9tick(*args, slot_table={'A': (0, 1, 5), 'B': (2, 3, 4), 'BT': (2, 3, 4), 'AT': (5, 6, 1)})
         self.assertEqual(default, explicit)
+        # Before explicit tables, X ancillas preceded Z ancillas within
+        # each layer and both groups were in increasing label order.
+        for tick, layer in enumerate(default["round_layers"]):
+            ancillas = [c if c >= 144 else t for _, c, t in layer]
+            expected = list(range(144, 216)) if tick != 6 else []
+            if tick != 0:
+                expected.extend(range(216, 288))
+            self.assertEqual(ancillas, expected, tick)
 
     def test_tropidist_standard_builds(self):
         table = import_tropidist_bb6_slots((5, 1, 6, 3, 2, 4), (2, 3, 4, 0, 5, 1))
