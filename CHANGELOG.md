@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (feat/season0-fb1-factory-source-breakeven-2026-12-22)
+
+### Added
+- `tools/ftqc_priced_cards/whatif_cards.py`: zero-float what-if card overlays for re-scoring competition entries with the real referee (factory re-pricing, F1 raw-injection DAG rewrite), plus unit tests.
+
 ## Unreleased (feat/season0-inblock-gadgets-lpu-genecs-2026-12-22)
 
 ### Added
