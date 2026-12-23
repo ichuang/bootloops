@@ -25,6 +25,32 @@ class SlotTableTests(unittest.TestCase):
         with self.assertRaisesRegex(RefusalError, "LP-CYCLE-COMMUTATION-FAILED"):
             schedule_bb_9tick(*args, slot_table=swapped)
 
+    def test_gross_slot_serialization(self):
+        from ftqc_priced_cards.gross_card_builder import build_gross_circuit
+
+        original = import_tropidist_bb6_slots((5, 1, 6, 3, 2, 4), (2, 3, 4, 0, 5, 1))
+        variant = import_tropidist_bb6_slots((0, 1, 5, 2, 3, 4), (2, 3, 4, 5, 6, 0))
+        self.assertEqual(variant, {"A": (0, 1, 5), "B": (2, 3, 4), "BT": (2, 3, 4), "AT": (5, 6, 0)})
+        with self.assertRaisesRegex(ValueError, "requires the interleaved schedule"):
+            build_gross_circuit(schedule="seq", slot_table=variant)
+        for basis in ("X", "Z"):
+            for is_io in (False, True):
+                with self.subTest(basis=basis, is_io=is_io):
+                    args = dict(basis=basis, is_io=is_io)
+                    default = build_gross_circuit(**args)
+                    self.assertEqual(default, build_gross_circuit(**args, slot_table=original))
+                    changed = build_gross_circuit(**args, slot_table=variant)
+                    self.assertNotEqual(default, changed)
+                    self.assertEqual(default.count("TICK"), changed.count("TICK"))
+
+    def test_direct_table_validation(self):
+        args = (12, 6, ["x3", "y1", "y2"], ["y3", "x1", "x2"])
+        slots = {"A": (0, 1, 5), "B": (2, 3, 4), "BT": (2, 3, 4), "AT": (5, 6, 1)}
+        for invalid in ({}, dict(slots, extra=()), dict(slots, A=(0, 1)),
+                        dict(slots, A=(False, 1, 5)), dict(slots, BT=(2, 3, 7))):
+            with self.assertRaises(CircuitSpecError):
+                schedule_bb_9tick(*args, slot_table=invalid)
+
     def test_invalid_input_rejected(self):
         for tx, tz in [((0, 0, 1, 2, 3, 4), (0, 1, 2, 3, 4, 5)),
                        ((5, 1, 6, 3, 2, 4), (2, 3, 4, 0, 1, 5))]:
