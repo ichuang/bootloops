@@ -24,6 +24,14 @@ the Open Champions FTQC Arithmetic competition (`uhr_ftqc_arithmetic_competition
   `solve_peierls_cw_witness`, `audit_soft_surface_contract`) wrapping `matching_peierls` CW bounds,
   exact `Q(omega_8)` DM replay, and Claim 03-R Form B composition.
 
+- `whatif_cards.py` - What-if card replay: re-scores a competition entry with chosen certified
+  fields overlaid on its registry cards (`overlay_referee`, `run_entry`), without touching card
+  files or digests; re-prices composed factory cards exactly on an overlaid code card
+  (`reprice_composed_factory`); and rewrites a factory DAG so leaf T factories are replaced by raw
+  injection (`rewrite_dag_f1`). Overlays are decimal strings only; an overlay naming a card outside
+  the entry's set, or a field with no price meaning, is refused. Results are hypothetical prices, not
+  certified ones. Tests: `python3 -m unittest tools.ftqc_priced_cards.whatif_cards_test`.
+
 ## Staging a surface interface
 
 With the competition repository on the Python import path, call
