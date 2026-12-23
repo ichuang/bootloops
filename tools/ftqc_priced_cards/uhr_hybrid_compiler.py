@@ -808,13 +808,17 @@ def compile_slot0_zz_hybrid(
     factory_card: Optional[Dict[str, Any]] = None,
     factory_mode: str = "recycled_l0",
     ell: int = 10,
+    required_touches: int = 1,
 ) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Dict[str, Any]], Dict[str, Any]]:
     """Strict slot=0 direct `via="iface"` ZZ hybrid (zero transfers, Claim C2 compliant).
 
-    Each target qubit gets its own dedicated UHR block (slot=0) and MUST participate in
-    exactly one unconditional weight-2 PPM with a surface_d19 qubit. Pure-X PPMs are
+    Each target qubit gets its own dedicated UHR block (slot=0) and must participate
+    in the requested number of unconditional weight-2 PPMs with surface qubits
+    (one by default), at most once per cycle. Pure-X PPMs are
     conjugated by appending [H(q_u), H(q_s)] to `pre_clif` and prepending to `post_clif`.
     """
+    if type(required_touches) is not int or required_touches < 1:
+        raise ValueError("required_touches must be a positive integer")
     _validate_iface_parties(iface_card, uhr_card, surf_card)
     if not _iface_supports_slot(iface_card, 0, "Z", 0, "Z"):
         raise ValueError("Interface must certify slot=0 Z-Z")
@@ -844,6 +848,7 @@ def compile_slot0_zz_hybrid(
         to_prepend_post: List[Dict[str, Any]] = []
         to_append_pre: List[Dict[str, Any]] = []
         conj_qs: Set[str] = set()
+        used_slots: Set[str] = set()
         for idx_p, op in enumerate(cyc.get("ppms", [])):
             pauli = op.get("pauli") or {}
             hit = [q for q in targets if q in pauli]
@@ -852,6 +857,9 @@ def compile_slot0_zz_hybrid(
             if len(hit) != 1 or len(pauli) != 2 or op.get("cond") is not None or op.get("cond_pauli"):
                 raise ValueError(f"Cycle {ct} PPM {idx_p} violates strict unconditional weight-2 single-UHR precondition")
             q_u = hit[0]
+            if q_u in used_slots:
+                raise ValueError(f"Repeated link on {q_u!r} in cycle {ct}")
+            used_slots.add(q_u)
             touches[q_u] += 1
             qs_p = list(pauli.keys())
             q_s = qs_p[0] if qs_p[1] == q_u else qs_p[1]
@@ -874,8 +882,8 @@ def compile_slot0_zz_hybrid(
             cyc["post_clif"] = to_prepend_post + list(cyc.get("post_clif") or [])
 
     for q, cnt in touches.items():
-        if cnt != 1:
-            raise ValueError(f"Target qubit {q!r} touched {cnt} times (expected exactly 1)")
+        if cnt != required_touches:
+            raise ValueError(f"Target qubit {q!r} touched {cnt} times (expected exactly {required_touches})")
 
     comp_rt, dag_rt, d_ticks = _retime_schedule(comp, dag_ctrl, cards, ell=ell)
     meta = {

@@ -105,6 +105,7 @@ def build_gross_circuit(
     r_in: int = 12,
     d_win: int = 12,
     r_out: int = 12,
+    slot_table: Optional[Dict[str, Sequence[int]]] = None,
 ) -> str:
     """Build [[144,12,12]] MEM or IO circuit with Bravyi 9-tick interleaved or 14-tick seq cycle."""
     hx, hz, pairs_x, pairs_z = _symplectic_logical_pairs()
@@ -126,7 +127,19 @@ def build_gross_circuit(
             lines.append("CX " + " ".join(f"{q} {refs[k]}" for q in _bits(pairs_z[k])))
     lines.append("ZONE_BODY")
 
-    if schedule == "interleaved":
+    if slot_table is not None:
+        if schedule != "interleaved":
+            raise ValueError("slot_table requires the interleaved schedule")
+        from ftqc_uhr_cards.schedules import schedule_bb_9tick
+        built = schedule_bb_9tick(L_, M_, ["x3", "y1", "y2"], ["y3", "x1", "x2"], slot_table=slot_table)
+        # Match the published serialization: for each label emit X then Z.
+        layers = []
+        for layer in built["round_layers"]:
+            def order(op):
+                _, control, target = op
+                return (control - 144, 0) if 144 <= control < 216 else (target - 216, 1)
+            layers.append([q for _, c, t in sorted(layer, key=order) for q in (c, t)])
+    elif schedule == "interleaved":
         x_order = [None, (0, A_MONOMIALS[1]), (1, B_MONOMIALS[1]), (1, B_MONOMIALS[0]), (1, B_MONOMIALS[2]), (0, A_MONOMIALS[0]), (0, A_MONOMIALS[2])]
         z_order = [(1, A_MONOMIALS[0]), (1, A_MONOMIALS[2]), (0, B_MONOMIALS[0]), (0, B_MONOMIALS[1]), (0, B_MONOMIALS[2]), (1, A_MONOMIALS[1]), None]
         layers = []
@@ -231,6 +244,7 @@ def export_gross_card(
     target_shots: int = 2_000,
     anchor_shots: int = 500,
     anchors: Sequence[str] | None = None,
+    slot_table: Optional[Dict[str, Sequence[int]]] = None,
 ) -> Path:
     """Export Season-0 [[144,12,12]] gross-code memory benchmark card (free contract, MEM + IO)."""
     repo_root = _competition_root(repo_root)
@@ -260,10 +274,10 @@ def export_gross_card(
     ref_x = [_ref_str("X", k) for k in range(12)]
 
     specs = {
-        "mem_z": ("Z", build_gross_circuit(basis="Z", schedule=schedule, is_io=False), ref_z),
-        "mem_x": ("X", build_gross_circuit(basis="X", schedule=schedule, is_io=False), ref_x),
-        "io_z": ("Z", build_gross_circuit(basis="Z", schedule=schedule, is_io=True), ref_z),
-        "io_x": ("X", build_gross_circuit(basis="X", schedule=schedule, is_io=True), ref_x),
+        "mem_z": ("Z", build_gross_circuit(basis="Z", schedule=schedule, is_io=False, slot_table=slot_table), ref_z),
+        "mem_x": ("X", build_gross_circuit(basis="X", schedule=schedule, is_io=False, slot_table=slot_table), ref_x),
+        "io_z": ("Z", build_gross_circuit(basis="Z", schedule=schedule, is_io=True, slot_table=slot_table), ref_z),
+        "io_x": ("X", build_gross_circuit(basis="X", schedule=schedule, is_io=True, slot_table=slot_table), ref_x),
     }
     parsed_meta = {}
     for cid, (basis, txt, ref_ps) in specs.items():
