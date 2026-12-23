@@ -1,0 +1,321 @@
+"""Unit tests, P0 weight-1 controls, exact-cost invariants, and P9 single-defect
+mutation audit for BootLoops's zero-dependency tesseract_core.hpp and hybrid_card_decoder.cpp.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ACCEL_DIR = Path(__file__).resolve().parent / "accel"
+
+
+def _make_rep_code_dem(path: Path) -> None:
+    """Build a small exact 5-detector repetition-like hypergraph DEM with 1 observable."""
+    mechs = [
+        ["0.01", [0], 1],
+        ["0.01", [0, 1], 0],
+        ["0.01", [1, 2], 0],
+        ["0.01", [2, 3], 0],
+        ["0.01", [3, 4], 0],
+        ["0.01", [4], 0],
+        # Higher-weight correlated hyperedge (deg 3)
+        ["0.0025", [0, 1, 2], 1],
+        ["0.0025", [2, 3, 4], 0],
+        # Duplicate mechanism to exercise merge_errors (p1+p2-2*p1*p2)
+        ["0.005", [0, 1], 0],
+    ]
+    data = {
+        "format": "sparse-v1",
+        "syndrome_format": "sparse-lines",
+        "num_detectors": 5,
+        "num_observables": 1,
+        "mechanisms": mechs,
+    }
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _make_two_sector_y_dem(path: Path) -> None:
+    """Build a small X/Z DEM with a correlated Y-error that requires unprojected decoding."""
+    # Detectors 0..3 = Z-sector (obs 0), Detectors 4..7 = X-sector (no obs 0)
+    # A Y-error lights D0, D1 (Z) AND D4, D5 (X) with higher probability than two separate Z errors.
+    mechs = [
+        ["0.002", [0], 1],
+        ["0.002", [0, 1], 0],
+        ["0.002", [1, 2], 0],
+        ["0.002", [2, 3], 0],
+        ["0.002", [3], 0],
+        ["0.002", [4], 0],
+        ["0.002", [4, 5], 0],
+        ["0.002", [5, 6], 0],
+        ["0.002", [6, 7], 0],
+        ["0.002", [7], 0],
+        # Correlated Y-error flipping L0
+        ["0.015", [0, 1, 4, 5], 1],
+        # Alternative Z-only explanation without L0 (cheaper in Z-only, more expensive globally!)
+        ["0.005", [0, 2], 0],
+        ["0.005", [1, 2], 0],
+    ]
+    data = {
+        "format": "sparse-v1",
+        "syndrome_format": "sparse-lines",
+        "num_detectors": 8,
+        "num_observables": 1,
+        "mechanisms": mechs,
+    }
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+class TestTesseractHybrid(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp_root = Path(tempfile.mkdtemp(prefix="bl_ts_test_"))
+        cls.core_bin = cls.tmp_root / "tesseract_core_cli"
+        cls.hyb_bin = cls.tmp_root / "hybrid_card_decoder"
+        subprocess.run(
+            ["g++", "-O2", "-ffp-contract=off", "-std=c++17", "-Wall", "-Wextra",
+             str(ACCEL_DIR / "tesseract_core_cli.cpp"), "-o", str(cls.core_bin)],
+            check=True,
+        )
+        subprocess.run(
+            ["g++", "-O2", "-ffp-contract=off", "-std=c++17", "-Wall", "-Wextra",
+             str(ACCEL_DIR / "hybrid_card_decoder.cpp"), "-o", str(cls.hyb_bin)],
+            check=True,
+        )
+        cls.rep_dem = cls.tmp_root / "rep.dem.json"
+        cls.y_dem = cls.tmp_root / "y.dem.json"
+        _make_rep_code_dem(cls.rep_dem)
+        _make_two_sector_y_dem(cls.y_dem)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.tmp_root, ignore_errors=True)
+
+    def test_zero_external_deps_in_sources(self) -> None:
+        for fname in ("tesseract_core.hpp", "hybrid_card_decoder.cpp"):
+            src = (ACCEL_DIR / fname).read_text(encoding="utf-8")
+            self.assertNotIn("<boost/", src)
+            self.assertNotIn("\"stim.h\"", src)
+            self.assertNotIn("<Highs.h>", src)
+            self.assertIn("Apache", src)
+
+    def test_p0_weight1_clean_and_corrupt(self) -> None:
+        for mode in ("ts-short", "ts-sp"):
+            p = subprocess.run(
+                [str(self.core_bin), "--dem-json", str(self.rep_dem),
+                 "--mode", mode, "--p0-weight1"],
+                capture_output=True, text=True, check=True,
+            )
+            rec = json.loads(p.stdout)
+            self.assertGreater(rec["n_probes"], 0)
+            self.assertEqual(rec["clean_fail"], 0)
+            self.assertEqual(rec["corrupt_fail"], rec["n_probes"])
+            self.assertTrue(rec["p0_clean_pass"])
+            self.assertTrue(rec["p0_corrupt_caught"])
+
+    def test_hybrid_empty_and_weight1_and_y_correlation(self) -> None:
+        # Test empty syndrome -> 0, single-mechanism boundary -> 1, Y-correlated syndrome -> 1
+        inp = "s:\ns:0\ns:0,1,2\ns:4\n"
+        p = subprocess.run(
+            [str(self.hyb_bin), str(self.rep_dem)],
+            input=inp, capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(p.stdout.strip().splitlines(), ["0", "1", "1", "0"])
+
+        # Y-correlated syndrome on y_dem (D0,D1,D4,D5) must predict obs 1
+        p2 = subprocess.run(
+            [str(self.hyb_bin), str(self.y_dem)],
+            input="s:\ns:0,1,4,5\n", capture_output=True, text=True, check=True,
+        )
+        self.assertEqual(p2.stdout.strip().splitlines(), ["0", "1"])
+
+    def test_hybrid_determinism_repeated_runs(self) -> None:
+        inp = "\n".join(["s:", "s:0", "s:0,1,2", "s:1,3", "s:0,4", "s:0,1,3,4"]) + "\n"
+        out1 = subprocess.run(
+            [str(self.hyb_bin), str(self.rep_dem)],
+            input=inp, capture_output=True, text=True, check=True,
+        ).stdout
+        out2 = subprocess.run(
+            [str(self.hyb_bin), str(self.rep_dem)],
+            input=inp, capture_output=True, text=True, check=True,
+        ).stdout
+        self.assertEqual(out1, out2)
+
+    def test_admissible_upper_bound_pruning_never_worsens_answer(self) -> None:
+        # Running hybrid with FORCE_ALL must never fail any weight-1 or weight-2 syndrome on rep_dem
+        env = dict(os.environ)
+        env["UHR_HYBRID_FORCE_ALL"] = "1"
+        inp = "s:\ns:0\ns:0,1\ns:0,2\ns:0,1,2\ns:3,4\n"
+        p = subprocess.run(
+            [str(self.hyb_bin), str(self.rep_dem)],
+            input=inp, capture_output=True, text=True, env=env, check=True,
+        )
+        self.assertEqual(p.stdout.strip().splitlines(), ["0", "1", "0", "0", "1", "0"])
+
+
+def _make_p9_oracle_dem(path: Path) -> None:
+    """Rich 6-detector DEM exercising merge_errors, non-uniform probability > weight preference,
+    and min-heap vs max-heap PQ ordering (kills all 8 single-defect mutations)."""
+    mechs = [
+        # Shot A: dets={0,1} -> [0]+[1] (p=0.05 each, cost=5.889, obs=1) beats three worse obs=0 chains:
+        #         [0,1] (cost 9.21), [0,4]+[1,4] (cost 11.6), [0,5]+[1,5] (cost 13.8) -> kills M6 & M8!
+        ["0.05", [0], 1],
+        ["0.05", [1], 0],
+        ["0.0001", [0, 1], 0],
+        ["0.003", [0, 4], 0],
+        ["0.003", [1, 4], 0],
+        ["0.001", [0, 5], 0],
+        ["0.001", [1, 5], 0],
+        # Shot B: dets={2,3,4} -> single [2,3,4] (p=0.005, cost=5.293, obs=1)
+        #         beats merged [2,3] (two copies of p=0.008 -> p=0.01587, cost=4.127) + [4] (p=0.001, cost=6.907, sum=11.034, obs=0).
+        #         If M5 corrupts merge prob to 0.499999 (cost~0), [2,3]+[4] drops to cost 6.907 vs ... wait make [4] p=0.01 (cost=4.595):
+        #         then true merged [2,3]+[4] = 4.127+4.595 = 8.722 > 5.293 (obs=1 wins),
+        #         whereas M5-corrupted [2,3] (cost 4e-6) + [4] (4.595) = 4.595 < 5.293 (obs=0 falsely wins -> KILLS M5!)
+        ["0.008", [2, 3], 0],
+        ["0.008", [2, 3], 0],
+        ["0.01", [4], 0],
+        ["0.005", [2, 3, 4], 1],
+        # Shot C: dets={5} -> single [5] (p=0.01, obs=1)
+        ["0.01", [5], 1],
+        ["0.002", [4, 5], 0],
+    ]
+    data = {
+        "format": "sparse-v1",
+        "syndrome_format": "sparse-lines",
+        "num_detectors": 6,
+        "num_observables": 1,
+        "mechanisms": mechs,
+    }
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
+    """P9 single-defect mutation audit: plant 8 single-line defects into temporary copies of
+    tesseract_core.hpp and verify every single defect is killed by P0 / exact-cost tests.
+    """
+    orig_hpp = (ACCEL_DIR / "tesseract_core.hpp").read_text(encoding="utf-8")
+    orig_cli = (ACCEL_DIR / "tesseract_core_cli.cpp").read_text(encoding="utf-8")
+
+    mutations = [
+        (
+            "M1_flip_cost_comparison",
+            "if (c < best_cost) {",
+            "if (c > best_cost) {",
+        ),
+        (
+            "M2_corrupt_detcost_cross_mul",
+            "if (c * static_cast<double>(min_cnt) < min_cost * static_cast<double>(dct.detectors_count)) {",
+            "if (c * static_cast<double>(min_cnt) > min_cost * static_cast<double>(dct.detectors_count)) {",
+        ),
+        (
+            "M3_disable_obs_xor",
+            "if (o >= 0 && static_cast<size_t>(o) < num_observables) parity[o] ^= 1;",
+            "if (o >= 0 && static_cast<size_t>(o) < num_observables) parity[o] = 0;",
+        ),
+        (
+            "M4_invert_upper_bound_prune",
+            "if (node.cost >= upper_bound) {",
+            "if (node.cost <= upper_bound) {",
+        ),
+        (
+            "M5_corrupt_merge_prob",
+            "errors[eid].probability = p1 * (1.0 - p) + p * (1.0 - p1);",
+            "errors[eid].probability = 0.499999;",
+        ),
+        (
+            "M6_corrupt_likelihood_sign",
+            "double c = std::log((1.0 - p) / p);",
+            "double c = 0.001;",
+        ),
+        (
+            "M7_break_detector_flip",
+            "next_detectors.flip(static_cast<size_t>(d));",
+            "/* mutated: no flip */",
+        ),
+        (
+            "M8_invert_pq_ordering",
+            "return cost > o.cost || (cost == o.cost && num_dets < o.num_dets);",
+            "return cost < o.cost;",
+        ),
+    ]
+
+    work = Path(tempfile.mkdtemp(prefix="bl_ts_p9_"))
+    results = []
+    try:
+        dem = work / "rep.dem.json"
+        _make_rep_code_dem(dem)
+        p9_dem = work / "p9_oracle.dem.json"
+        _make_p9_oracle_dem(p9_dem)
+        # 4 exact-ML test shots on p9_oracle (6 dets -> 1 byte/shot, 1 obs -> 1 byte/shot):
+        # shot 0: {0,1} -> obs=1 (kills M6 & M8)
+        # shot 1: {2,3,4} -> obs=1 (kills M5)
+        # shot 2: {5} -> obs=1
+        # shot 3: {2,3} -> obs=0
+        (work / "p9.dets.b8").write_bytes(bytes([0b000011, 0b011100, 0b100000, 0b001100]))
+        (work / "p9.obs.b8").write_bytes(bytes([1, 1, 1, 0]))
+
+        for name, target, repl in mutations:
+            assert target in orig_hpp, f"Target not found for {name}"
+            mdir = work / name
+            mdir.mkdir()
+            (mdir / "tesseract_core.hpp").write_text(orig_hpp.replace(target, repl, 1), encoding="utf-8")
+            (mdir / "tesseract_core_cli.cpp").write_text(orig_cli, encoding="utf-8")
+            mbin = mdir / "cli"
+            cp = subprocess.run(
+                ["g++", "-O2", "-ffp-contract=off", "-std=c++17", str(mdir / "tesseract_core_cli.cpp"), "-o", str(mbin)],
+                capture_output=True, text=True,
+            )
+            if cp.returncode != 0:
+                results.append({"mutation": name, "killed": True, "reason": "compile_fail"})
+                continue
+            killed = False
+            reason = "SURVIVED"
+            for mode in ("ts-short", "ts-sp"):
+                r1 = subprocess.run(
+                    [str(mbin), "--dem-json", str(dem), "--mode", mode, "--p0-weight1"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                if r1.returncode != 0:
+                    killed, reason = True, f"p0_failed_{mode}"
+                    break
+                r2 = subprocess.run(
+                    [str(mbin), "--dem-json", str(p9_dem), "--dets-b8", str(work / "p9.dets.b8"),
+                     "--obs-b8", str(work / "p9.obs.b8"), "--mode", mode, "--orders", "1", "--beam", "1"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                if r2.returncode != 0:
+                    killed, reason = True, f"ml_crash_{mode}"
+                    break
+                d2 = json.loads(r2.stdout)
+                if d2["errors_strict"] != 0:
+                    killed, reason = True, f"ml_errors_{mode}_{d2['errors_strict']}"
+                    break
+            results.append({"mutation": name, "killed": killed, "reason": reason})
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    n_killed = sum(1 for r in results if r["killed"])
+    summary = {
+        "schema": "ts1-p9-mutation-audit-v1",
+        "mutations_total": len(results),
+        "mutations_killed": n_killed,
+        "p9_all_killed": (n_killed == len(results)),
+        "details": results,
+    }
+    if out_json is not None:
+        out_json.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return summary
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) >= 2 and sys.argv[1] == "--p9":
+        outp = Path(sys.argv[2]) if len(sys.argv) >= 3 else None
+        res = run_p9_mutation_audit(outp)
+        print(json.dumps(res, indent=2))
+        raise SystemExit(0 if res["p9_all_killed"] else 1)
+    unittest.main()

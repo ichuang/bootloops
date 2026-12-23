@@ -137,3 +137,5 @@ is GPL-compatible; while they are loaded the running combination is under GPL te
 
 
 The SOFT cultivation circuits and coefficients in tools/ftqc_magic/wan_zapirain and the msc-ls transfer circuits in tools/ftqc_magic/msc_ls have Apache 2.0 licenses, attributions and revision records in those directories. Modified output circuits are identified in wan_zapirain/README.md.
+
+The zero-dependency C++17 Tesseract A* search core in `tools/ftqc_decoders/accel/tesseract_core.hpp` and its hybrid escalation wrapper `tools/ftqc_decoders/accel/hybrid_card_decoder.cpp` are adapted under the Apache License, Version 2.0 from Google LLC's `quantumlib/tesseract-decoder` (upstream commit `c8f5e32`; L. Beni, O. Higgott, N. Shutty, arXiv:2503.10988; D. Grbic, L. Beni, N. Shutty, arXiv:2602.02985), replacing Boost/Stim/HiGHS with pure C++17 STL and adding admissible upper-bound pruning (`f(n) >= C_tel`) and 3-stage Telescope escalation.

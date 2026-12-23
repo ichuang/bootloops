@@ -606,3 +606,27 @@ Stage-2 decoders (replacing commercial Gurobi):
 MIT License. Copyright (c) 2026 MIT. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+## Zero-Dependency Hybrid Telescope + Tesseract C++17 Decoder (`accel/tesseract_core.hpp`, `accel/hybrid_card_decoder.cpp`)
+
+`accel/tesseract_core.hpp` provides a zero-dependency C++17 STL implementation of the
+Tesseract A* hypergraph search decoder (Apache-2.0, derived from Google LLC's
+`tesseract-decoder` commit `c8f5e32`, preserving `eneighbors` delta updates, `detector_cost_cache`,
+`error_chain_arena`, division-free `get_detcost`, incremental `build_sparse_d2e`, and adding
+exact admissible upper-bound pruning `f(n) >= upper_bound`).
+
+`accel/hybrid_card_decoder.cpp` combines BootLoops's Stateless Telescope decoder with
+`TesseractCore` in a 3-stage stateless cascade compatible with the competition referee CLI
+(`./hybrid_card_decoder DEM.json`):
+1. **Stage 1 (Fast path):** Projected CSS Telescope (`S0/S1` BP convergence exits immediately).
+2. **Stage 2 (Y-correlated rescue):** On projected BP non-convergence, runs full unprojected
+   Telescope preserving X/Z Y-error correlations.
+3. **Stage 3 (Exact-cost Tesseract fallback):** On unprojected/projected `S2c` rescue, failure
+   to solve, or Stage-1/Stage-2 observable disagreement, lazy-initializes `TesseractCore` on the
+   unprojected component (`<= UHR_HYBRID_MAX_DETS`, default `12000`) with `upper_bound = C_tel`
+   and accepts strictly when `ts_cost + 1e-9 < tel_cost`.
+
+Build with `-O2 -ffp-contract=off -std=c++17` (`make -C tools/ftqc_decoders/accel`) for bit-exact
+x86_64/arm64 determinism (`P5`). Controlled via environment variables `UHR_HYBRID_DISABLE`,
+`UHR_HYBRID_BEAM`, `UHR_HYBRID_PQLIMIT`, `UHR_HYBRID_ORDERS`, `UHR_HYBRID_SPARSIFY_K`,
+`UHR_HYBRID_MAX_DETS`, `UHR_HYBRID_QUANT_SCALE`, and `UHR_HYBRID_FORCE_ALL`.
