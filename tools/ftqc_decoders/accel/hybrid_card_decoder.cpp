@@ -114,8 +114,10 @@ struct SolverOptions {
     size_t hybrid_pqlimit = 200000;
     int hybrid_orders = 16;
     int hybrid_sparsify_k = 3;
-    int hybrid_max_comp_dets = 12000;
+    int hybrid_max_comp_dets = 100000;
     double hybrid_quant_scale = 0.0;
+    int hybrid_order_mode = 0; // 0=auto (BFS if comp dets > 12000), 1=index, 2=bfs
+    bool hybrid_log_stage3 = false;
 
     static SolverOptions from_env() {
         SolverOptions o;
@@ -142,6 +144,13 @@ struct SolverOptions {
         o.hybrid_sparsify_k = std::max(0, env_int("UHR_HYBRID_SPARSIFY_K", o.hybrid_sparsify_k));
         o.hybrid_max_comp_dets = std::max(0, env_int("UHR_HYBRID_MAX_DETS", o.hybrid_max_comp_dets));
         o.hybrid_quant_scale = static_cast<double>(env_float("UHR_HYBRID_QUANT_SCALE", 0.0f));
+        if (const char *om = std::getenv("UHR_HYBRID_ORDER_METHOD")) {
+            std::string s(om);
+            if (s == "index" || s == "INDEX") o.hybrid_order_mode = 1;
+            else if (s == "bfs" || s == "BFS") o.hybrid_order_mode = 2;
+            else o.hybrid_order_mode = 0;
+        }
+        o.hybrid_log_stage3 = (env_int("UHR_HYBRID_LOG_STAGE3", 0) != 0);
         return o;
     }
 };
@@ -2945,7 +2954,8 @@ int main(int argc, char **argv) {
                 tcfg.merge_errors = true;
                 tcfg.pqlimit = opts.hybrid_pqlimit;
                 tcfg.num_det_orders = static_cast<size_t>(opts.hybrid_orders);
-                tcfg.order_method = bootloops_tesseract::DetOrderMethod::IndexAlternating;
+                bool use_bfs = (opts.hybrid_order_mode == 2) || (opts.hybrid_order_mode == 0 && sp.n_c > 12000);
+                tcfg.order_method = use_bfs ? bootloops_tesseract::DetOrderMethod::BFS : bootloops_tesseract::DetOrderMethod::IndexAlternating;
                 tcfg.sparsify_errors = (opts.hybrid_sparsify_k > 0);
                 tcfg.sparsify_base_degree = std::max(1, opts.hybrid_sparsify_k);
                 tcfg.sparsify_reactivate_limit = -1;
@@ -3168,6 +3178,18 @@ int main(int argc, char **argv) {
                                 try {
                                     auto &tc = get_or_init_ts(ci);
                                     auto res = tc.decode(lit_dets, comp_cost[ci]);
+                                    if (opts.hybrid_log_stage3) {
+                                        std::cerr << "HY_S3 shot=" << wb.stat_shots
+                                                  << " ci=" << ci
+                                                  << " n_lit=" << lit_dets.size()
+                                                  << " tel_cost=" << comp_cost[ci]
+                                                  << " ts_cost=" << res.total_cost
+                                                  << " low_conf=" << (res.low_confidence ? 1 : 0)
+                                                  << " pruned=" << (res.pruned_by_bound ? 1 : 0)
+                                                  << " pq_pushed=" << res.pq_pushed_total
+                                                  << " n_ts_err=" << res.predicted_errors.size()
+                                                  << "\n";
+                                    }
                                     if (res.pruned_by_bound) ++wb.stat_hy_pruned;
                                     if (!res.low_confidence && res.total_cost + 1e-9 < comp_cost[ci]) {
                                         ++wb.stat_hy_win;

@@ -156,6 +156,34 @@ class TestTesseractHybrid(unittest.TestCase):
         )
         self.assertEqual(p.stdout.strip().splitlines(), ["0", "1", "0", "0", "1", "0"])
 
+    def test_hybrid_default_cap_and_order_modes(self) -> None:
+        src = (ACCEL_DIR / "hybrid_card_decoder.cpp").read_text(encoding="utf-8")
+        self.assertIn("int hybrid_max_comp_dets = 100000;", src)
+        self.assertIn("sp.n_c > 12000", src)
+        inp = "s:\ns:0\ns:0,1\ns:0,1,2\ns:4\n"
+        outs = {}
+        for mode in ("auto", "index", "bfs"):
+            env = dict(os.environ)
+            env["UHR_HYBRID_FORCE_ALL"] = "1"
+            env["UHR_HYBRID_ORDER_METHOD"] = mode
+            p1 = subprocess.run(
+                [str(self.hyb_bin), str(self.rep_dem)],
+                input=inp, capture_output=True, text=True, env=env, check=True,
+            ).stdout.strip().splitlines()
+            p2 = subprocess.run(
+                [str(self.hyb_bin), str(self.rep_dem)],
+                input=inp, capture_output=True, text=True, env=env, check=True,
+            ).stdout.strip().splitlines()
+            self.assertEqual(p1, p2)
+            self.assertEqual(p1, ["0", "1", "0", "1", "0"])
+            outs[mode] = p1
+            py = subprocess.run(
+                [str(self.hyb_bin), str(self.y_dem)],
+                input="s:\ns:0,1,4,5\n", capture_output=True, text=True, env=env, check=True,
+            ).stdout.strip().splitlines()
+            self.assertEqual(py, ["0", "1"])
+        self.assertEqual(outs["auto"], outs["index"])
+
 
 def _make_p9_oracle_dem(path: Path) -> None:
     """Rich 6-detector DEM exercising merge_errors, non-uniform probability > weight preference,
@@ -194,7 +222,7 @@ def _make_p9_oracle_dem(path: Path) -> None:
 
 
 def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
-    """P9 single-defect mutation audit: plant 8 single-line defects into temporary copies of
+    """P9 single-defect mutation audit: plant 11 single-line defects into temporary copies of
     tesseract_core.hpp and verify every single defect is killed by P0 / exact-cost tests.
     """
     orig_hpp = (ACCEL_DIR / "tesseract_core.hpp").read_text(encoding="utf-8")
@@ -240,6 +268,21 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
             "M8_invert_pq_ordering",
             "return cost > o.cost || (cost == o.cost && num_dets < o.num_dets);",
             "return cost < o.cost;",
+        ),
+        (
+            "M9_corrupt_opt_a_gen_stamp",
+            "if (st.base_gen != tuple_base_gen) {",
+            "if (false && st.base_gen != tuple_base_gen) {",
+        ),
+        (
+            "M10_corrupt_opt_b_hash_match",
+            "if (errors[cand].detectors == kd && errors[cand].observables == ko) {",
+            "if (true) {",
+        ),
+        (
+            "M11_corrupt_opt_c_dneighbors_skip",
+            "if (en_stamp[od] != en_stamp_cur) {",
+            "if (false) {",
         ),
     ]
 

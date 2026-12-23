@@ -213,7 +213,11 @@ public:
 
     std::vector<std::vector<int>> d2e;
     std::vector<std::vector<int>> edets;
+    std::vector<std::vector<int>> dneighbors;
     std::vector<std::vector<int>> eneighbors;
+    std::vector<uint8_t> eneighbors_ready;
+    std::vector<uint32_t> en_stamp;
+    uint32_t en_stamp_cur = 0;
     std::vector<ErrorCost> error_costs;
     std::vector<std::vector<size_t>> detector_orders;
 
@@ -305,20 +309,20 @@ public:
                 uint64_t h = hash_key(kd, ko);
                 if (n_ins * 2 >= cap) rehash_htab();
                 size_t pos = static_cast<size_t>(h) & hmask;
-                size_t found_eid = std::numeric_limits<size_t>::max();
+                size_t eid = std::numeric_limits<size_t>::max();
                 while (htab[pos].eid_plus1) {
                     if (htab[pos].hash == h) {
                         size_t cand = static_cast<size_t>(htab[pos].eid_plus1 - 1);
                         if (errors[cand].detectors == kd && errors[cand].observables == ko) {
-                            found_eid = cand;
+                            eid = cand;
                             break;
                         }
                     }
                     pos = (pos + 1) & hmask;
                 }
-                if (found_eid == std::numeric_limits<size_t>::max()) {
-                    size_t eid = errors.size();
-                    htab[pos] = {h, static_cast<uint32_t>(eid + 1)};
+                if (eid == std::numeric_limits<size_t>::max()) {
+                    size_t new_eid = errors.size();
+                    htab[pos] = {h, static_cast<uint32_t>(new_eid + 1)};
                     ++n_ins;
                     Mechanism m;
                     m.probability = p;
@@ -329,11 +333,11 @@ public:
                     m.orig_index = i;
                     errors.push_back(std::move(m));
                     error_to_orig.push_back(i);
-                    orig_to_error[i] = eid;
+                    orig_to_error[i] = new_eid;
                 } else {
-                    double p1 = errors[found_eid].probability;
-                    errors[found_eid].probability = p1 * (1.0 - p) + p * (1.0 - p1);
-                    orig_to_error[i] = found_eid;
+                    double p1 = errors[eid].probability;
+                    errors[eid].probability = p1 * (1.0 - p) + p * (1.0 - p1);
+                    orig_to_error[i] = eid;
                 }
             }
         } else {
@@ -385,31 +389,33 @@ public:
             });
         }
 
-        // 3. Build eneighbors (Opt 1) using compact flat bitset — fast & zero Boost!
-        eneighbors.assign(num_errors, {});
+        // 3. Opt C: build compact per-detector dneighbors once; lazily materialize eneighbors[ei] on demand
+        dneighbors.assign(num_detectors, {});
         {
             std::vector<uint32_t> stamp(num_detectors, 0);
             uint32_t cur = 0;
-            for (size_t ei = 0; ei < num_errors; ++ei) {
+            for (size_t d = 0; d < num_detectors; ++d) {
                 if (++cur == 0) {
                     std::fill(stamp.begin(), stamp.end(), 0);
                     cur = 1;
                 }
-                for (int d : edets[ei]) stamp[d] = cur;
-                auto &nb = eneighbors[ei];
-                for (int d : edets[ei]) {
-                    for (int oei : d2e[d]) {
-                        for (int od : edets[oei]) {
-                            if (stamp[od] != cur) {
-                                stamp[od] = cur;
-                                nb.push_back(od);
-                            }
+                stamp[d] = cur;
+                auto &nb = dneighbors[d];
+                for (int oei : d2e[d]) {
+                    for (int od : edets[oei]) {
+                        if (stamp[od] != cur) {
+                            stamp[od] = cur;
+                            nb.push_back(od);
                         }
                     }
                 }
                 std::sort(nb.begin(), nb.end());
             }
         }
+        eneighbors.assign(num_errors, {});
+        eneighbors_ready.assign(num_errors, 0);
+        en_stamp.assign(num_detectors, 0);
+        en_stamp_cur = 0;
 
         // 4. Sparsification structures (PR #352)
         if (config.sparsify_errors) {
@@ -532,23 +538,7 @@ private:
         size_t n_ord = std::max<size_t>(1, config.num_det_orders);
         detector_orders.reserve(n_ord);
 
-        std::vector<std::vector<size_t>> adj;
-        if (config.order_method == DetOrderMethod::BFS) {
-            adj.assign(num_detectors, {});
-            for (size_t ei = 0; ei < num_errors; ++ei) {
-                const auto &ds = edets[ei];
-                for (size_t i = 0; i < ds.size(); ++i) {
-                    for (size_t j = i + 1; j < ds.size(); ++j) {
-                        adj[ds[i]].push_back(static_cast<size_t>(ds[j]));
-                        adj[ds[j]].push_back(static_cast<size_t>(ds[i]));
-                    }
-                }
-            }
-            for (auto &v : adj) {
-                std::sort(v.begin(), v.end());
-                v.erase(std::unique(v.begin(), v.end()), v.end());
-            }
-        }
+        // Opt C: BFS reuses prebuilt sorted, deduplicated dneighbors directly (zero extra RAM copy).
 
         for (size_t oi = 0; oi < n_ord; ++oi) {
             std::vector<size_t> ord;
@@ -587,13 +577,14 @@ private:
                     while (!q.empty()) {
                         size_t cur = q.front();
                         q.pop();
-                        auto nb = adj[cur];
+                        auto nb = dneighbors[cur];
                         // Deterministic Fisher-Yates shuffle
                         for (size_t i = nb.size(); i > 1; --i) {
                             size_t j = rng.next_index(i);
                             std::swap(nb[i - 1], nb[j]);
                         }
-                        for (size_t nxt : nb) {
+                        for (int nxt_i : nb) {
+                            size_t nxt = static_cast<size_t>(nxt_i);
                             if (!vis[nxt]) {
                                 mark(nxt);
                                 q.push(nxt);
@@ -669,6 +660,28 @@ private:
             for (auto &st : stamped_tuples) st.next_gen = 0U;
             tuple_next_gen = 1U;
         }
+    }
+
+    inline const std::vector<int> &get_eneighbors(size_t ei) {
+        if (!eneighbors_ready[ei]) {
+            if (++en_stamp_cur == 0U) {
+                std::fill(en_stamp.begin(), en_stamp.end(), 0U);
+                en_stamp_cur = 1U;
+            }
+            for (int d : edets[ei]) en_stamp[static_cast<size_t>(d)] = en_stamp_cur;
+            auto &nb = eneighbors[ei];
+            for (int d : edets[ei]) {
+                for (int od : dneighbors[static_cast<size_t>(d)]) {
+                    if (en_stamp[od] != en_stamp_cur) {
+                        en_stamp[od] = en_stamp_cur;
+                        nb.push_back(od);
+                    }
+                }
+            }
+            std::sort(nb.begin(), nb.end());
+            eneighbors_ready[ei] = 1;
+        }
+        return eneighbors[ei];
     }
 
     inline void bump_cache_gen() {
@@ -1017,7 +1030,7 @@ private:
                     }
                 }
 
-                for (int od : eneighbors[ei]) {
+                for (int od : get_eneighbors(ei)) {
                     size_t odu = static_cast<size_t>(od);
                     if (!detectors.test(odu) || !next_detectors.test(odu)) continue;
                     if (det_cost_gen[odu] != cur_cache_gen) {
