@@ -51,6 +51,19 @@ class SlotTableTests(unittest.TestCase):
             with self.assertRaises(CircuitSpecError):
                 schedule_bb_9tick(*args, slot_table=invalid)
 
+    def test_import_refusal_reasons(self):
+        tx = (0, 1, 5, 2, 3, 4)
+        tz = (2, 3, 4, 5, 6, 0)
+        for bad in (tx[:-1], (False,) + tx[1:], (7,) + tx[1:], (1,) + tx[1:]):
+            with self.assertRaisesRegex(CircuitSpecError, "six distinct slots"):
+                import_tropidist_bb6_slots(bad, tz)
+        with self.assertRaisesRegex(CircuitSpecError, "overlap"):
+            import_tropidist_bb6_slots(tx, (0, 3, 4, 5, 6, 1))
+        with self.assertRaisesRegex(CircuitSpecError, "overlap"):
+            import_tropidist_bb6_slots(tx, (6, 3, 4, 5, 2, 0))
+        with self.assertRaisesRegex(CircuitSpecError, "commutation ordering"):
+            import_tropidist_bb6_slots((5, 1, 6, 3, 2, 4), (2, 3, 4, 0, 1, 5))
+
     def test_invalid_input_rejected(self):
         for tx, tz in [((0, 0, 1, 2, 3, 4), (0, 1, 2, 3, 4, 5)),
                        ((5, 1, 6, 3, 2, 4), (2, 3, 4, 0, 1, 5))]:
