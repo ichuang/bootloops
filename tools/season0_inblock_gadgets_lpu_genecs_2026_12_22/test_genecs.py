@@ -293,3 +293,11 @@ def test_c5_distribution_receipt_zero_float_and_targets():
         assert 27 <= q_dist["min"] <= 80, f"{k} q min={q_dist['min']}"
         assert 28 <= c_dist["min"] <= 81, f"{k} c min={c_dist['min']}"
         assert len(entry["top4"]) == 4
+
+
+def test_gf2_wt_and_in_span():
+    assert genecs.gf2_wt(0) == 0
+    assert genecs.gf2_wt(0b10110) == 3
+    assert genecs.gf2_wt(0b11111111) == 8
+    assert genecs.gf2_in_span(0b110, [0b100, 0b010]) is True
+    assert genecs.gf2_in_span(0b001, [0b100, 0b010]) is False
