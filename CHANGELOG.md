@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (feat/season0-tesseract-decoder-comparison-2026-12-23)
+
+### Added
+- `tools/ftqc_decoders/accel/tesseract_core.hpp`, `tesseract_core_cli.cpp`: zero-dependency C++17 STL Tesseract A* search core (Apache-2.0, derived from Google LLC `tesseract-decoder` `c8f5e32`, preserving Opt 1–3, division-free `get_detcost`, PR #352 incremental `build_sparse_d2e`, and adding exact admissible upper-bound pruning `f(n) >= upper_bound`; bit-exact x86_64/arm64 determinism under `-O2 -ffp-contract=off`).
+- `tools/ftqc_decoders/accel/hybrid_card_decoder.cpp`: 3-stage stateless card decoder (`Projected Telescope -> Unprojected Y-Correlated Telescope -> Unprojected TesseractCore` with strict lower-exact-DEM-cost acceptance; eliminates `tel`'s Card G `p=1e-3` failures at `~3–4×` Telescope mean cost while avoiding beam collapse on large interface/PPM DEMs).
+- `tools/ftqc_decoders/test_tesseract_hybrid.py`: unit tests, `P0` weight-1 probes, Y-correlation check, and `P9` 8/8 single-defect mutation audit; wired into `tools/BATTERIES.json` (`ftqc_decoders`), `tools/ftqc_decoders/accel/Makefile`, `tools/ftqc_decoders/README.md`, `GUIDE.md`, `THIRD_PARTY.md`, and `NOTICE`.
+
 ## Unreleased (feat/season0-fb1-factory-source-breakeven-2026-12-22)
 
 ### Added

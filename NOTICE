@@ -92,6 +92,10 @@ Mathematica and Wolfram Language are trademarks of Wolfram Research, Inc.;
 MATLAB of The MathWorks, Inc.; SAS of SAS Institute Inc. BootLoops is not
 affiliated with or endorsed by them.
 
+tools/ftqc_decoders/accel/tesseract_core.hpp and hybrid_card_decoder.cpp include
+search-based decoding algorithms derived from Google LLC's tesseract-decoder
+(Copyright 2025 Google LLC, Apache License, Version 2.0, commit c8f5e32).
+
 How to cite
 -----------
 M. D. Schwartz, BootLoops 1.0 (2026), https://www.bootloops.ai
