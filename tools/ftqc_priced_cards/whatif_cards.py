@@ -165,7 +165,23 @@ def overlay_referee(overlay: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
 # Factory price card re-pricing on an overlaid component card
 # --------------------------------------------------------------------------------------------
 
-def reprice_composed_factory(fac_prices: Dict[str, Any], code_card: Dict[str, Any], *, board: str) -> Dict[str, Any]:
+def _min_r_inj(r0: int, p0: Fraction, p: Fraction) -> int:
+    """Smallest r >= r0 with (1-p)^r <= (1-p0)^r0 (exact)."""
+    if p >= p0:
+        return r0
+    target = (1 - p0) ** r0
+    q = 1 - p
+    r, val = r0, q ** r0
+    while val > target:
+        r += 1
+        val *= q
+        if r > 100000:
+            raise ValueError("no feasible r_inj")
+    return r
+
+
+def reprice_composed_factory(fac_prices: Dict[str, Any], code_card: Dict[str, Any], *, board: str,
+                             ref_inj_p_acc: Optional[str] = None) -> Dict[str, Any]:
     """Recompute a `composed_cards` factory card's price on `code_card` (already overlaid).
 
     Error and acceptance come from the competition's own exact stage evaluator. The footprint is
@@ -173,6 +189,11 @@ def reprice_composed_factory(fac_prices: Dict[str, Any], code_card: Dict[str, An
     (`inj_patches * floor(duration / inj_duration)`) falls short of the required attempts, the
     number of `INJ` patches is raised (and, if one `INJ` outlasts the run, the duration is raised
     to one `INJ` duration); both changes are reported.
+
+    With `ref_inj_p_acc` (the certified `INJ` acceptance the card was designed for), a lower
+    overlaid acceptance raises the per-input attempt budget `r_inj` to the smallest value whose
+    exhaustion probability (1-p)^r does not exceed the certified one; the factory designer's choice,
+    stated as an assumption of the what-if, not a rule of the competition.
     """
     from verifier.factory_card_builder import _eval_stages_exact  # competition module
 
@@ -180,6 +201,10 @@ def reprice_composed_factory(fac_prices: Dict[str, Any], code_card: Dict[str, An
     if "groups" in (cert.get("footprint_spec") or {}):
         raise NotImplementedError("phase-grouped footprint_spec")
     r_inj = int(cert["r_inj"]) if cert.get("r_inj") is not None else None
+    r_inj_cert = r_inj
+    if r_inj is not None and ref_inj_p_acc is not None:
+        p_new = Fraction(next(p for p in code_card["primitives"] if p["primitive"] == "INJ")["certified_error"]["p_acc_lo"])
+        r_inj = _min_r_inj(r_inj, Fraction(ref_inj_p_acc), p_new)
     p_acc, eps, req, _ = _eval_stages_exact(cert["stages"], code_card, board=board, r_inj=r_inj)
     prims = {p["primitive"]: p for p in code_card["primitives"]}
     terms = cert["footprint_spec"]["terms"]
@@ -202,7 +227,8 @@ def reprice_composed_factory(fac_prices: Dict[str, Any], code_card: Dict[str, An
         "footprint_qubits": str(fp),
         "duration_ticks": str(dur),
         "_diag": {"required_inj_attempts": str(req), "inj_patches": str(patches),
-                  "inj_patches_declared": str(inj_count), "duration_stretched": stretched},
+                  "inj_patches_declared": str(inj_count), "duration_stretched": stretched,
+                  "r_inj": str(r_inj), "r_inj_certified": str(r_inj_cert)},
     }
 
 

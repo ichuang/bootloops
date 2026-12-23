@@ -6,6 +6,9 @@ import unittest
 try:
     from . import whatif_cards as wc  # type: ignore
 except ImportError:  # run as a script beside the module
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     import whatif_cards as wc  # type: ignore
 
 
@@ -63,6 +66,20 @@ class T(unittest.TestCase):
     def test_f1_not_applicable_when_compute_uses_leaf(self):
         with self.assertRaises(ValueError):
             wc.rewrite_dag_f1(_dag(), {"cycles": [{"alloc": [{"batch_id": "L0_b0"}, {"batch_id": "L1_b0"}]}]})
+
+    def test_min_r_inj_exact_boundary(self):
+        from fractions import Fraction as F
+        # (1/2)^2 == (1/4)^1 exactly: the budget stops at equality.
+        self.assertEqual(wc._min_r_inj(1, F(3, 4), F(1, 2)), 2)
+        self.assertEqual(wc._min_r_inj(8, F(1, 2), F(1, 2)), 8)
+        self.assertEqual(wc._min_r_inj(8, F(1, 2), F(3, 4)), 8)
+
+    def test_leaf_t_factory_classifier(self):
+        raw = {"source": "RAW_T", "state_type": "T"}
+        self.assertTrue(wc._is_leaf_t_factory({"inputs": [raw], "outputs": {"states": [{"state_type": "T"}]}}))
+        self.assertFalse(wc._is_leaf_t_factory({"inputs": [raw, {"source": "L0"}], "outputs": {"states": [{"state_type": "T"}]}}))
+        self.assertFalse(wc._is_leaf_t_factory({"inputs": [raw], "outputs": {"states": [{"state_type": "TOF"}]}}))
+        self.assertTrue(wc._is_leaf_t_factory({"factory_card": "fac", "outputs": {"states": [{"state_type": "T"}]}}))
 
     def test_no_floats_in_output(self):
         with self.assertRaises(TypeError):
