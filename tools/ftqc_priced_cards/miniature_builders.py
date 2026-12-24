@@ -1,4 +1,4 @@
-"""Miniature L-PPM benchmark schedule builders (m01_qrom_16x4 .. m08_gf2_matmul_3) reusing lppm_reference."""
+"""Miniature L-PPM benchmark schedule builders (m01_qrom_16x4 .. m08_gf2_matmul_3) reusing ftqc_lppm.reference."""
 from __future__ import annotations
 
 import json
@@ -10,13 +10,13 @@ _TOOLS_DIR = Path(__file__).resolve().parent.parent
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
-from lppm_reference.arith import cadd_into, gt_into  # noqa: E402
-from lppm_reference.gf2logic import RC  # noqa: E402
-from lppm_reference.gfmul import gf_inverse_into  # noqa: E402
-from lppm_reference.intarith import ccopy_into  # noqa: E402
-from lppm_reference.lookup import cswap_regs, phase_fixup, qroam_clean  # noqa: E402
-from lppm_reference.modarith import cmodadd_into  # noqa: E402
-from lppm_reference.prog import P, Parity, Prog  # noqa: E402
+from ftqc_lppm.reference.arith import cadd_into, gt_into  # noqa: E402
+from ftqc_lppm.reference.gf2logic import RC  # noqa: E402
+from ftqc_lppm.reference.gfmul import gf_inverse_into  # noqa: E402
+from ftqc_lppm.reference.intarith import ccopy_into  # noqa: E402
+from ftqc_lppm.reference.lookup import cswap_regs, phase_fixup, qroam_clean  # noqa: E402
+from ftqc_lppm.reference.modarith import cmodadd_into  # noqa: E402
+from ftqc_lppm.reference.prog import P, Parity, Prog  # noqa: E402
 
 MINIATURE_IDS = (
     "m01_qrom_16x4",

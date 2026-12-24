@@ -53,7 +53,7 @@ CRASH_LINE = re.compile(r'(?:Traceback \(most recent call last\):|  File ".*", l
 def classes():
     out = {}
     for line in open(os.path.join(TOOLS, "README.md"), encoding="utf-8"):
-        m = re.match(r'\| \`([A-Za-z0-9_.-]+)/\` \|.*\| ([a-z-]+)', line)
+        m = re.match(r'\| \`([A-Za-z0-9_./-]+)/\` \|.*\| ([a-z-]+)', line)
         if m:
             out[m.group(1)] = m.group(2)
     return out
