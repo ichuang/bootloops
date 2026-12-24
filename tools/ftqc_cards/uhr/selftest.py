@@ -1,4 +1,4 @@
-"""Acceptance battery P0-P8 for `ftqc_uhr_cards`.
+"""Acceptance battery P0-P8 for `ftqc_cards.uhr`.
 
 Zero IEEE-754 float literals, zero `float()`, zero `ast.Div` (`/`).
 Default invocation runs P0-P7 within BootLoops' ~20s selftest budget (keeping
@@ -17,8 +17,8 @@ import sys
 import tempfile
 import time
 
-# Ensure package-level imports work both as `python3 tools/ftqc_uhr_cards/selftest.py` and `-m`
-_TOOLS_DIR = Path(__file__).resolve().parent.parent
+# Ensure package-level imports work both as `python3 tools/ftqc_cards/uhr/selftest.py` and `-m`
+_TOOLS_DIR = Path(__file__).resolve().parents[2]
 if str(_TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(_TOOLS_DIR))
 
@@ -26,7 +26,7 @@ from ftqc_codes import codes, gf2
 from ftqc_extractors import gross as gross_mod, gross_cycle
 from ftqc_gadgets import conv_surgery
 
-from ftqc_uhr_cards import (
+from ftqc_cards.uhr import (
     UHR_BENCHMARK_CODES,
     UHR_ROSTER,
     backward_sweep,
@@ -65,7 +65,7 @@ from ftqc_uhr_cards import (
     verify_decoder_statelessness,
     verify_fault_witness,
 )
-from ftqc_uhr_cards.circuit_ir import (
+from ftqc_cards.uhr.circuit_ir import (
     CircuitSpecError,
     ContractSpec,
     SignedTableau,
@@ -76,12 +76,16 @@ from ftqc_uhr_cards.circuit_ir import (
     verify_choi_interface,
     verify_noiseless_tableau,
 )
-from ftqc_uhr_cards.hybrid_bridge import make_rotated_surface_css
-from ftqc_uhr_cards.referee_bridge import binomial_cdf_decimal, fraction_to_decimal_str
-from ftqc_uhr_cards.schedules import audit_circuit_hooks
-from ftqc_uhr_cards.surgery_compiler import _gf2_solve_col_linear
-from ftqc_uhr_cards.uhr_cards import _build_ppm_in_circuit, _build_ppm_x_two_block, _find_unit_convolution_pair
-from ftqc_uhr_cards.witness_audit import _polish_witness_with_loops
+from ftqc_cards.uhr.hybrid_bridge import make_rotated_surface_css
+from ftqc_cards.uhr.referee_bridge import binomial_cdf_decimal, fraction_to_decimal_str
+from ftqc_cards.uhr.schedules import audit_circuit_hooks
+from ftqc_cards.uhr.surgery_compiler import _gf2_solve_col_linear
+from ftqc_cards.uhr.uhr_cards import (
+    _build_ppm_in_circuit,
+    _build_ppm_x_two_block,
+    _find_unit_convolution_pair,
+)
+from ftqc_cards.uhr.witness_audit import _polish_witness_with_loops
 
 
 def _assert_zero_nd_and_span(label: str, tc: TickCircuit, c_spec: ContractSpec, *, check_tableau: bool = True) -> dict:

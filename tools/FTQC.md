@@ -1491,9 +1491,9 @@ root.
 
 See [`ftqc_lppm/msd/GUIDE.md`](ftqc_lppm/msd/GUIDE.md) for 3D abelian group-algebra cup-product search, binary/`GF(8)` `CCZ -> TOF` parity-projection compilation, arbitrary-rank sparse L-PPM scheduling, and Schur-square cultivation boundary checks.
 
-## 13. Certified UHR competition price cards: `ftqc_uhr_cards`
+## 13. Certified UHR competition price cards: `ftqc_cards.uhr`
 
-See [`ftqc_uhr_cards/GUIDE.md`](ftqc_uhr_cards/GUIDE.md) for 3-zone ticked Clifford IR, 3-stage surgery boundary certification (`Claim C1`), Tanner-chord surface-UHR hybrid bridges (`Claim C2`), Claim-C3 sliding-window Relay-BP+OSD decoding, Rule 7.6 fault-witness auditing, and zero-float competition price cards (`P0`–`P8`).
+See [`ftqc_cards/uhr/GUIDE.md`](ftqc_cards/uhr/GUIDE.md) for 3-zone ticked Clifford IR, 3-stage surgery boundary certification (`Claim C1`), Tanner-chord surface-UHR hybrid bridges (`Claim C2`), Claim-C3 sliding-window Relay-BP+OSD decoding, Rule 7.6 fault-witness auditing, and zero-float competition price cards (`P0`–`P8`).
 
 ## Circuit distance at scale (`ftqc_distance`)
 

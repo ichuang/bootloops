@@ -32,8 +32,8 @@ if _HAVE:
     from ftqc_compose import stim_oracle_yoked as so
     from ftqc_compose.yoke_bus import array_yoke_bus
     from ftqc_compose.yoked_surface import build_2d_yoked_code
-    from ftqc_uhr_cards.circuit_ir import ContractSpec
-    from ftqc_uhr_cards.surgery_compiler import _align_surviving_logicals
+    from ftqc_cards.uhr.circuit_ir import ContractSpec
+    from ftqc_cards.uhr.surgery_compiler import _align_surviving_logicals
 
 W = 4
 FAMS = (("X", "row"), ("X", "col"), ("Z", "bicol"), ("Z", "birow"))

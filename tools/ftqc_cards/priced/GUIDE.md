@@ -30,7 +30,7 @@ the Open Champions FTQC Arithmetic competition (`uhr_ftqc_arithmetic_competition
   (`reprice_composed_factory`); and rewrites a factory DAG so leaf T factories are replaced by raw
   injection (`rewrite_dag_f1`). Overlays are decimal strings only; an overlay naming a card outside
   the entry's set, or a field with no price meaning, is refused. Results are hypothetical prices, not
-  certified ones. Tests: `python3 -m unittest tools.ftqc_priced_cards.whatif_cards_test`.
+  certified ones. Tests: `python3 -m unittest tools.ftqc_cards.priced.whatif_cards_test`.
 
 ## Staging a surface interface
 
@@ -88,7 +88,7 @@ under both contracts and check the slot, binding and allocation guards.
 Run from the BootLoops repository root:
 
 ```bash
-python3 tools/ftqc_priced_cards/selftest.py
+python3 tools/ftqc_cards/priced/selftest.py
 ```
 
 The battery (~5 s) checks rotated surface-code Manhattan-1 adjacency and CNOT tick collision
@@ -101,7 +101,7 @@ measurement. To also check the exported d=5/3 grid interface with an
 independent referee and run the placement controls, use:
 
 ```bash
-python3 tools/ftqc_priced_cards/selftest.py --competition /path/to/competition
+python3 tools/ftqc_cards/priced/selftest.py --competition /path/to/competition
 ```
 
 The referee test builds both parties and the interface in a temporary
@@ -123,7 +123,7 @@ strict-`v2` UHR-surface hybrid entries and matched all-surface controls:
 - `build_m03_theta_column_comp`: compact 45-cycle `m03_keccak_f25` builder sharing
   `C[0..4]`, `D[0..4]`, and `B[0..24]` with 0-T HMR uncomputation (`25` TOF gates).
 
-Run `python3 -m unittest tools/ftqc_priced_cards/uhr_hybrid_compiler_test.py` (also run
+Run `python3 -m unittest tools/ftqc_cards/priced/uhr_hybrid_compiler_test.py` (also run
 automatically inside `selftest.py`).
 
 ## Factory-Occupancy Timeline Re-Lifter (`timeline_relifter.py`)
@@ -131,4 +131,4 @@ automatically inside `selftest.py`).
 - **What it does:** Zero-float (`int`, `Decimal`, `Fraction`) coupled forward EDF list scheduler with two-pass backward right-shift buffer minimization that compiles an existing valid `v1` or `v2` Season 0 `(compute, dag)` pair onto explicit per-factory instance caps `K_f` (`dag.instances`, `t_start_phys`, `t_done_phys`) under monotonic cycle shifts (Claim C2v2).
 - **When to reach for it:** Re-scheduling an entry to minimize standing-factory spacetime volume `V_phys_timeline` without altering the logical circuit or sampling new price cards. Use `lppm_lifter.py` instead for initial logical-to-physical lifting.
 - **What its output means:** `FastTimelineModel.evaluate_fast(cap)` returns exact integers `D_ticks`, `Q_peak_present`, `V_phys_present`, `Q_peak_timeline`, `V_phys_timeline`, `peak_factory_qubits`, `peak_concurrent_copies`, `eps_total`, and boolean `feasible` (`eps_total <= target_eps`). A `feasible == False` output means the stretched idle MEM gaps exceeded the board error budget; escalate to a higher-distance registry card.
-- **Acceptance test:** Run `python3 -m unittest tools/ftqc_priced_cards/timeline_relifter_test.py` (included in `selftest.py`), and always validate materialized winners through unmodified `verify.py`.
+- **Acceptance test:** Run `python3 -m unittest tools/ftqc_cards/priced/timeline_relifter_test.py` (included in `selftest.py`), and always validate materialized winners through unmodified `verify.py`.

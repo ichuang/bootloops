@@ -5,9 +5,9 @@ from itertools import chain, combinations
 from pathlib import Path
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from ftqc_priced_cards.placement import place_lifetimes, placement_groups
+from ftqc_cards.priced.placement import place_lifetimes, placement_groups
 
 
 def _prim(name, ticks, width, error):

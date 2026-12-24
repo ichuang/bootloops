@@ -1,6 +1,6 @@
 import unittest
-from ftqc_uhr_cards.schedules import schedule_bb_9tick, import_tropidist_bb6_slots
-from ftqc_uhr_cards.circuit_ir import CircuitSpecError
+from ftqc_cards.uhr.schedules import schedule_bb_9tick, import_tropidist_bb6_slots
+from ftqc_cards.uhr.circuit_ir import CircuitSpecError
 from ftqc_decoders.decimal_bounds import RefusalError
 
 class SlotTableTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class SlotTableTests(unittest.TestCase):
             schedule_bb_9tick(*args, slot_table=swapped)
 
     def test_gross_slot_serialization(self):
-        from ftqc_priced_cards.gross_card_builder import build_gross_circuit
+        from ftqc_cards.priced.gross_card_builder import build_gross_circuit
 
         original = import_tropidist_bb6_slots((5, 1, 6, 3, 2, 4), (2, 3, 4, 0, 5, 1))
         variant = import_tropidist_bb6_slots((0, 1, 5, 2, 3, 4), (2, 3, 4, 5, 6, 0))

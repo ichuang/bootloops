@@ -16,15 +16,15 @@ import sys
 import tempfile
 import unittest
 
-TOOLS_DIR = Path(__file__).resolve().parents[2]
+TOOLS_DIR = Path(__file__).resolve().parents[3]
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-from ftqc_uhr_cards import competition_export as ce  # noqa: E402
-from ftqc_uhr_cards import selftest  # noqa: E402
-from ftqc_uhr_cards.circuit_ir import SignedTableau  # noqa: E402
-from ftqc_uhr_cards.hybrid_bridge import make_rotated_surface_css  # noqa: E402
-from ftqc_uhr_cards.schedules import surface_round_layers  # noqa: E402
+from ftqc_cards.uhr import competition_export as ce  # noqa: E402
+from ftqc_cards.uhr import selftest  # noqa: E402
+from ftqc_cards.uhr.circuit_ir import SignedTableau  # noqa: E402
+from ftqc_cards.uhr.hybrid_bridge import make_rotated_surface_css  # noqa: E402
+from ftqc_cards.uhr.schedules import surface_round_layers  # noqa: E402
 
 
 def _find_comp_dir() -> Path:
@@ -551,7 +551,7 @@ class TestCompetitionExport(unittest.TestCase):
         env["PYTHONPATH"] = str(TOOLS_DIR)
         r1 = subprocess.run(
             [
-                sys.executable, "-m", "ftqc_uhr_cards.competition_export",
+                sys.executable, "-m", "ftqc_cards.uhr.competition_export",
                 "component", "--code", "Surf3", "--out", str(cli_a),
                 "--target-shots", "100", "--allow-placeholder-decoder",
             ],
@@ -560,7 +560,7 @@ class TestCompetitionExport(unittest.TestCase):
         self.assertEqual(r1.returncode, 0, msg=r1.stdout + r1.stderr)
         r2 = subprocess.run(
             [
-                sys.executable, "-m", "ftqc_uhr_cards.competition_export",
+                sys.executable, "-m", "ftqc_cards.uhr.competition_export",
                 "interface", "--party-a", str(cli_a), "--party-b", str(cli_a),
                 "--out", str(cli_if), "--target-shots", "100", "--allow-placeholder-decoder",
             ],

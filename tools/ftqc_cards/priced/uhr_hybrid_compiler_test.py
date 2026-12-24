@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit and P0-P6 acceptance tests for `ftqc_priced_cards.uhr_hybrid_compiler`."""
+"""Unit and P0-P6 acceptance tests for `ftqc_cards.priced.uhr_hybrid_compiler`."""
 from __future__ import annotations
 
 import ast
@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
 HERE = Path(__file__).resolve().parent
-TOOLS_DIR = HERE.parent
+TOOLS_DIR = HERE.parents[1]
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-from ftqc_priced_cards import uhr_hybrid_compiler as uhc
+from ftqc_cards.priced import uhr_hybrid_compiler as uhc
 
 
 def _make_surf_card(card_id: str = "surf_test", digest: str = "a" * 64, fp: int = 721) -> Dict[str, Any]:
@@ -222,7 +222,7 @@ class TestUhrHybridCompiler(unittest.TestCase):
     def test_p0_zero_float_zero_div(self) -> None:
         src = (HERE / "uhr_hybrid_compiler.py").read_text(encoding="utf-8")
         _check_ast_node_clean(self, ast.parse(src), "uhr_hybrid_compiler.py")
-        ce_path = TOOLS_DIR / "ftqc_uhr_cards" / "competition_export.py"
+        ce_path = TOOLS_DIR / "ftqc_cards" / "uhr" / "competition_export.py"
         if ce_path.is_file():
             ce_tree = ast.parse(ce_path.read_text(encoding="utf-8"))
             target_fns = {"_reduce_coset_weight_multistart", "export_uhr_surface_multislot_interface_card"}

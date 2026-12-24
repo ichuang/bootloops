@@ -10,8 +10,8 @@ import sys
 import unittest
 
 HERE = Path(__file__).resolve().parent
-if str(HERE.parents[1]) not in sys.path:
-    sys.path.insert(0, str(HERE.parents[1]))
+if str(HERE.parents[2]) not in sys.path:
+    sys.path.insert(0, str(HERE.parents[2]))
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 

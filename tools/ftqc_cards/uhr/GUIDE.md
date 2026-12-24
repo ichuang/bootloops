@@ -1,4 +1,4 @@
-# `ftqc_uhr_cards`: Certified Competition-Contract UHR Price-Card Builder & Verifier
+# `ftqc_cards.uhr`: Certified Competition-Contract UHR Price-Card Builder & Verifier
 
 Zero-float (`Decimal` + `Fraction`, zero IEEE-754 floats, zero `ast.Div`) companion package closing the `ftqc_*` tool gaps required to compile, verify, witness-audit, decode, and price Ultra-High-Rate (UHR) FTQC competition price cards at physical depolarizing noise $p = 1/1000$ without `FUSE`.
 
@@ -23,13 +23,13 @@ Zero-float (`Decimal` + `Fraction`, zero IEEE-754 floats, zero `ast.Div`) compan
 
 ```bash
 # Python zero-float AST audit + P0-P7 structural suite (run from bootloops/ or PYTHONPATH=tools)
-python3 -B tools/ftqc_uhr_cards/selftest.py --full
+python3 -B tools/ftqc_cards/uhr/selftest.py --full
 
 # Include cold holdout P8 check explicitly (after hyperparameter freeze)
-python3 -B tools/ftqc_uhr_cards/selftest.py --include-p8-cold --holdout-code PP232
+python3 -B tools/ftqc_cards/uhr/selftest.py --include-p8-cold --holdout-code PP232
 
 # Compile C++17 decoders and oracle (GCC 8.5+ / 11+ / 14+)
-cd tools/ftqc_uhr_cards/accel
+cd tools/ftqc_cards/uhr/accel
 make
 ```
 

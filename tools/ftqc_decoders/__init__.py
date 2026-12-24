@@ -5,6 +5,10 @@ single-shot decoding, and audited external decoder backends.
 
 from __future__ import annotations
 
+from ftqc import _forward as _forward  # old names of modules that moved
+
+_forward.install()
+
 from .adapters.external_decoders import (
     build_check_matrix_for_external,
     decode_external,

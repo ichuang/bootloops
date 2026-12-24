@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -15,25 +16,14 @@ import unittest
 from ftqc import _forward
 from ftqc.provenance import TOOLS_ROOT, compute_package_source_sha256
 
-# Module names under each old package before it moved. A plain list, so that a lost module is noticed.
-OLD = {
-    "ftqc_lppm_factories": "__main__ catalytic_lppm champion_wiring cli compiler exact_math mixed_fleet_opt "
-        "qldpc_audit selftest symbol_search",
-    "ftqc_lppm_peak": "__main__ box_audit buffer_peak_opt cli compute_peak_opt dag_consolidate "
-        "factory_peak_opt selftest",
-    "ftqc_qldpc_msd": "ag_ccz_proj cultivation_audit cyclic_sym_search ebch_triorth_builder "
-        "pure_z_projection_compiler rm2_exterior_packer selftest sparse_lppm_compiler sparse_triorth "
-        "sym_cert_builder tricycle_search",
-    "lppm_reference": "arith benchmarks benchmarks.b01_qrom benchmarks.b01_qrom_unary benchmarks.b02_select "
-        "benchmarks.b03_walk benchmarks.b04_thc benchmarks.b05_normsq benchmarks.b06_sort benchmarks.b07_mq "
-        "benchmarks.b08_keccak benchmarks.b09_aes benchmarks.b10_kyber benchmarks.b11_cmodadd "
-        "benchmarks.b12_winmodmul benchmarks.b13_gfinv benchmarks.b14_mul benchmarks.b15_matmul build cellrun "
-        "cge_uncompute dag enumerate_stacks expr factorial gf2logic gfmul intarith lookup modarith prog "
-        "selftest sim unary tests.test_arith tests.test_cge_uncompute tests.test_dagpolicy "
-        "tests.test_directed tests.test_gadgets tests.test_gf2logic tests.test_gfmul tests.test_golden "
-        "tests.test_intarith tests.test_keccak_kat tests.test_lookup tests.test_minigolden "
-        "tests.test_modarith tests.test_nofloat tests.test_select",
-}
+MOVED = [r.split("\t") for r in (TOOLS_ROOT / "ftqc/MIGRATION.tsv").read_text().splitlines()[2:]]
+# old module name -> new module name; a frozen list, so that a lost module is noticed
+OLD = {a.removesuffix(".py").replace("/", ".").removesuffix(".__init__"): b.removesuffix(".py").replace("/", ".").removesuffix(".__init__")
+       for a, b in MOVED if a.endswith(".py")}
+PACKAGES = sorted(k for k in OLD if "." not in k)
+# These run something, or read their arguments, when imported.
+NOT_IMPORTED = re.compile(r"\.(tests\..*|test_\w+|\w+_test|run_\w+|compare_\w+)$")
+
 
 SAME = """
 import importlib, sys
@@ -56,32 +46,40 @@ class ForwardTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_table_and_list_agree(self) -> None:
-        self.assertEqual(set(_forward.TABLE), set(OLD))
+        for a, b in MOVED:
+            with self.subTest(a):
+                self.assertTrue((TOOLS_ROOT / b).is_file())
+        for old, new in OLD.items():
+            with self.subTest(old):
+                if ".test_" not in old or old.split(".")[0] in PACKAGES:
+                    self.assertEqual(_forward.resolve(old), new)
         for old, new in _forward.TABLE.items():
             with self.subTest(old):
-                self.assertIsNotNone(importlib.util.find_spec(new))
-                if (TOOLS_ROOT / old).is_dir():
-                    self.assertEqual([p.name for p in (TOOLS_ROOT / old).glob("*.py")], ["__init__.py"])
+                self.assertEqual(OLD.get(old), new)
+        for old in PACKAGES:
+            self.assertEqual([p.name for p in (TOOLS_ROOT / old).glob("*.py")], ["__init__.py"])
 
     def test_same_objects_in_both_orders(self) -> None:
-        for pkg, mods in OLD.items():
-            # The tests/ files run on import; the next test covers them without executing them.
-            old = [f"{pkg}.{m}" for m in mods.split() if not m.startswith("tests.")] + [pkg]
-            pairs = [f"{o}:{_forward.resolve(o)}" for o in old]
+        groups: dict[str, list[str]] = {}
+        for old, new in OLD.items():
+            if not NOT_IMPORTED.search(old):
+                groups.setdefault(old.split(".")[0], []).append(f"{old}:{new}")
+        for pkg, pairs in groups.items():
             for step in ("1", "-1"):
                 with self.subTest(pkg, step=step):
                     self.ok("-c", SAME, step, *pairs)
 
     def test_every_module_can_be_found_and_run(self) -> None:
         _forward.install()
-        for pkg, mods in OLD.items():
-            for name in (f"{pkg}.{m}" for m in mods.split()):
-                with self.subTest(name):
-                    spec = importlib.util.find_spec(name)
-                    path = TOOLS_ROOT / _forward.resolve(name).replace(".", "/")
-                    path = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
-                    self.assertEqual(spec.origin, str(path))
-                    self.assertEqual(spec.loader.get_code(name).co_filename, str(path))
+        for name, new in OLD.items():
+            if _forward.resolve(name) is None:
+                continue  # a test file of an experiment
+            with self.subTest(name):
+                spec = importlib.util.find_spec(name)
+                path = TOOLS_ROOT / new.replace(".", "/")
+                path = path / "__init__.py" if path.is_dir() else path.with_suffix(".py")
+                self.assertEqual(spec.origin, str(path))
+                self.assertEqual(spec.loader.get_code(name).co_filename, str(path))
 
     def test_import_forms(self) -> None:
         self.ok("-c", """
@@ -133,11 +131,11 @@ assert pickle.loads(b"cftqc_lppm_factories.exact_math\\nQOmega8\\n.") is Q3
             self.assertIn("forwards 'ftqc_ghost' to 'ftqc_lppm.nope', which does not exist", p.stderr)
 
     def test_source_hash_follows_the_move(self) -> None:
-        for old, new in _forward.TABLE.items():
+        for old in PACKAGES:
             sha = compute_package_source_sha256(old)
             self.assertEqual(len(sha), 64)
-            self.assertEqual(sha, compute_package_source_sha256(new))
-        self.assertEqual(len({compute_package_source_sha256(p) for p in (*OLD, "ftqc_lppm")}), len(OLD) + 1)
+            self.assertEqual(sha, compute_package_source_sha256(_forward.TABLE[old]))
+        self.assertEqual(len({compute_package_source_sha256(p) for p in (*PACKAGES, "ftqc_lppm")}), len(PACKAGES) + 1)
 
 
 if __name__ == "__main__":

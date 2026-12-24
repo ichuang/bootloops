@@ -20,7 +20,7 @@ from typing import Any
 
 import stim
 
-from ftqc_uhr_cards.schedules import bipartite_edge_color
+from ftqc_cards.uhr.schedules import bipartite_edge_color
 from .codes import CyclicHGPCode, bits, full_symplectic_basis_for_p, logical_pauli_masks
 from .extractor_builder import (
     FullExtractor,
@@ -834,7 +834,7 @@ def export_three_zone_memory_context(
     r_inst: int = 10,
     r_out: int = 3,
 ) -> dict[str, Any]:
-    """Export a zero-float 3-zone TickCircuit dict matching `ftqc_uhr_cards/circuit_ir.py`."""
+    """Export a zero-float 3-zone TickCircuit dict matching `ftqc_cards/uhr/circuit_ir.py`."""
     n = code.n_data
     mx, mz = len(code.hx), len(code.hz)
     x_anc = list(range(n, n + mx))

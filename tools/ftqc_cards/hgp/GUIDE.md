@@ -1,4 +1,4 @@
-# `season0_hgp1_rebuild_and_reproduce_2026_12_20` — Four-Question Guide
+# `ftqc_cards.hgp` — Four-Question Guide
 
 ## 1. What it does
 
@@ -16,4 +16,4 @@ Use this package when reproducing arXiv:2606.03507v2, certifying cyclic HGP full
 
 ## 4. What test its answer must pass before anyone believes it
 
-Run `python3 -m unittest tools/season0_hgp1_rebuild_and_reproduce_2026_12_20/tests/test_season0_hgp1.py`. All generated Stim circuits must pass `detector_error_model(decompose_errors=False, allow_gauge_detectors=False)` and produce all-zero detectors/observables at `p = 0`. Every `canonical_cert` receipt must verify on two distinct hosts, agree with `ftqc_extractors canonical` on `[[450,32,8]]`, and reject corrupted/disconnected graphs.
+Run `python3 -m unittest tools/ftqc_cards/hgp/tests/test_season0_hgp1.py`. All generated Stim circuits must pass `detector_error_model(decompose_errors=False, allow_gauge_detectors=False)` and produce all-zero detectors/observables at `p = 0`. Every `canonical_cert` receipt must verify on two distinct hosts, agree with `ftqc_extractors canonical` on `[[450,32,8]]`, and reject corrupted/disconnected graphs.

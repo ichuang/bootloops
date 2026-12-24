@@ -1,4 +1,4 @@
-# `season0_inblock_gadgets_lpu_genecs_2026_12_22`
+# `ftqc_extractors.inblock`
 
 In-block Pauli measurement gadgets for bivariate bicycle (BB) codes: GeneCS expansion-guided
 synthesis, operator-coverage tables under shift automorphisms, and the zero-float gadget-to-DEM
@@ -18,8 +18,8 @@ pipeline paired with `ftqc_extractors` LPU builders (`lpu.py`, `lpu_cycle.py`, `
 ## Verification
 
 ```bash
-PYTHONPATH=tools python3 -m unittest season0_inblock_gadgets_lpu_genecs_2026_12_22.selftest -v
-PYTHONPATH=tools:tools/season0_inblock_gadgets_lpu_genecs_2026_12_22 pytest -v tools/season0_inblock_gadgets_lpu_genecs_2026_12_22/test_genecs.py
+PYTHONPATH=tools python3 -m unittest ftqc_extractors.inblock.selftest -v
+PYTHONPATH=tools:tools/season0_inblock_gadgets_lpu_genecs_2026_12_22 pytest -v tools/ftqc_extractors/inblock/test_genecs.py
 PYTHONPATH=tools pytest -v tools/ftqc_extractors/test_lpu.py
 ```
 

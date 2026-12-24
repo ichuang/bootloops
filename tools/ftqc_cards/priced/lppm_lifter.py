@@ -61,9 +61,9 @@ def _find_factory_file(name: str, search_dirs: Optional[List[Path]] = None) -> P
             candidates.append(d / name)
     for base in (
         here.parent / "data",
-        here.parent.parent / "ftqc_lppm" / "reference" / "data" / "menu",
-        here.parents[2] / "uhr_ftqc_arithmetic_competition" / "factories" / "schedules" / "track1",
-        here.parents[2] / "custom_msd_arithmetic_competition" / "factories" / "schedules" / "track1",
+        here.parents[2] / "ftqc_lppm" / "reference" / "data" / "menu",
+        here.parents[3] / "uhr_ftqc_arithmetic_competition" / "factories" / "schedules" / "track1",
+        here.parents[3] / "custom_msd_arithmetic_competition" / "factories" / "schedules" / "track1",
     ):
         candidates.append(base / name)
         if name.endswith(".json.gz"):

@@ -985,7 +985,7 @@ def _competition_root(repo_root):
         return Path(repo_root)
     import os
     env = os.environ.get("UHR_COMPETITION_ROOT")
-    cand = Path(env) if env else Path(__file__).resolve().parents[3] / "uhr_ftqc_arithmetic_competition"
+    cand = Path(env) if env else Path(__file__).resolve().parents[4] / "uhr_ftqc_arithmetic_competition"
     if not (cand / "verify_card.py").is_file():
         raise FileNotFoundError(
             f"competition checkout not found at {cand}: pass repo_root or set UHR_COMPETITION_ROOT")

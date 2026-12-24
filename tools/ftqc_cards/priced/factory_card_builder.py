@@ -11,14 +11,11 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
-TOOLS = HERE.parent
+TOOLS = HERE.parents[1]
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
-from ftqc_priced_cards.surface_card_builder import (
-    build_surface_inj,
-    build_surface_mem_or_io,
-)
+from ftqc_cards.priced.surface_card_builder import build_surface_inj, build_surface_mem_or_io
 
 PREC = 80
 
@@ -178,7 +175,7 @@ def solve_peierls_cw_witness(
 
 def build_surface_peierls_subcircuit(d: int, basis: str = "Z", *, n_rounds: Optional[int] = None, is_inj: bool = False) -> str:
     """Emit a compact n_rounds (default d) rotated surface code Peierls subcircuit on grid."""
-    from ftqc_priced_cards.surface_card_builder import make_patch, patch_cnot_layers, rot_xy
+    from ftqc_cards.priced.surface_card_builder import make_patch, patch_cnot_layers, rot_xy
 
     rounds = int(n_rounds) if n_rounds is not None else int(d)
     data, xm, zm, coords, q = make_patch(d, 0, 0, 0)

@@ -3128,7 +3128,7 @@ def export_uhr_surface_multislot_interface_card(
 
 def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
-        prog="python3 -m ftqc_uhr_cards.competition_export",
+        prog="python3 -m ftqc_cards.uhr.competition_export",
         description="Export strict competition v2 component and interface price cards.",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)

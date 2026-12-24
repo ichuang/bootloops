@@ -1,5 +1,5 @@
 import unittest
-from ftqc_uhr_cards.uhr_cards import load_uhr_code
+from ftqc_cards.uhr.uhr_cards import load_uhr_code
 
 class HgpPublicTests(unittest.TestCase):
     def test_public_loader(self):

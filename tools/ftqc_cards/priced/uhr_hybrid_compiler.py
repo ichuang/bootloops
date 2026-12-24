@@ -1057,7 +1057,7 @@ def build_m03_theta_column_comp(
     """
     from ftqc_lppm.reference.gf2logic import RC
     from ftqc_lppm.reference.prog import P, Prog
-    from ftqc_priced_cards.lppm_lifter import wire_miniature_factories
+    from ftqc_cards.priced.lppm_lifter import wire_miniature_factories
 
     io = {"X": [f"x{i}" for i in range(25)], "Y": [f"y{i}" for i in range(25)]}
     prog = Prog(io, prefix="_")

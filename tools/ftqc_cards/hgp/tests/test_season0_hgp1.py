@@ -1,4 +1,4 @@
-"""Unit tests for `season0_hgp1_rebuild_and_reproduce_2026_12_20`."""
+"""Unit tests for `ftqc_cards.hgp`."""
 
 from __future__ import annotations
 
@@ -10,18 +10,15 @@ from unittest import mock
 
 HAS_NX = importlib.util.find_spec("networkx") is not None
 if HAS_NX:
-    from season0_hgp1_rebuild_and_reproduce_2026_12_20.canonical_cert import (
-        certify_canonical_extractor,
-        certify_single_column_thm17_sat,
-    )
+    from ftqc_cards.hgp.canonical_cert import certify_canonical_extractor, certify_single_column_thm17_sat
 HAS_STIM = importlib.util.find_spec("stim") is not None
 if HAS_STIM:
-    from season0_hgp1_rebuild_and_reproduce_2026_12_20.circuit_builder import (
+    from ftqc_cards.hgp.circuit_builder import (
         build_memory_circuit,
         build_surgery_circuit,
         export_three_zone_memory_context,
     )
-from season0_hgp1_rebuild_and_reproduce_2026_12_20.codes import (
+from ftqc_cards.hgp.codes import (
     CYCLIC_HGP_SPECS,
     P1_EQ89_TERMS,
     build_cyclic_hgp,
@@ -30,7 +27,7 @@ from season0_hgp1_rebuild_and_reproduce_2026_12_20.codes import (
 )
 from ftqc.testing import needs_cadical
 if HAS_NX:
-    from season0_hgp1_rebuild_and_reproduce_2026_12_20.extractor_builder import (
+    from ftqc_cards.hgp.extractor_builder import (
         MergedCheck,
         _verify_all_commute,
         build_full_extractor,
@@ -69,7 +66,7 @@ class TestSeason0HGP1(unittest.TestCase):
         px, pz = logical_pauli_masks(c882, terms)
         self.assertEqual(pauli_weight(px, pz), 197)
         with mock.patch(
-            "season0_hgp1_rebuild_and_reproduce_2026_12_20.extractor_builder._verify_all_commute",
+            "ftqc_cards.hgp.extractor_builder._verify_all_commute",
             wraps=_verify_all_commute,
         ) as spy_commute:
             build_merged_checks_for_pauli(ext, px, pz, verify=True)

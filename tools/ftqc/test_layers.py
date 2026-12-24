@@ -13,6 +13,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from ftqc import _forward
+
 TOOLS = Path(__file__).resolve().parents[1]
 
 ORDER = [
@@ -21,10 +23,10 @@ ORDER = [
     "ftqc_decoders",
     "ftqc_non_css", "ftqc_gadgets", "ftqc_magic", "ftqc_uncompute", "ftqc_extractors",
     "ftqc.registry",
-    "ftqc_uhr_gadgets", "season0_inblock_gadgets_lpu_genecs_2026_12_22",
-    "lppm_reference", "ftqc_uhr_cards", "season0_hgp1_rebuild_and_reproduce_2026_12_20", "ftqc_priced_cards",
+    "ftqc_uhr_gadgets", "ftqc_extractors.inblock",
+    "ftqc_lppm.reference", "ftqc_cards.uhr", "ftqc_cards.hgp", "ftqc_cards.priced", "ftqc_cards", "ftqc_lppm",
     "ftqc_compose", "ftqc_borrowed_id", "ftqc_aft", "ftqc_lang",
-    "ftqc_lppm_factories", "ftqc_qldpc_msd", "ftqc_lppm_peak",
+    "ftqc_lppm.factories", "ftqc_lppm.msd", "ftqc_lppm.peak",
     "top",
 ]
 ABOVE = {
@@ -95,7 +97,7 @@ class LayerTest(unittest.TestCase):
 
     def test_every_package_has_a_layer(self):
         found = {p.name for p in TOOLS.iterdir() if (p / "__init__.py").is_file() and re.match(r"ftqc|lppm_|season0_", p.name)}
-        self.assertLessEqual(found, set(ORDER) | {BESIDE})
+        self.assertLessEqual(found - set(_forward.TABLE), {p.split(".")[0] for p in ORDER} | {BESIDE})
 
     def test_planted_upward_imports_are_caught(self):
         for body in ("from ftqc_compose import tails\n", "def f():\n    from ftqc_compose.tails import up\n",

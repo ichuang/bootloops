@@ -130,7 +130,7 @@ def build_gross_circuit(
     if slot_table is not None:
         if schedule != "interleaved":
             raise ValueError("slot_table requires the interleaved schedule")
-        from ftqc_uhr_cards.schedules import schedule_bb_9tick
+        from ftqc_cards.uhr.schedules import schedule_bb_9tick
         built = schedule_bb_9tick(L_, M_, ["x3", "y1", "y2"], ["y3", "x1", "x2"], slot_table=slot_table)
         # Match the published serialization: for each label emit X then Z.
         layers = []
@@ -226,7 +226,7 @@ def _competition_root(repo_root):
         return Path(repo_root)
     import os
     env = os.environ.get("UHR_COMPETITION_ROOT")
-    cand = Path(env) if env else Path(__file__).resolve().parents[3] / "uhr_ftqc_arithmetic_competition"
+    cand = Path(env) if env else Path(__file__).resolve().parents[4] / "uhr_ftqc_arithmetic_competition"
     if not (cand / "verify_card.py").is_file():
         raise FileNotFoundError(
             f"competition checkout not found at {cand}: pass repo_root or set UHR_COMPETITION_ROOT")

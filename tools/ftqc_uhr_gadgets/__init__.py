@@ -14,6 +14,10 @@ transversal-CCZ CSS codes):
 
 from __future__ import annotations
 
+from ftqc import _forward as _forward  # old names of modules that moved
+
+_forward.install()
+
 from .girth_and_ccz_codes import (
     bipartite_moore_girth8_lower_bound,
     certify_uhr_native_ccz_factory,

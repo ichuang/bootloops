@@ -1,6 +1,6 @@
 import unittest
 from ftqc_codes import gf2
-from ftqc_uhr_cards.uhr_cards import _hgp_cyclic_seed, UHR_ROSTER
+from ftqc_cards.uhr.uhr_cards import _hgp_cyclic_seed, UHR_ROSTER
 
 class HgpRosterTests(unittest.TestCase):
     def test_dimensions_and_commutation(self):

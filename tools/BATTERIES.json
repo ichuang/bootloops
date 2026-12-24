@@ -144,8 +144,8 @@
     "cmd": "python3 tools/ftqc_non_css/selftest.py",
     "cwd": "root"
   },
-  "ftqc_priced_cards": {
-    "cmd": "python3 tools/ftqc_priced_cards/selftest.py",
+  "ftqc_cards/priced": {
+    "cmd": "python3 tools/ftqc_cards/priced/selftest.py",
     "cwd": "root",
     "notes": "Use --competition PATH for interface export and fixed-start placement controls."
   },
@@ -153,8 +153,8 @@
     "cmd": "python3 tools/ftqc_lppm/msd/selftest.py",
     "cwd": "root"
   },
-  "ftqc_uhr_cards": {
-    "cmd": "python3 -B tools/ftqc_uhr_cards/selftest.py && PYTHONPATH=tools python3 -B -m unittest ftqc_uhr_cards.tests.test_hgp_roster ftqc_uhr_cards.tests.test_hgp_public",
+  "ftqc_cards/uhr": {
+    "cmd": "python3 -B tools/ftqc_cards/uhr/selftest.py && PYTHONPATH=tools python3 -B -m unittest ftqc_cards.uhr.tests.test_hgp_roster ftqc_cards.uhr.tests.test_hgp_public",
     "cwd": "root"
   },
   "ftqc_uhr_gadgets": {
@@ -249,8 +249,8 @@
     "cmd": "python3 -m pytest tools/ratfit -x -q -p no:cacheprovider",
     "cwd": "root"
   },
-  "season0_hgp1_rebuild_and_reproduce_2026_12_20": {
-    "cmd": "PYTHONPATH=tools python3 -m unittest discover -s tools/season0_hgp1_rebuild_and_reproduce_2026_12_20/tests",
+  "ftqc_cards/hgp": {
+    "cmd": "PYTHONPATH=tools python3 -m unittest discover -s tools/ftqc_cards/hgp/tests",
     "cwd": "root"
   },
   "seedling": {
@@ -293,8 +293,8 @@
     "cmd": "python3 -B -m unittest ftqc_distance.selftest",
     "cwd": "root"
   },
-  "season0_inblock_gadgets_lpu_genecs_2026_12_22": {
-    "cmd": "PYTHONPATH=tools python3 -m unittest season0_inblock_gadgets_lpu_genecs_2026_12_22.selftest",
+  "ftqc_extractors/inblock": {
+    "cmd": "PYTHONPATH=tools python3 -m unittest ftqc_extractors.inblock.selftest",
     "cwd": "root"
   },
   "ftqc_extractors_lpu": {
@@ -302,7 +302,7 @@
     "cwd": "root"
   },
   "genecs_synth": {
-    "cmd": "PYTHONPATH=tools:tools/season0_inblock_gadgets_lpu_genecs_2026_12_22 python3 -m pytest tools/season0_inblock_gadgets_lpu_genecs_2026_12_22/test_genecs.py -q -p no:cacheprovider",
+    "cmd": "PYTHONPATH=tools:tools/ftqc_extractors/inblock python3 -m pytest tools/ftqc_extractors/inblock/test_genecs.py -q -p no:cacheprovider",
     "cwd": "root"
   }
 }

@@ -1,6 +1,6 @@
 """Certified Ultra-High-Rate (UHR) competition price-card builder and verifier.
 
-Zero-float pure Python standard-library companion package (`ftqc_uhr_cards`) closing
+Zero-float pure Python standard-library companion package (`ftqc_cards.uhr`) closing
 the seven BootLoops gaps needed to construct, cross-verify, witness-audit, and
 price UHR quantum error-correcting code cards (`MEM`, `IO`, `PPM_IN`, `PPM_X`,
 `PPM_X_HYBRID`, `AUT`, `INJ`) under uniform circuit-level Pauli contracts.
@@ -33,11 +33,7 @@ from .schedules import (
     schedule_merged_css_round,
     surface_round_layers,
 )
-from .surgery_compiler import (
-    compile_three_stage_surgery,
-    compile_uhr_memory_context,
-    compile_uhr_io_context,
-)
+from .surgery_compiler import compile_three_stage_surgery, compile_uhr_memory_context, compile_uhr_io_context
 from .hybrid_bridge import (
     build_tanner_chord_ladder_bridge,
     compile_hybrid_surface_uhr_ppm,
@@ -49,10 +45,7 @@ from .aut_and_inj import (
     compile_hybrid_inj_context,
     compile_native_inj_context,
 )
-from .witness_audit import (
-    find_fault_witness,
-    verify_fault_witness,
-)
+from .witness_audit import find_fault_witness, verify_fault_witness
 from .referee_bridge import (
     bonferroni_alpha,
     clopper_pearson_lower,

@@ -11,20 +11,20 @@ from pathlib import Path
 from unittest import TestCase
 
 HERE = Path(__file__).resolve().parent
-TOOLS = HERE.parent
+TOOLS = HERE.parents[1]
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 
 from decimal import Decimal
-from ftqc_priced_cards.gross_card_builder import _symplectic_logical_pairs, build_gross_circuit
-from ftqc_priced_cards.lppm_lifter import (
+from ftqc_cards.priced.gross_card_builder import _symplectic_logical_pairs, build_gross_circuit
+from ftqc_cards.priced.lppm_lifter import (
     count_factory_primitives,
     lift_schedule,
     prepend_l0_stage,
     wire_miniature_factories,
 )
-from ftqc_priced_cards.miniature_builders import MINIATURE_IDS, build_miniature_compute_and_dag
-from ftqc_priced_cards.surface_card_builder import (
+from ftqc_cards.priced.miniature_builders import MINIATURE_IDS, build_miniature_compute_and_dag
+from ftqc_cards.priced.surface_card_builder import (
     build_surface_inj,
     build_surface_mem_or_io,
     build_surface_ppm_in,
@@ -177,7 +177,7 @@ def main(competition: Path | None = None) -> int:
     if competition is not None:
         _check_interface_export(competition)
         sys.path.insert(0, str(competition.resolve()))
-        from ftqc_priced_cards.placement_test import run as check_placement
+        from ftqc_cards.priced.placement_test import run as check_placement
         check_placement()
 
     # 2. Gross [[144,12,12]] code invariants (seq & interleaved)
@@ -287,7 +287,7 @@ def main(competition: Path | None = None) -> int:
 
     # Check transitive downstream-cone disjointness when packing m_F=2 L0 factory (T1_14T_2T_d2)
     import gzip, json
-    from ftqc_priced_cards.lppm_lifter import _find_factory_file
+    from ftqc_cards.priced.lppm_lifter import _find_factory_file
     l0_2 = json.loads(gzip.decompress(_find_factory_file("T1_14T_2T_d2.json.gz").read_bytes()))
     # Build synthetic 3-tier DAG where mid_0 & mid_1 both feed top_0 (must NOT share L0 batch),
     # while mid_2 feeds top_1 (CAN share L0 batch with mid_0).
@@ -349,7 +349,7 @@ def main(competition: Path | None = None) -> int:
         raise AssertionError("expected ValueError when interface_card is None")
     except ValueError:
         pass
-    from ftqc_priced_cards.lppm_lifter import _load_json_exact
+    from ftqc_cards.priced.lppm_lifter import _load_json_exact
     with tempfile.TemporaryDirectory(prefix="lppm-float-") as ftd_json:
         bp = Path(ftd_json) / "bad.json"
         bp.write_text('{"x": 1.5}\n', encoding="utf-8")
@@ -373,8 +373,8 @@ def main(competition: Path | None = None) -> int:
         assert next(iter(st)) == (a_v | (b_v << 1) | ((c_v ^ (a_v & b_v)) << 2))
     print(f"PASS miniature_builders + lppm_lifter ({time.monotonic() - t0:.2f}s)")
     # Factory Price Card builder & Claim 03-R audit checks
-    from ftqc_priced_cards.factory_card_builder import audit_soft_surface_contract
-    from ftqc_priced_cards.lppm_lifter import lift_schedule_with_factory_card
+    from ftqc_cards.priced.factory_card_builder import audit_soft_surface_contract
+    from ftqc_cards.priced.lppm_lifter import lift_schedule_with_factory_card
 
     ss_res = audit_soft_surface_contract(
         p_acc_cult="0.8", d0_err="0.0005", d_grow_err="0.0001", p_escape_transfer="0.0001", delta_clif="0.001"
@@ -393,7 +393,7 @@ def main(competition: Path | None = None) -> int:
             pass
 
     if competition is not None:
-        from ftqc_priced_cards.factory_card_builder import (
+        from ftqc_cards.priced.factory_card_builder import (
             _require_comp_verifier,
             export_exact_dm_factory_card,
             export_peierls_factory_card,
@@ -473,12 +473,12 @@ def main(competition: Path | None = None) -> int:
             print("PASS factory_card_builder + lift_schedule_with_factory_card (--competition)")
 
     import unittest
-    from ftqc_priced_cards import uhr_hybrid_compiler_test as _uhct
+    from ftqc_cards.priced import uhr_hybrid_compiler_test as _uhct
     _suite = unittest.defaultTestLoader.loadTestsFromModule(_uhct)
     _res = unittest.TextTestRunner(verbosity=1).run(_suite)
     assert _res.wasSuccessful(), f"uhr_hybrid_compiler_test failed: {_res.failures} {_res.errors}"
     print("PASS uhr_hybrid_compiler_test (P0-P6, C2 H-conjugation, m03 theta-col)")
-    from ftqc_priced_cards import timeline_relifter_test as _trt
+    from ftqc_cards.priced import timeline_relifter_test as _trt
     _tsuite = unittest.defaultTestLoader.loadTestsFromModule(_trt)
     _tres = unittest.TextTestRunner(verbosity=1).run(_tsuite)
     assert _tres.wasSuccessful(), f"timeline_relifter_test failed: {_tres.failures} {_tres.errors}"

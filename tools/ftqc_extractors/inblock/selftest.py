@@ -1,7 +1,7 @@
 """Planted-truth battery P0–P8 and Control C6 for IBG1 (zero-float, no /tmp).
 
 Run on reyk.local with:
-    PYTHONPATH=work/ibg1/bootloops/tools work/ibg1/.venv/bin/python -m unittest season0_inblock_gadgets_lpu_genecs_2026_12_22.selftest -v
+    PYTHONPATH=work/ibg1/bootloops/tools work/ibg1/.venv/bin/python -m unittest ftqc_extractors.inblock.selftest -v
 """
 from __future__ import annotations
 
@@ -12,16 +12,8 @@ import unittest
 from pathlib import Path
 from typing import Optional
 
-from .coverage import (
-    analyze_code_coverage,
-    john_blue_weight_scaling,
-    price_lpu_plus_shifts,
-)
-from .pipeline import (
-    build_card_context_text,
-    cross_check_dem_symptom_sets,
-    validate_gadget_spec,
-)
+from .coverage import analyze_code_coverage, john_blue_weight_scaling, price_lpu_plus_shifts
+from .pipeline import build_card_context_text, cross_check_dem_symptom_sets, validate_gadget_spec
 
 
 def _workspace_temp_dir(name: str) -> Path:

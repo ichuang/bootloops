@@ -20,10 +20,7 @@ from .circuit_ir import (
     build_choi_encoder,
     compile_contract_circuit,
 )
-from .hybrid_bridge import (
-    build_tanner_chord_ladder_bridge,
-    make_rotated_surface_css,
-)
+from .hybrid_bridge import build_tanner_chord_ladder_bridge, make_rotated_surface_css
 from .schedules import schedule_css_round, schedule_merged_css_round
 from .surgery_compiler import (
     _align_surviving_logicals,
