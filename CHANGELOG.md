@@ -25,6 +25,10 @@ No claim, schema name or verdict changed. Old imports keep working. Old file pat
 - Tests that need something outside this repository now skip with a named reason instead of crashing.
 - `provenance` always records the source hash of `ftqc`, which now holds shared arithmetic.
 
+### Fixed
+- `run_selftests.py` runs a battery that covers one part of a package. The entries for `ftqc_extractors/lpu` and for
+  GeneCS (`genecs_synth`, now `ftqc_extractors/inblock/genecs`) had no folder of their own and were always skipped.
+
 ### Known, not changed
 - `ftqc_lppm.reference` `test_cge_uncompute` fails with `KeyError: 422` when the competition files are present.
 - `ftqc verify --mode exact` prints `EXACT` without a byte comparison for `ftqc_codes`, `ftqc_magic` and

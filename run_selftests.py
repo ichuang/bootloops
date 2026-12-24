@@ -67,6 +67,8 @@ if os.path.isfile(_mp):
 
 def run_pkg(pkg, cls, timeout):
     d = os.path.join(TOOLS, pkg)
+    if not os.path.isdir(d) and pkg in MANIFEST:  # a battery for one part of a package: use the package
+        d = os.path.dirname(d)
     if not os.path.isdir(d):
         return {"class": cls, "status": "missing-dir"}
     if pkg not in MANIFEST:

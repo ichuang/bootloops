@@ -301,7 +301,7 @@
     "cmd": "PYTHONPATH=tools python3 -m pytest tools/ftqc_extractors/test_lpu.py -q -p no:cacheprovider",
     "cwd": "root"
   },
-  "genecs_synth": {
+  "ftqc_extractors/inblock/genecs": {
     "cmd": "PYTHONPATH=tools:tools/ftqc_extractors/inblock python3 -m pytest tools/ftqc_extractors/inblock/test_genecs.py -q -p no:cacheprovider",
     "cwd": "root"
   }

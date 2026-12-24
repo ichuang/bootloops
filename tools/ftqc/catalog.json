@@ -151,7 +151,8 @@
    "guide": "tools/ftqc_extractors/GUIDE.md",
    "parts": {
     "inblock": "In-block gadgets of the gross code ([guide](ftqc_extractors/inblock/GUIDE.md))",
-    "lpu": "Logical processing unit of the gross code"
+    "lpu": "Logical processing unit of the gross code",
+    "inblock/genecs": "GeneCS circuit synthesis for in-block gadgets"
    }
   },
   "ftqc_faults": {

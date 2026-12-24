@@ -300,10 +300,11 @@ This runs them all:
 
 ```sh
 python3 run_selftests.py --timeout 900 ftqc ftqc_codes ftqc_distance ftqc_faults \
-    ftqc_decoders ftqc_extractors ftqc_extractors/inblock ftqc_extractors/lpu ftqc_gadgets \
-    ftqc_magic ftqc_non_css ftqc_uhr_gadgets ftqc_uncompute ftqc_cards/hgp ftqc_cards/priced \
-    ftqc_cards/uhr ftqc_lppm/factories ftqc_lppm/msd ftqc_lppm/peak ftqc_lppm/reference \
-    ftqc_aft ftqc_borrowed_id ftqc_compose ftqc_lang ftqc_experimental
+    ftqc_decoders ftqc_extractors ftqc_extractors/inblock ftqc_extractors/inblock/genecs \
+    ftqc_extractors/lpu ftqc_gadgets ftqc_magic ftqc_non_css ftqc_uhr_gadgets ftqc_uncompute \
+    ftqc_cards/hgp ftqc_cards/priced ftqc_cards/uhr ftqc_lppm/factories ftqc_lppm/msd \
+    ftqc_lppm/peak ftqc_lppm/reference ftqc_aft ftqc_borrowed_id ftqc_compose ftqc_lang \
+    ftqc_experimental
 ```
 
 <!-- catalog:batteries:end -->

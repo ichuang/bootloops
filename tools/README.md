@@ -133,6 +133,7 @@ Do not edit it by hand.
 | `ftqc_experimental/` | Finished experiments and one-off studies, kept so that their results can be repeated. ([guide](ftqc_experimental/GUIDE.md)) | selftest |
 | `ftqc_extractors/` | Logical measurements, surgery, logical T and injection on encoded memory, with static, phenomenological or circuit distance and a witness on failure. ([guide](ftqc_extractors/GUIDE.md)) | selftest |
 | `ftqc_extractors/inblock/` | In-block gadgets of the gross code ([guide](ftqc_extractors/inblock/GUIDE.md)) | selftest |
+| `ftqc_extractors/inblock/genecs/` | GeneCS circuit synthesis for in-block gadgets | selftest |
 | `ftqc_extractors/lpu/` | Logical processing unit of the gross code | selftest |
 | `ftqc_faults/` | Computes what faults do inside a scheduled Clifford circuit, and whether two circuits are equivalent under faults. ([guide](ftqc_faults/GUIDE.md)) | selftest |
 | `ftqc_gadgets/` | Fault properties of Clifford gadgets, surgery instruments, staged gates and transfers acting on unknown encoded inputs, for a small number of faults. ([guide](ftqc_gadgets/GUIDE.md)) | selftest |
