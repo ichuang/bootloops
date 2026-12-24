@@ -131,3 +131,7 @@ ticks), satisfying `verify_card.py` cross-context equality checks.
 - `accel/uhr_competition_telescope.cpp`: single-file decoder shipped inside exported cards.
 - `accel/run_telescope.py`: compiles and starts that decoder on first use.
 - `selftest.py`: the acceptance battery.
+- `hgp_spec.py`: restricted schema/loader for derived HGP extractor specs and Table-6 `build_extractor_from_spec`.
+- `circuit_diff.py`: qubit-role, detector, mechanism, CNOT-layer, and idle-location circuit diff.
+- `hgp_circuit_profiles.py`: named zero-float noise profiles (`paper_2606_03507`, `contract_v2`) and 20-Bell 3011q `P1` profile.
+- `idle_aware_scheduler.py`: idle-aware CP-SAT and 9-tick 3-phase HGP syndrome-extraction scheduler.

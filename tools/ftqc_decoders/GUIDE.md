@@ -801,3 +801,7 @@ Test modules and `__init__.py` files are not listed.
 - `accel/proofreader.hpp`: zero-dependency C++17 Proofreader verified-proposal stage (ExactArbiter, O-pin/V-pin reductions, anchored window extractor, zero-float int64 tree evaluator; default OFF)
 - `accel/tesseract_core.hpp`: C++ hypergraph search decoder used by the hybrid decoder
 - `accel/tesseract_core_cli.cpp`: command line for that search decoder (needs a compiler)
+- `css_sector_split.py`: exact CSS sector decomposition and singleton absorption for large DEMs.
+- `decoder_loss_report.py`: zero-float non-convergence, `suboptimal`, and `realization_beating` loss reporter.
+- `wave2_candidates.py`: admissible seeded/sub-MIP/LSD/check-neighborhood decoder candidates.
+- `run_wave2_decoder.py`: CLI wrapper emitting `RELAY_EXACT_V1` problems for `relay_bp_exact`.

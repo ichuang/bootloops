@@ -592,134 +592,253 @@ def _try_base_anchored_merged_schedule(
     ex_layers = _color_subset(rem_x, len(hx_m))
     ez_layers = _color_subset(rem_z, len(hz_m))
 
-    if len(base_layers) + len(ex_layers) >= len(cur_best) and not ez_layers:
-        return None
+    def _build_and_compress(first_x: bool) -> list[list[tuple[str, int, int]]] | None:
+        layers_all: list[list[tuple[str, int, int]]] = [list(lay) for lay in base_layers if lay]
+        x_tick: dict[tuple[int, int], int] = {}
+        z_tick: dict[tuple[int, int], int] = {}
+        t_used: dict[int, set[int]] = {}
+        for t_i, lay in enumerate(layers_all):
+            s = t_used.setdefault(t_i, set())
+            for _op, c, tg in lay:
+                s.add(c); s.add(tg)
+                if c >= xa0:
+                    x_tick[(c - xa0, tg)] = t_i
+                else:
+                    z_tick[(tg - za0, c)] = t_i
 
-    # Build initial merged schedule: base_layers -> rem_x -> rem_z
-    layers_all: list[list[tuple[str, int, int]]] = [list(lay) for lay in base_layers if lay]
-    x_tick: dict[tuple[int, int], int] = {}
-    z_tick: dict[tuple[int, int], int] = {}
-    t_used: dict[int, set[int]] = {}
+        cur_t = len(layers_all)
+        ex_ops: list[tuple[int, int, int]] = []
+        ez_ops: list[tuple[int, int, int]] = []
+        def _append_x() -> None:
+            nonlocal cur_t
+            for lay in ex_layers:
+                s = t_used.setdefault(cur_t, set())
+                for i, q in lay:
+                    c, tg = xa0 + i, q
+                    s.add(c); s.add(tg)
+                    x_tick[(i, q)] = cur_t
+                    ex_ops.append((i, q, cur_t))
+                cur_t += 1
+        def _append_z() -> None:
+            nonlocal cur_t
+            for lay in ez_layers:
+                s = t_used.setdefault(cur_t, set())
+                for j, q in lay:
+                    c, tg = q, za0 + j
+                    s.add(c); s.add(tg)
+                    z_tick[(j, q)] = cur_t
+                    ez_ops.append((j, q, cur_t))
+                cur_t += 1
+        if first_x:
+            _append_x(); _append_z()
+        else:
+            _append_z(); _append_x()
 
-    for t_i, lay in enumerate(layers_all):
-        s = t_used.setdefault(t_i, set())
-        for _op, c, tg in lay:
-            s.add(c)
-            s.add(tg)
-            if c >= xa0:
-                x_tick[(c - xa0, tg)] = t_i
-            else:
-                z_tick[(tg - za0, c)] = t_i
+        q_to_x: list[list[int]] = [[] for _ in range(n_m)]
+        for i, row in enumerate(hx_m):
+            for q in _bit_positions(row):
+                q_to_x[q].append(i)
+        overlap_pairs: dict[tuple[int, int], list[int]] = {}
+        x_to_overlaps: list[list[int]] = [[] for _ in range(len(hx_m))]
+        z_to_overlaps: list[list[int]] = [[] for _ in range(len(hz_m))]
+        for j, row in enumerate(hz_m):
+            seen_i: dict[int, list[int]] = {}
+            for q in _bit_positions(row):
+                for i in q_to_x[q]:
+                    seen_i.setdefault(i, []).append(q)
+            for i, qs in seen_i.items():
+                overlap_pairs[(i, j)] = qs
+                x_to_overlaps[i].append(j)
+                z_to_overlaps[j].append(i)
 
-    cur_t = len(layers_all)
-    ex_ops: list[tuple[int, int, int]] = []  # (i, q, orig_t)
-    for lay in ex_layers:
-        s = t_used.setdefault(cur_t, set())
-        for i, q in lay:
-            c, tg = xa0 + i, q
-            s.add(c)
-            s.add(tg)
-            x_tick[(i, q)] = cur_t
-            ex_ops.append((i, q, cur_t))
-        cur_t += 1
+        def _pair_ok(i: int, j: int) -> bool:
+            cnt = 0
+            for q in overlap_pairs[(i, j)]:
+                if x_tick[(i, q)] < z_tick[(j, q)]:
+                    cnt ^= 1
+            return cnt == 0
 
-    ez_ops: list[tuple[int, int, int]] = []  # (j, q, orig_t)
-    for lay in ez_layers:
-        s = t_used.setdefault(cur_t, set())
-        for j, q in lay:
-            c, tg = q, za0 + j
-            s.add(c)
-            s.add(tg)
-            z_tick[(j, q)] = cur_t
-            ez_ops.append((j, q, cur_t))
-        cur_t += 1
+        if all(_pair_ok(i, j) for i, j in overlap_pairs):
+            for _pass in range(2):
+                for idx_op, (i, q, ct) in enumerate(ex_ops):
+                    anc = xa0 + i
+                    min_t = base_last_t_x.get(i, -1) + 1
+                    for cand_t in range(min_t, ct):
+                        tu = t_used.setdefault(cand_t, set())
+                        if anc in tu or q in tu:
+                            continue
+                        x_tick[(i, q)] = cand_t
+                        if all(_pair_ok(i, j) for j in x_to_overlaps[i]):
+                            t_used[ct].remove(anc); t_used[ct].remove(q)
+                            tu.add(anc); tu.add(q)
+                            ex_ops[idx_op] = (i, q, cand_t)
+                            ct = cand_t
+                            break
+                        x_tick[(i, q)] = ct
+                for idx_op, (j, q, ct) in enumerate(ez_ops):
+                    anc = za0 + j
+                    min_t = base_last_t_z.get(j, -1) + 1
+                    for cand_t in range(min_t, ct):
+                        tu = t_used.setdefault(cand_t, set())
+                        if anc in tu or q in tu:
+                            continue
+                        z_tick[(j, q)] = cand_t
+                        if all(_pair_ok(i, j) for i in z_to_overlaps[j]):
+                            t_used[ct].remove(anc); t_used[ct].remove(q)
+                            tu.add(anc); tu.add(q)
+                            ez_ops[idx_op] = (j, q, cand_t)
+                            ct = cand_t
+                            break
+                        z_tick[(j, q)] = ct
+        # Also try greedy left-compression swapping order (no pair_ok gate at init -> skip if invalid)
+        max_t = max(max(x_tick.values(), default=0), max(z_tick.values(), default=0))
+        cand_layers: list[list[tuple[str, int, int]]] = [[] for _ in range(max_t + 1)]
+        for (i, q), t_v in sorted(x_tick.items()):
+            cand_layers[t_v].append(("CX", xa0 + i, q))
+        for (j, q), t_v in sorted(z_tick.items()):
+            cand_layers[t_v].append(("CX", q, za0 + j))
+        cand_layers = [lay for lay in cand_layers if lay]
+        if len(cand_layers) >= len(cur_best):
+            return None
+        try:
+            audit_circuit_hooks(cand_layers, n_m, hx_m, hz_m, xa0, za0, total_q, require_pullback=True)
+            return cand_layers
+        except Exception:
+            return None
 
-    # Build O(edges) overlap parity table
-    q_to_x: list[list[int]] = [[] for _ in range(n_m)]
-    for i, row in enumerate(hx_m):
-        for q in _bit_positions(row):
-            q_to_x[q].append(i)
-    overlap_pairs: dict[tuple[int, int], list[int]] = {}
-    x_to_overlaps: list[list[int]] = [[] for _ in range(len(hx_m))]
-    z_to_overlaps: list[list[int]] = [[] for _ in range(len(hz_m))]
-    for j, row in enumerate(hz_m):
-        seen_i: dict[int, list[int]] = {}
-        for q in _bit_positions(row):
-            for i in q_to_x[q]:
-                seen_i.setdefault(i, []).append(q)
-        for i, qs in seen_i.items():
-            overlap_pairs[(i, j)] = qs
-            x_to_overlaps[i].append(j)
-            z_to_overlaps[j].append(i)
-
-    def _pair_ok(i: int, j: int) -> bool:
-        cnt = 0
-        for q in overlap_pairs[(i, j)]:
-            if x_tick[(i, q)] < z_tick[(j, q)]:
-                cnt ^= 1
-        return cnt == 0
-
-    # Check if base + rem_x + rem_z already satisfies all overlaps
-    all_ok = all(_pair_ok(i, j) for i, j in overlap_pairs)
-    if all_ok:
-        # Compress rem_x into earlier idle slots >= base_last_t_x[i] + 1 and rem_z leftwards
-        for idx_op, (i, q, ct) in enumerate(ex_ops):
-            anc = xa0 + i
-            min_t = base_last_t_x.get(i, -1) + 1
-            for cand_t in range(min_t, ct):
-                tu = t_used.setdefault(cand_t, set())
-                if anc in tu or q in tu:
-                    continue
-                x_tick[(i, q)] = cand_t
-                if all(_pair_ok(i, j) for j in x_to_overlaps[i]):
-                    t_used[ct].remove(anc)
-                    t_used[ct].remove(q)
-                    tu.add(anc)
-                    tu.add(q)
-                    ex_ops[idx_op] = (i, q, cand_t)
+    def _repair_into_depth(init_layers: list[list[tuple[str, int, int]]], t_lim: int) -> list[list[tuple[str, int, int]]] | None:
+        import random
+        xt: dict[tuple[int, int], int] = {}
+        zt: dict[tuple[int, int], int] = {}
+        used: list[set[int]] = [set() for _ in range(t_lim)]
+        overflow: list[tuple[str, int, int]] = []
+        for t_i, lay in enumerate(init_layers):
+            for _op, c, tg in lay:
+                if t_i < t_lim:
+                    used[t_i].add(c); used[t_i].add(tg)
+                    if c >= xa0:
+                        xt[(c - xa0, tg)] = t_i
+                    else:
+                        zt[(tg - za0, c)] = t_i
+                else:
+                    if c >= xa0:
+                        overflow.append(("X", c - xa0, tg))
+                    else:
+                        overflow.append(("Z", tg - za0, c))
+        for kind, idx, q in overflow:
+            anc = (xa0 + idx) if kind == "X" else (za0 + idx)
+            placed = False
+            for t2 in range(t_lim):
+                if anc not in used[t2] and q not in used[t2]:
+                    used[t2].add(anc); used[t2].add(q)
+                    (xt if kind == "X" else zt)[(idx, q)] = t2
+                    placed = True
                     break
-                x_tick[(i, q)] = ct
+            if not placed:
+                return None
 
-        for _pass in range(2):
-            for idx_op, (j, q, ct) in enumerate(ez_ops):
-                anc = za0 + j
-                min_t = base_last_t_z.get(j, -1) + 1
-                for cand_t in range(min_t, ct):
-                    tu = t_used.setdefault(cand_t, set())
-                    if anc in tu or q in tu:
+        q_to_x: list[list[int]] = [[] for _ in range(n_m)]
+        for i, row in enumerate(hx_m):
+            for q in _bit_positions(row):
+                q_to_x[q].append(i)
+        ov: dict[tuple[int, int], list[int]] = {}
+        x2ov: list[list[int]] = [[] for _ in range(len(hx_m))]
+        z2ov: list[list[int]] = [[] for _ in range(len(hz_m))]
+        for j, row in enumerate(hz_m):
+            si: dict[int, list[int]] = {}
+            for q in _bit_positions(row):
+                for i in q_to_x[q]:
+                    si.setdefault(i, []).append(q)
+            for i, qs in si.items():
+                ov[(i, j)] = qs
+                x2ov[i].append(j)
+                z2ov[j].append(i)
+
+        pair_par = {pp: (sum(1 for q in qs if xt[(pp[0], q)] < zt[(pp[1], q)]) & 1) for pp, qs in ov.items()}
+        bad_set = {pp for pp, v in pair_par.items() if v}
+        rng = random.Random(100 + t_lim)
+        for _step in range(20000):
+            if not bad_set:
+                break
+            i0, j0 = rng.choice(tuple(bad_set))
+            cands = [("X", i0, q) for q in _bit_positions(hx_m[i0])] + [("Z", j0, q) for q in _bit_positions(hz_m[j0])]
+            rng.shuffle(cands)
+            best_mv = None
+            best_d = 999
+            for kind, idx, q in cands[:8]:
+                d_map = xt if kind == "X" else zt
+                anc = (xa0 + idx) if kind == "X" else (za0 + idx)
+                ct = d_map[(idx, q)]
+                for t2 in range(t_lim):
+                    if t2 == ct or anc in used[t2] or q in used[t2]:
                         continue
-                    z_tick[(j, q)] = cand_t
-                    if all(_pair_ok(i, j) for i in z_to_overlaps[j]):
-                        t_used[ct].remove(anc)
-                        t_used[ct].remove(q)
-                        tu.add(anc)
-                        tu.add(q)
-                        ez_ops[idx_op] = (j, q, cand_t)
-                        ct = cand_t
-                        break
-                    z_tick[(j, q)] = ct
+                    delta = 0
+                    if kind == "X":
+                        for jj in x2ov[idx]:
+                            if q in ov[(idx, jj)]:
+                                if (1 if ct < zt[(jj, q)] else 0) != (1 if t2 < zt[(jj, q)] else 0):
+                                    delta += (-1 if pair_par[(idx, jj)] else 1)
+                    else:
+                        for ii in z2ov[idx]:
+                            if q in ov[(ii, idx)]:
+                                if (1 if xt[(ii, q)] < ct else 0) != (1 if xt[(ii, q)] < t2 else 0):
+                                    delta += (-1 if pair_par[(ii, idx)] else 1)
+                    if delta < best_d:
+                        best_d = delta
+                        best_mv = (kind, idx, q, ct, t2)
+            if best_mv is None:
+                continue
+            if best_d <= 0 or rng.randrange(20) == 0:
+                kind, idx, q, ct, t2 = best_mv
+                d_map = xt if kind == "X" else zt
+                anc = (xa0 + idx) if kind == "X" else (za0 + idx)
+                used[ct].remove(anc); used[ct].remove(q)
+                used[t2].add(anc); used[t2].add(q)
+                d_map[(idx, q)] = t2
+                if kind == "X":
+                    for jj in x2ov[idx]:
+                        if q in ov[(idx, jj)]:
+                            if (1 if ct < zt[(jj, q)] else 0) != (1 if t2 < zt[(jj, q)] else 0):
+                                pair_par[(idx, jj)] ^= 1
+                                if pair_par[(idx, jj)]: bad_set.add((idx, jj))
+                                else: bad_set.discard((idx, jj))
+                else:
+                    for ii in z2ov[idx]:
+                        if q in ov[(ii, idx)]:
+                            if (1 if xt[(ii, q)] < ct else 0) != (1 if xt[(ii, q)] < t2 else 0):
+                                pair_par[(ii, idx)] ^= 1
+                                if pair_par[(ii, idx)]: bad_set.add((ii, idx))
+                                else: bad_set.discard((ii, idx))
+        if bad_set:
+            return None
+        cand_layers: list[list[tuple[str, int, int]]] = [[] for _ in range(t_lim)]
+        for (i, q), t_v in sorted(xt.items()):
+            cand_layers[t_v].append(("CX", xa0 + i, q))
+        for (j, q), t_v in sorted(zt.items()):
+            cand_layers[t_v].append(("CX", q, za0 + j))
+        cand_layers = [lay for lay in cand_layers if lay]
+        try:
+            audit_circuit_hooks(cand_layers, n_m, hx_m, hz_m, xa0, za0, total_q, require_pullback=True)
+            return cand_layers
+        except Exception:
+            return None
 
-    max_t = 0
-    for t_v in x_tick.values():
-        if t_v > max_t:
-            max_t = t_v
-    for t_v in z_tick.values():
-        if t_v > max_t:
-            max_t = t_v
-    cand_layers: list[list[tuple[str, int, int]]] = [[] for _ in range(max_t + 1)]
-    for (i, q), t_v in sorted(x_tick.items()):
-        cand_layers[t_v].append(("CX", xa0 + i, q))
-    for (j, q), t_v in sorted(z_tick.items()):
-        cand_layers[t_v].append(("CX", q, za0 + j))
-    cand_layers = [lay for lay in cand_layers if lay]
-
-    if len(cand_layers) >= len(cur_best):
-        return None
-    try:
-        audit_circuit_hooks(cand_layers, n_m, hx_m, hz_m, xa0, za0, total_q, require_pullback=True)
-        return cand_layers
-    except Exception:
-        return None
+    best_cand = None
+    for fx in (True, False):
+        c = _build_and_compress(fx)
+        if c is not None and (best_cand is None or len(c) < len(best_cand)):
+            best_cand = c
+    if best_cand is not None and len(best_cand) > d_base + 2:
+        for t_lim in range(max(d_base, 1), len(best_cand)):
+            if t_lim < max((row.bit_count() for row in hx_m), default=0):
+                continue
+            if t_lim < max((row.bit_count() for row in hz_m), default=0):
+                continue
+            rep_c = _repair_into_depth(best_cand, t_lim)
+            if rep_c is not None:
+                best_cand = rep_c
+                break
+    return best_cand
 
 
 def schedule_css_round(
