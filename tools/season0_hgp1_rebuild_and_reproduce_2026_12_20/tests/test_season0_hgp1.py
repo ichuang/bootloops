@@ -28,6 +28,7 @@ from season0_hgp1_rebuild_and_reproduce_2026_12_20.codes import (
     logical_pauli_masks,
     pauli_weight,
 )
+from ftqc.testing import needs_cadical
 if HAS_NX:
     from season0_hgp1_rebuild_and_reproduce_2026_12_20.extractor_builder import (
         MergedCheck,
@@ -111,6 +112,7 @@ class TestSeason0HGP1(unittest.TestCase):
                     self.fail(f"{fn}:{getattr(node, 'lineno', 0)} ast.Div forbidden")
 
     @unittest.skipUnless(HAS_NX, "networkx not installed")
+    @needs_cadical
     def test_canonical_cert_hgp450_and_negative_control(self) -> None:
         c450 = build_cyclic_hgp("hgp450")
         ext = build_full_extractor(c450, keep_info_z_coupler=True)

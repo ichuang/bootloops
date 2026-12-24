@@ -20,6 +20,7 @@ from ftqc_lang import (
 )
 from ftqc_lang.netlist_checker import parse_qasm3_netlist, verify_placed_netlist, windows_from_netlist
 from ftqc_lang.selftest import check_package_ast_purity
+from ftqc.testing import needs_certificates
 
 
 SAMPLE_QASM_ADD2 = """OPENQASM 3.0;
@@ -1503,6 +1504,7 @@ ENTRY = entry(
                     self.assertNotEqual(node.func.id, "float", f"{py.name}: float() call forbidden")
 
 
+    @needs_certificates
     def test_C139_oracle_query_api_cache_and_cap(self) -> None:
         from ftqc_lang.oracle_queries import MAX_ORACLE_QUERIES, OracleQuerySession
         from ftqc_lang.units import reject_floats
@@ -1581,6 +1583,7 @@ ENTRY = entry(
             for rid_i in rids:
                 sess.derive_zone_window(rid_i)
 
+    @needs_certificates
     def test_C140_entry6_b1_sgj_swap_a2_endpoint_closed(self) -> None:
         from ftqc.registry import registry_scope
         from ftqc_compose.algorithm_cert import algorithm_cert_result
@@ -1620,6 +1623,7 @@ ENTRY = entry(problem=prob, qasm=circ, zones=[z_0, z_1], factories=[fac_ccz], br
                 _ir_b, spec_b = compile_ftq_source(src_bad_ticks, entry_dir=b1_dir, registry_manifest=reg_p)
                 algorithm_cert_result(spec_b)
 
+    @needs_certificates
     def test_C141_structured_refusal_explanations_and_cli_json(self) -> None:
         import subprocess
         from ftqc_compose.algorithm_cert import algorithm_cert_result

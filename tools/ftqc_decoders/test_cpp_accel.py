@@ -9,6 +9,7 @@ import unittest
 from ftqc_codes import codes as fc, orbit_minweight as omw
 from ftqc_decoders import cluster_cert as cc, lp_schedules as lps
 from ftqc_decoders.decimal_bounds import RefusalError
+from ftqc.testing import needs_compiler
 
 
 def _strip_cpp_comments_and_strings(src: str) -> str:
@@ -49,6 +50,7 @@ def _strip_cpp_comments_and_strings(src: str) -> str:
     return "".join(out)
 
 
+@needs_compiler
 class TestCppAccelerators(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
