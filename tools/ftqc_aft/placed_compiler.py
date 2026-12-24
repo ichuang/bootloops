@@ -25,7 +25,7 @@ from typing import Any
 
 from ftqc.provenance import parse_strict_json, reject_floats
 
-from ftqc_compose.qasm_dag import parse_qasm3_dag_ops
+from ftqc_uncompute.qasm_dag import parse_qasm3_dag_ops
 
 from .aft_factories import certify_aft_factory
 from .circuits import build_aft_surface_circuit, build_placement_b_knill_circuit

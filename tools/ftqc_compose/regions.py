@@ -25,7 +25,7 @@ from collections import Counter
 from fractions import Fraction
 
 from .stochastic import source_cover
-from .supports import fields
+from ftqc.exact import fields
 
 
 def _exponent(x):

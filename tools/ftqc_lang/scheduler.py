@@ -568,8 +568,8 @@ def compile_and_verify_schedule_and_lowering(
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """Synthesize schedule boxes (when declarative) and verify all timers, causality, idles, & DAG bounds."""
     from ftqc_compose.grid_layout import validate_grid_floorplan
-    from ftqc_compose.lowering_audit import verify_schedule_causality
-    from ftqc_compose.qasm_dag import (
+    from ftqc_compose.schedule_checks import verify_schedule_causality
+    from ftqc_uncompute.qasm_dag import (
         analyze_qasm3_dag,
         compute_min_active_depth,
         compute_min_active_depth_from_pairs,

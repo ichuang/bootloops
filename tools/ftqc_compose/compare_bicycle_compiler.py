@@ -15,7 +15,7 @@ def main():
 
     sys.path.append(str(Path(__file__).resolve().parents[1]))
     from ftqc_extractors.bicycle import mapping
-    from ftqc_gadgets.bicycle_ports import route
+    from ftqc_extractors.bicycle_ports import route
     from ftqc_magic.insitu import rm15_program
 
     parser = argparse.ArgumentParser(description=__doc__)

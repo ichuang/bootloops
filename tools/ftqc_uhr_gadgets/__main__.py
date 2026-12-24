@@ -19,14 +19,14 @@ from pathlib import Path
 import sys
 from typing import Any
 
-from .convolved_seed import verify_uhr_convolved_injection
+from ftqc_compose.convolved_seed import verify_uhr_convolved_injection
 from .girth_and_ccz_codes import (
     bipartite_moore_girth8_lower_bound,
     certify_uhr_native_ccz_factory,
-    load_gprw_64_6_4_css,
     verify_moore_girth8_bound,
 )
-from .interleaved_schedules import search_interleaved_pp_schedules
+from ftqc_codes.uhr_css import load_gprw_64_6_4_css
+from ftqc_decoders.interleaved_schedules import search_interleaved_pp_schedules
 from .two_block_automorphisms import two_block_automorphism_perms
 from .two_tier_uhr_factory import (
     build_parallel_grs_uhr_code,
@@ -45,7 +45,7 @@ def _reject_float_parse(token: str) -> Any:
 
 def run_check() -> dict[str, Any]:
     """Execute deterministic zero-float P0-P8 smoke suite & emit canonical receipt."""
-    from ftqc_compose.qldpc_magic_factories import build_two_block_transversal_cnot_circuit
+    from ftqc_decoders.two_block_cnot import build_two_block_transversal_cnot_circuit
     from ftqc_decoders.cluster_cert import problem_from_circuit_for_cluster
 
     # G1.1: two_block_automorphism_perms on PP104 and na2bga_60 (2-block CNOT)

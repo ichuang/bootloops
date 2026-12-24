@@ -1050,7 +1050,7 @@ and Mitten `1x2 x 2x1` group-lifted products) span `ftqc_codes/lp_mitten.py`, ho
 7/12/24-layer schedules + DEM automorphism lifting in `ftqc_decoders/lp_schedules.py`,
 canonical square-invertible logical bases and `LP(Rep(d), B)` ports in
 `ftqc_extractors/mitten_ports.py`, O(1)-metacheck surgery cones and <=12/<=14 Mitten
-interfaces in `ftqc_gadgets/lifted_surgery.py`, and in-block / 5-block magic contracts in
+interfaces in `ftqc_extractors/lifted_surgery.py`, and in-block / 5-block magic contracts in
 `ftqc_compose/inblock_factory.py`.
 
 ---

@@ -10,7 +10,7 @@ from pathlib import Path
 from ftqc_codes.codes import rotated_surface
 from ftqc_codes.gf2 import dot, nullspace, supp
 from .__main__ import digest
-from .tails import sci, up
+from ftqc.exact import sci, up
 
 P = Fraction(1,10000)
 U = sum(1 << (j-1) for j in (2,3,4,5))

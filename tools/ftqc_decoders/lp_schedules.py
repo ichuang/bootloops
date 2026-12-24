@@ -727,7 +727,7 @@ def build_group_lp_memory_circuit(
     from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
     from ftqc_faults.audit.circuit import Circuit
     from ftqc_faults.audit.library import with_idles
-    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+    from ftqc_codes.uhr_css import load_uhr_css_code
 
     code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     b = basis.upper()
@@ -846,7 +846,7 @@ def circuit_automorphism_generators(
     Verifies every lifted generator via `generate_check_automorphism_group(problem, ...)`.
     """
     from ftqc_codes import codes as fc_codes, orbit_minweight
-    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+    from ftqc_codes.uhr_css import load_uhr_css_code
     from .local_cluster_decoders import generate_check_automorphism_group
 
     code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec

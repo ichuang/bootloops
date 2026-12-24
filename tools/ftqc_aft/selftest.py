@@ -20,7 +20,7 @@ import glob
 import os
 import sys
 
-from ftqc_compose import qasm_dag
+from ftqc_uncompute import qasm_dag
 from ftqc_decoders.dem import DecodingProblem
 from ftqc_decoders.web_series import exact_eigenvalue
 from ftqc_faults.audit.circuit import Circuit

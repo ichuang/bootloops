@@ -5,7 +5,7 @@ from functools import lru_cache
 from math import comb
 
 from ftqc_codes import gf2
-from ftqc_compose.tails import up
+from ftqc.exact import up
 from .character_basis import _xor_rows
 from .rail_shift_bound import _enumerate_ticks
 from .transported_golay import _spectrum, coset_costs, sector_upper

@@ -23,7 +23,7 @@ from ftqc_gadgets.surgery import Instrument, receipt as surgery_receipt
 from ftqc_gadgets.surgery_build import graph as build_gauging_graph
 from ftqc_magic.delivery import read_delivery
 from .logical_t import instrument as verify_t_kraus_instrument
-from .supports import fields
+from ftqc.exact import fields
 
 
 def consume_addressable_lp_t(spec):

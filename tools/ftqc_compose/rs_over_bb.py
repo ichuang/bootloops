@@ -14,12 +14,12 @@ from typing import Any
 from ftqc_codes import quantum_rs as qrs
 
 from .rs_over_bb_bicycle import verify_mode_b_bicycle
-from .stochastic import probability
+from ftqc.exact import probability
 from .surface_magic_factory import (
     certify_surface_ccz_factory,
     certify_surface_rm15_factory,
 )
-from .tails import SIG, down, up
+from ftqc.exact import SIG, down, up
 
 
 def _pos_int(val: Any, name: str) -> int:
@@ -739,9 +739,9 @@ def design_rs_over_bb_for_problem(
     import re
     from ftqc.registry import verify_registry_cluster_term
     from ftqc_codes import codes as fcodes, gf2 as fgf2
-    from .algorithm_cert import _run_logical_checks
+    from .slot_checks import _run_logical_checks
     from .inblock_factory import certify_inblock_distillation_factory
-    from .lowering_audit import extract_required_logical_counts
+    from .schedule_checks import extract_required_logical_counts
 
     if lowering_path == "path1_fetch_alu":
         from .rs_over_bb_gates import design_path1_rs_over_bb_spec

@@ -108,7 +108,7 @@ def evaluate(spec):
         from ftqc_uncompute.carry_workload import workload_result
         return workload_result(spec)
     if spec["kind"] == "staged-program":
-        from .staged import program
+        from ftqc_gadgets.staged_program import program
         return program(spec)
     if spec["kind"] == "rm15-action":
         from ftqc_magic.action_program import transport

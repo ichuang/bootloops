@@ -3,7 +3,7 @@ import unittest
 from importlib.util import find_spec
 from .test_insitu import study
 from .bicycle_install import install
-from ftqc_gadgets.bicycle_ports import generators
+from ftqc_extractors.bicycle_ports import generators
 
 
 class InstalledTests(unittest.TestCase):

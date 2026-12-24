@@ -48,8 +48,8 @@ from .cultivate import (
     colour_code_t_conditional_fidelity,
     propagate_pauli_across_t_layer,
 )
+from ftqc_codes.gf2ext import GF2Ext
 from .galois import (
-    GF2Ext,
     GaloisFactorySpec,
     build_gf4_hermitian_ag_cs_factory,
     build_gf8_reed_solomon_ccz_factory,

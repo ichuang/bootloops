@@ -5,7 +5,7 @@ from itertools import combinations
 
 from ftqc_magic.delivery import read_delivery
 from ftqc_magic.ir import PhasePolynomialTarget
-from .supports import fields
+from ftqc.exact import fields
 
 
 def injection(name):

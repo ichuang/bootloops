@@ -4,7 +4,7 @@ from fractions import Fraction
 from itertools import product
 
 from ftqc_codes.bch_address import bch_address, bch_basis, check_read_support
-from ftqc_compose.tails import sci
+from ftqc.exact import sci
 from ftqc_decoders.character_basis import character_bound, character_upper, select_characters
 from ftqc_uncompute.rail_shift import _pass_stage, verify_workload_prefix
 from .bch_fetch_tape import BORROWER, FIRST_MEMORY, RAILS, WIDTH, _old_match, _old_value, _parallel

@@ -4,9 +4,9 @@ from fractions import Fraction
 
 from ftqc_gadgets.graded_teleport import MAX_SERVICE_TICKS, dirty_upper, teleport_result
 from .carry_handoff import _ceil_probability, _recover, handoff_result
-from .stochastic import probability
-from .supports import fields
-from .tails import sci
+from ftqc.exact import probability
+from ftqc.exact import fields
+from ftqc.exact import sci
 
 
 def relay_result(spec):

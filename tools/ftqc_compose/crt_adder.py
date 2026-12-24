@@ -9,9 +9,9 @@ from ftqc_gadgets.crt_rotation import rotation_route, verify_rotation
 from ftqc_uncompute.crt_coset import coset_plan, verify_digit_shifts
 
 from .__main__ import digest
-from .stochastic import probability
-from .supports import fields
-from .tails import binomial_tail, up, sci
+from ftqc.exact import probability
+from ftqc.exact import fields
+from ftqc.exact import binomial_tail, up, sci
 
 
 def recovery_profile(name):

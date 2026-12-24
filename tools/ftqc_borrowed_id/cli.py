@@ -9,7 +9,7 @@ import sys
 
 from .borrowed_id import BorrowedIdRefusalError, SGJ_CATALOG_NAMES
 from .certify import build_receipt, reject_floats, verify_receipt
-from .surface_compile import SGJ_ALL_SURFACE_SCHEMES
+from ftqc_magic.sgj_schemes import SGJ_ALL_SURFACE_SCHEMES
 
 
 def main(argv: list[str] | None = None) -> int:

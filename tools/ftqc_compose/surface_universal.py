@@ -11,7 +11,7 @@ from ftqc_codes.codes import rotated_surface
 from ftqc_codes.gf2 import dot
 from .__main__ import digest
 from .cuccaro_gauge import SIMPLEX, DSPACE, ONES, span
-from .tails import binomial_tail, up
+from ftqc.exact import binomial_tail, up
 
 # In a 6x6 square use the NW, NE, and SE 3x3 patches. Each logical
 # representative runs from its remote end toward the internal junction.

@@ -8,7 +8,7 @@ A failure to settle by the cap is a failed attempt.
 from fractions import Fraction
 from math import comb
 from ftqc_gadgets import staged
-from .supports import fields, names
+from ftqc.exact import fields, names
 
 
 def program(spec):

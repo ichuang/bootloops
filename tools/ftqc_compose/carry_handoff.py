@@ -8,9 +8,9 @@ from ftqc_codes.carry_rm import carry_profile
 from ftqc_decoders.carry_bound import carry_sector_bound
 from ftqc_faults.carry_sources import advance, clean
 from ftqc_gadgets.carry_tape import carry_schedule, locations, verify_schedule
-from .stochastic import probability
-from .supports import fields
-from .tails import sci
+from ftqc.exact import probability
+from ftqc.exact import fields
+from ftqc.exact import sci
 
 
 def _ceil_probability(value):

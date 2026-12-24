@@ -9,9 +9,9 @@ from ftqc_gadgets.cyclic_mesh import mesh_layout, mesh_route, verify_mesh
 from ftqc_uncompute.crt_coset import verify_coset_layout, _dimensions
 
 from .__main__ import digest
-from .stochastic import probability
-from .supports import fields
-from .tails import sci
+from ftqc.exact import probability
+from ftqc.exact import fields
+from ftqc.exact import sci
 
 
 def field_orders(width, padding_bits, first_prime):

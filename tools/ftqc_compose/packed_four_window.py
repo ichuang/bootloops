@@ -11,7 +11,7 @@ from ftqc_decoders.window_margin import batch_cones, check_data_basis, window_se
 from ftqc_gadgets.packed_four_window import (BORROWER, FIRST_MEMORY, LEFT, WIDTH, geometry,
                                              prepared_window_tape, verify_prepared_window,
                                              verify_window_compiler)
-from .tails import sci
+from ftqc.exact import sci
 
 
 def four_window_result():

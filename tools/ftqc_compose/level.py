@@ -8,7 +8,8 @@ from itertools import product
 from math import prod
 
 from .contracts import BIT, derive, join, theorem, validate_port
-from .supports import Family, disjoint, fields, leaf, names
+from .supports import Family, disjoint, leaf
+from ftqc.exact import fields, names
 
 QBIT = dict(BIT, kind="Q", code="qubit", basis="computational")
 SCOPE = "unconditional-level-reduction"

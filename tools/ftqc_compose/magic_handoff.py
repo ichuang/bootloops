@@ -4,11 +4,11 @@ from fractions import Fraction
 
 from ftqc_extractors.__main__ import digest
 from ftqc_extractors.algebra import hgp, seed
-from ftqc_gadgets.magic_transfer import fresh_receipt
+from ftqc_extractors.magic_transfer import fresh_receipt
 from ftqc_magic.delivery import read_delivery
 
 from .logical_t import _consume
-from .supports import fields
+from ftqc.exact import fields
 
 
 def transfer_for(gate, port):

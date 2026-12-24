@@ -184,7 +184,8 @@ def _derive_certified_stage_oracle(
 
     if fkind == "surface_factory":
         from ftqc_borrowed_id.borrowed_id import get_sgj_catalog_factory
-        from ftqc_borrowed_id.surface_compile import _SGJ_SINGLE_SCHEMES, certify_surface_sgj_factory
+        from ftqc_magic.sgj_schemes import _SGJ_SINGLE_SCHEMES
+        from ftqc_borrowed_id.surface_compile import certify_surface_sgj_factory
         from ftqc_compose.surface_magic_factory import (
             _PPR_CATALOG_SCHEMES,
             certify_surface_ppr_factory,

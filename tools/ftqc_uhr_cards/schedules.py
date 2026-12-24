@@ -10,7 +10,7 @@ from collections import deque
 from typing import Any, Sequence
 
 from ftqc_decoders import lp_schedules
-from ftqc_uhr_gadgets import interleaved_schedules as uhr_is
+from ftqc_decoders import interleaved_schedules as uhr_is
 
 from .circuit_ir import CircuitSpecError
 

@@ -19,7 +19,7 @@ from typing import Any, Sequence
 
 from ftqc_codes import codes, gf2, orbit_minweight
 from ftqc_extractors import mitten_ports
-from . import surgery_geometry
+from ftqc_gadgets import surgery_geometry
 
 
 class LiftedSurgeryRefusal(ValueError):

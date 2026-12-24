@@ -14,18 +14,15 @@ transversal-CCZ CSS codes):
 
 from __future__ import annotations
 
-from .convolved_seed import verify_uhr_convolved_injection
 from .girth_and_ccz_codes import (
     bipartite_moore_girth8_lower_bound,
     certify_uhr_native_ccz_factory,
-    load_gprw_64_6_4_css,
-    load_uhr_css_code,
     measure_bipartite_girth,
     search_asymmetric_depth1_ccz_css,
-    verify_active_ccz_partition,
     verify_moore_girth8_bound,
 )
-from .interleaved_schedules import (
+from ftqc_codes.uhr_css import load_gprw_64_6_4_css, load_uhr_css_code, verify_active_ccz_partition
+from ftqc_decoders.interleaved_schedules import (
     INTERLEAVED_PP_SCHEDULES,
     build_interleaved_pp_round_layers,
     search_interleaved_pp_schedules,
@@ -55,3 +52,9 @@ __all__ = [
     "verify_moore_girth8_bound",
     "verify_uhr_convolved_injection",
 ]
+
+
+def __getattr__(name: str):
+    from ftqc.hooks import service
+
+    return service("moved_name")(__name__, name)

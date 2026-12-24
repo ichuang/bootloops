@@ -38,8 +38,9 @@ from fractions import Fraction
 from functools import lru_cache
 
 from ftqc_gadgets import cones
-from .stochastic import probability
-from .tails import SIG, cone_bound_result, sci, up
+from ftqc.exact import probability
+from ftqc.exact import SIG, sci, up
+from .tails import cone_bound_result
 
 INNER_GOLAY_CONTRACTS = {
     "zero": {

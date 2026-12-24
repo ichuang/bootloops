@@ -18,11 +18,8 @@ from ftqc_magic.block_triorthogonal import (
     build_pp_3x,
 )
 from ftqc_magic.matrix import BinaryFactory
-from ftqc_magic.galois import (
-    GF2Ext,
-    build_gf8_reed_solomon_ccz_factory,
-    build_gprw_64t_2ccz_trace_factory,
-)
+from ftqc_codes.gf2ext import GF2Ext
+from ftqc_magic.galois import build_gf8_reed_solomon_ccz_factory, build_gprw_64t_2ccz_trace_factory
 
 from .sparse_lppm_compiler import (
     gf2_invert_submatrix,

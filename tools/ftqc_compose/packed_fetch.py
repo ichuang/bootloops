@@ -8,9 +8,9 @@ from ftqc_decoders.rail_shift_bound import rail_shift_bound
 from ftqc_gadgets.bch_fetch_tape import FIRST_MEMORY, WIDTH, fetch_geometry, fetch_tape, verify_fetch_tape
 from ftqc_uncompute.rail_shift import verify_workload_prefix
 from .__main__ import digest
-from .stochastic import probability
-from .supports import fields
-from .tails import sci
+from ftqc.exact import probability
+from ftqc.exact import fields
+from ftqc.exact import sci
 
 
 def packed_fetch_result(spec):

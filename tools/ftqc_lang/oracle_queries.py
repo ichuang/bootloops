@@ -573,7 +573,7 @@ class OracleQuerySession:
                 sch_out = str(der.get("scheme", fscheme))
 
             elif fkind == "qldpc_factory":
-                from ftqc_compose.algorithm_cert import _certify_v4_qldpc_factory_slot
+                from ftqc_compose.slot_checks import _certify_v4_qldpc_factory_slot
 
                 qf = dict(fparams)
                 qf["scheme"] = fscheme

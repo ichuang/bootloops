@@ -5,7 +5,7 @@ from functools import lru_cache
 from ftqc_codes.gf2 import supp
 from ftqc_extractors.gross import cell, gross_z
 from ftqc_extractors.block_map import word
-from .surgery import Instrument
+from ftqc_gadgets.surgery import Instrument
 
 
 def meter(x, z, anc, sign=0):

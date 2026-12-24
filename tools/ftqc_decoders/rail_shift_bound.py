@@ -7,8 +7,8 @@ from math import prod
 
 from ftqc_codes import gf2
 from ftqc_codes.codes import golay, qr, steane
-from ftqc_compose.stochastic import probability
-from ftqc_compose.tails import binomial_tail, sci
+from ftqc.exact import probability
+from ftqc.exact import binomial_tail, sci
 from .staged import syndrome
 
 

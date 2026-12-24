@@ -404,7 +404,7 @@ def _binarize_gf8_pair(
     # Direct expansion in GF(8): for check scalar h and input triple x in F_8, Tr(h * x * alpha_q) over basis alpha:
     # Since Tr(h * (b_i z_i) * b_q) = sum_i z_i Tr(h b_i b_q), using self-dual basis B guarantees
     # ANY GF(8)-triorthogonal matrix lowers to a binary matrix whose rank & symbol weights preserve F_8 orthogonality!
-    from ftqc_magic.galois import GF2Ext
+    from ftqc_codes.gf2ext import GF2Ext
 
     f8 = GF2Ext(3)
     sdb = f8.self_dual_basis()
@@ -435,7 +435,7 @@ def _binarize_gf8_pair(
 
 def build_pg28_denniston_candidates() -> List[Dict[str, Any]]:
     """Construct P-Thm-2 PG(2,8) Denniston (28;4)-arc & conic+hyperoval m=26,30 CCZ->TOF codes."""
-    from ftqc_magic.galois import GF2Ext
+    from ftqc_codes.gf2ext import GF2Ext
 
     f8 = GF2Ext(3)
     # Build all 73 points of PG(2, 8) normalized with first non-zero coordinate = 1:
@@ -575,7 +575,7 @@ def _klein_f8_rows() -> List[List[int]]:
 
 def _f8_rref(mat_rows: Sequence[Sequence[int]], ncols: int) -> Tuple[List[List[int]], List[int]]:
     """RREF over GF2Ext(3)."""
-    from ftqc_magic.galois import GF2Ext
+    from ftqc_codes.gf2ext import GF2Ext
 
     f8 = GF2Ext(3)
     rows = [list(r) for r in mat_rows]
@@ -626,7 +626,7 @@ def _synthesize_f8_even_weight_matrices(
     """
     if m_total < 2 * d8:
         return []
-    from ftqc_magic.galois import GF2Ext
+    from ftqc_codes.gf2ext import GF2Ext
 
     f8 = GF2Ext(3)
     rng = random.Random(seed)
@@ -1376,7 +1376,7 @@ def search_open_box_r12_even(
     if m_in < 16 or m_in > 25:
         raise ValueError(f"Expected m_in in 16..25, got {m_in}")
     rng = random.Random(seed)
-    from ftqc_magic.galois import GF2Ext
+    from ftqc_codes.gf2ext import GF2Ext
 
     f8 = GF2Ext(3)
     pts4: List[Tuple[int, int, int, int]] = []

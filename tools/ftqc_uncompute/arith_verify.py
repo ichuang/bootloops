@@ -1782,7 +1782,7 @@ def verify_arithmetic_qasm3(
         max_monomials=max_monomials,
     )
     if include_dag_summary and res.get("valid", False):
-        from ftqc_compose.qasm_dag import analyze_qasm3_dag
+        from ftqc_uncompute.qasm_dag import analyze_qasm3_dag
 
         dag = analyze_qasm3_dag(qasm_text)
         res["dag_summary"] = dag

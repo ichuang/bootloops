@@ -10,9 +10,9 @@ from ftqc_gadgets.bch_writeback import verify_writeback_tape, writeback_tape
 from ftqc_uncompute.rail_shift import verify_workload_prefix
 
 from .__main__ import digest
-from .stochastic import probability
-from .supports import fields
-from .tails import sci
+from ftqc.exact import probability
+from ftqc.exact import fields
+from ftqc.exact import sci
 
 
 def packed_writeback_result(spec):

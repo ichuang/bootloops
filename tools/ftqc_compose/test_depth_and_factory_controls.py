@@ -18,7 +18,9 @@ from ftqc_compose import algorithm_cert, lowering_audit
 from ftqc.registry import registry_scope
 from ftqc_compose.__main__ import evaluate, receipt
 from ftqc_compose.algorithm_cert import CERT_SCHEMA_V3, CERT_SCHEMA_V4
-from ftqc_compose import qasm_dag, qldpc_magic_factories, transversal_ccz_verify
+from ftqc_uncompute import qasm_dag
+from ftqc_compose import qldpc_magic_factories
+from ftqc_codes import transversal_ccz_verify
 from ftqc_compose.surface_magic_factory import certify_surface_rm15_factory
 from ftqc_codes import codes as fc_codes
 from ftqc_decoders.cluster_cert import certify_cluster_peierls, problem_from_circuit_for_cluster

@@ -284,11 +284,8 @@ def _eval_zone(
     )
     from ftqc_aft.aft_compose import _rat_up_str
     from ftqc_aft.circuits import build_aft_surface_circuit
-    from ftqc_aft.correlated_cert import (
-        certify_rule_pb_cluster,
-        certify_surface_cw_partition,
-        check_forbidden_mwd_ceiling,
-    )
+    from ftqc_aft.correlated_cert import certify_rule_pb_cluster, certify_surface_cw_partition
+    from ftqc_decoders.stored_witness import check_forbidden_mwd_ceiling
     from ftqc_aft.lop_projector import extract_lop_matching_graph
     from ftqc_compose.surface_magic_factory import (
         _cached_surface_memory_ler,
@@ -1674,8 +1671,8 @@ def eval_composed_zones_ft_bound(
     """Evaluate `ft_bound.engine == 'composed-zones'` inside `algorithm_cert`."""
     from ftqc_aft.aft_compose import _rat_up_str
     from ftqc_aft.aft_factories import certify_aft_factory
-    from ftqc_aft.correlated_cert import check_forbidden_mwd_ceiling
-    from ftqc_compose.algorithm_cert import _certify_surface_in_qldpc_slot, _certify_v4_qldpc_factory_slot
+    from ftqc_decoders.stored_witness import check_forbidden_mwd_ceiling
+    from ftqc_compose.slot_checks import _certify_surface_in_qldpc_slot, _certify_v4_qldpc_factory_slot
     from ftqc_compose.qldpc_magic_factories import SURFACE_ROUND_FACTORY_SCHEMES
 
     if not strict_v4:

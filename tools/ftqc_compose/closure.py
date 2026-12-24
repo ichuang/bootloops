@@ -29,8 +29,8 @@ import hashlib
 import json
 
 from .filters import filter_contract_result
-from .stochastic import probability
-from .supports import fields
+from ftqc.exact import probability
+from ftqc.exact import fields
 from .tails import cone_bound_result
 
 NOISE = "Pr[all locations of S faulty] <= p^|S| for every finite set S of physical locations"

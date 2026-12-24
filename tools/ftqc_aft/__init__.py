@@ -21,11 +21,8 @@ from .lop_projector import (
     certify_lop_circuit,
     extract_lop_matching_graph,
 )
-from .correlated_cert import (
-    certify_rule_pb_cluster,
-    certify_windowed_global_cw,
-    verify_stored_aft_witness,
-)
+from .correlated_cert import certify_rule_pb_cluster, certify_windowed_global_cw
+from ftqc_decoders.stored_witness import verify_stored_aft_witness
 from .aft_factories import (
     bayes_batch_contract,
     certify_aft_factory,

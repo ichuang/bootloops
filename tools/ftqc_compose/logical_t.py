@@ -4,14 +4,15 @@ from fractions import Fraction
 from itertools import product
 from math import comb
 
-from ftqc_gadgets.magic_transfer import css_encoder, verify_fresh
+from ftqc_extractors.magic_transfer import css_encoder, verify_fresh
 from ftqc_extractors.__main__ import verify
 from ftqc_extractors.algebra import hgp, seed
 from ftqc_extractors.magic import branches
 
 from .distill import phase_sum
-from .stochastic import probability, stochastic_result
-from .supports import fields
+from ftqc.exact import probability
+from .stochastic import stochastic_result
+from ftqc.exact import fields
 
 
 def encoding(gate):

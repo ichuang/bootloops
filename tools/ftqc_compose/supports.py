@@ -2,21 +2,7 @@
 
 from collections import Counter
 from itertools import combinations, product
-
-
-def fields(obj, *keys):
-    if not isinstance(obj, dict) or set(obj) != set(keys):
-        raise ValueError(f"expected fields {keys}")
-
-
-def names(items):
-    if not isinstance(items, list) or any(
-        not isinstance(i, str) or not i for i in items
-    ):
-        raise ValueError("location IDs must be nonempty strings in a list")
-    if len(items) != len(set(items)):
-        raise ValueError("duplicate location ID")
-    return frozenset(items)
+from ftqc.exact import fields, names  # noqa: F401
 
 
 class Family:

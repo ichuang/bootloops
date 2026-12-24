@@ -5,7 +5,8 @@ from math import comb
 
 from ftqc_gadgets.surgery import verify
 from .contracts import theorem, Violation
-from .supports import Family, fields
+from .supports import Family
+from ftqc.exact import fields
 
 
 def leaf(node):

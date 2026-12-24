@@ -14,7 +14,8 @@ from typing import Any, Sequence
 
 from ftqc_codes import codes, constructions, families_highrate as fh, gf2, lp_mitten, packet_basis
 from ftqc_extractors import mitten_ports
-from ftqc_gadgets import conv_surgery, lifted_surgery
+from ftqc_gadgets import conv_surgery
+from ftqc_extractors import lifted_surgery
 from ftqc_non_css import roster as non_css_roster
 
 from .aut_and_inj import (

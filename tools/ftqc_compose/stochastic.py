@@ -4,21 +4,9 @@ from fractions import Fraction
 
 from .contracts import contract_result
 from .level import level_result
-from .supports import Family, family_result, fields, finite_domain, names
-
-
-def probability(value):
-    if type(value) not in (str, int):
-        raise ValueError(
-            "probability must be an exact integer, decimal string or fraction string"
-        )
-    try:
-        rate = Fraction(value)
-    except (ValueError, ZeroDivisionError) as error:
-        raise ValueError("invalid exact probability") from error
-    if not 0 <= rate <= 1:
-        raise ValueError("probability outside [0,1]")
-    return rate
+from .supports import Family, family_result, finite_domain
+from ftqc.exact import fields, names
+from ftqc.exact import probability  # noqa: F401
 
 
 def check_law(law, family, rate, ideal_sites):

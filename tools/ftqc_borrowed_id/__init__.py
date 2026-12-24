@@ -28,8 +28,8 @@ from .cyclotomic import (
 )
 from .phase_poly import LevelLPhasePoly
 from .sat_d3 import MultiOutputSATInstance, encode_multi_output_d3_cnf, solve_multi_output_d3_with_lrat
+from ftqc_magic.sgj_schemes import SGJ_ALL_SURFACE_SCHEMES
 from .surface_compile import (
-    SGJ_ALL_SURFACE_SCHEMES,
     certify_malleable_parent_surface,
     certify_surface_sgj_factory,
     certify_surface_sgj_two_stage_factory,

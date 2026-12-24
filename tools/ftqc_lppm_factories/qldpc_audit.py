@@ -3,7 +3,7 @@
 Implements all verified P-Thm-1, P-Thm-3, and P-Thm-4 architectural rulings:
 1. Read-only orientation-correcting wrapper around `ftqc_magic.qldpc_factory.build_tricycle_code`
    (which swaps H_X <-> H_Z and mislabels [2,1,2] fan-out as Z-error-detecting rather than X-error-
-   detecting), verified against `ftqc_compose.transversal_ccz_verify.load_swapped_tricycle_css`.
+   detecting), verified against `ftqc_magic.tricycle_css.load_swapped_tricycle_css`.
 2. General finite abelian tricycle construction (Hirasaki [[21,3,(6,3)]], Menon [[27,3,(6,3)]],
    [[36,3,(8,4)]], Koszul (2,2,2)/(3,3,3) n=81, Menon [[81,3,(15,5)]], [[114,3,(19,6)]], BT27),
    exact N_CCZ = 6|G| accounting, and bounded-PPM comparison against Klein_25CCZ_3TOF_twins.
@@ -69,7 +69,7 @@ def wrap_ftqc_magic_tricycle(lx: int, ly: int, lz: int) -> Dict[str, Any]:
 
     `ftqc_magic.qldpc_factory` emits (hx with weight 4, hz with weight 6, mx metachecks on hx),
     whereas transversal-CCZ on Z-noise needs weight-6 X checks and weight-4 Z checks (with
-    M_Z H_Z = 0), matching `ftqc_compose.transversal_ccz_verify.load_swapped_tricycle_css`.
+    M_Z H_Z = 0), matching `ftqc_magic.tricycle_css.load_swapped_tricycle_css`.
     It also replaces the mislabeled `[2, 1, 2]` Z-detecting flag label with `[[2, 1, (2, 1)]]`
     bit-flip X-error-detecting fan-out (doubling X-check weight 6 -> 12 without reducing N_CCZ).
     """

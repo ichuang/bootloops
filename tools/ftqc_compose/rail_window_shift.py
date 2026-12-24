@@ -10,9 +10,9 @@ from ftqc_gadgets.rail_shift_tape import geometry, shift_tape, verify_shift_tape
 from ftqc_uncompute.carry_workload import workload_result
 from ftqc_uncompute.rail_shift import verify_folded_logical_shift, verify_logical_shift, verify_workload_prefix
 from .__main__ import digest
-from .stochastic import probability
-from .supports import fields
-from .tails import sci
+from ftqc.exact import probability
+from ftqc.exact import fields
+from ftqc.exact import sci
 
 
 def shift_result(spec):

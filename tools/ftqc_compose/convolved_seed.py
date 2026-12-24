@@ -111,7 +111,7 @@ def verify_uhr_convolved_injection(
     """
     from ftqc_codes import certify as fc_certify, codes as fc_codes, packet_basis
     from ftqc_compose.qldpc_magic_factories import stage0_seed_contract
-    from ftqc_compose.tails import SIG, up
+    from ftqc.exact import SIG, up
     from ftqc_decoders.decimal_bounds import parse_exact_probability
     from ftqc_gadgets import conv_surgery
 
@@ -123,7 +123,7 @@ def verify_uhr_convolved_injection(
     if sec not in ("X", "Z"):
         raise ValueError(f"sector must be 'X' or 'Z', got {sector!r}")
 
-    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+    from ftqc_codes.uhr_css import load_uhr_css_code
 
     code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     cpm_meta = (getattr(code, "meta", {}) or {}).get("cpm_pp")

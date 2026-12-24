@@ -2408,7 +2408,7 @@ def build_bb_parallel_memory_circuit(
     from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2
     from ftqc_faults.audit.circuit import Circuit
     from ftqc_faults.audit.library import with_idles
-    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+    from ftqc_codes.uhr_css import load_uhr_css_code
 
     code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     b = basis.upper()
@@ -3345,7 +3345,7 @@ def build_qldpc_memory_circuit(
         from .lp_schedules import build_group_lp_memory_circuit
         return build_group_lp_memory_circuit(code_spec, rounds=rounds, basis=basis, bad_hook=bad_hook)
     if sched == "group_lp_uhr_fast":
-        from ftqc_uhr_gadgets.interleaved_schedules import build_interleaved_pp_round_layers
+        from ftqc_decoders.interleaved_schedules import build_interleaved_pp_round_layers
         from .lp_schedules import build_group_lp_memory_circuit
 
         res_sched = build_interleaved_pp_round_layers(code_spec, bad_hook=bad_hook, verify=True)

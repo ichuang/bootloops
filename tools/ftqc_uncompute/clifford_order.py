@@ -1,6 +1,6 @@
 """Space necessary for exact clean increment on a fixed, Clifford-invariant encoding."""
 
-from ftqc_compose.supports import fields
+from ftqc.exact import fields
 
 
 def clifford_order_result(spec):

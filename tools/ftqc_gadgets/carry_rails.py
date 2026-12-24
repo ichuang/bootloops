@@ -7,9 +7,9 @@ import json
 
 from ftqc_codes.basis import commute_pauli, parse_pauli
 from ftqc_codes.gf2 import rank
-from ftqc_compose.stochastic import probability
-from ftqc_compose.supports import fields
-from ftqc_compose.tails import binomial_tail, sci
+from ftqc.exact import probability
+from ftqc.exact import fields
+from ftqc.exact import binomial_tail, sci
 
 WIDTH = 32
 # Bound the cost of exact rational powers in the receipt evaluator.

@@ -6,7 +6,8 @@ All verification is relative to the recorded ideal boundaries and fault model.
 
 from itertools import combinations, product
 
-from .supports import Family, disjoint, fields, leaf, names
+from .supports import Family, disjoint, leaf
+from ftqc.exact import fields, names
 
 SCOPE = "accepted-diagonal-pauli"
 BIT = {

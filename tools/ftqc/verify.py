@@ -575,7 +575,7 @@ def verify_receipt(
 
     # --- 9. ftqc_non_css ---
     if schema in ("ftqc_non_css-percolation-1", "ftqc_non_css-percolation-2"):
-        from .registry import reconstruct_non_css_model
+        from ftqc_non_css.reconstruct import reconstruct_non_css_model
         from ftqc_compose.surface_magic_factory import _resolve_dependency_file, dependency_dir_scope
         from ftqc_non_css.contraction import StageIConfig
         from ftqc_non_css.distance_lrat import build_and_verify_distance_binding
@@ -766,7 +766,7 @@ def verify_receipt(
     if schema == "ftqc_non_css-trapping-1":
         if not isinstance(spec, dict) or "proof_bytes" not in spec or "trap_table" not in spec:
             return _refusal_report(schema=schema, reason="SPEC-REQUIRED: ftqc_non_css-trapping-1 requires spec with trap_table and proof_bytes", category="SPEC-REQUIRED", provenance_cmp=prov_cmp)
-        from .registry import reconstruct_non_css_model
+        from ftqc_non_css.reconstruct import reconstruct_non_css_model
         from ftqc_non_css.contraction import StageIConfig, verify_trapping_completeness_lrat
 
         try:
@@ -787,7 +787,7 @@ def verify_receipt(
             return _refusal_report(schema=schema, reason=str(exc), category=_classify_refusal(exc), provenance_cmp=prov_cmp)
 
     if schema == "ftqc_non_css-cluster-1":
-        from .registry import reconstruct_non_css_model
+        from ftqc_non_css.reconstruct import reconstruct_non_css_model
         from ftqc_non_css.symplectic_cluster import verify_symplectic_cluster_receipt
 
         try:

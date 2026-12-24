@@ -7,7 +7,7 @@ from math import comb, prod, isqrt
 
 from ftqc_codes.gf2 import dot, rank, Echelon, nullspace
 from ftqc_codes.polynomial_digit import polynomial_digit
-from ftqc_compose.tails import binomial_tail, up
+from ftqc.exact import binomial_tail, up
 from ftqc_decoders.polynomial_symbols import symbol_profile
 from ftqc_gadgets.cyclic_mesh import mesh_layout, mesh_route, verify_mesh
 

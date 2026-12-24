@@ -7,7 +7,7 @@ from math import prod
 from pathlib import Path
 
 from ftqc_gadgets.cyclic_mesh import mesh_layout, mesh_route
-from ftqc_decoders.runway_symbols import conditional_coefficients, profile, recover, shared_ticks
+from ftqc_compose.runway_symbols import conditional_coefficients, profile, recover, shared_ticks
 from .runway_adder import certify, tent_overlap
 
 

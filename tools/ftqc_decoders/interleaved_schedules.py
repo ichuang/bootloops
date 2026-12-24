@@ -179,7 +179,7 @@ def build_interleaved_pp_round_layers(
     from ftqc_codes import codes as fc_codes
     from ftqc_decoders import lp_schedules
 
-    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+    from ftqc_codes.uhr_css import load_uhr_css_code
 
     code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     lift_p, num_l, ex, ez, jx, jz = _extract_cpm_meta(code)
@@ -264,7 +264,7 @@ def search_interleaved_pp_schedules(
     to maintain exact zero-bleed feasibility while optimizing `(depth_cnots, max_reduced_hook, max_raw_hook)`.
     """
     from ftqc_decoders import lp_schedules
-    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+    from ftqc_codes.uhr_css import load_uhr_css_code
 
     code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     lift_p, num_l, ex, ez, jx, jz = _extract_cpm_meta(code)

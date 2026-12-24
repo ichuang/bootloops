@@ -127,7 +127,7 @@ def transfer_receipt(spec):
     if spec.get("kind") == "fresh" and set(spec) == {"kind", "n", "hx", "hz", "port"}:
         return fresh_receipt(spec["n"], spec["hx"], spec["hz"], spec["port"])
     if spec.get("kind") == "swap" and set(spec) == {"kind", "block", "slot"}:
-        from .occupied_transfer import occupied_swap
+        from ftqc_gadgets.occupied_transfer import occupied_swap
 
         return occupied_swap(spec["block"], spec["slot"])
     raise ValueError("expected a fresh or swap transfer specification")
@@ -138,7 +138,7 @@ def verify_transfer(rec):
         hx, hz = rec["checks"]
         expected = fresh_receipt(rec["input_wire"], hx, hz, rec["port"])
     elif rec["schema"] == "ftqc-gadgets-occupied-swap-1":
-        from .occupied_transfer import occupied_swap
+        from ftqc_gadgets.occupied_transfer import occupied_swap
 
         expected = occupied_swap(
             dict(n=rec["raw"], checks=rec["checks"], basis=rec["basis"]), rec["slot"]

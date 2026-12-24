@@ -6,8 +6,8 @@ from functools import lru_cache
 
 from ftqc_codes import gf2
 from ftqc_codes.codes import qr
-from ftqc_compose.stochastic import probability
-from ftqc_compose.tails import up
+from ftqc.exact import probability
+from ftqc.exact import up
 from .rail_shift_bound import _backward, _enumerate_ticks, cyclic_css_radius
 from .transported_golay import coset_costs, sector_upper
 

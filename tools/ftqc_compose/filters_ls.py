@@ -73,9 +73,9 @@ from fractions import Fraction
 from math import comb
 
 from . import filters as fl
-from .stochastic import probability
-from .supports import fields
-from .tails import SIG, sci, up
+from ftqc.exact import probability
+from ftqc.exact import fields
+from ftqc.exact import SIG, sci, up
 
 MAX_MODES = fl.MAX_MODES
 ONE = Fraction(1)

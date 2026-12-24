@@ -5,8 +5,8 @@ from fractions import Fraction
 from functools import lru_cache
 from math import isqrt
 
-from ftqc_compose.stochastic import probability
-from ftqc_compose.tails import sci
+from ftqc.exact import probability
+from ftqc.exact import sci
 from . import bch
 
 

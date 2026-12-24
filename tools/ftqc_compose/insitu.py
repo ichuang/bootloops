@@ -2,7 +2,7 @@
 
 from ftqc_extractors.__main__ import verify
 from ftqc_magic.insitu import evaluate
-from .supports import fields
+from ftqc.exact import fields
 
 
 def factory(s):

@@ -3,8 +3,8 @@
 from fractions import Fraction
 from math import isqrt
 
-from ftqc_compose.stochastic import probability
-from ftqc_compose.tails import binomial_tail, sci
+from ftqc.exact import probability
+from ftqc.exact import binomial_tail, sci
 from ftqc_gadgets.carry_rails import CHECKS, fixed_recovery
 from .packed_idle import packed_idle
 

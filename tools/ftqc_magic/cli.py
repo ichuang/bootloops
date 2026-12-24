@@ -100,7 +100,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             if spec.get("kind") in ("insitu-rm15", "rm15-action"):
                 # Native Extractors owns source replay; share the same joined
                 # receipt with Compose's logical gate and hardware consumers.
-                from ftqc_compose.__main__ import receipt as replay_inputs
+                from ftqc.hooks import service
+
+                replay_inputs = service("compose_receipt")
                 from .certify import canonical_json_sha256
                 from ftqc_codes.certify import Refusal as CodeRefusal
                 try:

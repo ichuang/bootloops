@@ -25,7 +25,7 @@ from ftqc_compose.qldpc_magic_factories import (
     certify_qldpc_transversal_cnot_distill,
     stage0_seed_contract,
 )
-from ftqc_compose.tails import SIG, down, up
+from ftqc.exact import SIG, down, up
 from ftqc_decoders.decimal_bounds import parse_exact_probability
 from ftqc_magic.catalog import get_catalog_factory
 

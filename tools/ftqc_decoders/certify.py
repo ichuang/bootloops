@@ -168,42 +168,10 @@ def load_problem_from_spec(prob_spec: dict[str, Any], *, base_dir: Path | None =
             source_meta={"kind": "surface_memory", "distance": d, "rounds": rounds, "basis": basis, "bad": bad, "circuit_sha256": circ.sha256()},
         )
 
-    if kind == "extractor_gross_probe":
-        _ensure_tools_on_path()
-        from ftqc_faults.audit.record_model import RecordModel
-        from ftqc_extractors.gross_probes import experiment
+    if kind in ("extractor_gross_probe", "surgery_cone"):
+        from ftqc.hooks import service
 
-        rounds = int(prob_spec.get("rounds", 2))
-        basis = str(prob_spec.get("basis", "Z"))
-        circ = experiment(rounds, basis)
-        rm = RecordModel(circ)
-        return DecodingProblem.from_record_model(rm, name=f"gross_r{rounds}_{basis}", location_prior=prior)
-    if kind == "surgery_cone":
-        _ensure_tools_on_path()
-        from ftqc_codes import gf2 as fc_gf2
-        from ftqc_extractors import surgery_sequence
-
-        p = Path(prob_spec["spec_path"])
-        if not p.is_absolute() and base_dir is not None:
-            p = base_dir / p
-        seq_spec = json.loads(p.read_text())
-        op_idx = int(prob_spec.get("operation_index", 0))
-        code0 = surgery_sequence.memory(seq_spec["memory"])
-        n0, hx0, hz0 = code0
-        x_cone, z_cone = list(hx0), list(hz0)
-        op = seq_spec["operations"][op_idx]
-        cone_w, _imgs = surgery_sequence.append_cone(code0, op, n0, x_cone, z_cone, seq_spec["max_degree"])
-        ech_z = fc_gf2.Echelon(z_cone)
-        dual_logs = [v for v in fc_gf2.nullspace(x_cone, cone_w) if ech_z.add(v)]
-        return DecodingProblem.from_matrices(
-            z_cone,
-            dual_logs,
-            cone_w,
-            name=f"surgery_cone_{op_idx}:X",
-            default_prior=prior,
-            stabilizer_generators=x_cone,
-            metacheck_rows=op["metachecks"],
-        )
+        return service("extractor_problem")(prob_spec, base_dir=base_dir, prior=prior)
 
     raise RefusalError("UNKNOWN-PROBLEM-KIND", f"Unsupported problem kind {kind!r}")
 
