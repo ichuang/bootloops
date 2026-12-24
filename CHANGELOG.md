@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased (feat/season0-HGP11-trigger-v2)
+
+### Changed
+- `tools/ftqc_decoders/accel/tesseract_core.hpp`, `hybrid_card_decoder.cpp`:
+  - **Trigger v2 (`M6 + Z6`, strictly `> 12000`-detector gated):** keeps TS1 Card-G (`<= 12000` dets) bit-exact (`100,000/100,000`, `0` diffs, exact stats, no `hy_ts_p2` leak when `0`). Guarded `hybrid_unproj_always` and `up_opts` with `!opts.use_dmem` so `PX1` `dmem_relay_*` presets remain invariant.
+  - `M6` (`12000 < n_c <= 40000`): `UNPROJ_ALWAYS=1`, `UNPROJ_S0_LEGS=2`, `UNPROJ_LEGS=0(8)`, `MCL_ONLY_NONCONV=1`, `MCL_ESCALATE=39`, `MCL_MAX_DETS=40000`, `UNPROJ_LEGS_MAX_DETS=40000`, `P2_PQ_THRESH=1000000`, `P2_BEAM=20`, `P2_PQLIMIT=500000`, `P2_ORDERS=16`, `P2_BEAM_CLIMBING=1`, `P2_ON_LOW_CONF=1`.
+  - `Z6` (`n_c > 40000`): `P2_PQ_THRESH_HI=1750000`, `P2_BEAM_HI=22`, `P2_PQLIMIT_HI=700000`, `P2_ORDERS_HI=16`.
+  - Honored `config.num_det_orders` cap in `TesseractCore` (`active_n_ord`), added RAII `CfgGuard`, emitted `hy_ts_p2` in `TELE_STATS` only when `> 0`.
+  - Default `UHR_HYBRID_MAX_DETS=100000` (for 13.7k-62.3k-det HGP DEMs).
+  - Verified Gate H2-v2 `8/8` PASS (`f2512332`): `14/14` pre-merge P9 mutants killed, `100k` Card-G `0` diffs, `10,320` x86_64/arm64 `0` diffs, `3x2,000` held-out (`hy_oom=0`), `5/5` `RLIMIT_AS=8 GiB` batches, `3/3` `_th2` cards clean + corrupt checks.
+- `tools/ftqc_decoders/test_tesseract_hybrid.py`: added Trigger v2 unit test and P9 mutants `M16-M18` (`18/18` total with `0046a96` `M1-M15`).
+
 ## Unreleased (feat/ftqc-consol, 2026-12-23): FTQC packages consolidated
 
 No claim, schema name or verdict changed. Old imports keep working. Old file paths do not: see

@@ -471,11 +471,12 @@ public:
         bool any_pruned = false;
         size_t total_pushed = 0;
 
+        const size_t active_n_ord = std::min(detector_orders.size(), std::max<size_t>(1, config.num_det_orders));
         const size_t n_trials = config.beam_climbing
-                                    ? std::max(static_cast<size_t>(config.det_beam + 1), detector_orders.size())
-                                    : detector_orders.size();
+                                    ? std::max(static_cast<size_t>(config.det_beam + 1), active_n_ord)
+                                    : active_n_ord;
         for (size_t trial = 0; trial < n_trials; ++trial) {
-            size_t order_idx = trial % detector_orders.size();
+            size_t order_idx = trial % active_n_ord;
             size_t beam = config.beam_climbing ? (trial % static_cast<size_t>(config.det_beam + 1))
                                                : static_cast<size_t>(config.det_beam);
             std::vector<size_t> trial_errs;

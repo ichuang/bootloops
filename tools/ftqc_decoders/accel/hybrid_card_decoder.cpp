@@ -126,6 +126,25 @@ struct SolverOptions {
     double hybrid_quant_scale = 0.0;
     int hybrid_order_mode = 0; // 0=auto (BFS if comp dets > 12000), 1=index, 2=bfs
     bool hybrid_log_stage3 = false;
+    // Trigger v2 locked defaults (M6 for 12k<n_c<=40k, Z6 for n_c>40k; strictly >12k gated)
+    bool hybrid_unproj_always = true;
+    int hybrid_unproj_legs = 0;
+    int hybrid_unproj_s0_legs = 2;
+    int hybrid_mcl_escalate = 39;
+    size_t hybrid_p2_pq_thresh = 1000000;
+    int hybrid_p2_beam = 20;
+    size_t hybrid_p2_pqlimit = 500000;
+    int hybrid_p2_orders = 16;
+    bool hybrid_p2_on_low_conf = true;
+    int hybrid_mcl_max_dets = 40000;
+    int hybrid_unproj_legs_max_dets = 40000;
+    size_t hybrid_p2_pq_thresh_hi = 1750000;
+    bool hybrid_p2_beam_climbing = true;
+    bool hybrid_mcl_only_nonconv = true;
+    bool hybrid_mcl_unproj_only = false;
+    int hybrid_p2_beam_hi = 22;
+    size_t hybrid_p2_pqlimit_hi = 700000;
+    int hybrid_p2_orders_hi = 16;
     // Windowed Tesseract fallback (PX1 X2b; default 0 = disabled, bit-identical to 54438dd)
     int hybrid_window = 0;
     int hybrid_window_mode = 0;       // 0=BFS, 1=contiguous-index, 2=dual(BFS then contiguous)
@@ -228,6 +247,24 @@ struct SolverOptions {
             else o.hybrid_order_mode = 0;
         }
         o.hybrid_log_stage3 = (env_int("UHR_HYBRID_LOG_STAGE3", 0) != 0);
+        o.hybrid_unproj_always = (env_int("UHR_HYBRID_UNPROJ_ALWAYS", o.hybrid_unproj_always ? 1 : 0) != 0);
+        o.hybrid_unproj_legs = std::max(0, env_int("UHR_HYBRID_UNPROJ_LEGS", o.hybrid_unproj_legs));
+        o.hybrid_unproj_s0_legs = std::max(0, env_int("UHR_HYBRID_UNPROJ_S0_LEGS", o.hybrid_unproj_s0_legs));
+        o.hybrid_mcl_escalate = std::max(0, env_int("UHR_HYBRID_MCL_ESCALATE", o.hybrid_mcl_escalate));
+        o.hybrid_p2_pq_thresh = static_cast<size_t>(std::max(0, env_int("UHR_HYBRID_P2_PQ_THRESH", static_cast<int>(o.hybrid_p2_pq_thresh))));
+        o.hybrid_p2_beam = std::max(1, env_int("UHR_HYBRID_P2_BEAM", o.hybrid_p2_beam));
+        o.hybrid_p2_pqlimit = static_cast<size_t>(std::max(1000, env_int("UHR_HYBRID_P2_PQLIMIT", static_cast<int>(o.hybrid_p2_pqlimit))));
+        o.hybrid_p2_orders = std::max(1, env_int("UHR_HYBRID_P2_ORDERS", o.hybrid_p2_orders));
+        o.hybrid_p2_on_low_conf = (env_int("UHR_HYBRID_P2_ON_LOW_CONF", o.hybrid_p2_on_low_conf ? 1 : 0) != 0);
+        o.hybrid_mcl_max_dets = std::max(0, env_int("UHR_HYBRID_MCL_MAX_DETS", o.hybrid_mcl_max_dets));
+        o.hybrid_unproj_legs_max_dets = std::max(0, env_int("UHR_HYBRID_UNPROJ_LEGS_MAX_DETS", o.hybrid_unproj_legs_max_dets));
+        o.hybrid_p2_pq_thresh_hi = static_cast<size_t>(std::max(0, env_int("UHR_HYBRID_P2_PQ_THRESH_HI", static_cast<int>(o.hybrid_p2_pq_thresh_hi))));
+        o.hybrid_p2_beam_climbing = (env_int("UHR_HYBRID_P2_BEAM_CLIMBING", o.hybrid_p2_beam_climbing ? 1 : 0) != 0);
+        o.hybrid_mcl_only_nonconv = (env_int("UHR_HYBRID_MCL_ONLY_NONCONV", o.hybrid_mcl_only_nonconv ? 1 : 0) != 0);
+        o.hybrid_mcl_unproj_only = (env_int("UHR_HYBRID_MCL_UNPROJ_ONLY", o.hybrid_mcl_unproj_only ? 1 : 0) != 0);
+        o.hybrid_p2_beam_hi = std::max(0, env_int("UHR_HYBRID_P2_BEAM_HI", o.hybrid_p2_beam_hi));
+        o.hybrid_p2_pqlimit_hi = static_cast<size_t>(std::max(0, env_int("UHR_HYBRID_P2_PQLIMIT_HI", static_cast<int>(o.hybrid_p2_pqlimit_hi))));
+        o.hybrid_p2_orders_hi = std::max(0, env_int("UHR_HYBRID_P2_ORDERS_HI", o.hybrid_p2_orders_hi));
         o.hybrid_window = std::max(0, env_int("UHR_HYBRID_WINDOW", o.hybrid_window));
         o.hybrid_window_mode = env_int("UHR_HYBRID_WINDOW_MODE", o.hybrid_window_mode);
         o.hybrid_window_trigger = env_int("UHR_HYBRID_WINDOW_TRIGGER", o.hybrid_window_trigger);
@@ -1796,11 +1833,14 @@ struct SolverWorkspace {
     bool last_s2_used = false;
     bool last_s2c_fired = false;
     int last_legs_used = 0;
+    int last_max_cl = 0;
     std::vector<int> last_unsat_checks;
     uint64_t stat_hy_unproj = 0;
     uint64_t stat_hy_disagree = 0;
     uint64_t stat_hy_ts = 0;
     uint64_t stat_hy_win = 0;
+    uint64_t stat_hy_ts_p2 = 0;
+    uint64_t stat_hy_win_p2 = 0;
     uint64_t stat_hy_pruned = 0;
     uint64_t stat_hy_rej = 0;
     uint64_t stat_hy_oom = 0;
@@ -2338,6 +2378,7 @@ inline bool solve_component_telescope(
     wb.last_s2_used = false;
     wb.last_s2c_fired = false;
     wb.last_legs_used = 0;
+    wb.last_max_cl = 0;
     wb.last_unsat_checks.clear();
     const int nc = sp.n_c;
     const int nv = sp.n_v;
@@ -2910,6 +2951,7 @@ inline bool solve_component_telescope(
         for (int v = 0; v < nv; ++v) if (out_e[v]) c_tot += sp.llrs[v];
         out_c = c_tot;
         wb.stat_max_cl = std::max(wb.stat_max_cl, out_max_cl);
+        wb.last_max_cl = std::max(wb.last_max_cl, out_max_cl);
         return true;
     };
 
@@ -3670,9 +3712,11 @@ int main(int argc, char **argv) {
             }
 
             if (any_lit) {
+                const bool large_dem = (filtered.n_dets > 12000);
                 bool proj_any_nonconv = false;
                 bool proj_any_s2c = false;
                 bool proj_any_unsolved = false;
+                int proj_max_cl = 0;
                 for (size_t ci = 0; ci < components.size(); ++ci) {
                     const auto &sp = components[ci];
                     wb.local_syn.resize(sp.n_c);
@@ -3687,6 +3731,7 @@ int main(int argc, char **argv) {
                     if (!wb.last_bp_conv) proj_any_nonconv = true;
                     if (wb.last_s2c_fired) proj_any_s2c = true;
                     if (!solved) proj_any_unsolved = true;
+                    proj_max_cl = std::max(proj_max_cl, wb.last_max_cl);
 
                     // Windowed Tesseract local exact-cost polish (PX1 X2b; disabled unless UHR_HYBRID_WINDOW > 0)
                     if (solved && opts.hybrid_window > 0) {
@@ -3748,7 +3793,8 @@ int main(int argc, char **argv) {
 
                 // Stage 2 + Stage 3: On non-converged projected shot, run full Y-correlated Unprojected Telescope,
                 // and escalate to Unprojected TesseractCore ONLY if unprojected still fails BP, fires S2c, or disagrees!
-                if (has_unproj_backup && opts.hybrid_enable && (opts.hybrid_force_all || proj_any_nonconv || proj_any_unsolved)) {
+                if (has_unproj_backup && opts.hybrid_enable &&
+                    (opts.hybrid_force_all || proj_any_nonconv || proj_any_unsolved || (!opts.use_dmem && large_dem && opts.hybrid_unproj_always))) {
                     auto t_up0 = opts.stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
                     ++wb.stat_hy_unproj;
                     for (int d : syn_dets) {
@@ -3761,6 +3807,15 @@ int main(int argc, char **argv) {
                     std::vector<std::vector<uint8_t>> comp_best_e(unproj_components.size());
                     bool unproj_any_hard = false;
 
+                    SolverOptions up_opts = opts;
+                    if (!opts.use_dmem && large_dem && filtered.n_dets <= opts.hybrid_unproj_legs_max_dets) {
+                        if (!proj_any_nonconv && !proj_any_unsolved && opts.hybrid_unproj_s0_legs > 0) {
+                            up_opts.n_legs = opts.hybrid_unproj_s0_legs;
+                        } else if (opts.hybrid_unproj_legs > 0) {
+                            up_opts.n_legs = opts.hybrid_unproj_legs;
+                        }
+                    }
+
                     for (size_t ci = 0; ci < unproj_components.size(); ++ci) {
                         const auto &usp = unproj_components[ci];
                         wb.local_syn.resize(usp.n_c);
@@ -3771,9 +3826,13 @@ int main(int argc, char **argv) {
                             if (b) sp_any = true;
                         }
                         if (!sp_any) continue;
-                        bool usolved = solve_component_telescope(usp, wb.local_syn, opts, wb);
+                        bool usolved = solve_component_telescope(usp, wb.local_syn, up_opts, wb);
                         comp_solved[ci] = usolved ? 1 : 0;
-                        if (wb.last_s2c_fired || !usolved) {
+                        int comp_mcl = opts.hybrid_mcl_unproj_only ? wb.last_max_cl : std::max(proj_max_cl, wb.last_max_cl);
+                        bool mcl_gate = (!opts.hybrid_mcl_only_nonconv || proj_any_nonconv);
+                        if (wb.last_s2c_fired || !usolved ||
+                            (large_dem && usp.n_c <= opts.hybrid_mcl_max_dets && mcl_gate &&
+                             opts.hybrid_mcl_escalate > 0 && comp_mcl >= opts.hybrid_mcl_escalate)) {
                             comp_nonconv[ci] = 1;
                             unproj_any_hard = true;
                         }
@@ -3839,6 +3898,66 @@ int main(int argc, char **argv) {
                                         }
                                     } else {
                                         ++wb.stat_hy_rej;
+                                    }
+                                    // Trigger v2 Pass 2 widening (strictly >12k DEMs only)
+                                    size_t p2_thresh = (usp.n_c > 40000 && opts.hybrid_p2_pq_thresh_hi > 0)
+                                                           ? opts.hybrid_p2_pq_thresh_hi
+                                                           : opts.hybrid_p2_pq_thresh;
+                                    bool do_p2 = large_dem && usp.n_c > 12000 &&
+                                                 ((p2_thresh > 0 && res.pq_pushed_total >= p2_thresh) ||
+                                                  (opts.hybrid_p2_on_low_conf && res.low_confidence));
+                                    if (do_p2) {
+                                        struct CfgGuard {
+                                            bootloops_tesseract::TesseractCoreConfig &cfg;
+                                            int beam;
+                                            size_t pq;
+                                            size_t n_ord;
+                                            bool climb;
+                                            ~CfgGuard() {
+                                                cfg.det_beam = beam;
+                                                cfg.pqlimit = pq;
+                                                cfg.num_det_orders = n_ord;
+                                                cfg.beam_climbing = climb;
+                                            }
+                                        } guard{tc.config, tc.config.det_beam, tc.config.pqlimit, tc.config.num_det_orders, tc.config.beam_climbing};
+                                        int p2_beam = (usp.n_c > 40000 && opts.hybrid_p2_beam_hi > 0)
+                                                          ? opts.hybrid_p2_beam_hi
+                                                          : opts.hybrid_p2_beam;
+                                        size_t p2_pqlim = (usp.n_c > 40000 && opts.hybrid_p2_pqlimit_hi > 0)
+                                                              ? opts.hybrid_p2_pqlimit_hi
+                                                              : opts.hybrid_p2_pqlimit;
+                                        int p2_ord = (usp.n_c > 40000 && opts.hybrid_p2_orders_hi > 0)
+                                                         ? opts.hybrid_p2_orders_hi
+                                                         : opts.hybrid_p2_orders;
+                                        tc.config.det_beam = p2_beam;
+                                        tc.config.pqlimit = p2_pqlim;
+                                        tc.config.num_det_orders = std::min(tc.detector_orders.size(),
+                                                                            static_cast<size_t>(std::max(1, p2_ord)));
+                                        tc.config.beam_climbing = opts.hybrid_p2_beam_climbing;
+                                        ++wb.stat_hy_ts_p2;
+                                        auto res2 = tc.decode(lit_dets, comp_cost[ci]);
+                                        if (opts.hybrid_log_stage3) {
+                                            std::cerr << "HY_S3_P2 shot=" << wb.stat_shots
+                                                      << " ci=" << ci
+                                                      << " n_lit=" << lit_dets.size()
+                                                      << " bound=" << comp_cost[ci]
+                                                      << " ts_cost=" << res2.total_cost
+                                                      << " low_conf=" << (res2.low_confidence ? 1 : 0)
+                                                      << " pruned=" << (res2.pruned_by_bound ? 1 : 0)
+                                                      << " pq_pushed=" << res2.pq_pushed_total
+                                                      << " n_ts_err=" << res2.predicted_errors.size()
+                                                      << "\n";
+                                        }
+                                        if (!res2.low_confidence && res2.total_cost + 1e-9 < comp_cost[ci]) {
+                                            ++wb.stat_hy_win_p2;
+                                            comp_solved[ci] = 1;
+                                            comp_cost[ci] = res2.total_cost;
+                                            comp_best_e[ci].assign(usp.n_v, 0);
+                                            for (size_t ei : res2.predicted_errors) {
+                                                size_t ov = tc.error_to_orig[ei];
+                                                if (ov < static_cast<size_t>(usp.n_v)) comp_best_e[ci][ov] ^= 1;
+                                            }
+                                        }
                                     }
                                 } catch (const std::bad_alloc &) {
                                     ++wb.stat_hy_oom;
@@ -3916,7 +4035,11 @@ int main(int argc, char **argv) {
                              " t_hw=" + std::to_string(wb.stat_t_hy_win))
                           : std::string(""))
                       << " dec_s=" << dec_s
-                      << " total_s=" << total_s << "\n";
+                      << " total_s=" << total_s;
+            if (wb.stat_hy_ts_p2 > 0) {
+                std::cerr << " hy_ts_p2=" << wb.stat_hy_ts_p2 << " hy_win_p2=" << wb.stat_hy_win_p2;
+            }
+            std::cerr << "\n";
         }
         return 0;
     } catch (const std::exception &ex) {
