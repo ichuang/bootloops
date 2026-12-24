@@ -236,8 +236,8 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
         ),
         (
             "M2_corrupt_detcost_cross_mul",
-            "if (c * static_cast<double>(min_cnt) < min_cost * static_cast<double>(dct.detectors_count)) {",
-            "if (c * static_cast<double>(min_cnt) > min_cost * static_cast<double>(dct.detectors_count)) {",
+            "if (c * static_cast<double>(min_cnt) < min_cost * static_cast<double>(cnt)) {",
+            "if (c * static_cast<double>(min_cnt) > min_cost * static_cast<double>(cnt)) {",
         ),
         (
             "M3_disable_obs_xor",
@@ -300,6 +300,29 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
         # shot 3: {2,3} -> obs=0
         (work / "p9.dets.b8").write_bytes(bytes([0b000011, 0b011100, 0b100000, 0b001100]))
         (work / "p9.obs.b8").write_bytes(bytes([1, 1, 1, 0]))
+        optbc_mechs = []
+        for d in range(10):
+            optbc_mechs.append(["0.01", [d], 1 if d == 0 else 0])
+        for a in range(10):
+            for b in range(a + 1, 10):
+                optbc_mechs.append(["0.004", [a, b], 1 if (a == 0 and b == 1) else 0])
+        for k in range(64):
+            optbc_mechs.append(["0.001", [10 + k], 0])
+            optbc_mechs.append(["0.001", [10 + k, 10 + ((k + 1) % 64)], 0])
+        optbc_mechs.append(["0.02", [0, 2, 4], 1])
+        optbc_mechs.append(["0.02", [1, 2, 3], 0])
+        optbc_mechs.append(["0.02", [3, 4, 5], 0])
+        optbc_mechs.append(["0.015", [5, 6], 1])
+        optbc_mechs.append(["0.002", [5, 6], 0])
+        optbc_dem = work / "optbc.dem.json"
+        optbc_dem.write_text(json.dumps({"format": "sparse-v1", "syndrome_format": "sparse-lines", "num_detectors": 74, "num_observables": 1, "mechanisms": optbc_mechs}), encoding="utf-8")
+        nb = (74 + 7) // 8
+        def _mk(ds):
+            v = 0
+            for d in ds: v |= (1 << d)
+            return v.to_bytes(nb, "little")
+        (work / "optbc.dets.b8").write_bytes(_mk([0, 2, 4]) + _mk([5, 6]) + _mk([0, 1, 2, 3, 4]))
+        (work / "optbc.obs.b8").write_bytes(bytes([1, 1, 1]))
 
         for name, target, repl in mutations:
             assert target in orig_hpp, f"Target not found for {name}"
@@ -336,6 +359,18 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
                 d2 = json.loads(r2.stdout)
                 if d2["errors_strict"] != 0:
                     killed, reason = True, f"ml_errors_{mode}_{d2['errors_strict']}"
+                    break
+                r3 = subprocess.run(
+                    [str(mbin), "--dem-json", str(optbc_dem), "--dets-b8", str(work / "optbc.dets.b8"),
+                     "--obs-b8", str(work / "optbc.obs.b8"), "--mode", mode, "--orders", "1", "--beam", "1"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                if r3.returncode != 0:
+                    killed, reason = True, f"optbc_crash_{mode}"
+                    break
+                d3 = json.loads(r3.stdout)
+                if d3["errors_strict"] != 0:
+                    killed, reason = True, f"optbc_errors_{mode}_{d3['errors_strict']}"
                     break
             results.append({"mutation": name, "killed": killed, "reason": reason})
     finally:
