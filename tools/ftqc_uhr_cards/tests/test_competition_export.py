@@ -38,6 +38,10 @@ COMP_DIR = _find_comp_dir()
 if str(COMP_DIR) not in sys.path:
     sys.path.insert(0, str(COMP_DIR))
 
+if not (COMP_DIR / "verify_card.py").is_file():
+    import unittest
+
+    raise unittest.SkipTest("needs the competition checkout (set UHR_COMP_V2_DIR)")
 import verify_card  # noqa: E402
 from verifier.backward_sweep import backward_sweep  # noqa: E402
 from verifier.card_parser import build_noisy_and_noiseless_ops, parse_card_circuit  # noqa: E402

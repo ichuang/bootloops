@@ -29,6 +29,7 @@ from ftqc_compose.rs_over_bb_gates import (
     verify_bb_fold_h_outer_code,
     verify_lg1_transfer,
 )
+from ftqc.testing import needs_certificates
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PARENT_ROOT = Path(__file__).resolve().parents[3]
@@ -48,6 +49,7 @@ def _find_cert_root() -> Path:
     )
 
 
+@needs_certificates
 class TestRSOverBBGates(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

@@ -16,6 +16,7 @@ from ftqc.registry import registry_scope
 from ftqc_compose.__main__ import evaluate
 from ftqc_compose.rs_over_bb import design_rs_over_bb_for_problem
 from ftqc_compose.rs_over_bb_bicycle import verify_mode_b_bicycle
+from ftqc.testing import needs_certificates
 
 
 def _load_judge():
@@ -28,6 +29,7 @@ def _load_judge():
     return mod
 
 
+@needs_certificates
 class TestRSOverBB(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

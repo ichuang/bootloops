@@ -2,6 +2,7 @@
 
 import ast
 import json
+import tempfile
 import os
 import unittest
 from pathlib import Path
@@ -91,9 +92,9 @@ class LPUControlC2Tests(unittest.TestCase):
         self.assertEqual(c["v_bell_each_deg"], 5)
 
     def test_perm_card_to_yoder_matches_g0(self):
-        g0_path = Path("/Users/ike/work/ibg1/g0_code_identity.json")
+        g0_path = Path(os.environ.get("IBG1_G0_PATH", "g0_code_identity.json"))
         if not g0_path.exists():
-            self.skipTest("g0_code_identity.json not found")
+            self.skipTest("needs g0_code_identity.json (set IBG1_G0_PATH)")
         g0 = json.loads(g0_path.read_text())
         self.assertEqual(perm_card_to_yoder("gross"), g0["bb144"]["perm_card_to_yoder"])
         self.assertEqual(perm_card_to_yoder("two_gross"), g0["bb288"]["perm_card_to_yoder"])
@@ -255,12 +256,10 @@ class ProbeAndPhenomTests(unittest.TestCase):
             verify_phenom_witness(
                 spec["time_like"]["M"], spec["time_like"]["q_list"][0], (lpu.code.hx[0], 0)
             )
-        # Export LP file into remote tmp dir (never /tmp)
-        tmp_dir = Path("/Users/ike/work/ibg1/tmp")
-        tmp_dir.mkdir(parents=True, exist_ok=True)
-        lp_path = tmp_dir / "test_gross_x1_t.lp"
-        write_lp_file(spec["n"], spec["time_like"]["M"], spec["time_like"]["q_list"][0], lp_path)
-        text = lp_path.read_text()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            lp_path = Path(tmp_dir) / "test_gross_x1_t.lp"
+            write_lp_file(spec["n"], spec["time_like"]["M"], spec["time_like"]["q_list"][0], lp_path)
+            text = lp_path.read_text()
         self.assertIn("Minimize", text)
         self.assertIn("q_anti:", text)
         self.assertIn("End", text)

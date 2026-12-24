@@ -11,6 +11,7 @@ Zero IEEE-754 floats and zero `ast.Div` (`/`).
 from __future__ import annotations
 
 import os
+import shutil
 import platform
 import subprocess
 import tempfile
@@ -25,7 +26,7 @@ from ftqc_extractors import extractor as ftqc_ext
 from .codes import CyclicHGPCode, bits
 from .extractor_builder import FullExtractor
 
-DEFAULT_CADICAL = os.path.expanduser("~/.local/bin/cadical")
+DEFAULT_CADICAL = os.environ.get("FTQC_CODES_CADICAL") or shutil.which("cadical") or os.path.expanduser("~/.local/bin/cadical")
 
 
 def _all_nonzero_codewords(basis: list[int]) -> list[int]:

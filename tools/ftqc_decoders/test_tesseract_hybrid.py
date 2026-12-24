@@ -11,6 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from ftqc.testing import needs_compiler
+
 ACCEL_DIR = Path(__file__).resolve().parent / "accel"
 
 
@@ -70,6 +72,7 @@ def _make_two_sector_y_dem(path: Path) -> None:
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
+@needs_compiler
 class TestTesseractHybrid(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:

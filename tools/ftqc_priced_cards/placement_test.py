@@ -61,7 +61,13 @@ def _reject(args, words, **kwargs):
 
 
 def run():
-    from verifier.program_timeline import audit_program_timeline
+    try:
+        from verifier.program_timeline import audit_program_timeline
+    except ModuleNotFoundError as exc:
+        if exc.name != "verifier":
+            raise
+        print("placement_test SKIP: needs the competition checkout on PYTHONPATH")
+        return
 
     for contract, tile in (("free", 0), ("grid", 3)):
         comp, dag, high, low, via = args = _fixture(contract)
