@@ -133,7 +133,7 @@ class TestProofreader(unittest.TestCase):
         self.assertIn("opin_runs=3", err_ok)
         self.assertIn("vpin_runs=12", err_ok)
         self.assertIn("win_runs=3", err_ok)
-        self.assertIn("var_runs=3", err_ok)
+        self.assertIn("var_runs=6", err_ok)
         self.assertIn("win_skip=0", err_ok)
         self.assertIn("opin_drop=0", err_ok)
 
@@ -157,7 +157,7 @@ class TestProofreader(unittest.TestCase):
         X = [[rng.randint(-50, 50) for _ in range(20)] for _ in range(120)]
         y = [1 if (x[0] > 0 and x[6] > 5) else 0 for x in X]
         clf = train_boosted_int_classifier(X, y, name="trig", n_trees=6, max_depth=3, min_leaf=4)
-        reg = train_boosted_int_regressor(X, [float(v) for v in y], name="rank", n_trees=4, max_depth=2, min_leaf=4)
+        reg = train_boosted_int_regressor(X, [int(v) for v in y], name="rank", n_trees=4, max_depth=2, min_leaf=4)
         hdr, sha = export_models_cpp_header([clf, reg], {"seed": 2600002, "n": len(X)})
         self.assertEqual(len(sha), 64)
         hdr_path = self.tmp_root / "test_model.hpp"

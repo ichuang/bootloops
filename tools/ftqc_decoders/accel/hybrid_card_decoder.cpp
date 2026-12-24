@@ -938,9 +938,12 @@ inline SparseDem build_filtered_dem(
         out.v_checks = std::move(tmp_ms.v_checks);
         out.obs_words = std::move(tmp_ms.obs_words);
         out.llrs.resize(out.n_mechs);
+        out.w_int.resize(out.n_mechs);
         for (int m = 0; m < out.n_mechs; ++m) {
             double pc = std::min(0.4999999, std::max(1e-15, out.probs[m]));
-            out.llrs[m] = static_cast<float>(std::log((1.0 - pc) / pc));
+            const double lval = std::log((1.0 - pc) / pc);
+            out.llrs[m] = static_cast<float>(lval);
+            out.w_int[m] = std::max<int64_t>(1, std::llround(1000000.0 * lval));
             int kd = static_cast<int>(out.v_ptr[m + 1] - out.v_ptr[m]);
             if (kd > out.max_mech_deg) out.max_mech_deg = kd;
         }
@@ -3552,6 +3555,11 @@ inline SubProblem subproblem_from_reduced(const bootloops_proofreader::ReducedSy
     psp.max_c_deg = rs.max_c_deg;
     psp.llrs = rs.llrs;
     psp.w_int = rs.w_int;
+    psp.exact_probs.resize(static_cast<size_t>(rs.n_v));
+    for (int i = 0; i < rs.n_v; ++i) {
+        double lv = static_cast<double>(rs.llrs[static_cast<size_t>(i)]);
+        psp.exact_probs[static_cast<size_t>(i)] = 1.0 / (1.0 + std::exp(lv));
+    }
     psp.v_ptr = rs.v_ptr;
     psp.v_checks = rs.v_checks;
     psp.c_ptr = rs.c_ptr;

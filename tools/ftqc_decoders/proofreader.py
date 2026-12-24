@@ -1,20 +1,17 @@
 """Offline trainer, counterfactual labeller, and zero-float C++ integer-tree exporter
 for BootLoops Proofreader (`tools/ftqc_decoders/accel/proofreader.hpp`).
 
-Offline training (floating-point allowed during optimization) exports purely integer
-(`int64_t`) decision trees and gradient-boosted integer tree ensembles whose C++
-evaluation uses zero IEEE-754 floating-point operations and passes the C4 Step-0
-UB-free validator (WF-1..WF-5).
-
-Not imported in any certified receipt-verification path.
+Uses strictly exact integer and Decimal arithmetic (zero IEEE-754 floats) throughout
+training, validation, and C++17 code generation. Exported `int64_t` decision trees
+pass the C4 Step-0 UB-free validator (WF-1..WF-5) in `proofreader.hpp`.
 """
 from __future__ import annotations
 
 import hashlib
 import json
-import math
 from dataclasses import dataclass
-from pathlib import Path
+from decimal import Decimal, localcontext
+from fractions import Fraction
 from typing import Any, Dict, List, Sequence, Tuple
 
 NUM_SHOT_FEATURES = 20
@@ -43,6 +40,42 @@ FEATURE_NAMES: Tuple[str, ...] = (
 
 INT64_MIN = -(1 << 63)
 INT64_MAX = (1 << 63) - 1
+_PROB_SCALE = 10_000
+
+
+def _to_int_scaled(val: Any, scale: int) -> int:
+    if isinstance(val, int):
+        return val * scale
+    if isinstance(val, Fraction):
+        num = val.numerator * scale
+        den = val.denominator
+        if num >= 0:
+            return (num + den // 2) // den
+        return -((-num + den // 2) // den)
+    d = Decimal(str(val)) * Decimal(scale)
+    return int(d.to_integral_value())
+
+
+def _sigmoid_scaled(z_scaled: int, scale: int) -> int:
+    """Exact Decimal sigmoid(z_scaled / scale) quantized to [1, _PROB_SCALE - 1]."""
+    z_clamped = max(-20 * scale, min(20 * scale, z_scaled))
+    with localcontext() as ctx:
+        ctx.prec = 28
+        z_dec = Decimal(z_clamped) / Decimal(scale)
+        p_dec = Decimal(1) / (Decimal(1) + (-z_dec).exp())
+        p_int = int((p_dec * Decimal(_PROB_SCALE)).to_integral_value())
+    return max(1, min(_PROB_SCALE - 1, p_int))
+
+
+def _logit_scaled(pos_w: int, neg_w: int, scale: int) -> int:
+    """Exact Decimal log(pos_w / neg_w) * scale."""
+    tot = max(1, pos_w + neg_w)
+    num = max(1, min(tot - 1, pos_w))
+    den = max(1, tot - num)
+    with localcontext() as ctx:
+        ctx.prec = 28
+        r = (Decimal(num) / Decimal(den)).ln()
+        return int((r * Decimal(scale)).to_integral_value())
 
 
 @dataclass(frozen=True)
@@ -123,39 +156,48 @@ class IntTreeEnsemble:
         return [self.predict_one(x) for x in X]
 
 
+def _div_round_int(num: int, den: int) -> int:
+    if den <= 0:
+        return 0
+    if num >= 0:
+        return (num + den // 2) // den
+    return -((-num + den // 2) // den)
+
+
 def _fit_regression_tree(
     X: Sequence[Sequence[int]],
-    grads: Sequence[float],
-    hess: Sequence[float],
+    grads: Sequence[int],
+    hess: Sequence[int],
     max_depth: int,
     min_leaf: int,
-    l2_reg: float,
-    scale: int,
+    l2_reg_int: int,
+    eff_scale: int,
     nodes_out: List[IntTreeNode],
     sample_idxs: List[int],
     depth: int = 0,
 ) -> int:
-    """Deterministic CART tree fitting over integer features with exact integer thresholds."""
+    """Deterministic exact-integer CART tree fitting with exact cross-multiplied gain."""
     g_sum = sum(grads[i] for i in sample_idxs)
     h_sum = sum(hess[i] for i in sample_idxs)
-    leaf_float = -g_sum / (h_sum + l2_reg) if (h_sum + l2_reg) > 1e-12 else 0.0
-    leaf_int = int(round(leaf_float * scale))
+    denom_p = h_sum + l2_reg_int
+    leaf_int = _div_round_int(-g_sum * eff_scale, denom_p) if denom_p > 0 else 0
 
-    if depth >= max_depth or len(sample_idxs) < 2 * min_leaf:
+    if depth >= max_depth or len(sample_idxs) < 2 * min_leaf or denom_p <= 0:
         idx = len(nodes_out)
         nodes_out.append(IntTreeNode(-1, 0, -1, -1, leaf_int))
         return idx
 
     n_feats = len(X[0])
-    parent_gain = (g_sum * g_sum) / (h_sum + l2_reg) if (h_sum + l2_reg) > 1e-12 else 0.0
-    best_gain = 1e-9
+    # Maximize g_l^2 / (h_l + lam) + g_r^2 / (h_r + lam) > g_sum^2 / (h_sum + lam)
+    best_num = g_sum * g_sum
+    best_den = denom_p
     best_feat = -1
     best_thr = 0
 
     for fj in range(n_feats):
         pairs = sorted((int(X[i][fj]), i) for i in sample_idxs)
-        g_l = 0.0
-        h_l = 0.0
+        g_l = 0
+        h_l = 0
         n_l = 0
         n_tot = len(pairs)
         for k in range(n_tot - 1):
@@ -171,15 +213,14 @@ def _fit_regression_tree(
                 continue
             g_r = g_sum - g_l
             h_r = h_sum - h_l
-            gain = (
-                (g_l * g_l) / (h_l + l2_reg)
-                + (g_r * g_r) / (h_r + l2_reg)
-                - parent_gain
-            )
-            if gain > best_gain:
-                best_gain = gain
+            dl = h_l + l2_reg_int
+            dr = h_r + l2_reg_int
+            cand_num = g_l * g_l * dr + g_r * g_r * dl
+            cand_den = dl * dr
+            if cand_num * best_den > best_num * cand_den:
+                best_num = cand_num
+                best_den = cand_den
                 best_feat = fj
-                # Exact integer midpoint threshold (val_k <= thr < val_next)
                 best_thr = (val_k + val_next) // 2
 
     if best_feat < 0:
@@ -197,10 +238,10 @@ def _fit_regression_tree(
     my_idx = len(nodes_out)
     nodes_out.append(IntTreeNode(best_feat, best_thr, -1, -1, 0))
     l_child = _fit_regression_tree(
-        X, grads, hess, max_depth, min_leaf, l2_reg, scale, nodes_out, left_idxs, depth + 1
+        X, grads, hess, max_depth, min_leaf, l2_reg_int, eff_scale, nodes_out, left_idxs, depth + 1
     )
     r_child = _fit_regression_tree(
-        X, grads, hess, max_depth, min_leaf, l2_reg, scale, nodes_out, right_idxs, depth + 1
+        X, grads, hess, max_depth, min_leaf, l2_reg_int, eff_scale, nodes_out, right_idxs, depth + 1
     )
     nodes_out[my_idx] = IntTreeNode(best_feat, best_thr, l_child, r_child, 0)
     return my_idx
@@ -209,31 +250,33 @@ def _fit_regression_tree(
 def train_boosted_int_classifier(
     X: Sequence[Sequence[int]],
     y: Sequence[int],
-    sample_weights: Sequence[float] | None = None,
+    sample_weights: Sequence[Any] | None = None,
     *,
     name: str = "trigger",
     manifest_sha256: str = "",
     n_trees: int = 16,
     max_depth: int = 3,
     min_leaf: int = 10,
-    lr: float = 0.25,
-    l2_reg: float = 1.0,
+    lr: Fraction | int | str = Fraction(1, 4),
+    l2_reg: Fraction | int | str = 1,
     scale: int = 10_000,
 ) -> IntTreeEnsemble:
-    """Train a deterministic gradient-boosted binary logistic ensemble exported as pure int64_t trees.
+    """Train a deterministic exact-integer gradient-boosted binary logistic ensemble.
 
-    Positive score (`predict_one(x) > 0`) predicts class 1.
+    Positive score (`predict_one(x) > 0`) predicts class 1. Zero IEEE-754 floats.
     """
     n = len(X)
     if n == 0:
         raise ValueError("Empty training set")
     n_feats = len(X[0])
-    sw = list(sample_weights) if sample_weights is not None else [1.0] * n
+    sw = [_to_int_scaled(w, 100) for w in sample_weights] if sample_weights is not None else [100] * n
     pos_w = sum(sw[i] for i in range(n) if y[i])
     neg_w = sum(sw[i] for i in range(n) if not y[i])
-    p0 = min(0.999, max(0.001, pos_w / max(1e-12, pos_w + neg_w)))
-    bias_f = math.log(p0 / (1.0 - p0))
-    bias_int = int(round(bias_f * scale))
+    bias_int = _logit_scaled(pos_w, neg_w, scale)
+
+    lr_frac = Fraction(str(lr))
+    eff_scale = max(1, _div_round_int(lr_frac.numerator * scale, lr_frac.denominator))
+    l2_int = max(1, _to_int_scaled(l2_reg, 100 * _PROB_SCALE))
 
     preds_int = [bias_int] * n
     nodes: List[IntTreeNode] = []
@@ -241,22 +284,21 @@ def train_boosted_int_classifier(
     all_idxs = list(range(n))
 
     for _t in range(n_trees):
-        grads = []
-        hess = []
+        grads: List[int] = []
+        hess: List[int] = []
         for i in range(n):
-            z = max(-20.0, min(20.0, preds_int[i] / float(scale)))
-            prob = 1.0 / (1.0 + math.exp(-z))
+            p_int = _sigmoid_scaled(preds_int[i], scale)
             w = sw[i]
-            grads.append(w * (prob - float(y[i])))
-            hess.append(w * max(1e-6, prob * (1.0 - prob)))
+            # grad scaled by 100 * _PROB_SCALE; hess scaled by 100 * _PROB_SCALE
+            g_i = w * (p_int - (_PROB_SCALE if y[i] else 0))
+            h_i = max(1, (w * p_int * (_PROB_SCALE - p_int)) // _PROB_SCALE)
+            grads.append(g_i)
+            hess.append(h_i)
 
-        # Fit scaled leaf step with learning rate baked into scale
-        eff_scale = max(1, int(round(lr * scale)))
         root = _fit_regression_tree(
-            X, grads, hess, max_depth, min_leaf, l2_reg, eff_scale, nodes, all_idxs, 0
+            X, grads, hess, max_depth, min_leaf, l2_int, eff_scale, nodes, all_idxs, 0
         )
         roots.append(root)
-        # Update exact integer predictions using the ACTUAL quantized tree!
         for i in range(n):
             u = root
             while True:
@@ -280,27 +322,31 @@ def train_boosted_int_classifier(
 
 def train_boosted_int_regressor(
     X: Sequence[Sequence[int]],
-    y_val: Sequence[float],
-    sample_weights: Sequence[float] | None = None,
+    y_val: Sequence[Any],
+    sample_weights: Sequence[Any] | None = None,
     *,
     name: str = "ranker",
     manifest_sha256: str = "",
     n_trees: int = 12,
     max_depth: int = 3,
     min_leaf: int = 8,
-    lr: float = 0.25,
-    l2_reg: float = 1.0,
+    lr: Fraction | int | str = Fraction(1, 4),
+    l2_reg: Fraction | int | str = 1,
     scale: int = 10_000,
 ) -> IntTreeEnsemble:
-    """Train a deterministic squared-error boosted integer tree ensemble (for proposal ranking)."""
+    """Train a deterministic exact-integer squared-error boosted tree ensemble."""
     n = len(X)
     if n == 0:
         raise ValueError("Empty training set")
     n_feats = len(X[0])
-    sw = list(sample_weights) if sample_weights is not None else [1.0] * n
-    w_tot = max(1e-12, sum(sw))
-    mean_y = sum(sw[i] * y_val[i] for i in range(n)) / w_tot
-    bias_int = int(round(mean_y * scale))
+    sw = [_to_int_scaled(w, 100) for w in sample_weights] if sample_weights is not None else [100] * n
+    yv = [_to_int_scaled(v, scale) for v in y_val]
+    w_tot = max(1, sum(sw))
+    bias_int = _div_round_int(sum(sw[i] * yv[i] for i in range(n)), w_tot)
+
+    lr_frac = Fraction(str(lr))
+    eff_scale = max(1, _div_round_int(lr_frac.numerator * scale, lr_frac.denominator))
+    l2_int = max(1, _to_int_scaled(l2_reg, 100 * scale))
 
     preds_int = [bias_int] * n
     nodes: List[IntTreeNode] = []
@@ -308,11 +354,10 @@ def train_boosted_int_regressor(
     all_idxs = list(range(n))
 
     for _t in range(n_trees):
-        grads = [sw[i] * ((preds_int[i] / float(scale)) - y_val[i]) for i in range(n)]
-        hess = [sw[i] for i in range(n)]
-        eff_scale = max(1, int(round(lr * scale)))
+        grads = [sw[i] * (preds_int[i] - yv[i]) for i in range(n)]
+        hess = [sw[i] * scale for i in range(n)]
         root = _fit_regression_tree(
-            X, grads, hess, max_depth, min_leaf, l2_reg, eff_scale, nodes, all_idxs, 0
+            X, grads, hess, max_depth, min_leaf, l2_int, eff_scale, nodes, all_idxs, 0
         )
         roots.append(root)
         for i in range(n):
@@ -349,7 +394,7 @@ def export_models_cpp_header(
     manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
 
     lines: List[str] = [
-        f"// Auto-generated zero-float integer decision tree model for BootLoops Proofreader.",
+        "// Auto-generated zero-float integer decision tree model for BootLoops Proofreader.",
         f"// Training manifest SHA-256: {manifest_sha}",
         f"#ifndef {header_guard}",
         f"#define {header_guard}",

@@ -730,6 +730,27 @@ x86_64/arm64 determinism (`P5`). Controlled via environment variables `UHR_HYBRI
 
 **Trigger v2 defaults (HGP11, strictly gated on `filtered.n_dets > 12000` / `usp.n_c > 12000`):** `M6` (`12000 < n_c <= 40000`) enables always-on unprojected rescue (guarded by `!opts.use_dmem` so `dmem_relay_*` presets remain invariant), `s0_legs=2`, `unproj_legs=0(8)`, `mcl_escalate=39` (`mcl_only_nonconv=1`), and Pass-2 `pq_thresh=1e6`, `beam=20`, `pq_limit=5e5`, `orders=16`, `beam_climbing=1`, `on_low_conf=1`. `Z6` (`n_c > 40000`) sets Pass-2 `pq_thresh_hi=1.75e6`, `beam_hi=22`, `pq_limit_hi=7e5`, `orders_hi=16` while keeping `mcl` and `unproj_legs` capped at `40000` detectors. `hy_ts_p2` is emitted in `TELE_STATS` only when non-zero; DEMs with `<= 12000` detectors remain bit-exact with `81b7989`.
 
+### Proofreader Verified-Proposal Stage (`accel/proofreader.hpp`, `proofreader.py`, `test_proofreader.py`)
+
+Opt-in verified-proposal Stage 2 (`UHR_PROOFREAD_ENABLE=1`, default `0` = bit-identical to
+`origin/ftqc_integration`) wired into `accel/hybrid_card_decoder.cpp`:
+
+- **C1 Exact Integer Arbiter (`ExactArbiter`):** verifies exact GF(2) parity on the unfiltered,
+  unprojected sector DEM and strictly lower exact integer DEM cost (`cand_cost + min_margin < best_cost`)
+  with load-time UB-free overflow checks (`W_j >= 1`, `sum(W_j) <= INT64_MAX`).
+- **C2 Dominance (`V3`):** combines bounded BP-OSD, Chase V-pins (`V2`), serial DMem-Relay,
+  margin-guarded O-pin (`UHR_PROOFREAD_V3_OPIN_MARGIN`, default `10000000`), symmetric horizon-2
+  window cleanup on coset-flipping winners, and an anchored `VW(s, c0)` window proposal whenever
+  `vw_trigger` fires, guaranteeing `K(V3) <= K(VW) <= K(c0)`.
+- **C3 Exact Pinning (`build_pinned_system`):** O-pin (observable row exempt from `dense_row_limit`)
+  and V-pin (`P1 cap P0 = empty` conflict guard and degree-0 UNSAT guard).
+- **C4 Zero-Float Integer Trees (`proofreader.py` / `validate_int_tree_model`):** deterministic
+  exact-integer gradient-boosted tree trainer and C++17 header exporter with Step-0 UB-free
+  acyclicity, bounds, and cumulative L1 overflow validation (`WF-1..WF-5`).
+- Controlled via `UHR_PROOFREAD_ENABLE` (default `0`), `UHR_PROOFREAD_ARM` (`V1|V2|VW|VAR|V3`),
+  `UHR_PROOFREAD_VPIN_M`, `UHR_PROOFREAD_OPIN_LEGS`, `UHR_PROOFREAD_VPIN_LEGS`,
+  `UHR_PROOFREAD_V3_OPIN_MARGIN`, `UHR_PROOFREAD_TRIG_MIN_CL`, and `UHR_PROOFREAD_STATS`.
+
 ## Modules
 
 Test modules and `__init__.py` files are not listed.
@@ -759,6 +780,7 @@ Test modules and `__init__.py` files are not listed.
 - `open_ilp.py`: minimum-weight decoding through HiGHS or OR-Tools (optional)
 - `orbit_pilot.py`: sampling plans and margins for cluster surveys too large to enumerate
 - `polynomial_symbols.py`: symbol error and erasure decoder, and its bound
+- `proofreader.py`: zero-float offline integer-tree trainer and C++17 model exporter for the Proofreader verified-proposal stage
 - `relay_bp.py`: relay belief propagation with disordered memory
 - `sat_mwd.py`: minimum-weight decoder with an LRAT-checked optimality proof (needs CaDiCaL above weight one)
 - `selftest.py`: the test battery
@@ -776,5 +798,6 @@ Test modules and `__init__.py` files are not listed.
 - `accel/orbit_cluster_enum.cpp`: optional C++ cluster enumeration (needs a compiler)
 - `accel/relay_bp_exact.cpp`: optional C++ relay belief propagation (needs a compiler)
 - `accel/hybrid_card_decoder.cpp`: optional C++ decoder for competition cards; not a source of certificates (needs a compiler)
+- `accel/proofreader.hpp`: zero-dependency C++17 Proofreader verified-proposal stage (ExactArbiter, O-pin/V-pin reductions, anchored window extractor, zero-float int64 tree evaluator; default OFF)
 - `accel/tesseract_core.hpp`: C++ hypergraph search decoder used by the hybrid decoder
 - `accel/tesseract_core_cli.cpp`: command line for that search decoder (needs a compiler)
