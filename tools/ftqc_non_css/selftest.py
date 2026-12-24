@@ -825,7 +825,7 @@ def main() -> int:
     check_p8_ancilla_factory_and_stage1_fixtures()
     check_p8_uhr_d2_e3()
     check_p9_bundle_dem_defects()
-    if os.access(Path(__file__).resolve().parent / "accel" / "symplectic_cluster_enum", os.X_OK):
+    if os.access(Path(__file__).resolve().with_name("accel").joinpath("symplectic_cluster_enum"), os.X_OK):
         check_p9_symplectic_cluster_and_two_round()
     else:
         _skip("p9_symplectic_cluster_and_two_round", "needs the compiled helper accel/symplectic_cluster_enum")
