@@ -24,7 +24,7 @@ something else, what its output means, and what to check before you believe it.
 | **Codes and circuits** | | |
 | find or prove the distance of a CSS code, or build a known code | `ftqc_codes` | [guide](ftqc_codes/GUIDE.md) |
 | name the logical qubits of a code, or check what a symmetry or transversal gate does to them | `ftqc_codes` | [guide](ftqc_codes/GUIDE.md) |
-| prove a distance or a failure bound for a non-CSS code of any size, or for a code of rate near one half with 1,000 or more qubits | `ftqc_non_css` | [guide](ftqc_non_css/GUIDE.md) |
+| prove a distance or a failure bound for a non-CSS code; or for any code of rate near one half with 1,000 or more qubits | `ftqc_non_css` | [guide](ftqc_non_css/GUIDE.md) |
 | find the smallest set of faults that defeats one gadget or a few rounds of syndrome extraction | `ftqc_faults` | [guide](ftqc_faults/GUIDE.md) |
 | show that two circuits respond to faults in the same way | `ftqc_faults` | [guide](ftqc_faults/GUIDE.md) |
 | bound the fault distance of a large Stim circuit (10,000 or more detectors) with external solvers | `ftqc_distance` | [guide](ftqc_distance/GUIDE.md) |
