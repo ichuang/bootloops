@@ -14,6 +14,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ._forward import resolve
+
 TOOLS_ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = TOOLS_ROOT.parent
 
@@ -92,8 +94,8 @@ def read_bootloops_version() -> str:
 
 @lru_cache(maxsize=32)
 def compute_package_source_sha256(pkg_name: str) -> str:
-    """Deterministic SHA-256 over all `.py` files inside `tools/<pkg_name>/`."""
-    pkg_root = TOOLS_ROOT / pkg_name
+    """Deterministic SHA-256 over all `.py` files of a package or `package.subpackage`; an old name means the new place."""
+    pkg_root = TOOLS_ROOT / (resolve(pkg_name) or pkg_name).replace(".", "/")
     if not pkg_root.is_dir():
         return ""
     h = hashlib.sha256()
