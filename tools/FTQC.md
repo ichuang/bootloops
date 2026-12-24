@@ -24,7 +24,7 @@ something else, what its output means, and what to check before you believe it.
 | **Codes and circuits** | | |
 | find or prove the distance of a CSS code, or build a known code | `ftqc_codes` | [guide](ftqc_codes/GUIDE.md) |
 | name the logical qubits of a code, or check what a symmetry or transversal gate does to them | `ftqc_codes` | [guide](ftqc_codes/GUIDE.md) |
-| prove a distance or a failure bound for a non-CSS code, or for a code of rate near one half with 1,000 or more qubits | `ftqc_non_css` | [guide](ftqc_non_css/GUIDE.md) |
+| prove a distance or a failure bound for a non-CSS code of any size, or for a code of rate near one half with 1,000 or more qubits | `ftqc_non_css` | [guide](ftqc_non_css/GUIDE.md) |
 | find the smallest set of faults that defeats one gadget or a few rounds of syndrome extraction | `ftqc_faults` | [guide](ftqc_faults/GUIDE.md) |
 | show that two circuits respond to faults in the same way | `ftqc_faults` | [guide](ftqc_faults/GUIDE.md) |
 | bound the fault distance of a large Stim circuit (10,000 or more detectors) with external solvers | `ftqc_distance` | [guide](ftqc_distance/GUIDE.md) |
@@ -35,7 +35,7 @@ something else, what its output means, and what to check before you believe it.
 | **Logical operations** | | |
 | check that a gadget with its decoder is fault tolerant for every encoded input | `ftqc_gadgets` | [guide](ftqc_gadgets/GUIDE.md) |
 | check a logical measurement, lattice surgery or an extractor attached to a memory | `ftqc_extractors` | [guide](ftqc_extractors/GUIDE.md) |
-| design a measurement gadget inside a bivariate bicycle code block | `ftqc_extractors` (`inblock`) | [guide](ftqc_extractors/GUIDE.md) |
+| design a measurement gadget inside a bivariate bicycle code block, such as the gross code | `ftqc_extractors` (`inblock`) | [guide](ftqc_extractors/GUIDE.md) |
 | get a non-Clifford gate on a high-rate block by code symmetry, injection or transversal CCZ | `ftqc_uhr_gadgets` | [guide](ftqc_uhr_gadgets/GUIDE.md) |
 | **Magic states** | | |
 | find the output error, acceptance rate and size of a distillation or cultivation protocol | `ftqc_magic` | [guide](ftqc_magic/GUIDE.md) |
