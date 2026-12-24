@@ -1,6 +1,6 @@
 """Price reserved data/cat capacity, feedback and the ideal services of a staged study."""
 
-from ftqc_compose.staged import program
+from ftqc_gadgets.staged_program import program
 
 
 def price(study, reaction_ticks, terminal_wire_ticks, seed_wire_ticks):

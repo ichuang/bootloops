@@ -36,9 +36,9 @@ upward, the acceptance probability downward.
 """
 from fractions import Fraction
 
-from .stochastic import probability
-from .supports import fields
-from .tails import SIG, binomial_tail, sci, up
+from ftqc.exact import probability
+from ftqc.exact import fields
+from ftqc.exact import SIG, binomial_tail, sci, up
 
 MAX_MODES = 16
 

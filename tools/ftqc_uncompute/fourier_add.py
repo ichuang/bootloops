@@ -2,8 +2,8 @@
 
 from fractions import Fraction
 
-from ftqc_compose.stochastic import probability
-from ftqc_compose.supports import fields
+from ftqc.exact import probability
+from ftqc.exact import fields
 
 PI_UPPER = Fraction(22, 7)
 PI_LOWER = Fraction(333, 106)

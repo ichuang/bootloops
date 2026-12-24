@@ -14,6 +14,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from ._forward import resolve
+
 TOOLS_ROOT = Path(__file__).resolve().parent.parent
 REPO_ROOT = TOOLS_ROOT.parent
 
@@ -92,8 +94,8 @@ def read_bootloops_version() -> str:
 
 @lru_cache(maxsize=32)
 def compute_package_source_sha256(pkg_name: str) -> str:
-    """Deterministic SHA-256 over all `.py` files inside `tools/<pkg_name>/`."""
-    pkg_root = TOOLS_ROOT / pkg_name
+    """Deterministic SHA-256 over all `.py` files of a package or `package.subpackage`; an old name means the new place."""
+    pkg_root = TOOLS_ROOT / (resolve(pkg_name) or pkg_name).replace(".", "/")
     if not pkg_root.is_dir():
         return ""
     h = hashlib.sha256()
@@ -174,7 +176,8 @@ def bootloops_provenance(
     """Build deterministic BootLoops provenance metadata for any FTQC receipt."""
     ginfo = _git_info_for_root(str(REPO_ROOT))
     dep_hashes = {}
-    for dep in sorted(set(dependencies)):
+    # The base package holds the exact arithmetic every other package rounds with, so it is always hashed.
+    for dep in sorted(set(dependencies) | {"ftqc"} - {package}):
         sha = compute_package_source_sha256(dep)
         if sha:
             dep_hashes[dep] = sha

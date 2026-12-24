@@ -5,6 +5,10 @@ single-shot decoding, and audited external decoder backends.
 
 from __future__ import annotations
 
+from ftqc import _forward as _forward  # old names of modules that moved
+
+_forward.install()
+
 from .adapters.external_decoders import (
     build_check_matrix_for_external,
     decode_external,
@@ -12,12 +16,7 @@ from .adapters.external_decoders import (
 )
 from .adapters.sinter_bridge import BootLoopsSinterDecoder, CompiledBootLoopsDecoder
 from .bp_osd import DecodeResult, decode_bp_osd
-from .bridges import (
-    GadgetDecoderRuleTable,
-    decode_open_record_probe,
-    estimate_reaction_decoder_latency,
-    with_procedural_decoders,
-)
+from .bridges import GadgetDecoderRuleTable, decode_open_record_probe, estimate_reaction_decoder_latency
 from .certify import SCHEMA, build_receipt, evaluate_study, load_problem_from_spec, verify_receipt
 from .decimal_bounds import RefusalError, fraction_to_outward_strs, parse_exact_probability
 from .dem import (
@@ -200,3 +199,9 @@ __all__ = [
     "verify_receipt",
     "with_procedural_decoders",
 ]
+
+
+def __getattr__(name: str):
+    from ftqc.hooks import service
+
+    return service("moved_name")(__name__, name)

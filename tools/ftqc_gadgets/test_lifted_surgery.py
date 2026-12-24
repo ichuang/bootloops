@@ -2,7 +2,7 @@
 
 import unittest
 
-from ftqc_gadgets import lifted_surgery
+from ftqc_extractors import lifted_surgery
 
 
 class LiftedSurgeryTests(unittest.TestCase):

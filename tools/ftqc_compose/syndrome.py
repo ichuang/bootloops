@@ -2,8 +2,8 @@
 
 from fractions import Fraction
 
-from .stochastic import probability
-from .supports import fields
+from ftqc.exact import probability
+from ftqc.exact import fields
 
 
 def _masks(values, bits):

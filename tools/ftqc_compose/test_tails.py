@@ -5,7 +5,8 @@ from itertools import combinations, product
 
 from . import tails
 from .stochastic import stochastic_result
-from .tails import binomial_tail, cone_bound_result, local_stochastic_tail, mixture_tail, threshold_enumerator, up
+from ftqc.exact import binomial_tail, up
+from .tails import cone_bound_result, local_stochastic_tail, mixture_tail, threshold_enumerator
 
 F = Fraction
 SMALL = {"name": "small", "inputs": ["A", "B"], "outputs": ["A"],

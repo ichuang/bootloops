@@ -10,10 +10,10 @@ from ftqc_codes.gf2 import supp
 from ftqc_extractors.__main__ import digest
 from ftqc_extractors.bicycle import layout, mapping, native, combine
 from ftqc_extractors.injection import logicals
-from ftqc_gadgets.bicycle_ports import generators, route, meter, verify_meter
+from ftqc_extractors.bicycle_ports import generators, route, meter, verify_meter
 from .insitu import factory
 from .pivot import ideal_table
-from .supports import fields
+from ftqc.exact import fields
 
 STAR = 319
 FIRST_SOURCE = 320

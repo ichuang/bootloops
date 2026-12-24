@@ -5,7 +5,7 @@ from math import isqrt
 
 from ftqc_codes.polynomial_digit import polynomial_digit
 from ftqc_codes.gf2 import dot, rank, nullspace, Echelon
-from ftqc_compose.tails import binomial_tail, up
+from ftqc.exact import binomial_tail, up
 
 
 def symbol_profile(bits, name):

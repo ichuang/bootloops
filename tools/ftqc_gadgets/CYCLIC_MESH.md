@@ -52,7 +52,7 @@ three CX gates. A rectangle of W columns by H rows therefore costs
 D = 3(W+H) ticks for every s. With A = WH sites and M SWAPs it uses 3M
 CXs, AD−6M idles, and AD−3M elementary locations. A backwards cone on one
 output rail contains one location per tick, by the same complete-SWAP
-argument as in the [three-pass router](CRT_ROTATION.md).
+argument as in the [three-pass router](../ftqc_experimental/gadgets/CRT_ROTATION.md).
 
 ## Replay
 
@@ -88,5 +88,5 @@ hashes, min/max SWAP counts, and numbers of checked columns. To regenerate
 every route and compare the complete receipt, run
 
 ```sh
-PYTHONPATH=tools python3 -m ftqc_gadgets.polynomial_route_audit --verify tools/ftqc_gadgets/examples/polynomial-routes-512.receipt.json
+PYTHONPATH=tools python3 -m ftqc_experimental.gadgets.polynomial_route_audit --verify tools/ftqc_gadgets/examples/polynomial-routes-512.receipt.json
 ```

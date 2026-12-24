@@ -418,7 +418,7 @@ def build_aft_qldpc_gadget_circuit(
 ) -> tuple[Circuit, int, int]:
     """Build correlated CSS qLDPC memory, two-block transversal CNOT, or fold-H circuit."""
     from ftqc_decoders.cluster_cert import build_bb_fold_h_circuit, build_qldpc_memory_circuit
-    from ftqc_compose.qldpc_magic_factories import build_two_block_transversal_cnot_circuit
+    from ftqc_decoders.two_block_cnot import build_two_block_transversal_cnot_circuit
 
     code = load_code(code_name)
     phys_per_block = int(code.n) + len(code.hx) + len(code.hz)

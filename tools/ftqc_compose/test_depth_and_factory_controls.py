@@ -18,7 +18,9 @@ from ftqc_compose import algorithm_cert, lowering_audit
 from ftqc.registry import registry_scope
 from ftqc_compose.__main__ import evaluate, receipt
 from ftqc_compose.algorithm_cert import CERT_SCHEMA_V3, CERT_SCHEMA_V4
-from ftqc_compose import qasm_dag, qldpc_magic_factories, transversal_ccz_verify
+from ftqc_uncompute import qasm_dag
+from ftqc_compose import qldpc_magic_factories
+from ftqc_codes import transversal_ccz_verify
 from ftqc_compose.surface_magic_factory import certify_surface_rm15_factory
 from ftqc_codes import codes as fc_codes
 from ftqc_decoders.cluster_cert import certify_cluster_peierls, problem_from_circuit_for_cluster
@@ -355,8 +357,12 @@ def _build_valid_v4_a1_spec(shas: dict[str, str], *, k_pipe: int = 1, b_pipe: in
 class TestDepthAndFactoryControls(unittest.TestCase):
     def test_p0_ast_zero_float_and_zero_div(self):
         """P0: Zero float literals, float() calls, or ast.Div (`/`) across new v4 modules."""
-        root = Path(__file__).resolve().parent
-        for fname in ("qasm_dag.py", "transversal_ccz_verify.py", "qldpc_magic_factories.py", "lowering_audit.py"):
+        root = Path(__file__).resolve().parents[1]
+        for fname in (
+            "ftqc_uncompute/qasm_dag.py", "ftqc_codes/transversal_ccz_verify.py", "ftqc_magic/tricycle_css.py",
+            "ftqc_decoders/two_block_cnot.py", "ftqc_compose/qldpc_magic_factories.py",
+            "ftqc_compose/lowering_audit.py", "ftqc_compose/schedule_checks.py",
+        ):
             txt = (root / fname).read_text(encoding="utf-8")
             tree = ast.parse(txt, filename=fname)
             floats = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, (float, complex))]

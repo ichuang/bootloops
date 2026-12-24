@@ -126,7 +126,7 @@ def main(argv=None):
                 print(txt)
             return 0
         if args.cmd == "magic-transfer":
-            from .magic_transfer import transfer_receipt
+            from ftqc_extractors.magic_transfer import transfer_receipt
             with open(args.spec) as f:
                 rec = transfer_receipt(json.load(f))
             txt = emit(rec,args.out)
@@ -170,7 +170,7 @@ def main(argv=None):
                 print("verified staged gadget")
                 return 0
             if rec.get("schema") in ("ftqc-gadgets-fresh-transfer-1","ftqc-gadgets-occupied-swap-1"):
-                from .magic_transfer import verify_transfer
+                from ftqc_extractors.magic_transfer import verify_transfer
                 verify_transfer(rec)
                 print("verified magic transfer")
                 return 0

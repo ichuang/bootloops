@@ -16,7 +16,7 @@ from fractions import Fraction
 from typing import Any
 
 from ftqc.provenance import bootloops_provenance, canonical, digest
-from ftqc_compose.tails import SIG, up
+from ftqc.exact import SIG, up
 from ftqc_decoders.decimal_bounds import parse_exact_probability
 from ftqc_decoders.matching_peierls import MatchingGraph, certify_matching_peierls
 from ftqc_faults.audit.circuit import Circuit

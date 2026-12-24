@@ -155,7 +155,7 @@ def certify_code_percolation(
             "noise_rates": {k: p_str_q for k in ("p_2q", "p_1q", "p_idle", "p_prep", "p_meas")},
         }
     else:
-        from ftqc.registry import reconstruct_non_css_model
+        from ftqc_non_css.reconstruct import reconstruct_non_css_model
 
         if roster_name is None:
             raise ValueError("INVALID-ARGS: non-static model_scope or custom noise_rates requires roster code")

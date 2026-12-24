@@ -1,7 +1,78 @@
-# ftqc_faults.audit — GUIDE
+# ftqc_faults.audit guide
 
 This engine is part of [ftqc_faults](../GUIDE.md);
 overview of the FTQC tools: [`../../FTQC.md`](../../FTQC.md).
+
+## What it does
+
+The audit engine takes one Clifford circuit, written as ticks of preparations, gates, idles and measurements. It
+works out what every single Pauli fault does: which detectors fire, which observables flip, and whether the
+output state is wrong. From that table it computes:
+
+- the circuit distance: the fewest faults that fire no detector and flip an observable;
+- the fault distance: the same, but counting any wrong output state as harm;
+- strict fault tolerance through a chosen order, or the first counterexample;
+- the fewest faults that leave an accepted output error heavier than a chosen weight;
+- a census of locations by the damage they can do.
+
+The effect of several faults is the XOR of their single effects, so these are exact finite searches.
+
+## When to use it
+
+- You have a concrete gadget, up to a few thousand locations, and need its low-order fault behaviour.
+- You changed a schedule and want to know whether hook errors now matter.
+- You need a counterexample as an explicit list of faults.
+
+Use something else for these cases:
+
+- To compare two circuits, or to prove equivalence of a whole family: the [ZX engine](../zx/GUIDE.md).
+- For models with many thousands of detectors: `ftqc_distance`.
+- For gadgets with decoders on arbitrary inputs: `ftqc_gadgets`.
+- For a probability: `ftqc_decoders` or `ftqc_compose`. This engine counts faults and gives no rates.
+
+## What the output means
+
+Distances are numbers of faulty locations. Output error weights are numbers of qubits, with X, Y and Z each
+counting one.
+
+`analyze` prints one line per leg and quantity, then a summary. In a leg line, `proved` with `>= 3` means that
+no harmful set of two or fewer faults exists. `skipped` means that the leg did not run, and the reason follows.
+A skipped leg does not change the exit code. `n/a` means that the quantity does not apply, for example a circuit
+distance when no observable is declared.
+
+`strict FT through order 2` means that every undetected set of j faults, for j up to 2, leaves an output error of
+weight at most j. `fails at 1` names the order of the first counterexample, which the receipt contains.
+
+`verify` prints `REFUSED:` and exits 1 when a receipt fails. Exit 2 is a usage error or a malformed circuit,
+such as a declared detector that is random. `analyze` exits 0 even when the distance is low.
+
+## Before you believe it
+
+Three known answers:
+
+```sh
+export PYTHONPATH="$PWD/tools"
+out=$(mktemp -d)
+python3 -m ftqc_faults audit analyze surface:3,2 -o "$out/r.json"        # circuit distance 3
+python3 -m ftqc_faults audit analyze surface:3,2,z,bad                   # circuit distance 2
+python3 -m ftqc_faults audit analyze cat:4 --strict 2                    # strict FT fails at order 1
+python3 -m ftqc_faults audit verify "$out/r.json" --full
+```
+
+`verify` rebuilds the fault table and replays the witnesses. Only `--full` repeats the search behind a lower
+bound. Without it the lower bound is accepted from the stored evidence. A lower bound from leg `T` or `Q` is the
+answer of an external program.
+
+For a second opinion add `--legs A,B,S`. Leg B needs CaDiCaL and checks its proof with a separate checker. Leg S
+needs the `stim` package and compares the whole fault table with Stim's.
+
+The self-test compares the fault table with a dense state-vector simulation and refuses planted bad receipts:
+
+```sh
+python3 tools/ftqc_faults/audit/selftest.py
+```
+
+## Usage
 
 KIND: engine (Python, stdlib only; imports `ftqc_codes` for the SAT leg and
 for code constructions). The code lives in `tools/ftqc_faults/audit/`
@@ -14,7 +85,7 @@ Its battery runs inside the `ftqc_faults` entry (everything exact runs from
 the clone; the SAT leg needs `cadical`, the Stim leg needs the `stim` Python
 package; both skip with a named line otherwise).
 
-## PURPOSE
+### PURPOSE
 
 Circuit-level fault properties of Clifford gadgets, as receipts. `ftqc_codes`
 says what a code's distance is; this package says what faults inside a circuit
@@ -63,14 +134,18 @@ Legs:
   error model must have the same set of symptoms as this package's columns,
   and any logical error it finds must not be lighter than a bound proven here.
   Stim is a cross-check from a separate lineage, not a source of bounds.
+- **T and Q, external engines** (`certify._leg_ext`, through `ftqc_distance`): the
+  programs `tropidist` and `qedist`. An exclusion they report is recorded as a
+  proved lower bound, on the authority of that program. Both are skipped by name
+  when the program is absent.
 
-## SCOPE
+### SCOPE
 
 Clifford circuits on qubits, with feed-forward limited to `Z_IF`. Pauli faults
 at the locations above. Every statement is for all fault sets up to a stated,
 small number of locations.
 
-## USE-WHEN
+### USE-WHEN
 
 - An argument uses a count or a property of fault locations in a concrete
   gadget (how many locations can leave a multi-qubit error, whether a
@@ -81,7 +156,7 @@ small number of locations.
 - You have a preparation-with-verification circuit and want the lowest order
   at which an accepted fault set leaves too heavy an error, with the fault set.
 
-## NOT-FOR
+### NOT-FOR
 
 - All-orders statements. Everything here is "for all fault sets of at most j
   locations" with j small; a probability bound still needs an argument such as
@@ -94,25 +169,29 @@ small number of locations.
   proves "no harm below weight w" for w up to about 5 there; leg B goes
   somewhat further.
 
-## INVOKE
+### INVOKE
 
 From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 
-    python3 -m ftqc_faults audit analyze surface:3,2 --legs A,B,S -o r.json
+    out=$(mktemp -d)
+    python3 -m ftqc_faults audit analyze surface:3,2 --legs A,B,S -o "$out/r.json"    # B needs CaDiCaL, S needs stim; else skipped
     python3 -m ftqc_faults audit analyze surface:3,2,z,bad
     python3 -m ftqc_faults audit analyze cat:4,verify --strict 2 --heavier 1,2
-    python3 -m ftqc_faults audit analyze mycircuit.json --max-weight 5 --strict 2
-    python3 -m ftqc_faults audit verify r.json --full
+    python3 -m ftqc_faults audit export cat:4 -o "$out/mycircuit.json"
+    python3 -m ftqc_faults audit analyze "$out/mycircuit.json" --max-weight 5 --strict 2
+    python3 -m ftqc_faults audit verify "$out/r.json" --full
     python3 -m ftqc_faults audit export css_prep:golay --stim
 
 Library use: `from ftqc_faults.audit import load, build, verify, Model`;
 `Model(circuit).replay([(location, "XZ"), ...])` gives the (detectors,
 observables, syndrome) signature of any fault set.
 
+Defaults: `--legs A`, `--max-weight 4`, `--cap 3000000`.
+
 Exit codes: 0 ok; 1 refusal (receipt fails, legs disagree, Stim disagrees);
 2 usage or malformed circuit.
 
-## INPUTS
+### INPUTS
 
 Circuit JSON: `{"name", "n", "ticks": [[["RX",0],["R",1]], [["CX",0,1]], ...],
 "detectors": [[measurement indices], ...] | null, "observables": [[...]],
@@ -126,14 +205,14 @@ circuit. A circuit that declares observables must declare its detectors.
 Library gadgets (`library.py`): `cat:N[,verify]`, `css_prep:CODE` (CODE a
 ftqc_codes spec), `surface:D,R[,z|x[,bad]]`.
 
-## OUTPUTS
+### OUTPUTS
 
 `analyze` writes an `ftqc_faults-audit-receipt-1` receipt, which `verify`
 replays. `export` writes the circuit JSON, or Stim text with `--stim`.
 `records` writes a JSON report (see
 [Repeated gross-code syndrome extraction](#repeated-gross-code-syndrome-extraction)).
 
-## GATES
+### GATES
 
 `python3 tools/ftqc_faults/audit/selftest.py`: 5,637 checks and two named skips (SAT,
 Stim) in 0.7 s on a four-core Linux virtual machine without CaDiCaL or Stim.
@@ -169,7 +248,7 @@ Four deliberate defects were planted in `model.py` during development (frame
 term dropped, CX Z-propagation dropped, H not swapping, MX flipping on the wrong
 component); the dense test failed on each (41 to 142 failing checks).
 
-## FOOTGUNS
+### FOOTGUNS
 
 - **Detectors decide everything.** With discovered detectors, every
   deterministic parity counts as a check, including a logical value that happens
@@ -194,7 +273,7 @@ component); the dense test failed on each (41 to 142 failing checks).
 - Preparations assume a fresh qubit; mid-circuit `R`/`RX` discards whatever was
   there, including errors.
 
-## KNOWN GAPS
+### KNOWN GAPS
 
 - Only low orders are exact: "no harm from at most j faults" with j limited
   by the enumeration (about 5 for a distance-5 surface patch) or by the SAT
@@ -220,11 +299,11 @@ Detector error models and the cross-check leg: Stim (C. Gidney, Quantum 5, 497,
 J. Preskill (2006). SAT leg: ftqc_codes, CaDiCaL (A. Biere et al.), LRAT
 (Cruz-Filipe, Heule, Hunt, Kaufmann, Schneider-Kamp 2017).
 
-## HGP extractors and logical T circuits
+### HGP extractors and logical T circuits
 
 The [ftqc_extractors comparison guide](../../ftqc_extractors/AUDIT.md) shows how to analyze an actual HGP meter's cat preparation here and how to use this package's forward propagator to replay a logical fault in the enclosing circuit.
 
-## Repeated gross-code syndrome extraction
+### Repeated gross-code syndrome extraction
 
 `python3 -m ftqc_faults audit records CIRCUIT.json` checks an exported CSS
 probe that has explicit detectors and no output qubits, so that its result
@@ -235,15 +314,35 @@ X and Z probes with the bounded projected-support search and the readout check
 to certify the gross-code measurement.
 [Run and interpret the gross-code experiment](../../ftqc_extractors/GROSS_CIRCUIT.md)
 
-## Logical Y injection probes
+### Logical Y injection probes
 
 `python3 -m ftqc_faults audit injection CASE` forwards to
 `ftqc_extractors`, which audits the closed Y probes built from simultaneous
 CSS preparations. `--faults FILE` writes a ledger with the physical sites and
 Pauli mode of each accepted fault. [Circuit models and command](../../ftqc_extractors/GUIDE.md#closed-physical-y-probes)
 
-## License
+### License
 
 MIT License. Copyright (c) 2026 MIT. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+## Modules
+
+Test modules and `__init__.py` files are not listed.
+
+- `__main__.py`: command line: `analyze`, `verify`, `export`, `records`, `injection`
+- `analysis.py`: leg A: searches over at most j faults
+- `certify.py`: builds and verifies `ftqc_faults-audit-receipt-1`, and runs the other legs
+- `circuit.py`: the circuit format and its checks
+- `injection_records.py`: fault responses of logical-Y injection circuits
+- `injection_statistics.py`: sampled summaries for injection studies (uses floating point)
+- `library.py`: built-in gadgets with known answers
+- `model.py`: the fault table: the effect of each fault as a GF(2) vector
+- `projected.py`: excludes low-weight silent fault sets in a projection
+- `projected_supports.cpp`: optional C++ helper for the largest projected searches (needs a compiler)
+- `record_model.py`: fast fault signatures for CSS circuits that end in measurements
+- `selftest.py`: the test battery
+- `spacetime.py`: enumerates projected supports and checks detector choices over time
+- `stab.py`: symbolic stabilizer simulation of the fault-free circuit
+- `stimleg.py`: leg S: comparison with Stim

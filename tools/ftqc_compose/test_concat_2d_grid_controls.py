@@ -27,7 +27,7 @@ from ftqc_compose.surface_hamming import (
     evaluate_periodic_outer_epoch_bound,
 )
 from ftqc_compose.surface_magic_factory import certify_surface_ccz_factory
-from ftqc_compose.tails import binomial_tail
+from ftqc.exact import binomial_tail
 from ftqc_compose.yoked_surface import build_2d_yoked_code, certify_yoked_2d_block
 
 

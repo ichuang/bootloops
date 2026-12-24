@@ -7,7 +7,7 @@ from ftqc_extractors.__main__ import digest
 from ftqc_extractors.bicycle import mapping
 from ftqc_faults.audit.injection_statistics import interval
 from .bicycle_install import install
-from .supports import fields
+from ftqc.exact import fields
 
 
 def convolve(left, right):

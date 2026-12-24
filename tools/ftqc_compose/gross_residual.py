@@ -9,7 +9,7 @@ from ftqc_extractors.algebra import bits, kernel
 from ftqc_extractors.gross import gross_z, logical_action, port_frame, shifted_z
 from ftqc_extractors.gross_probes import experiment, quotient
 
-from .supports import fields
+from ftqc.exact import fields
 
 
 def pack(value, rows):

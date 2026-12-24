@@ -31,10 +31,10 @@ from fractions import Fraction
 from math import prod
 
 from ftqc_codes.polynomial_digit import physical_shift, polynomial_digit, verify_translation
-from ftqc_compose.__main__ import digest
-from ftqc_compose.stochastic import probability
-from ftqc_compose.tails import sci
-from ftqc_decoders.runway_symbols import digit_bound, profile, route_envelope
+from ftqc.provenance import digest
+from ftqc.exact import probability
+from ftqc.exact import sci
+from ftqc_compose.runway_symbols import digit_bound, profile, route_envelope
 from ftqc_gadgets.cyclic_mesh import mesh_layout, mesh_route, verify_mesh
 
 

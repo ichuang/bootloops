@@ -1,7 +1,7 @@
 """Prepare an encoded T state by executing a replayed gate on a fresh logical plus."""
 
 from fractions import Fraction
-from ftqc_compose.staged import program
+from ftqc_gadgets.staged_program import program
 
 
 def prepare(study):

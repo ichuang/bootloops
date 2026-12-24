@@ -1,0 +1,355 @@
+{
+ "packages": {
+  "ftqc": {
+   "layer": 0,
+   "status": "core",
+   "purpose": "Shared receipt layer: provenance stamps, one verifier command for the other packages' receipts, replay, migration and rendering.",
+   "use_when": "You have a receipt and want to verify, replay, inspect or compare it.",
+   "schemas": {
+    "ftqc_registry-1": "no verifier (input file, checked by `ftqc.registry` when read)"
+   },
+   "guide": "tools/ftqc/GUIDE.md"
+  },
+  "ftqc_aft": {
+   "layer": 5,
+   "status": "companion",
+   "purpose": "Bounds the logical error of transversal surface-code circuits, factories and programs decoded across blocks.",
+   "use_when": "The hardware has all-to-all connectivity and transversal gates run with fewer than d syndrome rounds each.",
+   "schemas": {
+    "ftqc_aft-circuit-1": "python3 -m ftqc verify",
+    "ftqc_aft-factory-1": "python3 -m ftqc verify",
+    "ftqc_aft-compose-1": "python3 -m ftqc verify",
+    "ftqc_aft-placed-2": "no verifier (named in the code, never written)"
+   },
+   "guide": "tools/ftqc_aft/GUIDE.md"
+  },
+  "ftqc_borrowed_id": {
+   "layer": 5,
+   "status": "companion",
+   "purpose": "Exact certificates for borrowed-identity, catalytic and malleable magic-state factories, and their surface-code compilation.",
+   "use_when": "A factory from the Singh, Gidney and Jones family, or its surface-code version, must be checked.",
+   "schemas": {
+    "ftqc_borrowed_id-receipt-1": "python3 -m ftqc verify (needs --spec)"
+   },
+   "guide": "tools/ftqc_borrowed_id/GUIDE.md"
+  },
+  "ftqc_cards": {
+   "layer": 4,
+   "status": "competition",
+   "purpose": "Builds price cards for code blocks, interfaces and factories, and prices logical programs on them.",
+   "use_when": "You need the physical qubits, ticks and error of a code block, or the physical price of a logical program.",
+   "schemas": {
+    "ftqc_uhr_card-1": "no verifier",
+    "uhr-ftqc-card-v1": "verify_card.py in a checkout of the card competition",
+    "uhr-ftqc-interface-v1": "verify_card.py in a checkout of the card competition",
+    "uhr-ftqc-factory-card-v1": "verify_factory.py in a checkout of the card competition",
+    "uhr-ftqc-physical-v2": "verify.py in a checkout of the card competition",
+    "lppm-factory-dag-v1": "verify.py in a checkout of the card competition",
+    "hgp1-canonical-cert-v1": "no verifier",
+    "hgp1-three-zone-memory-v1": "no verifier"
+   },
+   "guide": "tools/ftqc_cards/GUIDE.md",
+   "only_parts": true,
+   "parts": {
+    "uhr": "Price cards for high-rate codes ([guide](ftqc_cards/uhr/GUIDE.md))",
+    "priced": "Price cards for surface codes, the gross code and factories ([guide](ftqc_cards/priced/GUIDE.md))",
+    "hgp": "The hypergraph-product memory study ([guide](ftqc_cards/hgp/GUIDE.md))"
+   }
+  },
+  "ftqc_codes": {
+   "layer": 1,
+   "status": "core",
+   "purpose": "Builds CSS codes and proves facts about them: n, k, distance intervals, logical bases and signed symmetry actions.",
+   "use_when": "You need the distance, logical basis or a checked symmetry of a static CSS code. For codes that are not CSS use ftqc_non_css; for circuits use ftqc_faults or ftqc_distance.",
+   "schemas": {
+    "ftqc_codes-receipt-1": "python3 -m ftqc verify",
+    "ftqc_codes-construction-1": "python3 -m ftqc_codes verify FILE",
+    "ftqc_codes-basis-1": "python3 -m ftqc_codes verify FILE --code SPEC",
+    "ftqc_codes-action-1": "python3 -m ftqc_codes verify FILE --code SPEC",
+    "ftqc_codes-hier-1": "no verifier",
+    "ftqc_codes-import-1": "no verifier",
+    "ftqc_codes-construction-spec-1": "no verifier (input format)"
+   },
+   "guide": "tools/ftqc_codes/GUIDE.md"
+  },
+  "ftqc_compose": {
+   "layer": 5,
+   "status": "core",
+   "purpose": "Joins certified operations and bounds the failure probability, space and time of the whole.",
+   "use_when": "Two or more certified operations must work together, or an algorithm needs one checkable claim of qubits, ticks and total error.",
+   "schemas": {
+    "ftqc_compose-2": "python3 -m ftqc verify",
+    "ftqc_compose-1": "python3 -m ftqc verify",
+    "ftqc_algo_cert-2": "python3 -m ftqc verify",
+    "ftqc_algo_cert-3": "python3 -m ftqc verify",
+    "ftqc_algo_cert-4": "python3 -m ftqc verify",
+    "ftqc_packed_prepared_four_window-1": "python3 -m ftqc_experimental.compose.packed_four_window --verify RECEIPT",
+    "ftqc-golay-carry-repair-1": "no verifier",
+    "ftqc_compose-addressable-magic-t-1": "no verifier",
+    "ftqc_inblock_magic-1": "no verifier",
+    "ftqc_inblock_magic-2": "no verifier",
+    "ftqc_qasm_dag-1": "no verifier",
+    "ftqc_qldpc_factory-1": "no verifier",
+    "ftqc_transversal_ccz_witness-1": "no verifier",
+    "runway-square-mesh-1": "no verifier",
+    "uhr-ftqc-concat-card-v1": "verify_card.py in a checkout of the card competition",
+    "uhr-ftqc-card-v1": "verify_card.py in a checkout of the card competition",
+    "uhr-ftqc-concat-schedule-v1": "verify_card.py in a checkout of the card competition",
+    "concat-card-receipt-v1": "no verifier",
+    "concat-peierls-witness-v1": "no verifier",
+    "rs-concat-card-receipt-v1": "no verifier",
+    "yoked2d-concat-card-receipt-v1": "no verifier"
+   },
+   "guide": "tools/ftqc_compose/GUIDE.md"
+  },
+  "ftqc_decoders": {
+   "layer": 2,
+   "status": "core",
+   "purpose": "Decoders in exact arithmetic, with certificates of what they correct and upper bounds on logical error rates.",
+   "use_when": "You need the radius a decoder really corrects, a fault set it gets wrong, or a logical error bound for a CSS memory. For codes that are not CSS use ftqc_non_css.",
+   "schemas": {
+    "ftqc_decoders-receipt-1": "python3 -m ftqc verify",
+    "ftqc_decoders-cluster-shard-1": "no verifier",
+    "ftqc_decoders-cluster-orbit-shard-1": "no verifier",
+    "ftqc_decoders-orbit-accel-spec-1": "no verifier"
+   },
+   "guide": "tools/ftqc_decoders/GUIDE.md"
+  },
+  "ftqc_distance": {
+   "layer": 1,
+   "status": "companion",
+   "purpose": "Brackets the circuit distance of a large detector error model with external exact engines, sharding and replayed witnesses.",
+   "use_when": "You need a circuit-distance interval for a model with thousands of detectors. For a small gadget use ftqc_faults.",
+   "schemas": {
+    "ftqc_distance-cert-1": "python3 -m ftqc_distance verify FILE",
+    "ftqc_distance-export-1": "no verifier",
+    "ftqc_distance-shard-1": "no verifier",
+    "qedist-circuit-model-1": "no verifier (input format)"
+   },
+   "guide": "tools/ftqc_distance/GUIDE.md"
+  },
+  "ftqc_experimental": {
+   "layer": 6,
+   "status": "experimental",
+   "purpose": "Finished experiments and one-off studies, kept so that their results can be repeated.",
+   "use_when": "You want to repeat or cite one of those studies. No verifier uses this package.",
+   "schemas": {},
+   "guide": "tools/ftqc_experimental/GUIDE.md"
+  },
+  "ftqc_extractors": {
+   "layer": 3,
+   "status": "core",
+   "purpose": "Logical measurements, surgery, logical T and injection on encoded memory, with static, phenomenological or circuit distance and a witness on failure.",
+   "use_when": "A logical measurement, surgery schedule, T protocol or injection source on a high-rate block must be shown to work and to tolerate faults.",
+   "schemas": {
+    "ftqc_extractors-1": "python3 -m ftqc verify (needs --spec; the receipt has no schema field and ftqc assigns this name)",
+    "bb144-rm15-map-1": "python3 -m ftqc_extractors verify SPEC RECEIPT, on the check receipt that contains it",
+    "ftqc-injection-batch-1": "python3 -m ftqc_extractors verify SPEC RECEIPT, on the check receipt that contains it",
+    "ftqc-extractors-magic-installation-1": "python3 -m ftqc_extractors verify SPEC RECEIPT, on the check receipt that contains it",
+    "ftqc_extractors-addressable-surgery-1": "no verifier"
+   },
+   "guide": "tools/ftqc_extractors/GUIDE.md",
+   "parts": {
+    "inblock": "In-block gadgets of the gross code ([guide](ftqc_extractors/inblock/GUIDE.md))",
+    "lpu": "Logical processing unit of the gross code",
+    "inblock/genecs": "GeneCS circuit synthesis for in-block gadgets"
+   }
+  },
+  "ftqc_faults": {
+   "layer": 1,
+   "status": "core",
+   "purpose": "Computes what faults do inside a scheduled Clifford circuit, and whether two circuits are equivalent under faults.",
+   "use_when": "You need the fault distance, strict fault tolerance or fault equivalence of a concrete Clifford gadget. For large models use ftqc_distance; for decoders use ftqc_decoders.",
+   "schemas": {
+    "ftqc_faults-audit-receipt-1": "python3 -m ftqc verify",
+    "ftqc_faults-steane-1": "python3 -m ftqc_faults steane --verify FILE",
+    "ftqc_faults-zx-contract-1": "no verifier"
+   },
+   "guide": "tools/ftqc_faults/GUIDE.md"
+  },
+  "ftqc_gadgets": {
+   "layer": 3,
+   "status": "core",
+   "purpose": "Fault properties of Clifford gadgets, surgery instruments, staged gates and transfers acting on unknown encoded inputs, for a small number of faults.",
+   "use_when": "A proof relies on a gate or error-correction property of a concrete circuit, or one gadget replaces another under noise.",
+   "schemas": {
+    "ftqc_gadgets-receipt-1": "python3 -m ftqc_gadgets verify RECEIPT",
+    "ftqc_gadgets-cones-1": "python3 -m ftqc verify",
+    "ftqc_gadgets-surgery-1": "python3 -m ftqc verify",
+    "ftqc_gadgets-staged-1": "python3 -m ftqc_gadgets verify RECEIPT",
+    "ftqc-gadgets-fresh-transfer-1": "python3 -m ftqc_gadgets verify RECEIPT",
+    "ftqc-gadgets-occupied-swap-1": "python3 -m ftqc_gadgets verify RECEIPT",
+    "ftqc_gadgets-composition-1": "Python only: ftqc_gadgets.certify.verify_composition(composition, target, parts)",
+    "ftqc_gadgets-levels-1": "Python only: ftqc_gadgets.levels.verify_reduction(levels, outer_receipt, inner, factories=...)",
+    "ftqc_crt_routes-1": "python3 -m ftqc_experimental.gadgets.crt_audit WIDTH PADDING_BITS --verify RECEIPT",
+    "ftqc_polynomial_mesh_routes-1": "python3 -m ftqc_experimental.gadgets.polynomial_route_audit --verify RECEIPT",
+    "ftqc_gadgets-conv-magic-bridge-1": "no verifier"
+   },
+   "guide": "tools/ftqc_gadgets/GUIDE.md"
+  },
+  "ftqc_lang": {
+   "layer": 5,
+   "status": "competition",
+   "purpose": "A restricted language for writing program entries, compiled into algorithm-cert inputs for ftqc_compose.",
+   "use_when": "An entry is easier to write as a program than as JSON, or comes from an untrusted author.",
+   "schemas": {
+    "ftqc_cert_ir-1": "python3 -m ftqc_lang verify ENTRY --ir IR",
+    "ftqc_compose-2": "python3 -m ftqc verify",
+    "ftqc_cert_cache-1": "checked by ftqc_lang when the cache is loaded",
+    "ftqc_cert_cache_manifest-1": "checked by ftqc_lang when the cache is loaded"
+   },
+   "guide": "tools/ftqc_lang/GUIDE.md"
+  },
+  "ftqc_lppm": {
+   "layer": 4,
+   "status": "competition",
+   "purpose": "Builds, designs and shortens magic-state factories and arithmetic circuits in the L-PPM model of logical Pauli product measurements.",
+   "use_when": "You need a factory schedule, a reference circuit, or a smaller version of a finished L-PPM submission.",
+   "schemas": {
+    "lppm-compute-v1": "verify.py in a checkout of the L-PPM competition",
+    "lppm-factory-dag-v1": "verify.py in a checkout of the L-PPM competition"
+   },
+   "guide": "tools/ftqc_lppm/GUIDE.md",
+   "only_parts": true,
+   "parts": {
+    "factories": "Exact compiler and auditor for L-PPM magic-state factories ([guide](ftqc_lppm/factories/GUIDE.md))",
+    "peak": "Peak-qubit and volume optimizer for L-PPM schedules ([guide](ftqc_lppm/peak/GUIDE.md))",
+    "msd": "Symmetry-certified qLDPC and algebraic distillation protocols ([guide](ftqc_lppm/msd/GUIDE.md))",
+    "reference": "Reference arithmetic circuits and the simulator that checks them ([guide](ftqc_lppm/reference/GUIDE.md))"
+   }
+  },
+  "ftqc_lppm_factories": {
+   "status": "forwarding",
+   "purpose": "Moved to `ftqc_lppm.factories`."
+  },
+  "ftqc_lppm_peak": {
+   "status": "forwarding",
+   "purpose": "Moved to `ftqc_lppm.peak`."
+  },
+  "ftqc_magic": {
+   "layer": 3,
+   "status": "core",
+   "purpose": "Exact distance, acceptance, output error and active-qubit count of magic-state factories, cultivation checks and pipelines.",
+   "use_when": "A resource estimate depends on a factory or cultivation schedule, or on whether its outputs are independent.",
+   "schemas": {
+    "ftqc_magic-receipt-1": "python3 -m ftqc verify (needs --spec)",
+    "ftqc-soft-reference-1": "python3 -m ftqc_magic verify SPEC RECEIPT",
+    "ftqc-soft-d3-1": "python3 -m ftqc_magic verify SPEC RECEIPT (needs NumPy)",
+    "ftqc-soft-surface-2": "python3 -m ftqc_magic verify SPEC RECEIPT (needs NumPy)",
+    "ftqc-soft-d5-point-1": "python3 -m ftqc_magic verify SPEC RECEIPT",
+    "ftqc_magic-switched-source-1": "python3 -m ftqc_magic verify SPEC RECEIPT",
+    "ftqc-magic-insitu-rm15-1": "python3 -m ftqc_magic verify SPEC RECEIPT",
+    "ftqc-magic-delivery-1": "no verifier",
+    "ftqc-magic-ppr-1": "no verifier"
+   },
+   "guide": "tools/ftqc_magic/GUIDE.md"
+  },
+  "ftqc_non_css": {
+   "layer": 3,
+   "status": "companion",
+   "purpose": "Distance proofs and logical failure bounds for codes that are not CSS and for long codes of rate near one half.",
+   "use_when": "The code is not CSS, or cluster_cert in ftqc_decoders gives nothing useful at your error rate.",
+   "schemas": {
+    "ftqc_non_css-distance-1": "python3 -m ftqc verify",
+    "ftqc_non_css-trapping-1": "python3 -m ftqc verify",
+    "ftqc_non_css-percolation-1": "python3 -m ftqc verify",
+    "ftqc_non_css-percolation-2": "python3 -m ftqc verify",
+    "ftqc_non_css-cluster-1": "python3 -m ftqc verify",
+    "ftqc_non_css-ancilla-factory-1": "python3 -m ftqc verify",
+    "ftqc_non_css-stabilizer-1": "no verifier",
+    "ftqc_non_css-stage1-d2-1": "ftqc_non_css.contraction.verify_stage1_d2_completeness (library), or python3 -m ftqc verify when embedded in a percolation receipt"
+   },
+   "guide": "tools/ftqc_non_css/GUIDE.md"
+  },
+  "ftqc_priced_cards": {
+   "status": "forwarding",
+   "purpose": "Moved to `ftqc_cards.priced`."
+  },
+  "ftqc_qldpc_msd": {
+   "status": "forwarding",
+   "purpose": "Moved to `ftqc_lppm.msd`."
+  },
+  "ftqc_uhr_cards": {
+   "status": "forwarding",
+   "purpose": "Moved to `ftqc_cards.uhr`."
+  },
+  "ftqc_uhr_gadgets": {
+   "layer": 3,
+   "status": "companion",
+   "purpose": "Interleaved schedules, code symmetries, girth bounds and CCZ factories for ultra-high-rate CSS blocks.",
+   "use_when": "A non-Clifford gate or a shorter syndrome schedule is needed on an ultra-high-rate block and its window error rates are already certified.",
+   "schemas": {
+    "ftqc_uhr_gadgets-receipt-1": "no verifier",
+    "ftqc_uhr_convolved_injection-1": "no verifier",
+    "ftqc_uhr_two_tier_factory-1": "no verifier",
+    "ftqc_uhr_interleaved_schedule-1": "no verifier",
+    "ftqc_uhr_native_ccz_factory-1": "no verifier"
+   },
+   "guide": "tools/ftqc_uhr_gadgets/GUIDE.md"
+  },
+  "ftqc_uncompute": {
+   "layer": 3,
+   "status": "core",
+   "purpose": "Logical proofs that measurement-based uncomputation, spooky pebbling, masking and wide arithmetic are correct on all inputs and outcomes.",
+   "use_when": "An arithmetic circuit measures and resets scratch qubits with phase fix-ups, or a wide adder needs a proof.",
+   "schemas": {
+    "ftqc_uncompute-receipt-1": "python3 -m ftqc verify (no --spec for a .kmx source)",
+    "ftqc_uncompute-blocks-1": "python3 -m ftqc verify (needs --spec)",
+    "ftqc_uncompute-dag-1": "no verifier"
+   },
+   "guide": "tools/ftqc_uncompute/GUIDE.md"
+  },
+  "lppm_reference": {
+   "status": "forwarding",
+   "purpose": "Moved to `ftqc_lppm.reference`."
+  },
+  "season0_hgp1_rebuild_and_reproduce_2026_12_20": {
+   "status": "forwarding",
+   "purpose": "Moved to `ftqc_cards.hgp`."
+  },
+  "season0_inblock_gadgets_lpu_genecs_2026_12_22": {
+   "status": "forwarding",
+   "purpose": "Moved to `ftqc_extractors.inblock`."
+  }
+ },
+ "accepted_gaps": [
+  "concat-card-receipt-v1",
+  "concat-peierls-witness-v1",
+  "ftqc-golay-carry-repair-1",
+  "ftqc-magic-delivery-1",
+  "ftqc-magic-ppr-1",
+  "ftqc_aft-placed-2",
+  "ftqc_codes-construction-spec-1",
+  "ftqc_codes-hier-1",
+  "ftqc_codes-import-1",
+  "ftqc_compose-addressable-magic-t-1",
+  "ftqc_decoders-cluster-orbit-shard-1",
+  "ftqc_decoders-cluster-shard-1",
+  "ftqc_decoders-orbit-accel-spec-1",
+  "ftqc_distance-export-1",
+  "ftqc_distance-shard-1",
+  "ftqc_extractors-addressable-surgery-1",
+  "ftqc_faults-zx-contract-1",
+  "ftqc_gadgets-conv-magic-bridge-1",
+  "ftqc_inblock_magic-1",
+  "ftqc_inblock_magic-2",
+  "ftqc_non_css-stabilizer-1",
+  "ftqc_qasm_dag-1",
+  "ftqc_qldpc_factory-1",
+  "ftqc_registry-1",
+  "ftqc_transversal_ccz_witness-1",
+  "ftqc_uhr_card-1",
+  "ftqc_uhr_convolved_injection-1",
+  "ftqc_uhr_gadgets-receipt-1",
+  "ftqc_uhr_interleaved_schedule-1",
+  "ftqc_uhr_native_ccz_factory-1",
+  "ftqc_uhr_two_tier_factory-1",
+  "ftqc_uncompute-dag-1",
+  "hgp1-canonical-cert-v1",
+  "hgp1-three-zone-memory-v1",
+  "qedist-circuit-model-1",
+  "rs-concat-card-receipt-v1",
+  "runway-square-mesh-1",
+  "yoked2d-concat-card-receipt-v1"
+ ]
+}

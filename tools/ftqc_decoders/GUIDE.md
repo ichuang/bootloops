@@ -1,22 +1,112 @@
-# ftqc_decoders — GUIDE
+# ftqc_decoders guide
 
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
 
+## What it does
+
+`ftqc_decoders` measures what a decoder really corrects. A decoder that runs in polynomial time can fail on
+fewer faults than half the distance. The package has its own decoders in exact arithmetic (belief propagation
+with ordered or localized post-processing, relay belief propagation, union-find, matching, small-set flip, and
+others) and answers these questions about them:
+
+- Does this decoder correct every fault set up to weight R? (`certify-radius`)
+- Is there a light fault set that it gets wrong? (`trapping-set`)
+- What is an upper bound on the logical error rate at physical rate p? (`enclose`)
+- What does it do with these particular faults? (`decode`)
+
+It also reads and writes Stim `.dem` files, and it checks the corrections returned by external decoders.
+
+## When to use it
+
+- An argument needs a decoder that corrects all faults up to some weight.
+- You need a logical error bound for a memory. Use `matching_peierls` when each fault flips at most two
+  detectors, as in surface codes. Use `cluster_cert` for qLDPC codes. Use `exact_eigenvalue` when there are at
+  most about sixteen detectors.
+
+Use another package for these cases:
+
+- The distance of a code: `ftqc_codes`. The distance of a circuit: `ftqc_faults` or `ftqc_distance`.
+- A code that is not CSS, or a rate near one half where `cluster_cert` gives nothing useful: `ftqc_non_css`.
+- The error of a whole algorithm or of surgery windows: `ftqc_compose`, which calls the bounds here.
+- Large Monte Carlo runs: export with `convert-dem` and sample elsewhere.
+
+## What the output means
+
+A radius counts fault mechanisms. Rates are probabilities for the whole problem that was given, for example one
+Pauli sector of a memory over all its rounds. They are not per round unless the problem is one round. `exact_eigenvalue` and
+`enclose_linked_cluster` treat one observable parity. `ler_lo` and
+`ler_hi` are decimal strings rounded outward, so the true value lies between them if the stated assumptions hold.
+
+Values of `status`:
+
+- `proved`: every case was checked, or the bound was derived.
+- `counterexample`: a fault set within the radius is decoded wrongly. It is listed.
+- `budget_reached`: the search stopped early. `holds_through` says how far it got.
+- `trapping_set_found` or `no_failure_found`: the result of a targeted search. The second is not a proof.
+
+A bound of 1, or `subthreshold_condition_met: false`, means that the method says nothing at this p. It does not
+mean that the code is bad.
+
+Exit codes: 0 done, 1 for a radius counterexample or a decode that does not converge, 2 for `REFUSED:` with a
+code in brackets. `trapping-set` and `enclose` exit 0 whatever they find, and `certify-radius` exits 0 on
+`budget_reached`, so read the output. Common refusals: `FLOAT-INPUT-REFUSED`, `NON-LOCAL-DECODER-REFUSED`,
+`NON-GRAPHLIKE-MECHANISM`, `BACKEND-NOT-INSTALLED`, `CADICAL-NOT-FOUND`, and `RECEIPT-REPLAY-MISMATCH` from
+`verify`. A study file that does not exist ends in a Python traceback.
+
+## Before you believe it
+
+The distance-3 toric code is small enough for an exact answer, and the bound must lie above it:
+
+```sh
+export PYTHONPATH="$PWD/tools"
+out=$(mktemp -d)
+python3 -m ftqc_decoders check tools/ftqc_decoders/examples/toric3_exact_eigenvalue.json -o "$out/exact.json"
+python3 -m ftqc_decoders enclose --code toric:3 --mode matching_peierls --p 1/100 -o "$out/bound.json"
+grep '"ler_hi"' "$out/exact.json" "$out/bound.json"
+```
+
+The exact flip probability at p = 1/100 is about 0.00107, and the bound is about 0.0174.
+
+BP+OSD of order 2 corrects every pair of errors on the Golay code but not every triple. The first command must
+exit 0 and the second must exit 1:
+
+```sh
+python3 -m ftqc_decoders certify-radius --code golay --decoder bp_osd --osd-order 2 --radius 2 -o "$out/r2.json"
+python3 -m ftqc_decoders certify-radius --code golay --decoder bp_osd --osd-order 2 --radius 3 -o "$out/r3.json"
+python3 -m ftqc_decoders verify "$out/r2.json"
+```
+
+`verify` runs the whole study again and compares. That shows that the result is reproducible. It is not a second
+method. For a second method, compare a bound with `exact_eigenvalue` on a small case, as above, and run the
+self-test, which does this and also plants defects:
+
+```sh
+python3 tools/ftqc_decoders/selftest.py
+```
+
+Always name the mode in `enclose`. The default mode is `peierls_cluster`, which takes its `--radius` as an
+unchecked assumption. `cluster_cert` checks the radius itself.
+
+## Usage
+
 KIND: package (Python standard library for the default tier; no
-floating-point literals). Decoders: `bp_osd.py` (BP+OSD and BP+LSD),
+floating-point literals in the Python modules; the optional C++ card decoder uses floating point). Decoders: `bp_osd.py` (BP+OSD and BP+LSD),
 `relay_bp.py`, `union_find.py`, `mwpm.py`, `ssf_metacheck.py`,
 `tanner_local.py`, `sat_mwd.py`. Certificates and bounds:
 `effective_distance.py`, `enclosures.py`, `web_series.py`, `linked_cluster.py`,
 `matching_peierls.py`, `cluster_cert.py`, `local_cluster_decoders.py`,
 `hypergraph_peierls.py`, `lp_schedules.py` (2BGA, cyclic/group LP, CPM-PP, and APM-CRT schedules), `orbit_pilot.py`, `decimal_bounds.py`. Interchange:
-`dem.py`, `adapters/` (Stim/sinter and external decoders). Bridges to the
+`dem.py`, `adapters/` (Stim/sinter and external decoders). Two-stage decoding: `two_stage.py`,
+`open_ilp.py`, `hgp_benchmarks.py`. Models with hyperedges: `stitched_peierls.py`. Graded carries and
+symbols: `carry_bound.py`, `carry_readout.py`, `character_basis.py`, `polynomial_symbols.py`,
+`rail_shift_bound.py`, `runway_symbols.py`, `transported_golay.py`, `window_margin.py`. Bridges to the
 other tools: `bridges.py`, `surface_memory.py`, `surgery_signatures.py`,
 `automorphisms.py`, `staged.py`. `certify.py`, `cli.py`, `selftest.py`,
 `examples/`. Optional: `stim`, `sinter`, `tesseract-decoder`, `pymatching`,
 `ldpc`, `chromobius`, `cadical`, each probed at run time. Battery class:
 selftest.
 
-## PURPOSE
+### PURPOSE
 
 Code distance and circuit distance describe what an exponential-time
 minimum-weight decoder or postselection achieves. A real fault-tolerance
@@ -54,7 +144,7 @@ half the distance. This package checks concrete decoders and writes
   estimates for `ftqc_uncompute`, automorphism ensembles from verified code
   actions, and the terminal recovery table of the staged pieceable CCZ.
 
-## SCOPE
+### SCOPE
 
 Static codes (one Pauli sector at a time), detector error models, scheduled
 surface-code memory circuits projected onto one Pauli sector, and qLDPC
@@ -64,7 +154,7 @@ windows is priced in `ftqc_compose` (`windowed-cluster`), which calls these
 bounds. Radius certificates are exhaustive at the
 stated radius. Enclosures hold under the assumptions they print.
 
-## USE-WHEN
+### USE-WHEN
 
 - A proof needs a polynomial-time decoder to correct every pattern up to some
   radius, or a witness that it does not.
@@ -76,26 +166,27 @@ stated radius. Enclosures hold under the assumptions they print.
   local decoder (`cluster_cert`), or a problem with at most about twenty
   detectors (`exact_eigenvalue`).
 
-## NOT-FOR
+### NOT-FOR
 
 - Distance proofs: use `ftqc_codes`, `ftqc_faults` or `ftqc_extractors`.
 - Monte Carlo threshold sweeps: export `.dem` (`convert-dem`) or use the
   sinter decoder class in an environment with the decoders installed.
 
-## INVOKE
+### INVOKE
 
-From the BootLoops root with `export PYTHONPATH="$PWD/tools"` (or
-`python3 -m tools.ftqc_decoders` without it):
+From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 
-    python3 -m ftqc_decoders certify-radius --code golay --decoder bp_osd --osd-order 2 --radius 2 -o r.json
-    python3 -m ftqc_decoders trapping-set --code bb144 --decoder bp_only --compare relay_bp,bp_lsd,bp_osd -o ts.json
+    out=$(mktemp -d)
+    python3 -m ftqc_decoders certify-radius --code golay --decoder bp_osd --osd-order 2 --radius 2 -o "$out/r.json"
+    python3 -m ftqc_decoders trapping-set --code bb144 --decoder bp_only --compare relay_bp,bp_lsd,bp_osd -o "$out/ts.json"
     python3 -m ftqc_decoders enclose --code surface:13,13,Z --mode matching_peierls --p 1/10000
     python3 -m ftqc_decoders enclose --code bb72 --sector Z --mode cluster_cert --p 1/10000 --radius 2 --max-weight 2
     python3 -m ftqc_decoders enclose --code bb144 --mode peierls_cluster --p 1/10000 --radius 5
-    python3 -m ftqc_decoders check STUDY.json -o receipt.json
-    python3 -m ftqc_decoders verify receipt.json
-    python3 -m ftqc_decoders decode --code bb72 --faults 2,19 --decoder external:tesseract
-    python3 -m ftqc_decoders convert-dem --code bb144 -o bb144.dem
+    python3 -m ftqc_decoders check tools/ftqc_decoders/examples/bb72_trapping_set.json -o "$out/receipt.json"
+    python3 -m ftqc_decoders verify "$out/receipt.json"
+    python3 -m ftqc_decoders decode --code bb72 --faults 2,19 --decoder bp_osd
+    python3 -m ftqc_decoders decode --code bb72 --faults 2,19 --decoder external:tesseract    # needs stim and tesseract-decoder, else refused
+    python3 -m ftqc_decoders convert-dem --code bb144 -o "$out/bb144.dem"
     python3 -m ftqc_decoders backends
     python3 -m ftqc_decoders.surface_memory --distance 3 --rounds 3 --basis Z
 
@@ -116,7 +207,7 @@ not replay, a missing optional backend (`CADICAL-NOT-FOUND`), a non-local
 decoder given to `cluster_cert` (`NON-LOCAL-DECODER-REFUSED`), a non-graphlike
 problem given to `matching_peierls` (`NON-GRAPHLIKE-MECHANISM`).
 
-## INPUTS
+### INPUTS
 
 A study is a JSON object with `study`, `problem`, usually `decoder` and
 `physical_p`, and study-specific fields. Probabilities are exact strings such
@@ -125,12 +216,13 @@ as `"1/10000"`; floating-point numbers are refused.
 - Study kinds: `decode`, `certify_radius`, `trapping_set`,
   `enclose_exact_shells`, `enclose_stratified_shells`,
   `enclose_peierls_cluster`, `exact_eigenvalue`, `enclose_linked_cluster`,
-  `matching_peierls`, `cluster_cert`, `metacheck_decode`, `reaction_latency`.
+  `matching_peierls`, `cluster_cert`, `hypergraph_peierls`, `metacheck_decode`,
+  `reaction_latency`.
 - Problem kinds: `css_code` (any named `ftqc_codes` code, with `sector`),
   `bb72` and `bb144` (shortcuts), `repetition`, `toric`, `stim_dem`,
   `matrices`, `surface_memory` (`distance`, `rounds`, `basis`, `bad`),
   `qldpc_memory` (`code`, `rounds`, `basis`, `flagged`, `bad_hook`),
-  `extractor_gross_probe`, `surgery_cone`.
+  `hgp_capacity`, `hgp_phenom`, `extractor_gross_probe`, `surgery_cone`.
 - Decoders are named by string (`bp_osd`, `bp_lsd`, `relay_bp`, `union_find`,
   `belief_find`, `mwpm`, `ssf`, `sat_mwd`, `external:NAME`) or by an object
   such as `{"algorithm": "localized", "base": ..., "detector_range": r}` or
@@ -138,7 +230,7 @@ as `"1/10000"`; floating-point numbers are refused.
 - `noise` (the two Peierls bounds): `depolarizing` (independent faults) or
   `local-stochastic`; `adversarial-pauli` is also accepted.
 
-## OUTPUTS
+### OUTPUTS
 
 Receipts with the study, the decoder configuration, `status` (`proved`,
 `counterexample`, `trapping_set_found`, ...), `holds_through`, witnesses as
@@ -152,12 +244,12 @@ bound for comparison. `matching_peierls` adds `d_circ`, `witness_d_circ`,
 `ftqc_decoders-receipt-1` receipts carry a deterministic `bootloops` provenance
 block (`verify_receipt` ignores `bootloops` for backward compatibility).
 
-## GATES
+### GATES
 
-`python3 tools/ftqc_decoders/selftest.py` followed by
-`python3 -m unittest ftqc_decoders.test_automorphisms`: 12 legs. The battery
-took 2 s on a four-core Linux virtual machine before the `surface_memory`,
-`L7` and `L8` legs were added; those three take under 1 s together.
+`python3 tools/ftqc_decoders/selftest.py` runs 19 legs in about 8 s on a laptop.
+The registered battery then runs 17 unit-test modules, `ftqc_decoders.test_automorphisms`
+among them (90 tests, about 40 s). `test_cpp_accel` is separate: it needs a C++ compiler and
+takes about 100 s.
 
 - `L0` no floats or complex numbers in the package; disjoint lineage of
   `mwpm.py`.
@@ -181,12 +273,15 @@ took 2 s on a four-core Linux virtual machine before the `surface_memory`,
 - `L8` `cluster_cert`: the bound on Steane lies above the exact eigenvalue;
   sharded and single-process BB18 runs agree; a global `bp_osd` and a forged
   symmetry permutation are refused.
+- `L9`–`L15` weighted tail witnesses and parallel schedules, the ideal-decoder
+  bound, symmetric local decoders, heterogeneous polynomials, depth-4 shards,
+  five-rate noise, and regressions for three fixed defects.
 - `N1–N6` floats, invalid metachecks, non-graphlike matching, forged LRAT
   proofs and tampered receipts are refused.
 - `M1–M4` mutations in `bp_osd.py`, `union_find.py`, `mwpm.py` and
   `decimal_bounds.py` are caught.
 
-## FOOTGUNS
+### FOOTGUNS
 
 - **The older connected-cluster bound takes its radius on faith.** In
   `enclose --mode peierls_cluster` (study `enclose_peierls_cluster`),
@@ -228,7 +323,7 @@ took 2 s on a four-core Linux virtual machine before the `surface_memory`,
   1 / (e (D + 1) + e² D) with D the degree of the mechanism graph at range r + 1, and a
   nonzero lower bound needs rates far below that (`toric3`: p = 10⁻⁷).
 
-## KNOWN GAPS
+### KNOWN GAPS
 
 - Radius certificates are exhaustive and so limited to small radii (277
   patterns for Golay at radius 2; Golay BP+OSD-2 fails at radius 3).
@@ -249,7 +344,7 @@ took 2 s on a four-core Linux virtual machine before the `surface_memory`,
   memory at p = 10⁻⁴. This is the main open barrier for qLDPC codes.
 - Neither Peierls bound has a Lean counterpart.
 
-## Exact eigenvalue by the web expansion
+### Exact eigenvalue by the web expansion
 
 The study kind `exact_eigenvalue` (module `web_series.py`) decodes every syndrome of a
 small problem once and returns the exact logical eigenvalue λ and flip probability
@@ -271,7 +366,7 @@ settle when the decoder acts independently on separated fault clusters.
  "physical_p": "1/100", "series_order": 6}
 ```
 
-## Linked-cluster enclosure
+### Linked-cluster enclosure
 
 The study kind `enclose_linked_cluster` (module `linked_cluster.py`) bounds the
 probability that an observable parity is flipped from both sides, for a base decoder
@@ -295,7 +390,7 @@ assumed. Faults are independent.
  "detector_range": 2, "max_cluster_size": 2, "physical_p": "1/100000000"}
 ```
 
-## Matching-graph Peierls enclosure (`matching_peierls`)
+### Matching-graph Peierls enclosure (`matching_peierls`)
 
 The study kind `matching_peierls` (module `matching_peierls.py`) gives an upper
 bound, to all orders, on the probability that equal-weight minimum-weight
@@ -351,7 +446,7 @@ the bound with `exact_eigenvalue` and `enclose_exact_shells` on `rep3`,
 memory from d = 3 to 27. The same engine prices the surgery windows of
 `windowed-cluster` and the surface factories of `ftqc_compose`.
 
-## Hypergraph cluster-Peierls enclosure (`cluster_cert`)
+### Hypergraph cluster-Peierls enclosure (`cluster_cert`)
 
 The study kind `cluster_cert` (module `cluster_cert.py`) bounds the logical
 error of codes whose fault mechanisms flip three or more detectors, such as
@@ -391,7 +486,9 @@ reports `max(scalar_threshold_p, kp_threshold_p)`, with
 `asymptotic_subthreshold_at_p` saying whether p lies below it. Noise is
 `depolarizing` or `local-stochastic`.
 
-Memory circuits (`qldpc_memory`) support `"schedule": "flagged"` (default),
+Memory circuits built in Python (`cluster_cert.build_qldpc_memory_circuit`) take a `schedule` argument. A
+`qldpc_memory` problem in a JSON study does not: only `code`, `rounds`, `basis`, `flagged` and `bad_hook`
+are read, and a `"schedule"` field there is ignored without a message. The schedules are `"flagged"` (default),
 `"bb_parallel"` (7-CNOT-tick cyclic BB schedule after Bravyi et al. 2024,
 generalized to GBB), `"colored"` (bipartite edge-colored CSS schedule), and `"group_lp"` (`lp_schedules.build_group_lp_memory_circuit`: depth-7/12/24 group-algebraic schedules for `two_block_ga`, `lifted_product`, and non-Abelian `group_lifted_product` Mitten codes, plus `circuit_automorphism_generators` spacetime DEM symmetry lifting and `audit_single_round_hooks`), with
 optional sector projection in `problem_from_circuit_for_cluster(..., sector=...)`.
@@ -457,7 +554,7 @@ no failing weight-two cluster while the unflagged circuit with
 `"bad_hook": true` has 68; and cold replays of shards run on a batch cluster
 reproduced their counts exactly.
 
-### Orbit-Compressed KP Solver & C++17 Accelerator (`orbit_cluster_enum`)
+#### Orbit-Compressed KP Solver & C++17 Accelerator (`orbit_cluster_enum`)
 
 - `solve_orbit_kp_tree_witness` in `cluster_cert.py` lifts Kotecký–Preiss rational
   threshold/tail fixed points to the quotient graph over vertex orbits before running
@@ -491,21 +588,21 @@ reproduced their counts exactly.
   `DECODE-FAILURES-ONLY-FORBIDDEN`. **Acceptance test:** verified in selftest leg `L13` against
   brute-force subset enumeration, `eval_cluster_orbit_shard`, and planted negative controls.
 
-## Code automorphisms
+### Code automorphisms
 
 Select `{"algorithm":"automorphism_ensemble","base":"bp_osd","permutations":[...]}` in a decoder study or pass it with `decode --decoder-spec FILE`. Permutations push original mechanism indices to new indices. A static CSS study can supply `actions` containing verified code-action receipts in place of `permutations`. Each action must preserve single-qubit errors in the selected sector. For DEMs, provide explicit mechanism maps. The verifier checks priors, weights, check row space and the joint check/observable row space. It inverse-transports each candidate, tests its original syndrome, and selects a valid minimum-soft-weight candidate including the identity member. See [reference results](../FTQC.md#code-automorphisms).
 
 The [staged logical gate guide](../ftqc_gadgets/STAGED.md) describes the Steane/RM15 switch, pieceable CCZ, single-fault model and cross-tool replay.
 
-## Decoding graded carries
+### Decoding graded carries
 
-The [support bound](CARRY_BOUND.md) counts logical supports that can defeat minimum-weight decoding, including a conservative charge covering every higher weight. The [classical readout circuit](CARRY_READOUT.md) supplies the clock for a destructive logical measurement.
+The [support bound](CARRY_BOUND.md) counts logical supports that can defeat minimum-weight decoding, including a conservative charge covering every higher weight. The [classical readout circuit](../ftqc_experimental/decoders/CARRY_READOUT.md) supplies the clock for a destructive logical measurement.
 
-[Rail-window decoding](RAIL_SHIFT_BOUND.md) propagates Pauli observables through the physical handoff and prices the corresponding terminal recovery.
+[Rail-window decoding](../ftqc_experimental/decoders/RAIL_SHIFT_BOUND.md) propagates Pauli observables through the physical handoff and prices the corresponding terminal recovery.
 
-The [transported Golay decoder](TRANSPORTED_GOLAY.md) computes a whole-tape bound at a single terminal boundary. The [symbol error/erasure bound](POLYNOMIAL_SYMBOLS.md) accounts for a physical SWAP fault affecting two symbols.
+The [transported Golay decoder](../ftqc_experimental/decoders/TRANSPORTED_GOLAY.md) computes a whole-tape bound at a single terminal boundary. The [symbol error/erasure bound](POLYNOMIAL_SYMBOLS.md) accounts for a physical SWAP fault affecting two symbols.
 
-## Exact Bernoulli Peierls MGF & 5-Rate J3 Noise (`matching_peierls`)
+### Exact Bernoulli Peierls MGF & 5-Rate J3 Noise (`matching_peierls`)
 
 `matching_peierls.certify_matching_peierls` supports 5-rate J3 noise dictionaries
 (`p_2q`, `p_1q`, `p_idle`, `p_prep`, `p_meas`) and an exact Bernoulli MGF mode
@@ -515,7 +612,7 @@ The [transported Golay decoder](TRANSPORTED_GOLAY.md) computes a whole-tape boun
 and `fixed_cw_u` options allow monotone convex Chernoff upper bounds verified by
 battery leg `L14_bernoulli_5rate_peierls` in `tools/ftqc_decoders/selftest.py`.
 
-## CREDIT
+### CREDIT
 
 The decoders here are implemented from the published literature below;
 external decoders are called through optional adapters and are not bundled.
@@ -566,7 +663,7 @@ external decoders are called through optional adapters and are not bundled.
   **87**, 307 (2015), [arXiv:1302.3428](https://arxiv.org/abs/1302.3428).
 
 
-## Stitched Surface & Hyperedge Peierls Bounds (`stitched_peierls.py`)
+### Stitched Surface & Hyperedge Peierls Bounds (`stitched_peierls.py`)
 
 `stitched_peierls.py` certifies exact rational upper bounds on detector error models
 with degree-$\ge 3$ hyperedges (e.g., `[[4t^2, 2, 2t]]` Stitched Surface GHZ
@@ -580,7 +677,7 @@ duplication (`C61-UNSOUND-HYPEREDGE-SPLIT`):
   `location_multiplicities`), explicitly tagged `bound_valid_for_mwpm=False`.
 
 
-## Two-Stage HGP Relay-BP + Open ILP/OSD (`two_stage.py`, `open_ilp.py`, `hgp_benchmarks.py`)
+### Two-Stage HGP Relay-BP + Open ILP/OSD (`two_stage.py`, `open_ilp.py`, `hgp_benchmarks.py`)
 
 Implements the zero-float disordered-memory Relay-BP parameterization of Table 7 of
 Blue, He, Zhou, and Chuang (arXiv:2606.03507v2) paired with auditable open-source
@@ -601,13 +698,13 @@ Stage-2 decoders (replacing commercial Gurobi):
   `[[882,50,10]]`, `[[1922,50,16]]`) and code-capacity / phenomenological memory
   problem generators.
 
-## License
+### License
 
 MIT License. Copyright (c) 2026 MIT. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
 
-## Zero-Dependency Hybrid Telescope + Tesseract C++17 Decoder (`accel/tesseract_core.hpp`, `accel/hybrid_card_decoder.cpp`)
+### Zero-Dependency Hybrid Telescope + Tesseract C++17 Decoder (`accel/tesseract_core.hpp`, `accel/hybrid_card_decoder.cpp`)
 
 `accel/tesseract_core.hpp` provides a zero-dependency C++17 STL implementation of the
 Tesseract A* hypergraph search decoder (Apache-2.0, derived from Google LLC's
@@ -623,39 +720,59 @@ exact admissible upper-bound pruning `f(n) >= upper_bound`).
    Telescope preserving X/Z Y-error correlations.
 3. **Stage 3 (Exact-cost Tesseract fallback):** On unprojected/projected `S2c` rescue, failure
    to solve, or Stage-1/Stage-2 observable disagreement, lazy-initializes `TesseractCore` on the
-   unprojected component (`<= UHR_HYBRID_MAX_DETS`, default `100000`, raised from `12000` in HGP11
-   for 13.7k-62.3k-detector HGP DEMs) with `upper_bound = C_tel`, using `Auto-BFS`
-   (`UHR_HYBRID_ORDER_METHOD=auto`, default: `BFS` when `sp.n_c > 12000`, `IndexAlternating`
-   when `sp.n_c <= 12000`, preserving bit-exact `81b7989` parity on TS1 Card-G).
+   unprojected component (`<= UHR_HYBRID_MAX_DETS`, default `12000`) with `upper_bound = C_tel`
    and accepts strictly when `ts_cost + 1e-9 < tel_cost`.
 
 Build with `-O2 -ffp-contract=off -std=c++17` (`make -C tools/ftqc_decoders/accel`) for bit-exact
 x86_64/arm64 determinism (`P5`). Controlled via environment variables `UHR_HYBRID_DISABLE`,
 `UHR_HYBRID_BEAM`, `UHR_HYBRID_PQLIMIT`, `UHR_HYBRID_ORDERS`, `UHR_HYBRID_SPARSIFY_K`,
-`UHR_HYBRID_MAX_DETS`, `UHR_HYBRID_ORDER_METHOD`, `UHR_HYBRID_LOG_STAGE3`, `UHR_HYBRID_QUANT_SCALE`, and `UHR_HYBRID_FORCE_ALL`.
+`UHR_HYBRID_MAX_DETS`, `UHR_HYBRID_QUANT_SCALE`, and `UHR_HYBRID_FORCE_ALL`.
 
+## Modules
 
-### DMem-Relay-BP Stage 1 & Windowed Tesseract Fallback (`UHR_TELE_PRESET`, `UHR_HYBRID_WINDOW`)
+Test modules and `__init__.py` files are not listed.
 
-Added in `ANALYSIS-season0-bb288-ppmx-closure-2026-12-23` (PX1) to reconcile IBG1's card-local
-disordered-memory Relay-BP decoder (`861fb554`) with `accel/hybrid_card_decoder.cpp` and add a
-bounded-window exact-cost Tesseract fallback for large surgery/PPM DEMs (`M > 12,000`):
-
-- **Defaults unchanged:** With all new environment knobs unset (`UHR_TELE_PRESET` unset,
-  `UHR_TELE_DMEM=0`, `UHR_HYBRID_WINDOW=0`), output is bit-identical to `81b79899` across TS1
-  (`G`, `B2`, `IG`) and IBG1 compact BB288 (`MEM`, `PPM_IN`, `PPM_X`, 100k shots each).
-- **`UHR_TELE_PRESET`:**
-  - `dmem_relay_v1`: bit-identical reconciliation of IBG1's card-local `telescope_decoder.cpp` (`861fb554`).
-  - `dmem_relay_serial`: serial DMem-Relay-BP (`PAR=0`, `NO_EARLY_S2A=1`, `S_STOP=20`).
-  - `dmem_relay_px1`: frozen PX1 preset (`PAR=0`, `NO_EARLY_S2A=1`, `S_STOP=40`, `S0_EARLY=1`,
-    plus Windowed Tesseract `UHR_HYBRID_WINDOW=4000`, `MODE=2`, `TRIGGER=0`), also recorded in
-    `relay_bp.py::PX1_DMEM_RELAY_PRESET`. Fixes the `early_s2a` short-circuit bug while running
-    faster than the IBG1 control.
-- **Windowed Tesseract knobs (default off, `UHR_HYBRID_WINDOW=0`):** `UHR_HYBRID_WINDOW`
-  (window detector cap, clamped to `<= UHR_HYBRID_MAX_DETS`), `UHR_HYBRID_WINDOW_MODE`
-  (`0` = BFS around unsatisfied/low-confidence checks, `1` = contiguous index window, `2` = dual),
-  `UHR_HYBRID_WINDOW_TRIGGER` (`0` = non-converged/S2 fallback shots only, `1` = all shots for P5,
-  `2` = `0` or `legs >= UHR_HYBRID_WINDOW_LEGS`), `UHR_HYBRID_WINDOW_CONF_LOCK`,
-  `UHR_HYBRID_WINDOW_BEAM`, `UHR_HYBRID_WINDOW_ORDERS`, `UHR_HYBRID_WINDOW_PQLIMIT`. Accepts a
-  windowed proposal only after an independent full-component GF(2) parity check and strict exact
-  DEM cost decrease (`new_cost + 1e-9 < old_cost`).
+- `__main__.py`: entry point
+- `adapters/external_decoders.py`: runs Tesseract, PyMatching, ldpc, Chromobius and others, and checks what they return
+- `adapters/sinter_bridge.py`: a `sinter` decoder class
+- `automorphisms.py`: decoder ensemble over verified code symmetries
+- `bp_osd.py`: belief propagation with ordered (OSD) or localized (LSD) statistics decoding
+- `bridges.py`: connections to `ftqc_gadgets`, `ftqc_faults`, `ftqc_extractors`, `ftqc_compose` and `ftqc_uncompute`
+- `carry_bound.py`: support bound for decoding punctured Reed-Muller blocks
+- `certify.py`: runs a study, writes `ftqc_decoders-receipt-1` and verifies it
+- `cli.py`: command line
+- `cluster_cert.py`: `cluster_cert`: cluster bound for qLDPC codes, with shards and orbits
+- `decimal_bounds.py`: exact rationals and outward rounding
+- `dem.py`: the decoding problem type, and the `.dem` reader and writer
+- `effective_distance.py`: decoder dispatch, radius certificates and trapping-set search
+- `enclosures.py`: weight-shell and older cluster enclosures
+- `hgp_benchmarks.py`: cyclic hypergraph-product benchmark problems
+- `hypergraph_peierls.py`: bound for ideal minimum-weight decoding of hypergraph models
+- `interleaved_schedules.py`: searches and checks interleaved syndrome schedules with cyclic symmetry.
+- `linked_cluster.py`: two-sided enclosure for localized decoders
+- `local_cluster_decoders.py`: local exact and cluster-growth decoders, and symmetric wrappers
+- `lp_schedules.py`: extraction schedules for group-algebra and lifted-product codes
+- `matching_peierls.py`: `matching_peierls`: bound for graphlike circuits under matching
+- `mwpm.py`: minimum-weight perfect matching with an optimality check
+- `open_ilp.py`: minimum-weight decoding through HiGHS or OR-Tools (optional)
+- `orbit_pilot.py`: sampling plans and margins for cluster surveys too large to enumerate
+- `polynomial_symbols.py`: symbol error and erasure decoder, and its bound
+- `relay_bp.py`: relay belief propagation with disordered memory
+- `sat_mwd.py`: minimum-weight decoder with an LRAT-checked optimality proof (needs CaDiCaL above weight one)
+- `selftest.py`: the test battery
+- `ssf_metacheck.py`: small-set flip and metacheck repair for single-shot decoding
+- `staged.py`: syndrome table for the staged gates, with collision witnesses
+- `stitched_peierls.py`: bounds for models with a few hyperedges
+- `stored_witness.py`: re-verify a stored matching-graph witness
+- `surface_memory.py`: surface-code memory circuits and their single-fault replay; has its own command line
+- `surgery_signatures.py`: joint record and Pauli-frame recovery for surgery
+- `tanner_local.py`: local decoder for quantum Tanner codes
+- `two_block_cnot.py`: the two-block transversal CNOT circuit with parallel syndrome extraction
+- `two_stage.py`: relay belief propagation followed by an ILP or OSD stage
+- `union_find.py`: union-find and BeliefFind decoders
+- `web_series.py`: `exact_eigenvalue`: exact logical error of small problems
+- `accel/orbit_cluster_enum.cpp`: optional C++ cluster enumeration (needs a compiler)
+- `accel/relay_bp_exact.cpp`: optional C++ relay belief propagation (needs a compiler)
+- `accel/hybrid_card_decoder.cpp`: optional C++ decoder for competition cards; not a source of certificates (needs a compiler)
+- `accel/tesseract_core.hpp`: C++ hypergraph search decoder used by the hybrid decoder
+- `accel/tesseract_core_cli.cpp`: command line for that search decoder (needs a compiler)

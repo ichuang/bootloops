@@ -20,7 +20,8 @@ from ftqc_extractors.algebra import (
 from ftqc_extractors.audit_bridge import Bridge
 
 from .contracts import BIT, SCOPE, Violation, contract_result, theorem
-from .supports import Family, fields
+from .supports import Family
+from ftqc.exact import fields
 
 
 class Instrument:

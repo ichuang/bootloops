@@ -1,10 +1,99 @@
-# ftqc_magic — GUIDE
+# ftqc_magic: guide
 
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
 
+## What it does
+
+`ftqc_magic` checks magic-state factories exactly and writes the result as a
+receipt that can be replayed.
+
+- For a distillation factory of T, CS, CCZ or CCCZ states it computes the target
+  action, the distance, and the acceptance and output error as exact
+  polynomials in the input error rate.
+- It finds and replays schedules that measure and reset check qubits, so a
+  factory runs on fewer active qubits.
+- It simulates T checks in cultivation circuits with the Clifford errors that
+  Pauli faults create, and reports the true |T⟩ fault distance.
+- It checks qLDPC CCZ factories, mid-circuit escape rules, and pipelines that
+  feed one stage into the next.
+- It replays physical preparations and readouts of the published SOFT
+  cultivation circuits.
+
+Each output carries a correlation mode, which says whether a consumer may treat
+several outputs as independent.
+
+## When to use it
+
+Use it when a resource estimate depends on the distance, error, acceptance or
+active-qubit count of a factory, or when a cultivation schedule was tested only
+with |S⟩ in place of |T⟩.
+
+Use a neighbour instead in these cases:
+
+| Case | Package |
+|---|---|
+| Borrowed-identity, catalytic or malleable factories, or their surface-code compilation | `ftqc_borrowed_id` |
+| Discrete-time L-PPM schedules for a factory | `ftqc_lppm.factories`; `ftqc_lppm.msd` for searches over qLDPC and Reed-Muller families |
+| A factory error bound that includes noisy Cliffords on surface-code patches | `ftqc_compose.surface_magic_factory` |
+| Transversal CCZ or two-tier factories on ultra-high-rate blocks | `ftqc_uhr_gadgets` |
+| Moving an accepted state into an encoded block | `ftqc_gadgets` (`magic-transfer`) |
+| Uncomputation and cleanup in the arithmetic that consumes the states | `ftqc_uncompute` |
+
+## What the output means
+
+`check` writes a `ftqc_magic-receipt-1` JSON file. Its `contract` holds:
+
+- `distance`: the smallest number of faulty inputs that gives an accepted wrong
+  output. For a pipeline this is the product of the stage distances, which is
+  bookkeeping and not a circuit distance.
+- `input_error_rate`, `acceptance_lower`, `conditional_infidelity_upper` and
+  `unnormalized_failure_upper`: probabilities, as exact fractions with outward
+  rounded decimals in the `_dec` fields.
+- `active_qubits` and `total_wires`: qubits after and before recycling.
+- `expected_wire_ticks_per_output_upper`: wires times ticks, per accepted output.
+- `correlation_mode`: `INDEPENDENT_SINGLE`, `BATCH_CORRELATED` or
+  `CATALYST_POISONED`.
+- `premises`: the assumptions. Distillation Cliffords are ideal.
+
+There is no graded verdict. A command either succeeds with exit code 0 or
+refuses with exit code 2. A refusal of a named hazard is JSON on stderr with
+`code`, `detail` and usually a `witness`; malformed input gives a plain message.
+`python3 -m ftqc verify` reports `EXACT` or `CLAIM-EQUIVALENT` for a
+`ftqc_magic-receipt-1` file and needs `--spec`.
+
+`verify` recomputes `kind`, `contract`, `optimality_gap` and `exports`. It does
+not compare `details`, so do not quote a number from `details` on the strength
+of a verified receipt. The SOFT receipts are compared in full.
+
+## Before you believe it
+
+The known answer is the Bravyi-Haah 49-to-1 factory: distance 5, leading error
+1411p⁵, 5 active qubits out of 14 wires. From the repository root:
+
+```sh
+export PYTHONPATH="$PWD/tools"
+spec=tools/ftqc_magic/examples/bh49_recycled_5qubits.json
+python3 -m ftqc_magic check "$spec" -o /tmp/bh49.json
+python3 -m ftqc_magic verify "$spec" /tmp/bh49.json
+python3 -m ftqc verify /tmp/bh49.json --spec "$spec"
+```
+
+The self-test includes planted failures and code mutations that must be caught:
+
+```sh
+python3 tools/ftqc_magic/selftest.py
+```
+
+It takes about 5 seconds and needs only Python. A replay uses the same code that
+made the receipt. For a check that does not, `cultivate --external` compares with
+Stim, and `recycle --lrat` produces a no-go proof with CaDiCaL that is checked by
+`ftqc_codes.lrat`. Both need the external tool.
+
+## Usage
+
 KIND: package (Python standard library for the default tier; no
 floating-point literals; optional `cadical` for live LRAT proofs and `stim`
-for cross-checks). Exact arithmetic: `rings.py` (Z[√2], Q(√2), Z[ω₈],
+for cross-checks; NumPy for the `soft-d3` and `soft-surface` kinds). Exact arithmetic: `rings.py` (Z[√2], Q(√2), Z[ω₈],
 polynomials over Q), `ir.py` (phase-polynomial targets). Factories:
 `matrix.py` (binary and PPR), `galois.py` (GF(2^s) trace codes), `limits.py`
 (non-triorthogonal codes, lower bounds), `recycle.py` and `search.py`
@@ -14,7 +103,7 @@ polynomials over Q), `ir.py` (phase-polynomial targets). Factories:
 `bridges/`. `certify.py`, `cli.py`, `selftest.py`, `examples/`. Battery
 class: selftest.
 
-## PURPOSE
+### PURPOSE
 
 Exact statements about magic-state factories and the pipelines that combine
 them, as `ftqc_magic-receipt-1` receipts, and the correlation rules that decide
@@ -47,7 +136,7 @@ whether their outputs may be used as independent.
   (`INDEPENDENT_SINGLE`, `BATCH_CORRELATED`, `CATALYST_POISONED`) exported to
   `ftqc_compose`, `ftqc_extractors` and `ftqc_uncompute`.
 
-## SCOPE
+### SCOPE
 
 The distillation model is the standard one: independent Z-type errors of rate
 p on the input T rotations, and ideal Clifford checks with postselection on
@@ -61,7 +150,7 @@ GAPS). Surface-code factories priced to all orders, as closed-box
 [below](#closed-box-surface-factories-and-the-cultivation-gap)). Each receipt
 lists its premises.
 
-## USE-WHEN
+### USE-WHEN
 
 - A factory's distance, leading error, acceptance or active-qubit count is an
   input to a resource argument and should be checked exactly.
@@ -70,7 +159,7 @@ lists its premises.
 - Factory outputs are consumed downstream and the consumer must know whether
   they are independent, batch-correlated or tied to a catalyst.
 
-## NOT-FOR
+### NOT-FOR
 
 - Circuit-level noise inside distillation Cliffords: the model treats them as
   ideal.
@@ -82,7 +171,7 @@ lists its premises.
   `ftqc_compose.surface_magic_factory` (schemes `surface-rm15` and
   `surface-ccz`), which prices every patch with `matching_peierls`.
 
-## INVOKE
+### INVOKE
 
 From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 
@@ -99,17 +188,21 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 named hazard such as `UNFLAGGED-CULTIVATION-HOOK-DEGRADATION` (the refusal is
 written to stderr as JSON).
 
-## INPUTS
+### INPUTS
 
 A spec is a JSON object with `kind` and the physical rate `p_phys` as an exact
 string (`"1/1000"`). Kinds: `factory` (a binary or PPR factory, by `catalog`
 name or by `output_rows` and `check_rows`, optionally with `recycle`), `signed_stabilizer`,
 `cultivation`, `qldpc`, and `pipeline` (the default), whose `stages` are of
 kind `raw`, `cultivation`, `distillation`, `qldpc` or `catalyzed_c2t`. The
-kinds `rm15-action` and `insitu-rm15` are replayed through `ftqc_compose`.
+kinds `rm15-action` and `insitu-rm15` are replayed through `ftqc_compose`. The
+kinds `soft-reference`, `soft-d5-point`, `soft-d3` and `soft-surface` are
+described under [SOFT ideal terminal readout](#soft-ideal-terminal-readout) and
+[Physical SOFT preparations](#physical-soft-preparations); the last two need
+NumPy. `verify` also accepts a `switched-source` study.
 The files in `examples/` show each form.
 
-## OUTPUTS
+### OUTPUTS
 
 `ftqc_magic-receipt-1`: `schema`, `kind`, `spec_sha256`, `source_sha256` (a
 hash of the package's Python sources), `contract` (target, distance,
@@ -117,14 +210,20 @@ active and total qubits, correlation mode, exact and decimal
 `acceptance_lower`, `conditional_infidelity_upper`,
 `unnormalized_failure_upper`, `expected_wire_ticks_per_output_upper`,
 `premises`), `optimality_gap` where a lower bound is known, `exports` for the
-sibling tools, and stage `details`. `python3 -m ftqc verify` and `render`
-also verify and display `ftqc_magic-receipt-1` receipts directly via `source_sha256`.
+sibling tools, and stage `details`. `python3 -m ftqc verify RECEIPT --spec SPEC`
+also verifies `ftqc_magic-receipt-1` receipts; it compares `source_sha256` only
+with `--mode exact`. `python3 -m ftqc render RECEIPT` draws one as SVG. The other kinds write their own schemas, which `ftqc verify`
+refuses. Use `python3 -m ftqc_magic verify SPEC RECEIPT` for
+`ftqc-soft-reference-1`, `ftqc-soft-d3-1`, `ftqc-soft-surface-2`,
+`ftqc-soft-d5-point-1`, `ftqc_magic-switched-source-1` and
+`ftqc-magic-insitu-rm15-1`.
 
-## GATES
+### GATES
 
 `python3 tools/ftqc_magic/selftest.py` followed by
-`python3 -m unittest ftqc_magic.test_action_program`: 10 legs in 8 s on a
-four-core Linux virtual machine without CaDiCaL or Stim.
+`python3 -m unittest ftqc_magic.test_action_program ftqc_magic.test_soft_reference ftqc_magic.test_soft_factory`:
+11 legs in about 5 s without CaDiCaL or Stim, then 8 unit tests, of which 2 skip
+without NumPy.
 
 - `L0` no floats or complex numbers; replay of the banked example receipts.
 - `L1` exact rings, outward rounding, Clifford-orbit matching of targets.
@@ -138,16 +237,19 @@ four-core Linux virtual machine without CaDiCaL or Stim.
   sets against d_S = 3; Z-flagged and two-round variants have d_T = 3.
 - `L6` Caliper gaps and escape volume; tricycle and quadcycle checks.
 - `L7` C2T, pipelines, `suggest`, bridges, CLI round trip.
+- `L8` block triorthogonal codes.
 - `N1–N6` the hazards below are refused; `M1–M4` four code mutations are
   caught.
 
-## FOOTGUNS
+### FOOTGUNS
 
 1. **Clifford-hook degradation** (`UNFLAGGED-CULTIVATION-HOOK-DEGRADATION`).
    A Pauli fault halfway through a transversal T check becomes H±, which can
    spread into an undetected weight-2 logical error on |T⟩ even when the |S⟩
-   proxy has distance 3. `cultivate` refuses a schedule whose d_T is below
-   `claimed_t_distance`.
+   proxy has distance 3. `check` refuses a schedule whose d_T is below the
+   `claimed_t_distance` in the spec. Without that field, and in the `cultivate`
+   command, which has no such option, the lower d_T is only reported and the
+   exit code is 0.
 2. **Catalyst poisoning** (`CATALYST-POISONING-HAZARD`). C2T and phase
    catalysis reuse a catalyst; one error on it flips every later output.
    `CATALYST_POISONED` contracts are terminal.
@@ -162,7 +264,7 @@ four-core Linux virtual machine without CaDiCaL or Stim.
    receipts, which must be reissued with `check` (`verify
    --ignore-source-sha` skips this check).
 
-## KNOWN GAPS
+### KNOWN GAPS
 
 - **Ideal Cliffords in distillation.** Factory error polynomials count only
   input errors. Faults in the Clifford checks are not modelled.
@@ -190,7 +292,7 @@ four-core Linux virtual machine without CaDiCaL or Stim.
 - `suggest` searches the built-in catalog under these models; its "optimal"
   pipelines are optimal only within them.
 
-## Delivery to encoded consumers
+### Delivery to encoded consumers
 
 Use `ftqc_magic.delivery.read_delivery(spec, receipt)` for a strict replay
 with normalized phases, ordered state groups, Clifford corrections,
@@ -207,13 +309,13 @@ The [in-situ BB144 factory guide](../ftqc_extractors/BICYCLE_FACTORY.md)
 covers injection batch replay, RM15 input assignment, signed native pivot
 measurements, physical scheduling and full-attempt pricing.
 
-## Code automorphisms
+### Code automorphisms
 
 Use `check` and `verify` with a `rm15-action` specification containing a code, a signed action receipt and five ordered logical destination `slots`. Replay transports the prepare-plus axes, all 15 signed Pauli rotations, the four postselection axes and the output X and Z into that frame. The exponent applies to the signed axis. Use the installed Gross factory (`bb144-rm15` in `ftqc_compose`) for physical timing and source quality. See [code automorphisms](../FTQC.md#code-automorphisms).
 
 `switched-source STUDY` applies the staged switched T of `ftqc_compose` to a fresh ideal encoded |+⟩ and reports a unit-yield source with the conditional infidelity bound of that model; see the [staged logical gate guide](../ftqc_gadgets/STAGED.md).
 
-## Closed-box surface factories and the cultivation gap
+### Closed-box surface factories and the cultivation gap
 
 The pipeline composer of this package prices surface-code patches with the
 heuristic formula above. For algorithm certificates that must hold to all
@@ -241,10 +343,12 @@ accounting (with explicit `CULTIVATION-ESCAPE-GAP` and `BATCH-CORRELATION-MISMAT
 enforcement without modifying `ftqc_magic` SHA-pinned receipts), see
 [`ftqc_compose/inblock_factory.py`](../ftqc_compose/GUIDE.md#in-block-qldpc--5-block-ccz-magic-accounting-inblock_factorypy).
 
-## CREDIT
+### CREDIT
 
-Implemented from the published equations and circuit specifications; no
-third-party source is bundled. Punctured Reed–Muller and
+Implemented from the published equations and circuit specifications. Third-party
+circuit and data files are bundled in `wan_zapirain/` and `msc_ls/`, each with its
+Apache 2.0 license and a README that names the source; no other third-party source
+is bundled. Punctured Reed–Muller and
 triorthogonal matrix distillation follow S. Bravyi and A. Kitaev [BK05], S. Bravyi and
 J. Haah [BH12], E. T. Campbell and M. Howard [CH17], J. Haah, M. B. Hastings, D. Poulin
 and D. Wecker [HHPW17], and J. Haah and M. B. Hastings [HH18]; asymptotic and finite-length
@@ -268,13 +372,13 @@ postselection follows A. Mehta, V. Menon, H. Zhou, M. D. Lukin and J. P. Bonilla
 shuttle budgets follow V. Menon, A. Mehta, H. Zhou, M. D. Lukin and J. P. Bonilla Ataides
 [MMZLA26q]. Bracketed keys resolve in `REFERENCES.md` at the repository root.
 
-## License
+### License
 
 MIT License. Copyright (c) 2026 MIT. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
 
-### SOFT ideal terminal readout
+#### SOFT ideal terminal readout
 
 Use `check` and `verify` with `examples/soft-reference.json`. The spec selects
 distance 3 or 5, an exact common physical noise probability and a retained order
@@ -288,7 +392,7 @@ an ideal terminal syndrome and logical measurement. Factory delivery requires
 a surviving physical output, an observable acceptance decision and a costed
 handoff. The reference receipt does not implement the delivery interface.
 
-### Physical SOFT preparations
+#### Physical SOFT preparations
 
 Run `check` and `verify` on `examples/soft/soft-d3.json` or
 `examples/soft/soft-surface.json` with NumPy installed. The sparse density-matrix
@@ -344,7 +448,7 @@ the selected wire through the swap. The logical gate consumes a specified
 arrived state. Memory protection of data waiting for a factory and a
 complete arithmetic schedule require their own error account.
 
-### Produce a fresh closed distance-five point
+#### Produce a fresh closed distance-five point
 
 The optional producer lives in ftqc_magic.producers. It uses the upstream
 Wan–Zapirain checkout at 332bc0481843ebc9718e152e92f5ee10f8f0b148, its
@@ -369,8 +473,46 @@ the same --index after all four sectors complete. Finally run verify with
 the release and work arguments. The output point.json contains the three
 exact fractions, all modular characters and their physical provenance.
 Run this producer with normal Python assertions enabled. Each plan binds
-its precise producer version. The campaign archive also preserves the sealed
+its precise producer version. The research archive also preserves the sealed
 worker that issued the adder-rate point. The offline soft-d5-point checker
 reconstructs a completed bank without compiling or running native code.
 
 At the adder rate p=1/10000 the installed bank includes a fresh closed distance-five calculation with 480 reconstruction primes and one held-out check. The terminal acceptance is 0.8236226565321639 and the conditional wrong-state probability is 1.6568377386824504e-12. The research archive supplies the native component hashes and inputs.
+
+## Modules
+
+- `__main__.py`: entry point for `python3 -m ftqc_magic`.
+- `action_program.py`: carries the RM15 Pauli rotations into the logical frame given by a verified code action.
+- `block_triorthogonal.py`: block-coupled RM(1,4) generalized triorthogonal codes and routing for mixed first-level inputs.
+- `bridges/compose_bridge.py`: exports contracts to `ftqc_compose`.
+- `bridges/extractors_bridge.py`: exports magic records to `ftqc_extractors` and pricing arguments to `ftqc_uncompute`.
+- `bridges/faults_bridge.py`: imports the circuit audit and ZX tools of `ftqc_faults`.
+- `caliper.py`: gap checks for postselection in the middle of an escape stage, with open future boundaries.
+- `catalog.py`: built-in library of published factories.
+- `certify.py`: builds receipts and replays them.
+- `cli.py`: command-line interface.
+- `cultivate.py`: exact Clifford-error analysis of cultivation check circuits.
+- `delivery.py`: replays a producer and lists its accepted outputs in order, with correlations and costs.
+- `galois.py`: factories from GF(2^s) trace codes and algebraic-geometry codes.
+- `insitu.py`: postselected RM15 fed by accepted, possibly correlated injection batches.
+- `ir.py`: target phase polynomials and the typed factory contract.
+- `limits.py`: non-triorthogonal stabilizer factories and lower bounds on the number of inputs.
+- `matrix.py`: binary-matrix, Pauli-rotation and borrowed-identity factories.
+- `pipeline.py`: composes stages, checks catalysed C2T, sizes blocks and runs `suggest`.
+- `producers/first_stage.py`: checks the input state of the distance-five calculation by syndrome tomography. Needs the upstream checkout.
+- `producers/wan_zapirain.py`: builds and verifies a new closed distance-five point. Needs the upstream checkout and a C++17 compiler.
+- `qldpc_factory.py`: checks 3D tricycle and 4D quadcycle CCZ factories.
+- `recycle.py`: schedules that measure and reuse check qubits.
+- `rings.py`: exact cyclotomic and dyadic arithmetic and outward rounding.
+- `search.py`: factory families, SAT formulations and no-go proofs for qubit counts.
+- `selftest.py`: the self-test, with planted failures and code mutations.
+- `sgj_schemes.py`: names and parameters of the borrowed-identity surface factory schemes
+- `soft_escape.py`: causal distance-three colour-to-surface preparation with an exact framed projector.
+- `soft_factory.py`: replays the SOFT d3 circuit and two one-qubit factories cut from it. Needs NumPy.
+- `soft_histogram.py`: contracts banked framed-projector histograms.
+- `soft_moments.py`: exact signed Pauli moments for the transfer from SOFT to a live surface patch.
+- `soft_pauli.py`: sparse Pauli transfer for the SOFT d3 circuit and its live outputs. Needs NumPy.
+- `soft_point.py`: reconstructs the distance-five reference readout from banked modular data.
+- `soft_reference.py`: error enclosures for the SOFT reference readout at a chosen rate.
+- `staged.py`: prepares an encoded T state by applying a replayed staged gate to a fresh logical plus state.
+- `tricycle_css.py`: the tricycle CSS code with X and Z swapped, which carries a transversal CCZ

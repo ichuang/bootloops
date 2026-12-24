@@ -13,8 +13,11 @@ from .provenance import (
     reject_floats,
 )
 from .replay import replay_at_commit
+from .services import install as _install_services
 from .verify import verify_receipt
 from .viz import audit_rendered_output, render_compare, render_receipt
+
+_install_services()
 
 __all__ = [
     "SCHEMA_REGISTRY",

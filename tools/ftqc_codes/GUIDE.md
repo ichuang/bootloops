@@ -1,22 +1,105 @@
-# ftqc_codes — GUIDE
+# ftqc_codes guide
 
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
 
+## What it does
+
+`ftqc_codes` builds CSS quantum codes and writes receipts for facts about them:
+
+- `n`, `k`, the distances `d_x`, `d_z` and `d`, the radius `t`, and the lightest stabilizer weights. Each
+  weight is an interval. The upper end is a checked witness. The lower end names the search or theorem that
+  proves it.
+- constructions: hypergraph products, lifted products, two-block group algebra codes, balanced products,
+  quantum Tanner codes, radial codes and pair-partition codes, or matrices imported from other programs.
+- named, paired logical X and Z representatives.
+- the signed action of a permutation, Clifford layer or phase fold on those logical operators. This part
+  also accepts stabilizer codes that are not CSS.
+
+It works on the static code. It knows nothing about circuits, noise or decoders.
+
+## When to use it
+
+- An argument needs a code's distance, `t`, check weights or logical basis as an input that can be replayed.
+- You pass a code to `ftqc_extractors`, `ftqc_gadgets`, `ftqc_decoders` or `ftqc_compose` and must bind its
+  code digest and basis digest.
+- You want a claimed automorphism or transversal gate checked with signs.
+
+Use another package for these cases:
+
+- Distance of a circuit under faults: `ftqc_faults` for one gadget, `ftqc_distance` for a large detector
+  error model.
+- Distance of a stabilizer code that is not CSS, or a symmetry-reduced proof for a pair-partition code:
+  `ftqc_non_css`.
+- What a real decoder corrects: `ftqc_decoders`.
+- Whether a gate can be installed on hardware with couplers and faults: `ftqc_gadgets`.
+
+## What the output means
+
+Distances and check weights are Pauli weights, counted in qubits. `t` is floor((d-1)/2). `n` and `k` are
+qubit counts.
+
+`certify` prints one line per leg and one summary line. A leg line reads:
+
+- `proved`: this leg proves the bound shown.
+- `skipped`: the leg did not run, and the reason follows, for example a missing solver.
+
+In the summary, `d=7` means that the two ends of the interval agree. An interval with different ends is
+open: the distance lies between them, and the code is not refuted. `n/a` means that no leg gave the value.
+A run whose legs were all skipped still exits 0, so read the leg lines.
+
+Published distances are stored under `claims.paper_claims`. They are not proved by this package.
+
+Refusals print `REFUSED` and exit 1: matrices that do not commute, a receipt that fails a check, or two legs
+that disagree. Exit 2 is a usage error or a malformed code specification. Exit 0 means that the command
+finished or that the receipt passed.
+
+## Before you believe it
+
+Known answers: the Golay code is [[23,1,7]] and the Steane code is [[7,1,3]]. Leg A needs no extra software.
+
+```sh
+export PYTHONPATH="$PWD/tools"
+out=$(mktemp -d)
+python3 -m ftqc_codes certify golay -o "$out/golay.json"
+python3 -m ftqc_codes verify "$out/golay.json" --full
+python3 -m ftqc_codes certify qr:47 --legs A,D
+```
+
+The first must print `n=23 k=1 d=7`. The last gives d=11 from enumeration, while the BCH bound (leg D) alone
+proves only d >= 5.
+
+`verify` without `--full` checks the digest, the ranks, the witnesses and the recorded evidence. It does not
+repeat the searches. `--full` repeats the lower bounds of legs A and G. The lower bounds of legs B (SAT), C
+(Lean) and D (BCH) are not repeated by `verify` in either form. For those, run `certify` again with the leg
+named, or check the kept proof files.
+
+For a second, independent proof run `python3 -m ftqc_codes certify steane --legs A,B`. Leg B needs CaDiCaL
+and checks its LRAT proof with a separate checker. Without CaDiCaL the leg is skipped by name.
+
+The self-test includes planted defects that must be refused:
+
+```sh
+python3 tools/ftqc_codes/selftest.py
+```
+
+## Usage
+
 KIND: package (Python, standard library for the default tier). Construction
 and GF(2) algebra: `gf2.py`, `codes.py`, `interchange.py`, `constructions.py`,
-`families_highrate.py`, `packet_basis.py`. Logical bases, symmetries and actions: `basis.py`,
+`families_highrate.py`, `lp_mitten.py`, `galois_qudits.py`, `quantum_rs.py`,
+`packet_basis.py`. Logical bases, symmetries and actions: `basis.py`,
 `symmetry.py`, `automorphisms.py`, `action_domain.py`. Distance legs:
 `minweight.py` (A), `cnf.py` + `sat.py` + `lrat.py` (B), `leangen.py` (C),
 `bch.py` (D), `cuts.py` (E), `concat.py` (F), `orbit_minweight.py` (G).
 `hier.py` (hierarchical decoding), `certify.py` (receipts), `producers/`
 (optional exporters run in separate environments), `selftest.py`,
 `examples/`. Graded blocks and memories, each with its own page:
-`carry_rm.py`, `packed_idle.py`, `concatenated_idle.py` (imports
-`ftqc_compose` and `ftqc_gadgets`), `bch_address.py`, `polynomial_digit.py`.
+`carry_rm.py`, `packed_idle.py` (imports `ftqc_compose`), `concatenated_idle.py`
+(imports `ftqc_compose` and `ftqc_gadgets`), `bch_address.py`, `polynomial_digit.py`.
 Battery class: partial (the SAT leg needs `cadical`, the Lean leg needs `lake`
 and a built Lean-QEC; both skip with a named line otherwise).
 
-## PURPOSE
+### PURPOSE
 
 Certified facts about CSS quantum error-correcting codes, as receipts that the
 other FTQC tools take as inputs.
@@ -70,7 +153,7 @@ The seven legs for lower bounds have separate lineages:
 decoder of a concatenated code (`hier.Hier`) and its radius certificate
 (`hier.certificate`), which `ftqc_gadgets` uses.
 
-## SCOPE
+### SCOPE
 
 Binary CSS codes on qubits, given by check matrices or a named family, for
 code facts, constructions and bases. Signed stabilizer codes with explicit
@@ -78,7 +161,7 @@ logical slots for the `action` command only. Lower bounds come only from the
 legs above. A published distance that no leg reaches stays in
 `claims.paper_claims`.
 
-## USE-WHEN
+### USE-WHEN
 
 - A fault-tolerance argument takes a code's distance, t, lightest stabilizer
   weight, construction or named logical basis as an input, and that input
@@ -89,7 +172,7 @@ legs above. A published distance that no leg reaches stays in
 - A claimed automorphism or transversal gate should be checked with signs
   before it is installed or used in a decoder ensemble.
 
-## NOT-FOR
+### NOT-FOR
 
 - Anything about circuits: hook errors, measurement faults, schedules and
   couplers are invisible to static distance. Use `ftqc_faults`,
@@ -98,30 +181,34 @@ legs above. A published distance that no leg reaches stays in
 - Distance proofs for non-CSS, subsystem or qudit codes. `interchange.py` and
   the pair-partition constructors refuse non-CSS input.
 
-## INVOKE
+### INVOKE
 
 From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 
-    python3 -m ftqc_codes certify golay -o golay.json             # leg A by default
-    python3 -m ftqc_codes certify steane --legs A,B --workdir sat_out -o steane_sat.json
-    FTQC_CODES_LEANQEC=/path/to/Lean-QEC python3 -m ftqc_codes certify steane --legs C --workdir lean_out -o steane_lean.json
-    python3 -m ftqc_codes certify bb18 --legs G -o bb18_orbit.json
-    python3 -m ftqc_codes certify qr:47 --legs A,D -o qr47.json
-    python3 -m ftqc_codes verify golay.json [--full]                # --full re-runs the searches
-    python3 -m ftqc_codes construct pp256 -o pp256.construct.json
-    python3 -m ftqc_codes basis lp6_2 --method spectral -o lp6_2.basis.json
-    python3 -m ftqc_codes verify lp6_2.basis.json --code lp6_2
-    python3 -m ftqc_codes action SPEC steps.json -o action.json
-    python3 -m ftqc_codes verify action.json --code SPEC
-    python3 -m ftqc_codes spec radial90 -o radial90.json
+    out=$(mktemp -d); ex=tools/ftqc_codes/examples
+    python3 -m ftqc_codes certify golay -o "$out/golay.json"             # leg A by default
+    python3 -m ftqc_codes certify steane --legs A,B --workdir "$out/sat" -o "$out/steane_sat.json"    # leg B needs CaDiCaL, else skipped
+    python3 -m ftqc_codes certify steane --legs C --workdir "$out/lean" -o "$out/steane_lean.json"    # needs lake and FTQC_CODES_LEANQEC, else skipped
+    python3 -m ftqc_codes certify bb18 --legs G -o "$out/bb18_orbit.json"
+    python3 -m ftqc_codes certify qr:47 --legs A,D -o "$out/qr47.json"
+    python3 -m ftqc_codes verify "$out/golay.json" --full                # --full re-runs legs A and G
+    python3 -m ftqc_codes construct pp256 -o "$out/pp256.construct.json"
+    python3 -m ftqc_codes basis lp6_2 --method spectral -o "$out/lp6_2.basis.json"
+    python3 -m ftqc_codes verify "$out/lp6_2.basis.json" --code lp6_2
+    gb='bb:9,1,x0+x1,x1+x2+x3+x5+x7+x8'
+    python3 -m ftqc_codes action "$gb" "$ex/gb18-fold.steps.json" -o "$out/fold.json"
+    python3 -m ftqc_codes verify "$out/fold.json" --code "$gb"
+    python3 -m ftqc_codes spec radial90 -o "$out/radial90.json"
     python3 -m ftqc_codes families
 
 `SPEC` is a JSON file (`CSSCode` matrices, an `ftqc_codes-import-1` manifest,
 an `ftqc_codes-construction-spec-1` spec, or an `ftqc_codes-stabilizer-1`
 signed code for `action`) or `family[:args]`. Families: `steane`, `golay`,
 `rm15`, `qr:P`, `cyclic:N,l1,...`, `rotated_surface:D`, `planar:L`, `toric:L`,
-`bb:L,M,A,B`; named instances `bb18 bb54 gb54 bb70 bb72 bb90 bb108 bb144
-radial90 lp6_2 pp184 pp256 pp576 apm1152 qt_d8_36 qt_s3_288`.
+`bb:L,M,A,B`; named instances such as `bb18 bb54 gb54 bb70 bb72 bb90 bb108 bb144
+radial90 lp6_2 pp184 pp256 pp576 apm1152 qt_d8_36 qt_s3_288`. `python3 -m ftqc_codes families`
+prints the full list, which also has the `apm*`, `gb*`, `lp35_*`, `lp37_*`, `mitten*` and
+`na2bga_*` codes.
 
 `certify` options: `--legs A,B,C,D,E,G|none`; `--target q=v`, which stops the
 search for quantity q once q ≥ v is proved; `--max-combos N` (leg A budget,
@@ -145,7 +232,7 @@ Library: `ftqc_codes.codes.CSSCode`, `ftqc_codes.certify`,
 Exit codes: 0 ok; 1 refusal (not a CSS code, receipt fails verification, two
 legs disagree); 2 usage or malformed spec.
 
-## INPUTS
+### INPUTS
 
 Check matrices as rows of bits, an import manifest with `perm_q`, `perm_hx`
 and `perm_hz`, or a construction spec. Bit 0 is coordinate 0. For `action`, a
@@ -154,7 +241,7 @@ steps file: a list of `{"perm": [...]}`, `{"fold": [...], "sdg": [...]}` and
 `{"actions": [...], "word": [...]}` to compose verified actions. Input files
 are trusted JSON; do not run files from sources you do not trust.
 
-## OUTPUTS
+### OUTPUTS
 
 JSON receipts: `ftqc_codes-receipt-1` (code facts with per-quantity `lower`
 and `upper`, witnesses and evidence per leg), `ftqc_codes-construction-1`,
@@ -166,14 +253,16 @@ carry a deterministic `bootloops` provenance block (`version`, `git_commit`,
 `git_dirty`, `package_source_sha256`); `verify` ignores `bootloops` so legacy
 and newly minted receipts both verify cleanly.
 
-## GATES
+### GATES
 
 The registered battery runs `python3 tools/ftqc_codes/selftest.py` and then
 the unit tests `test_discovered_actions`, `test_carry_rm`, `test_packed_idle`,
-`test_concatenated_idle`, `test_bch_address` and `test_polynomial_digit`, plus `test_lp_mitten` (non-Abelian/cyclic LP & Mitten planted controls).
+`test_concatenated_idle`, `test_bch_address`, `test_polynomial_digit`, `test_galois_qudits`
+and `test_quantum_rs`, plus `test_lp_mitten` (non-Abelian/cyclic LP & Mitten planted controls).
+`test_packet_basis` is not in the registered battery; run it with
+`python3 -m unittest ftqc_codes.test_packet_basis`.
 Without CaDiCaL or Lean it skips two legs (SAT, Lean) with named lines. The
-self-test alone runs 3,187 checks in 6.5 s on an Apple M2 (30 November
-2026), and the whole battery takes 11 s
+self-test alone runs 3,187 checks in 6.5 s on an Apple M2, and the whole battery takes 11 s
 ([FTQC overview](../FTQC.md#run-all-ftqc-batteries)).
 
 - GF(2) identities; leg A against full enumeration; hierarchical decoding;
@@ -199,7 +288,7 @@ self-test alone runs 3,187 checks in 6.5 s on an Apple M2 (30 November
   matrix edited under a stale digest, a wrong k or t, edited cut
   certificates, and a forged enumeration count (caught by `--full`).
 
-## FOOTGUNS
+### FOOTGUNS
 
 - `lower` is what a leg proved, never a paper claim. Read `claims` before
   quoting a distance for a large family.
@@ -227,7 +316,7 @@ self-test alone runs 3,187 checks in 6.5 s on an Apple M2 (30 November
 - The optional producers under `producers/` need packages that shadow
   BootLoops names (the PyPI `galois`). Run them with `PYTHONPATH` unset.
 
-## KNOWN GAPS
+### KNOWN GAPS
 
 - Exact distances of the large high-rate families are out of reach; their
   receipts carry upper witnesses and partial lower bounds.
@@ -251,7 +340,7 @@ L. Z. Cohen & A. O. Quintavalle (arXiv:2609.11723), J. Y. Lee et al.
 (arXiv:2609.30069), and N. Maskara et al. (arXiv:2610.06749). The optional
 producers drive qLDPC and AutQEC.
 
-### C++17 Sharded Orbit Minimum-Weight Accelerator (`orbit_minweight_fast`)
+#### C++17 Sharded Orbit Minimum-Weight Accelerator (`orbit_minweight_fast`)
 
 - `tools/ftqc_codes/accel/orbit_minweight_fast.cpp` (`export_orbit_minweight_spec` and
   `eval_orbit_minweight_cpp` in `orbit_minweight.py`) provides zero-float bitset
@@ -259,17 +348,17 @@ producers drive qLDPC and AutQEC.
   witnesses bit-for-bit, with exact prefix-tree sharding (`--shard-idx`, `--shard-mod`)
   for HPC batch runs up to `n <= 2048, m <= 1024`. Build via `make -C tools/ftqc_codes/accel`.
 
-## Code automorphisms
+### Code automorphisms
 
-`action SPEC steps.json -o action.json` certifies an ordered push
+`action` certifies an ordered push
 permutation, Clifford layers or a phase fold on a named logical basis, and
-`verify action.json --code SPEC` regenerates the signed images. The
+`verify --code` regenerates the signed images. The
 [worked examples](../FTQC.md#code-automorphisms) include a non-CSS code, a
 signed GB fold and optional external discovery. `certify rm15` gives the
 punctured Reed–Muller code of the [staged logical gates](../ftqc_gadgets/STAGED.md);
 its first seven sites (0 to 6) follow the Steane code's site order.
 
-## Transversal arithmetic on graded blocks
+### Transversal arithmetic on graded blocks
 
 Five modules give exact parameters and finite checks for blocks used by the
 arithmetic gadgets. Each has its own page with the proof and a replay command.
@@ -279,7 +368,7 @@ arithmetic gadgets. Each has its own page with the proof and a replay command.
   a coordinatewise CCX is a logical CCX.
 - [Packed idle memory](PACKED_IDLE.md) (`packed_idle.py`): idle spectator
   qubits stored in dual-containing BCH blocks, with an exact memory bound.
-- [Concatenated idle memory](CONCATENATED_IDLE.md) (`concatenated_idle.py`):
+- [Concatenated idle memory](../ftqc_experimental/codes/CONCATENATED_IDLE.md) (`concatenated_idle.py`):
   the same memory charged over a whole idle interval, optionally with
   five-qubit inner blocks.
 - [BCH address certificate](BCH_ADDRESS.md) (`bch_address.py`): a paired
@@ -289,7 +378,7 @@ arithmetic gadgets. Each has its own page with the proof and a replay command.
   prime-field digit stored in evaluation symbols, where logical addition is a
   cyclic permutation of the symbols.
 
-## Non-Abelian LP and Mitten Codes (`lp_mitten.py`)
+### Non-Abelian LP and Mitten Codes (`lp_mitten.py`)
 
 **What it does:** Wraps `constructions.group_lifted_product`, `constructions.lifted_product`,
 and `families_highrate.two_block_ga` to build Pinnacle weight-6 GB codes (`gb30`..`gb510`),
@@ -312,7 +401,7 @@ published upper distance bounds under `paper_claims`, distinct from proved `lowe
 and `Z_7` planted-truth constructions, 4 single-defect failure controls (`B1-a`..`B1-d`),
 Leg G vs. SAT/LRAT distance agreement on `gb30`/`gb62`/`na2bga_72`, and catalog commutation.
 
-## Galois Extension Qudits and Quantum Reed--Solomon (`galois_qudits.py`, `quantum_rs.py`)
+### Galois Extension Qudits and Quantum Reed--Solomon (`galois_qudits.py`, `quantum_rs.py`)
 
 **What it does:** Implements exact bitmask GF(2^s) field arithmetic (`s = 1..12`), trace-dual and
 self-dual bases (including constructive non-normal self-dual bases when `4 | s` and the Wills
@@ -326,8 +415,48 @@ hardened Remark 13 / TLF-3 cat-retry bounds (`RSBB-1`, `RSBB-4`). Zero IEEE-754 
 verifies `O1` cross-checks against `ftqc_magic.galois.GF2Ext`, small-field `s = 2, 3, 4` exact
 MDS checks (`P0`--`P2`, `P4`), `4 | s` impossibility refusals, and AST zero-float compliance.
 
-## License
+### License
 
 MIT License. Copyright (c) 2026 MIT. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root; third-party components keep their own licenses (THIRD_PARTY.md).
+
+## Modules
+
+Test modules and `__init__.py` files are not listed.
+
+- `__main__.py`: command line: `certify`, `verify`, `construct`, `basis`, `action`, `spec`, `families`
+- `action_domain.py`: signed stabilizer inputs for `action`, including codes that are not CSS
+- `automorphisms.py`: signed Clifford actions on a code and a named logical basis (`ftqc_codes-action-1`)
+- `basis.py`: paired logical bases, signs and basis changes (`ftqc_codes-basis-1`)
+- `bch.py`: leg D: BCH distance bound for cyclic codes
+- `bch_address.py`: paired logical coordinates and read parities for packed BCH memory
+- `carry_rm.py`: punctured Reed-Muller blocks for coordinatewise Toffoli gates
+- `certify.py`: builds and verifies code-fact receipts (`ftqc_codes-receipt-1`)
+- `cnf.py`: leg B: the CNF whose unsatisfiability proves a weight bound
+- `codes.py`: the `CSSCode` type, code families and named codes
+- `concat.py`: leg F: distance bound for a concatenated code
+- `constructions.py`: algebraic constructors and their receipts (`ftqc_codes-construction-1`)
+- `cuts.py`: leg E: distance bound from disjoint logical supports, for k = 1
+- `families_highrate.py`: named high-rate families built from the constructors
+- `galois_qudits.py`: exact GF(2^s) arithmetic and trace-dual bases
+- `gf2.py`: GF(2) linear algebra on Python integers
+- `gf2ext.py`: exact arithmetic in GF(2^s)
+- `hier.py`: inner-then-outer decoder of a concatenated code and its radius certificate
+- `interchange.py`: imports JSON and MatrixMarket matrices with coordinate maps (`ftqc_codes-import-1`)
+- `leangen.py`: leg C: writes and builds a Lean 4 distance proof
+- `lp_mitten.py`: lifted-product and Mitten codes from group multiplication tables
+- `lrat.py`: LRAT proof checker
+- `minweight.py`: leg A: exact minimum weight by information-set enumeration
+- `orbit_minweight.py`: leg G: minimum weight reduced by verified automorphisms, with an optional C++ search
+- `packed_idle.py`: BCH block memory for qubits that only idle
+- `packet_basis.py`: packet decomposition and systematic logical bases
+- `polynomial_digit.py`: a prime-field digit stored in evaluation symbols
+- `producers/discover_actions.py`: optional external search for automorphisms (needs qLDPC and GAP, or AutQEC)
+- `producers/qldpc_export.py`: optional exporter from the Python `qLDPC` package
+- `quantum_rs.py`: binarized quantum Reed-Solomon codes and exact failure bounds
+- `sat.py`: leg B: runs CaDiCaL and checks its proof
+- `selftest.py`: the test battery
+- `symmetry.py`: structured logical bases and checks of symmetry and lift maps
+- `transversal_ccz_verify.py`: exact test that a transversal CCZ acts correctly on a code.
+- `uhr_css.py`: load the ultra-high-rate CSS codes by name or descriptor

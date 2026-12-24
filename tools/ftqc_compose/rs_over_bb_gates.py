@@ -18,7 +18,7 @@ from ftqc_codes import basis as fc_basis, codes as fc_codes, gf2 as fgf2
 from ftqc_codes.galois_qudits import gf2s_field
 from ftqc_codes import quantum_rs as qrs
 
-from .tails import SIG, down, up
+from ftqc.exact import SIG, down, up
 
 _SCALE36 = 10 ** 36
 
@@ -525,7 +525,7 @@ def verify_bb_fold_h_outer_code(
     bb_code: str = "bb72",
 ) -> dict[str, Any]:
     """Verify Path 2 Fold-H compatibility against alternating BB logical action M_sigma != I_12."""
-    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+    from ftqc_codes.uhr_css import load_uhr_css_code
 
     _reject_floats(outer_spec, "outer_code")
     _reject_floats(fold_h_spec, "fold_h")
@@ -1164,7 +1164,7 @@ def verify_path2_transversal_rs(
         raise ValueError("C80-MISSING-FOLD-H-CERT: Path 2 Hadamard gates require certified fold_h_gate cluster terms")
 
     bb_code = str(lgl.get("bb_code", "bb72"))
-    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+    from ftqc_codes.uhr_css import load_uhr_css_code
 
     code_obj = load_uhr_css_code(bb_code)
     is_bb_code = (getattr(code_obj, "meta", {}) or {}).get("family") == "bb"
@@ -1285,7 +1285,7 @@ def verify_path2_transversal_rs(
                 if is_zero:
                     p_in_ccz = Fraction(0, 1)
                 elif isinstance(qf.get("inner_factory"), dict):
-                    from .algorithm_cert import _certify_surface_in_qldpc_slot, _certify_v4_qldpc_factory_slot
+                    from .slot_checks import _certify_surface_in_qldpc_slot, _certify_v4_qldpc_factory_slot
                     from .qldpc_magic_factories import SURFACE_ROUND_FACTORY_SCHEMES
 
                     infac = qf["inner_factory"]
@@ -1404,7 +1404,7 @@ def verify_path2_transversal_rs(
                         )
             n_batches_used = (ncnt + eff_out_cap - 1) // eff_out_cap
             magic_err = min(Fraction(1, 1), magic_err + Fraction(n_batches_used) * mres["output_error_exact"])
-            from .algorithm_cert import _sanitize_factory_receipt_dict
+            from .slot_checks import _sanitize_factory_receipt_dict
 
             derived_facs[rkind] = _sanitize_factory_receipt_dict(
                 {k: v for k, v in mres.items() if not isinstance(v, Fraction)}
@@ -1510,8 +1510,8 @@ def design_path1_rs_over_bb_spec(
 ) -> dict[str, Any]:
     """Design a valid strict-mode Path 1 (`path1_fetch_alu`) competition spec for `problem`."""
     from ftqc.registry import verify_registry_cluster_term
-    from .algorithm_cert import _run_logical_checks
-    from .lowering_audit import extract_required_logical_counts
+    from .slot_checks import _run_logical_checks
+    from .schedule_checks import extract_required_logical_counts
     from .rs_over_bb import _resolve_problem_qasm3
     from .surface_magic_factory import (
         _cached_surface_memory_ler,
@@ -1956,7 +1956,7 @@ def design_path1_rs_over_bb_spec(
                 except ValueError:
                     continue
                 fallback_spec = cand
-                from .algorithm_cert import _validate_macro_boxes
+                from .slot_checks import _validate_macro_boxes
                 from .rs_over_bb import _verify_magic_factories_for_rsbb
 
                 s_info = _validate_macro_boxes(
@@ -2010,9 +2010,9 @@ def design_path2_rs_over_bb_spec(
 ) -> dict[str, Any]:
     """Design a valid strict-mode Path 2 (`path2_transversal_rs`) competition spec for Track W1 or Track W2 SIMD."""
     from ftqc.registry import verify_registry_cluster_term
-    from .algorithm_cert import _run_logical_checks
+    from .slot_checks import _run_logical_checks
     from .inblock_factory import certify_inblock_distillation_factory
-    from .lowering_audit import extract_required_logical_counts
+    from .schedule_checks import extract_required_logical_counts
     from .rs_over_bb import _resolve_problem_qasm3
 
     p_str = str(problem["p"])
@@ -2074,7 +2074,7 @@ def design_path2_rs_over_bb_spec(
         vx_fh = verify_registry_cluster_term({"registry_id": fh_x}, physical_p=p_val, noise_model=noise_model, decoder_cfg=dec_cfg, pinned_noise_rates=rates)
         vz_fh = verify_registry_cluster_term({"registry_id": fh_z}, physical_p=p_val, noise_model=noise_model, decoder_cfg=dec_cfg, pinned_noise_rates=rates)
 
-    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+    from ftqc_codes.uhr_css import load_uhr_css_code
 
     c_obj = load_uhr_css_code(bb_code)
     blk_k = c_obj.n - fgf2.rank(c_obj.hx) - fgf2.rank(c_obj.hz)
@@ -2404,7 +2404,7 @@ def design_path2_rs_over_bb_spec(
                 except ValueError:
                     continue
                 fallback_spec = cand
-                from .algorithm_cert import _validate_macro_boxes
+                from .slot_checks import _validate_macro_boxes
 
                 s_info = _validate_macro_boxes(
                     cand["schedule"], cand["interface"], cand["hardware"], cand["connectivity"], True, strict=True

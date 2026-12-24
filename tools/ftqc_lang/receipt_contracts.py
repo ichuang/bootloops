@@ -340,7 +340,9 @@ def verify_receipt_contract(
 ) -> dict[str, Any]:
     """Verify a pinned `receipt_ref` via live `ftqc.verify.verify_receipt` and enforce all E2 invariants."""
     from ftqc.provenance import digest
-    from ftqc.verify import verify_receipt
+    from ftqc.hooks import service
+
+    verify_receipt = service("verify_receipt")
 
     reject_floats(contract, "receipt_contract")
     if not isinstance(contract, dict) or contract.get("_ftql_kind") != "receipt_ref":

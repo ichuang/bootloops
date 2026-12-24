@@ -1,6 +1,82 @@
-# ftqc_gadgets — GUIDE
+# ftqc_gadgets: guide
 
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
+
+## What it does
+
+`ftqc_gadgets` checks how faults act on a Clifford gadget whose input is an
+unknown encoded state. It covers gates, error correction, state preparation,
+measurement and decoders. It enumerates every set of up to a few faults and
+decides whether the output stays within the allowed error weight. It also:
+
+- compares two gadgets fault by fault (`equiv`, `--refines`);
+- joins small proofs into a statement about a larger gadget (`compose`);
+- lists the fault cones of a block-level schedule (`cones`);
+- certifies code surgery, magic-state transfer, staged T and CCZ gates, and
+  physical routes on a coupler graph.
+
+## When to use it
+
+Use it when a proof relies on a gate or error-correction property of a concrete
+circuit, or when one gadget is to replace another under noise.
+
+Use a neighbour instead in these cases:
+
+| Case | Package |
+|---|---|
+| A circuit that starts from prepared qubits, with no unknown input | `ftqc_faults` |
+| Logical measurement on a high-rate memory by an attached extractor | `ftqc_extractors` |
+| Error probabilities, thresholds and tail bounds from these receipts | `ftqc_compose` |
+| Decoder error rates for a memory or a window | `ftqc_decoders` |
+| Error and acceptance of a magic-state factory | `ftqc_magic` |
+| Symmetries, schedules and CCZ factories of ultra-high-rate blocks | `ftqc_uhr_gadgets` |
+| Logical correctness of arithmetic | `ftqc_uncompute` |
+
+## What the output means
+
+`analyze` prints one line per property and writes a receipt. "Holds through j"
+means that every accepted case with at most j faults and input errors meets the
+bound. It says nothing about more faults. A failure lists a fault set and an
+input error that can be replayed.
+
+Faults are counted in circuit locations. Errors are counted in Pauli weight per
+block, or with `--sector` in the larger of the X and Z weights. The two can give
+different verdicts.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | the property holds, or the receipt verifies |
+| 1 | the property fails, or the receipt is refused |
+| 2 | bad usage or a malformed gadget |
+| 3 | `surgery` only: the search reached its cap without a decision |
+
+A refusal prints `REFUSED:` and a reason. Plain `verify` replays witnesses and
+checks the structure of a positive result. Add `--full` to enumerate a positive
+result again.
+
+`python3 -m ftqc_gadgets verify` handles analysis, cone, surgery, staged and
+transfer receipts. `python3 -m ftqc verify` handles only the cone and surgery
+receipts. Neither verifies a composition or level-reduction receipt: use the
+Python functions named under [OUTPUTS](#outputs).
+
+## Before you believe it
+
+Run a case that must hold and one that must fail. The transversal CNOT on the
+Steane code tolerates one fault. Sequential syndrome extraction without flags
+does not: the second command must exit with 1 and print a fault set.
+
+```sh
+export PYTHONPATH="$PWD/tools"
+python3 -m ftqc_gadgets analyze cnot:steane --check gate:1 -o /tmp/cnot.json
+python3 -m ftqc_gadgets analyze seq_syndrome:steane --check ec:1
+python3 -m ftqc_gadgets verify /tmp/cnot.json --full
+python3 tools/ftqc_gadgets/selftest.py
+```
+
+The self-test takes about 25 seconds. It compares the fault effects with a
+state-vector simulation and the properties with a separate brute-force check.
+
+## Usage
 
 KIND: package (Python standard library; imports `ftqc_faults` (audit engine)
 and `ftqc_codes`). Core: `gadget.py`, `effects.py`, `props.py`, `library.py`,
@@ -13,7 +89,7 @@ non-Clifford gates: `staged*.py` (see [STAGED.md](STAGED.md)). `selftest.py`,
 `test_*.py`, `examples/`. Battery class: selftest (everything runs from the
 clone).
 
-## PURPOSE
+### PURPOSE
 
 Fault properties of Clifford gadgets that act on unknown inputs, and comparison of
 two gadgets fault by fault. `ftqc_faults.audit` handles circuits that start from prepared
@@ -21,7 +97,7 @@ qubits; this package adds what a fault-tolerance argument is actually made of:
 gates and error correction applied to an arbitrary encoded state, decoders, the
 conditions under which a gadget may be replaced by a simpler description of it.
 
-## SCOPE
+### SCOPE
 
 **Unknown inputs.** Each input block enters as one half of a
 noiseless encoded Bell pair; the other half is a set of reference qubits that
@@ -43,7 +119,7 @@ sets are still sums of columns; the lookup is applied to each sum.
 and Z weight (the convention of arguments that treat the two sectors of a CSS code
 separately). The two give different verdicts and the receipt says which was used.
 
-## USE-WHEN
+### USE-WHEN
 
 - A proof uses "this gadget satisfies the gate property" or "the error-correction
   properties" for a concrete circuit and you want that checked on the circuit, for
@@ -56,7 +132,7 @@ separately). The two give different verdicts and the receipt says which was used
 - A decoder is part of the claim (a hook that a lookup decoder turns into a
   weight-2 error): `seq_syndrome:steane` is the worked negative example.
 
-## NOT-FOR
+### NOT-FOR
 
 - All-orders statements and probabilities. Everything is "for all fault sets of at
   most j locations", j small. Composition transfers such statements; it does not
@@ -76,7 +152,7 @@ separately). The two give different verdicts and the receipt says which was used
   specification at order 3 takes about a minute. Sector weights on two Golay blocks
   at input weight 3 are 2.7e8 input cases and are refused by the budget.
 
-## INVOKE
+### INVOKE
 
 From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 
@@ -91,7 +167,7 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
     python3 -m ftqc_gadgets analyze steane_ec:qr:47,anc=spec --local --code-receipt qr47.json --no-tables
     python3 -m ftqc_gadgets analyze prep:golay,zero,tree=XZXZ --tree -o tree.json
     python3 -m ftqc_gadgets analyze prep:qr:47,zero,tree=XZXZ,rounds=2 --tree --strict --light --wmin 11
-    python3 -m ftqc_gadgets cones program.json -o cones.json     # {"layers": [[["CX","A","B"]], ...], "inputs": [...], "outputs": [...]}
+    python3 -m ftqc_gadgets cones tools/ftqc_gadgets/examples/two-level-cones.json -o cones.json     # {"layers": [[["CX","A","B"]], ...], "inputs": [...], "outputs": [...]}
     python3 -m ftqc_gadgets verify cones.json
     python3 -m ftqc_gadgets analyze prep:steane,zero,goto,idles --sector --coherent prep:1:1 -o prep0.json
     python3 -m ftqc_gadgets analyze phase_s:steane,anc=goto,idles --sector --coherent ec:1:1 -o phase_s.json
@@ -107,7 +183,7 @@ From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 Exit codes: 0 ok; 1 a property fails or a receipt is refused; 2 usage or malformed
 gadget; 3 (`surgery` only) a search that stopped on its cap without a decision.
 
-## INPUTS
+### INPUTS
 
 Library gadgets (`library.py`): `prep:CODE,STATE[,raw|spec|goto|tree=SEQ][,rounds=K]`,
 `cnot:CODE[,leaky]`, `idle:CODE`, `h:CODE`, `phase_s:CODE[,anc=goto]`,
@@ -133,7 +209,7 @@ A `cones` program is JSON with `layers`, `inputs` and `outputs`; its operations 
 listed under [Fault cone receipts](#fault-cone-receipts). Surgery, staged, transfer
 and installed-action inputs are described in their own sections and guides.
 
-## OUTPUTS
+### OUTPUTS
 
 Each property is written to a receipt (with deterministic `bootloops` provenance
 on `cones` and `surgery` receipts; `verify` accepts both legacy and tagged
@@ -183,17 +259,22 @@ error and fault set.
   driven by that round's faults and ancillas, not by what the block arrived with.
 
 Receipts use the schemas `ftqc_gadgets-receipt-1` and `ftqc_gadgets-composition-1`;
-`cones`, `surgery`, `staged` and `magic-transfer` write their own schemas, and
-`verify` dispatches on the schema.
+`cones`, `surgery`, `staged` and `magic-transfer` write their own schemas. The
+`verify` command dispatches on the schema for all of these except
+`ftqc_gadgets-composition-1`, which it refuses. It also refuses
+`ftqc_gadgets-levels-1`. Verify those two in Python, with
+`certify.verify_composition(composition, target, parts)` and
+`levels.verify_reduction(levels, outer_receipt, inner, factories=...)`.
 
-## GATES
+### GATES
 
-`python3 tools/ftqc_gadgets/selftest.py` (6,977 checks in 28 s on an Apple M2, 30 November 2026,
-above the toolkit's 20 s standard; `--heavy` adds the
+`python3 tools/ftqc_gadgets/selftest.py` (6,977 checks and then 28 unit
+tests, 3 of them skipped, in about 22 s, above the toolkit's 20 s standard; `--heavy` adds the
 Golay gadgets at t = 3 and larger two-level tests, about 5 minutes). The
 registered battery in `tools/BATTERIES.json` runs the self-test and then the
 `unittest` modules of the [arithmetic handoffs](#arithmetic-handoffs)
-(`test_carry_tape` through `test_packed_four_window`). The self-test covers:
+(`test_carry_tape` through `test_packed_four_window`) and `test_lifted_surgery`.
+The self-test covers:
 
 - **Against a state-vector simulation**: seven small gadgets (teleportation and
   syndrome-extraction error correction on the 3-qubit code, a transversal CX,
@@ -306,7 +387,7 @@ gate bound without the input weight, refinement accepting a costlier match, outp
 frame ignored, logical remainder ignored, weight bound not enforced). The battery
 fails on each. The last was a real bug found this way.
 
-## FOOTGUNS
+### FOOTGUNS
 
 - **The specification decides what refinement means.** One fault of a transversal
   two-block gate can leave an error on both blocks, so its specification has one
@@ -375,7 +456,7 @@ fails on each. The last was a real bug found this way.
 - The composition theorem is an argument printed in the receipt and tested against
   direct analysis on small gadgets. It is not machine-checked.
 
-## KNOWN GAPS
+### KNOWN GAPS
 
 - Orders are small: "for all fault sets of at most j locations" with j up to
   about three on the Golay code. Higher-weight statements come only through
@@ -398,7 +479,7 @@ fails on each. The last was a real bug found this way.
   surgery without ideal resets is bounded to all orders by the
   `windowed-cluster` study of `ftqc_compose` ([SURGERY.md](SURGERY.md)).
 
-## Coordinate-locality certificate
+### Coordinate-locality certificate
 
 `analyze --local` writes the coordinate-locality certificate. Every fault and every
 input error is shown to act within one coordinate (position) of each block, by a
@@ -418,7 +499,7 @@ classical controls in the body must respect those coordinates. The exception
 for a fresh specified ancilla is checked against its complete preparation
 circuit and its noisy boundary, before the ancilla couples to live data.
 
-## Two levels
+### Two levels
 
 `levels.py` treats the outer level of a concatenated scheme. A qubit of the
 outer gadget stands for an inner block and a fault for a failed inner gadget;
@@ -440,7 +521,7 @@ destructive X/Z measurements have distinct roles. Unimplemented operations are
 refused even if marked ideal in the outer body. Input-error placeholders and
 matched fresh ancilla specifications have their own boundary contracts.
 
-## Factory certificates of purification trees
+### Factory certificates of purification trees
 
 `analyze --tree` (`factories.py`) writes the factory certificate of a purification
 tree, for the statement a level of concatenation needs and enumeration cannot reach: any
@@ -476,7 +557,7 @@ exactly over all fault sets and returns the law of the accepted output's error c
 independent faults; it is feasible when the state has few classes (Steane) and is what
 that calculus is tested against.
 
-## Fault cone receipts
+### Fault cone receipts
 
 The `cones` command (`cones.py`) computes the fault cones of a whole program. A
 program is a list of layers of operations on code blocks; a block not named in a
@@ -522,7 +603,7 @@ python3 -m ftqc_gadgets verify "$out/cones.json"
 
 Read `inner_events` for per-coordinate location weights and ancilla contributions, and `outer_events` for the inner events and ancilla errors that can reach each outer decoder. The receipt embeds the schedule and its digest. For a program with classical controls, `--samples N` selects N seeded random settings in addition to all on and all off for the inner algebra check. The one-level physical decoder checks run in the gadget self-test. [Interpret the example](../FTQC.md#trace-a-fault-through-a-correction-schedule)
 
-## Unconditional coherent channels and extended-rectangle malignant pairs
+### Unconditional coherent channels and extended-rectangle malignant pairs
 
 `analyze SPEC --coherent KIND:T[:CLOSE_S]` checks that a zero-postselection
 Clifford gadget defines an unconditional trace-preserving channel (`detectors == 0`,
@@ -551,7 +632,7 @@ witness and the CLI exits 1. Believe it when slice sums match the unsliced run
 and agree with direct `an.replay` propagation over all location pairs on a
 reference gadget.
 
-## Staged logical gates
+### Staged logical gates
 
 `python3 -m ftqc_gadgets staged SPEC.json -o receipt.json` checks a gauge
 switch between Steane and the 15-qubit Reed–Muller code with transversal T†,
@@ -559,7 +640,7 @@ or a pieceable CCZ on three Steane blocks, on every basis column with a common
 phase and through one fault. See [STAGED.md](STAGED.md) for the protocols,
 the fault model and the ideal services they assume.
 
-## Signed surgery instruments
+### Signed surgery instruments
 
 See [the surgery interface and replay examples](SURGERY.md) for physical measurement receipts, installed feed-forward schedules and conditional residual laws.
 
@@ -569,7 +650,7 @@ resets between operations, is bounded to all orders by the `windowed-cluster`
 study of `ftqc_compose`
 ([FTQC.md, section 6.3](../FTQC.md#63-lattice-surgery-without-ideal-resets-windowed-cluster)).
 
-## Magic transfer certificates
+### Magic transfer certificates
 
 Run `python3 -m ftqc_gadgets magic-transfer spec.json -o receipt.json` and
 `python3 -m ftqc_gadgets verify receipt.json`. A `fresh` input specifies
@@ -585,26 +666,26 @@ The [in-situ BB144 factory guide](../ftqc_extractors/BICYCLE_FACTORY.md)
 covers injection batch replay, RM15 input assignment, signed native pivot
 measurements, physical scheduling and full-attempt pricing.
 
-## Code automorphisms
+### Code automorphisms
 
 Run `python3 -m ftqc_gadgets installed-action spec.json` to verify a physical unitary on an unknown data input. Supply `kind: installed-action`, a code, its signed action receipt, the physical width, tick-ordered disjoint gates, and an undirected coupler list. Data occupies sites zero through n−1. Spectators can undergo a separate unitary. A missing edge, data-generator sign error or leaked data support fails replay. See the [worked example](../FTQC.md#code-automorphisms).
 
-## Arithmetic handoffs
+### Arithmetic handoffs
 
-The [carry tape](CARRY_TAPE.md) checks the two ideal arithmetic maps and the occupied grid locations. The [rail implementation](CARRY_RAILS.md) checks the same maps on a one-excitation register. The [Bell transfer](GRADED_TELEPORT.md) lowers the polynomial degree using encoded quantum resources.
+The [carry tape](../ftqc_experimental/gadgets/CARRY_TAPE.md) checks the two ideal arithmetic maps and the occupied grid locations. The [rail implementation](CARRY_RAILS.md) checks the same maps on a one-excitation register. The [Bell transfer](../ftqc_experimental/gadgets/GRADED_TELEPORT.md) lowers the polynomial degree using encoded quantum resources.
 
-The [folded exchange](FOLDED_RAIL_SHIFT.md) and [Fourier-borrow transfer](RAIL_SHIFT_TAPE.md) route the carry between two independent input banks.
+The [folded exchange](../ftqc_experimental/gadgets/FOLDED_RAIL_SHIFT.md) and [Fourier-borrow transfer](../ftqc_experimental/gadgets/RAIL_SHIFT_TAPE.md) route the carry between two independent input banks.
 
-The [BCH fetch](BCH_FETCH_TAPE.md) and [selective writeback](BCH_WRITEBACK.md) check the physical maps on the receiving window and packed memory. The [CRT router](CRT_ROTATION.md) emits and verifies occupied elementary schedules for cyclic digit shifts.
+The [BCH fetch](../ftqc_experimental/gadgets/BCH_FETCH_TAPE.md) and [selective writeback](../ftqc_experimental/gadgets/BCH_WRITEBACK.md) check the physical maps on the receiving window and packed memory. The [CRT router](../ftqc_experimental/gadgets/CRT_ROTATION.md) emits and verifies occupied elementary schedules for cyclic digit shifts.
 
-The [45-tick BCH writeback](BCH_FUSED.md) fuses the fetch and update. A [fourth-carry test](packed_fourth.md) identifies the non-Clifford operation and a single-fault limit of exposing its target. [Two-pass cyclic meshes](CYCLIC_MESH.md) route protected polynomial digits on the square lattice.
+The [45-tick BCH writeback](../ftqc_experimental/gadgets/BCH_FUSED.md) fuses the fetch and update. A [fourth-carry test](../ftqc_experimental/gadgets/packed_fourth.md) identifies the non-Clifford operation and a single-fault limit of exposing its target. [Two-pass cyclic meshes](CYCLIC_MESH.md) route protected polynomial digits on the square lattice.
 
-The [four-carry receiving window](PACKED_FOUR_WINDOW.md) gives the square-grid
+The [four-carry receiving window](../ftqc_experimental/gadgets/PACKED_FOUR_WINDOW.md) gives the square-grid
 circuit and raw signed verification of four forward carries with a packed x₃
 sum; its decoder and error bound are in
-[`ftqc_compose`](../ftqc_compose/PACKED_FOUR_WINDOW.md).
+[`ftqc_compose`](../ftqc_experimental/compose/PACKED_FOUR_WINDOW.md).
 
-## What runs publicly
+### What runs publicly
 
 Everything.
 
@@ -618,8 +699,49 @@ Error Correction Codes" (CAV 2025, arXiv:2501.14380). Teleportation-based error
 correction: E. Knill (2005). Syndrome extraction with encoded ancillas: A. Steane
 (1997). Fault model and simulator: ftqc_faults.audit. Codes: ftqc_codes.
 
-## License
+### License
 
 MIT License. Copyright (c) 2026 MIT. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+## Modules
+
+- `__main__.py`: the command line.
+- `carry_rails.py`: two carry stages on a one-excitation register with transversal SWAPs.
+- `certify.py`: receipts for properties, refinements and compositions.
+- `columns.py`: physical outer coordinates of gadgets allocated by block.
+- `cones.py`: fault cones of a block-level program.
+- `conv_surgery.py`: chain-map convolution surgery for symmetric CSS codes.
+- `cyclic_mesh.py`: two-pass mesh routing for a cyclic shift of quantum symbols.
+- `decoder_bridge.py`: back a gadget's decoders with ftqc_decoders
+- `effects.py`: effects of faults and input errors as GF(2) vectors.
+- `factories.py`: structural certificate for purification trees used as ancilla factories.
+- `gadget.py`: the gadget data type: circuit, input and output blocks, decoders.
+- `installed_action.py`: verifies a code action on a hardware coupler graph.
+- `levels.py`: joins outer and inner receipts for two levels of concatenation.
+- `library.py`: reference gadgets, for example `cnot:steane`.
+- `occupied_transfer.py`: SWAP between a raw wire and a logical port of a block in use.
+- `parsimonious.py`: cellulated cones for graph surgery.
+- `props.py`: the definitions of the prep, gate, ec, close and refine properties.
+- `roles.py`: binds an inner gadget's signed logical action to an outer operation.
+- `selftest.py`: the self-test.
+- `staged.py`: replayable logical operations on ordered encoded blocks.
+- `staged_h.py`: transversal H on the third Steane block of a staged gate.
+- `staged_pieceable.py`: four-piece round-robin CCZ.
+- `staged_program.py`: serial composition of closed, order-one staged channels.
+- `staged_switch.py`: gauge fixing between the Steane block and its extended ancilla.
+- `staged_switch_faults.py`: replays noisy gauge measurements and derives the final recovery.
+- `staged_work.py`: resource counts of the staged gates.
+- `surface_surgery.py`: nearest-neighbour merge and split of two rotated surface patches.
+- `surgery.py`: signed Pauli measurement instruments on any stabilizer-code input.
+- `surgery_branch_code.py`: branching cylinders for parallel Z products.
+- `surgery_bridges.py`: graph enhancement and bridges for CSS measurements.
+- `surgery_build.py`: builds homomorphic and mapping-cone measurements.
+- `surgery_design.py`: reads a surgery design file for `build-surgery`.
+- `surgery_faults.py`: reverse propagation of detector, readout and residual signatures.
+- `surgery_geometry.py`: CSS mapping cones and the SkipTree repetition adapter.
+- `surgery_merge.py`: compiles a CSS cone to repeated merged-code extraction and one split.
+- `surgery_operational.py`: operational evidence for a checked instrument, with its boundary stated.
+- `surgery_parallel.py`: parallel Pauli readouts through repetition branches.
+- `surgery_stim.py`: separate Stim checks and circuit noise for signed surgery. Needs Stim.

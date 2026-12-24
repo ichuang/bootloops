@@ -7,7 +7,8 @@ from itertools import combinations
 from . import filter_models as fm
 from . import filters as fl
 from .__main__ import receipt
-from .tails import binomial_tail, cone_bound_result
+from ftqc.exact import binomial_tail
+from .tails import cone_bound_result
 
 F = Fraction
 MARGIN = 1e-12
@@ -402,7 +403,8 @@ class Study(unittest.TestCase):
             self.assertGreater(F(r["contract"][s]["pi"]), 0)
             self.assertLess(F(r["contract"][s]["pi"]), F(r["raw"]["junk"][s]))       # purification helps
         # one check, from the tail bounds of its three decoding events
-        from .tails import event_bounds, sci
+        from .tails import event_bounds
+        from ftqc.exact import sci
 
         for s, gate in (("X", ["CX", "A", "B"]), ("Z", ["CX", "B", "A"])):
             prog = dict(name="one check", inputs=[], outputs=["A"],

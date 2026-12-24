@@ -35,6 +35,6 @@ See the [guide](GUIDE.md) and [`../FTQC.md`](../FTQC.md).
 The [arithmetic handoffs](GUIDE.md#arithmetic-handoffs) check
 circuits, mostly on the physical square grid, for carries and packed BCH
 memory: carry tapes and rails, an encoded Bell transfer,
-BCH fetch and writeback (fused in [BCH_FUSED.md](BCH_FUSED.md)), CRT and
+BCH fetch and writeback (fused in [BCH_FUSED.md](../ftqc_experimental/gadgets/BCH_FUSED.md)), CRT and
 [two-pass cyclic mesh](CYCLIC_MESH.md) routing, and the four-carry receiving
 window.

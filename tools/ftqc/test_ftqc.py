@@ -50,6 +50,7 @@ class TestFTQCProvenanceAndZeroFloat(unittest.TestCase):
         self.assertIn("package_source_sha256", p1)
         self.assertEqual(len(p1["package_source_sha256"]), 64)
         self.assertIn("ftqc_codes", p1["dependency_source_sha256"])
+        self.assertIn("ftqc", p1["dependency_source_sha256"])  # ftqc.exact does the rounding
         txt = json.dumps(p1)
         self.assertNotIn("/Users/", txt)
         self.assertNotIn("/home/", txt)
@@ -359,7 +360,7 @@ class TestFTQCVizAndAllTools(unittest.TestCase):
         from ftqc_non_css.certify import certify_code_percolation
         from ftqc_non_css.distance_lrat import build_and_verify_distance_binding, serialize_receipt_bytes
         from ftqc_non_css.percolation_kp import SCHEMA_PERCOLATION_V2, solve_orbit_bipartite_kp
-        from ftqc.registry import reconstruct_non_css_model
+        from ftqc_non_css.reconstruct import reconstruct_non_css_model
         from ftqc_non_css.contraction import StageIConfig
 
         fix_dir = TOOLS_ROOT / "ftqc_non_css" / "fixtures"

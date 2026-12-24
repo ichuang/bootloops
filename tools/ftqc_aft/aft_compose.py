@@ -17,7 +17,7 @@ from typing import Any
 
 from ftqc.provenance import bootloops_provenance, digest
 from ftqc.registry import verify_registry_aft_lop_term, verify_registry_cluster_term
-from ftqc_compose.tails import SIG, up
+from ftqc.exact import SIG, up
 from ftqc_decoders.cluster_cert import RefusalError as ClusterRefusal, require_local_decoder
 
 from . import SCHEMA_COMPOSE
@@ -27,8 +27,8 @@ from .correlated_cert import (
     certify_rule_pb_cluster,
     certify_surface_cw_partition,
     certify_surface_cw_periodic_bound,
-    check_forbidden_mwd_ceiling,
 )
+from ftqc_decoders.stored_witness import check_forbidden_mwd_ceiling
 from .lop_projector import _parse_rates_map, extract_lop_matching_graph
 
 
@@ -458,7 +458,7 @@ def eval_aft_ft_bound(
                 "accept_prob_lower_exact": der["accept_prob_lower_exact"],
             }
         elif rkind in surf_facs:
-            from ftqc_compose.algorithm_cert import _certify_surface_in_qldpc_slot
+            from ftqc_compose.slot_checks import _certify_surface_in_qldpc_slot
 
             fspec = dict(surf_facs[rkind])
             qscheme = str(fspec["scheme"])
@@ -520,7 +520,9 @@ def eval_aft_ft_bound(
 
 def certify_aft_compose(spec: dict[str, Any]) -> dict[str, Any]:
     """Certify a full `algorithm-cert` spec via `algorithm_cert` and wrap in `ftqc_aft-compose-1`."""
-    from ftqc_compose.algorithm_cert import algorithm_cert_result
+    from ftqc.hooks import service
+
+    algorithm_cert_result = service("algorithm_cert_result")
 
     check_forbidden_mwd_ceiling(spec, "compose")
     res = algorithm_cert_result(spec)
@@ -774,7 +776,7 @@ def eval_aft_placed_ft_bound(
                 "accept_prob_lower_exact": der["accept_prob_lower_exact"],
             }
         elif rkind in surf_facs:
-            from ftqc_compose.algorithm_cert import _certify_surface_in_qldpc_slot
+            from ftqc_compose.slot_checks import _certify_surface_in_qldpc_slot
             from ftqc_compose.surface_magic_factory import verify_and_price_pooled_surface_boxes
 
             fspec = dict(surf_facs[rkind])

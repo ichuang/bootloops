@@ -40,11 +40,8 @@ from ftqc_borrowed_id.sat_d3 import (  # noqa: E402
     find_cadical_binary,
     solve_multi_output_d3_with_lrat,
 )
-from ftqc_borrowed_id.surface_compile import (  # noqa: E402
-    SGJ_ALL_SURFACE_SCHEMES,
-    certify_malleable_parent_surface,
-    certify_surface_sgj_factory,
-)
+from ftqc_magic.sgj_schemes import SGJ_ALL_SURFACE_SCHEMES
+from ftqc_borrowed_id.surface_compile import certify_malleable_parent_surface, certify_surface_sgj_factory
 
 
 def leg_p0_zero_float_and_div() -> str:

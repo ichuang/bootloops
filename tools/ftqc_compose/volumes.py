@@ -19,8 +19,8 @@ used by a correction (its cost covers its preparation only).
 from fractions import Fraction
 
 from .filters import decimal
-from .supports import fields
-from .tails import sci, up
+from ftqc.exact import fields
+from ftqc.exact import sci, up
 
 FREE = ("std",)
 

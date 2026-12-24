@@ -28,7 +28,7 @@ import numpy as np
 import pymatching
 import stim
 
-from ftqc_uhr_cards.surgery_compiler import _align_surviving_logicals
+from ftqc_cards.uhr.surgery_compiler import _align_surviving_logicals
 
 from . import concat_card as cc
 from .yoke_bus import array_yoke_bus
@@ -209,7 +209,7 @@ def run_oracle(w: int, d: int, contract: Any, *, shots: int, pool: int, r_out: i
     failZ = flush_fail(vZ, hx, hz, tabX)
     failX = flush_fail(vX, hz, hx, tabZ)
     fails = int(np.count_nonzero(failZ | failX))
-    from ftqc_uhr_cards.referee_bridge import clopper_pearson_upper
+    from ftqc_cards.uhr.referee_bridge import clopper_pearson_upper
 
     ucb = clopper_pearson_upper(fails, shots, Fraction(1, 100))
     return {

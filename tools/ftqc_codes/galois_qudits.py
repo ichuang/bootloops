@@ -303,7 +303,7 @@ def gf2s_field(s: int, mod_poly: int | None = None) -> GF2sField:
 
 def cross_check_gf2ext(s: int, mod_poly: int | None = None) -> dict[str, int | bool]:
     """Oracle O1 cross-check against `ftqc_magic.galois.GF2Ext` on s <= 6."""
-    from ftqc_magic.galois import GF2Ext
+    from ftqc_codes.gf2ext import GF2Ext
 
     f = gf2s_field(s, mod_poly=mod_poly)
     ext = GF2Ext(s=s, mod_poly=f.mod_poly)

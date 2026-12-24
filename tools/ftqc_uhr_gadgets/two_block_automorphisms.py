@@ -113,7 +113,7 @@ def two_block_automorphism_perms(
     from ftqc_decoders.cluster_cert import RefusalError
     from ftqc_decoders.local_cluster_decoders import generate_check_automorphism_group
 
-    from ftqc_uhr_gadgets.girth_and_ccz_codes import load_uhr_css_code
+    from ftqc_codes.uhr_css import load_uhr_css_code
 
     code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
     meta = getattr(code, "meta", {}) or {}

@@ -19,7 +19,7 @@ from pathlib import Path
 from unittest import mock
 
 from ftqc_compose import concat_card as cc
-from ftqc_uhr_cards.circuit_ir import ContractSpec
+from ftqc_cards.uhr.circuit_ir import ContractSpec
 
 SPEC = ContractSpec(connectivity="grid", p=Fraction(1, 1000), reaction_latency_ticks=10)
 W, D = 4, 3

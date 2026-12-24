@@ -31,6 +31,6 @@ tools/ftqc_decoders/accel/hybrid_card_decoder
 tools/ftqc_codes/accel/orbit_minweight_fast
 tools/ftqc_non_css/accel/symplectic_minweight
 tools/ftqc_non_css/accel/symplectic_cluster_enum
-tools/ftqc_uhr_cards/accel/uhr_bposd_relay
-tools/ftqc_uhr_cards/accel/uhr_telescope_dec
-tools/ftqc_uhr_cards/accel/uhr_oracle_runner
+tools/ftqc_cards/uhr/accel/uhr_bposd_relay
+tools/ftqc_cards/uhr/accel/uhr_telescope_dec
+tools/ftqc_cards/uhr/accel/uhr_oracle_runner

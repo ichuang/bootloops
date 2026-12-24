@@ -4,7 +4,7 @@ Implements the Phase 2 exporter of `ANALYSIS-rs-over-bb-for-uhr-ftqc-2026-12-17`
 §5, §7; prove/SPEC.md ERR-2 and ERR-5):
 
   * `build_yoke_check_context`: the K7-A check super-instance.  One w-patch product measurement
-    (`yoke_bus`) compiled by `ftqc_uhr_cards.compile_three_stage_surgery`, with `r_ext` memory
+    (`yoke_bus`) compiled by `ftqc_cards.uhr.compile_three_stage_surgery`, with `r_ext` memory
     rounds of the w patches on each side (the super-instance, ERR-5) plus `r_pad` padding rounds
     (Downgrade A), `r_merge >= 2 d_in` ([YS] C62).  Every patch logical is an observable: the
     outcome, the w-1 surviving logicals, and (readout basis = axis) the product at readout.
@@ -37,7 +37,7 @@ from ftqc_codes import gf2
 from ftqc_decoders.decimal_bounds import RefusalError, fraction_to_outward_strs
 from ftqc_decoders.dem import DecodingProblem, transpose_bitmasks
 from ftqc_decoders.matching_peierls import certify_matching_peierls, extract_matching_graph_from_problem
-from ftqc_uhr_cards.circuit_ir import (
+from ftqc_cards.uhr.circuit_ir import (
     CircuitSpecError,
     ContractSpec,
     TickCircuit,
@@ -46,7 +46,7 @@ from ftqc_uhr_cards.circuit_ir import (
     compute_max_mech_span,
     verify_noiseless_tableau,
 )
-from ftqc_uhr_cards.surgery_compiler import compile_three_stage_surgery, compile_uhr_memory_context
+from ftqc_cards.uhr.surgery_compiler import compile_three_stage_surgery, compile_uhr_memory_context
 
 from .yoke_bus import (
     array_footprint,
@@ -101,7 +101,7 @@ def load_contract(contract: Any) -> tuple[ContractSpec, dict[str, Any]]:
     """Contract from a path, a parsed JSON dict or a `ContractSpec`.
 
     A JSON contract must declare the uniform circuit-level channels that
-    `ftqc_uhr_cards.circuit_ir.compile_contract_circuit` inserts; anything else is refused."""
+    `ftqc_cards.uhr.circuit_ir.compile_contract_circuit` inserts; anything else is refused."""
     if isinstance(contract, ContractSpec):
         return contract, {"contract_name": contract.connectivity, "contract_id": None}
     if isinstance(contract, (str, Path)):

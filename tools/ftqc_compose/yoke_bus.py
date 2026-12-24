@@ -2,7 +2,7 @@
 
 A yoke check measures the single product `Zbar_1 ... Zbar_w` (or `Xbar_1 ... Xbar_w`) of w
 rotated surface patches `[[d^2, 1, d]]`.  Every patch uses the orientation of
-`ftqc_uhr_cards.schedules.surface_layout`: horizontal boundaries carry weight-2 X checks and
+`ftqc_cards.uhr.schedules.surface_layout`: horizontal boundaries carry weight-2 X checks and
 `Zbar` is the bottom data row; vertical boundaries carry weight-2 Z checks and `Xbar` is the left
 data column.  A routing strip ("bus") of fresh data qubits abuts the boundary along which the
 measured logical runs (horizontal for Z, vertical for X).  The merged lattice is the rotated

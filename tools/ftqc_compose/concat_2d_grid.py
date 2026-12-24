@@ -46,7 +46,7 @@ from .surface_magic_factory import (
     certify_surface_sgj_factory,
     certify_surface_two_stage_ccz_factory,
 )
-from .tails import SIG, up
+from ftqc.exact import SIG, up
 from .yoked_surface import certify_yoked_2d_block
 
 

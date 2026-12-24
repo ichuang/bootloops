@@ -10,7 +10,8 @@ from . import filters as fl
 from . import filters_ls as ls
 from .__main__ import receipt
 from .closure import closure_result
-from .tails import cone_bound_result, event_bounds, ls_tail, up
+from .tails import cone_bound_result, event_bounds, ls_tail
+from ftqc.exact import up
 from .test_filters import RAW, encoded
 
 F = Fraction

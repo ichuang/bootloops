@@ -53,7 +53,7 @@ CRASH_LINE = re.compile(r'(?:Traceback \(most recent call last\):|  File ".*", l
 def classes():
     out = {}
     for line in open(os.path.join(TOOLS, "README.md"), encoding="utf-8"):
-        m = re.match(r'\| \`([A-Za-z0-9_.-]+)/\` \|.*\| ([a-z-]+)', line)
+        m = re.match(r'\| \`([A-Za-z0-9_./-]+)/\` \|.*\| ([a-z-]+)', line)
         if m:
             out[m.group(1)] = m.group(2)
     return out
@@ -67,6 +67,8 @@ if os.path.isfile(_mp):
 
 def run_pkg(pkg, cls, timeout):
     d = os.path.join(TOOLS, pkg)
+    if not os.path.isdir(d) and pkg in MANIFEST:  # a battery for one part of a package: use the package
+        d = os.path.dirname(d)
     if not os.path.isdir(d):
         return {"class": cls, "status": "missing-dir"}
     if pkg not in MANIFEST:

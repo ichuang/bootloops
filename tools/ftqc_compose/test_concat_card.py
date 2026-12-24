@@ -22,9 +22,9 @@ from ftqc_compose.yoke_bus import (
     merged_tuple,
     surgery_layers,
 )
-from ftqc_uhr_cards.circuit_ir import CircuitSpecError, ContractSpec, compile_contract_circuit, merge_dem
-from ftqc_uhr_cards.schedules import surface_layout
-from ftqc_uhr_cards.surgery_compiler import compile_three_stage_surgery
+from ftqc_cards.uhr.circuit_ir import CircuitSpecError, ContractSpec, compile_contract_circuit, merge_dem
+from ftqc_cards.uhr.schedules import surface_layout
+from ftqc_cards.uhr.surgery_compiler import compile_three_stage_surgery
 
 GRID = ContractSpec(connectivity="grid", p=Fraction(1, 1000), reaction_latency_ticks=10)
 _COMP = Path(__file__).resolve().parents[3] / "uhr_ftqc_arithmetic_competition"

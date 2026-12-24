@@ -5,7 +5,7 @@ from fractions import Fraction
 from itertools import permutations, product
 
 from ftqc_magic.delivery import read_delivery
-from .supports import fields
+from ftqc.exact import fields
 
 
 def ccz_twirl(masses, blocks):

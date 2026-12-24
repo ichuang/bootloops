@@ -1,5 +1,41 @@
 # Changelog
 
+## Unreleased (feat/ftqc-consol, 2026-12-23): FTQC packages consolidated
+
+No claim, schema name or verdict changed. Old imports keep working. Old file paths do not: see
+`tools/ftqc/MIGRATION.tsv` (old path, new path). The tag `ftqc-pre-consolidation` is the last commit before this.
+
+### Moved
+- `ftqc_uhr_cards`, `ftqc_priced_cards` and the HGP1 package are now `ftqc_cards.uhr`, `.priced` and `.hgp`.
+- `ftqc_lppm_factories`, `ftqc_lppm_peak`, `ftqc_qldpc_msd` and `lppm_reference` are now `ftqc_lppm.factories`,
+  `.peak`, `.msd` and `.reference`. The in-block gadget package is now `ftqc_extractors.inblock`.
+- Nine modules moved to the package their imports belong to. Finished experiments that no verifier uses moved
+  to `ftqc_experimental`.
+
+### Added
+- Layers: a package imports only from its own layer or a lower one. `ftqc/test_layers.py` checks it (there were
+  59 upward imports; there are none now). Shared exact arithmetic is in `ftqc/exact.py`.
+- `ftqc/_forward.py` keeps old module names working; `ftqc/test_forward.py` checks each moved file.
+- `ftqc/catalog.json` generates the tables in `FTQC.md`, the tools README and the package pages.
+  `ftqc/test_catalog.py` fails if a package, module, schema, link or guide section is missing or out of date.
+
+### Changed
+- `FTQC.md` is rewritten as a short entry page; theory and theorems are in `tools/ftqc/docs/`. Every guide starts
+  with the same four sections.
+- Tests that need something outside this repository now skip with a named reason instead of crashing.
+- `provenance` always records the source hash of `ftqc`, which now holds shared arithmetic.
+
+### Fixed
+- `run_selftests.py` runs a battery that covers one part of a package. The entries for `ftqc_extractors/lpu` and for
+  GeneCS (`genecs_synth`, now `ftqc_extractors/inblock/genecs`) had no folder of their own and were always skipped.
+
+### Known, not changed
+- `ftqc_lppm.reference` `test_cge_uncompute` fails with `KeyError: 422` when the competition files are present.
+- `ftqc verify --mode exact` prints `EXACT` without a byte comparison for `ftqc_codes`, `ftqc_magic` and
+  `ftqc_borrowed_id` receipts.
+- `ftqc_extractors` refuses an `installed-hgp-adapter` receipt written at any other commit, because it compares a
+  version stamp nested in the result.
+
 ## Unreleased (feat/season0-bb288-ppmx-closure-2026-12-23)
 
 ### Added

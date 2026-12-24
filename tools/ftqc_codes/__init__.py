@@ -1,4 +1,8 @@
 """ftqc_codes: certified code facts, interchange, constructions, bases, and high-rate families."""
+
+from ftqc import _forward as _forward  # old names of modules that moved
+
+_forward.install()
 from .codes import CSSCode, load, SpecError  # noqa: F401
 from .certify import build, verify, summary, Refusal, VERSION, add_witness  # noqa: F401
 from .constructions import (  # noqa: F401

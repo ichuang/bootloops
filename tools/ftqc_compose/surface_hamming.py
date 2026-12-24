@@ -33,7 +33,7 @@ from .surface_magic_factory import (
     _canonical_peierls_tuple,
     _canonical_rates_tuple,
 )
-from .tails import SIG, binomial_tail, up
+from ftqc.exact import SIG, binomial_tail, up
 
 
 _SUPPORTED_HAMMING_R = (4, 5, 6)

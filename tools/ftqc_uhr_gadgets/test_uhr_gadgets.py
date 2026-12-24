@@ -29,13 +29,13 @@ from ftqc.registry import registry_scope  # noqa: E402
 from ftqc_codes import codes as fc_codes, gf2 as fc_gf2  # noqa: E402
 from ftqc_compose.__main__ import receipt as compose_receipt  # noqa: E402
 from ftqc_compose.algorithm_cert import algorithm_cert_result  # noqa: E402
-from ftqc_compose.qldpc_magic_factories import (  # noqa: E402
+from ftqc_compose.qldpc_magic_factories import (
     bb_two_block_automorphism_perms,
-    build_two_block_transversal_cnot_circuit,
     certify_qldpc_transversal_cnot_distill,
     stage0_seed_contract,
     two_block_automorphism_perms as compose_two_block_aut_perms,
 )
+from ftqc_decoders.two_block_cnot import build_two_block_transversal_cnot_circuit
 from ftqc_compose.rs_over_bb_gates import verify_bb_fold_h_outer_code  # noqa: E402
 from ftqc_decoders.cluster_cert import (  # noqa: E402
     RefusalError,
@@ -203,7 +203,8 @@ class UhrGadgetsTests(unittest.TestCase):
 
     def test_ast_zero_float_zero_div_all_modules(self) -> None:
         pkg_dir = Path(__file__).resolve().parent
-        py_files = sorted(pkg_dir.glob("*.py"))
+        moved = [pkg_dir.parent.joinpath(f) for f in ("ftqc_decoders/interleaved_schedules.py", "ftqc_compose/convolved_seed.py")]
+        py_files = sorted(pkg_dir.glob("*.py")) + moved
         self.assertGreaterEqual(len(py_files), 8)
         for pyf in py_files:
             tree = ast.parse(pyf.read_text(encoding="utf-8"), filename=str(pyf))

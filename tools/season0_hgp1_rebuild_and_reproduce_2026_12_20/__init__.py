@@ -1,4 +1,5 @@
-"""Season 0 HGP1 package: rebuild cyclic HGP codes, full extractors, circuits, and certs.
+"""Moved to `ftqc_cards.hgp`; the old import names still work (see `ftqc/_forward.py`)."""
 
-Zero IEEE-754 float literals and zero `ast.Div` (`/`) in certified/structural modules.
-"""
+from ftqc._forward import forward
+
+forward(__name__)

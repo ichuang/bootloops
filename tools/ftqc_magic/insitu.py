@@ -127,7 +127,9 @@ def evaluate(batches, independent_attempts):
 
 
 def output_delivery(spec, proof):
-    from ftqc_compose.__main__ import receipt as replay
+    from ftqc.hooks import service
+
+    replay = service("compose_receipt")
 
     rebuilt = replay(spec)
     if canonical_json_sha256(rebuilt) != canonical_json_sha256(proof):

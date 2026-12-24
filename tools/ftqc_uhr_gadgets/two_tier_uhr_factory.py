@@ -266,7 +266,7 @@ def certify_uhr_two_tier_rs_ccz_factory(
         unpack/injection cost to transfer outer RS magic into unconcatenated inner UHR blocks.
     """
     from ftqc_codes import quantum_rs as qrs
-    from ftqc_compose.tails import SIG, down, up
+    from ftqc.exact import SIG, down, up
 
     _reject_floats(factory_spec, "factory_spec")
     _reject_floats(outer_code, "outer_code")

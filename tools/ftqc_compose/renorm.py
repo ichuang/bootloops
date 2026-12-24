@@ -15,9 +15,9 @@ from fractions import Fraction
 from math import comb, isqrt
 
 from .filters import decimal
-from .stochastic import probability
-from .supports import fields
-from .tails import binomial_tail, sci, up
+from ftqc.exact import probability
+from ftqc.exact import fields
+from ftqc.exact import binomial_tail, sci, up
 
 SIG = 60
 

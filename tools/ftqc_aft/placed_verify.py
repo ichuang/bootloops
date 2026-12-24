@@ -1,7 +1,7 @@
 """Strictly independent pure-stdlib verifier for `aft-correlated-cert-2`.
 
 Shares ZERO code with `placed_compiler.py`, `ftqc_compose.lowering_audit`,
-`ftqc_compose.qasm_dag`, or any optimizer script.
+`ftqc_uncompute.qasm_dag`, or any optimizer script.
 
 Zero IEEE-754 floats and zero ast.Div operators.
 """
