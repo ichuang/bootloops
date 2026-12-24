@@ -1674,6 +1674,7 @@ def export_uhr_component_card(
     decoder_src_dir: str | Path | None = None,
     allow_placeholder_decoder: bool = False,
     joint_low_weight_basis: bool = True,
+    round_layers_override: Sequence[Sequence[tuple[str, int, int]]] | None = None,
 ) -> dict[str, Any]:
     """Export a strict competition v2 component card (`MEM`, `IO`, `PPM_IN`, optional `PPM_X`, no `INJ`)."""
     if contract != FREE_CONTRACT_ID:
@@ -1722,7 +1723,7 @@ def export_uhr_component_card(
         sched = {"round_layers": _sl, "source": "surface_4tick", "ticks_per_round": len(_sl) + 2}
     else:
         sched = schedule_css_round(n, hx, hz, interleave=interleave)
-    unit_layers = sched["round_layers"]
+    unit_layers = [list(lay) for lay in round_layers_override] if round_layers_override is not None else sched["round_layers"]
     t_u = len(unit_layers) + 2
     fp_block = n + len(hx) + len(hz)
     rank_hz = gf2.rank(hz)
@@ -2565,6 +2566,7 @@ def export_uhr_surface_multislot_interface_card(
     *,
     slots_a: Sequence[int] | None = None,
     slot_b: int = 0,
+    axis: str = "Z",
     card_id: str | None = None,
     contract: str = FREE_CONTRACT_ID,
     evidence_tier: str = "measured",
@@ -2588,6 +2590,8 @@ def export_uhr_surface_multislot_interface_card(
         raise ValueError(f"Only contract={FREE_CONTRACT_ID!r} is supported by competition_export")
     if evidence_tier not in ("measured", "anchored"):
         raise ValueError(f"Unsupported evidence_tier={evidence_tier!r}")
+    if axis not in ("Z", "X"):
+        raise ValueError(f"Unsupported axis={axis!r}; expected 'Z' or 'X'")
 
     party_a = extract_party_from_card(party_a_dir, contract=contract)
     party_b = extract_party_from_card(party_b_dir, contract=contract)
@@ -2617,7 +2621,12 @@ def export_uhr_surface_multislot_interface_card(
     max_hx_extra = 0
     max_hz_extra = 0
     for sa in slot_list:
-        op_a_red = _reduce_coset_weight_multistart(int(zb_a[sa]), hz_a)
+        if axis == "Z":
+            op_a_red = _reduce_coset_weight_multistart(int(zb_a[sa]), hz_a)
+            op_b_sel = int(zb_b[slot_b])
+        else:
+            op_a_red = _reduce_coset_weight_multistart(int(xb_a[sa]), hx_a)
+            op_b_sel = int(xb_b[slot_b])
         bridge = build_tanner_chord_ladder_bridge(
             n_a=n_a,
             hx_a=hx_a,
@@ -2626,8 +2635,8 @@ def export_uhr_surface_multislot_interface_card(
             n_b=n_b,
             hx_b=hx_b,
             hz_b=hz_b,
-            op_b=int(zb_b[slot_b]),
-            axis="Z",
+            op_b=op_b_sel,
+            axis=axis,
             m_layers=eff_m,
             c_links=c_links,
         )
@@ -2883,8 +2892,9 @@ def export_uhr_surface_multislot_interface_card(
         r_in_ticks, x_in_a, z_in_a, x_in_b, z_in_b, m = _build_lcm_seam(m)
 
         inst_ticks: list[list[tuple[str, Sequence[int]]]] = []
-        init_rx = surg_anc_qs + pad_qs
-        inst_ticks.append([("RX", init_rx)] if init_rx else [])
+        init_op, split_op = ("RX", "MX") if axis == "Z" else ("R", "M")
+        init_anc = surg_anc_qs + pad_qs
+        inst_ticks.append([(init_op, init_anc)] if init_anc else [])
         x_merge: list[list[int]] = []
         z_merge: list[list[int]] = []
         for _mr in range(eff_r):
@@ -2893,11 +2903,11 @@ def export_uhr_surface_multislot_interface_card(
             x_merge.append(xr)
             z_merge.append(zr)
         split_recs: list[int] = []
-        end_mx = surg_anc_qs + pad_qs
-        if end_mx:
-            inst_ticks.append([("MX", end_mx)])
+        end_anc = surg_anc_qs + pad_qs
+        if end_anc:
+            inst_ticks.append([(split_op, end_anc)])
             split_recs = list(range(m, m + len(surg_anc_qs)))
-            m += len(end_mx)
+            m += len(end_anc)
         else:
             inst_ticks.append([])
         while len(inst_ticks) < max_dur:
@@ -2908,10 +2918,23 @@ def export_uhr_surface_multislot_interface_card(
         ref_rec = list(range(m + n_base, m + n_base + k_tot))
         m_total = m + n_base + k_tot
 
-        S_data = [r & data_mask for r in hx_m]
-        S_anc = [r >> n_base for r in hx_m]
-        T_data = [r & data_mask for r in hz_m]
-        T_anc = [r >> n_base for r in hz_m]
+        if axis == "Z":
+            same_h_m, diff_h_m = hx_m, hz_m
+            same_h_base, diff_h_base = hx_base, hz_base
+            in_same_last, in_diff_last = x_in_a[-1] + x_in_b[-1], z_in_a[-1] + z_in_b[-1]
+            merge_same, merge_diff = x_merge, z_merge
+            out_same_first, out_diff_first = x_out_a[0] + x_out_b[0], z_out_a[0] + z_out_b[0]
+        else:
+            same_h_m, diff_h_m = hz_m, hx_m
+            same_h_base, diff_h_base = hz_base, hx_base
+            in_same_last, in_diff_last = z_in_a[-1] + z_in_b[-1], x_in_a[-1] + x_in_b[-1]
+            merge_same, merge_diff = z_merge, x_merge
+            out_same_first, out_diff_first = z_out_a[0] + z_out_b[0], x_out_a[0] + x_out_b[0]
+
+        S_data = [r & data_mask for r in same_h_m]
+        S_anc = [r >> n_base for r in same_h_m]
+        T_data = [r & data_mask for r in diff_h_m]
+        T_anc = [r >> n_base for r in diff_h_m]
         ker_T_anc = _gf2_nullspace_left(T_anc)
         ker_T_data = []
         for w in ker_T_anc:
@@ -2921,23 +2944,23 @@ def export_uhr_surface_multislot_interface_card(
             ker_T_data.append(acc)
 
         mid_dets, _zm, _ax = _build_merge_boundary_dets(
-            same_h_base=hx_base,
-            diff_h_base=hz_base,
+            same_h_base=same_h_base,
+            diff_h_base=diff_h_base,
             S_data=S_data,
             S_anc=S_anc,
             T_data=T_data,
             T_anc=T_anc,
             ker_T_anc=ker_T_anc,
             ker_T_data=ker_T_data,
-            in_same_last=x_in_a[-1] + x_in_b[-1],
-            in_diff_last=z_in_a[-1] + z_in_b[-1],
-            merge_same=x_merge,
-            merge_diff=z_merge,
-            out_same_first=x_out_a[0] + x_out_b[0],
-            out_diff_first=z_out_a[0] + z_out_b[0],
+            in_same_last=in_same_last,
+            in_diff_last=in_diff_last,
+            merge_same=merge_same,
+            merge_diff=merge_diff,
+            out_same_first=out_same_first,
+            out_diff_first=out_diff_first,
             split_recs=split_recs,
             r_merge=eff_r,
-            axis="Z",
+            axis=axis,
         )
 
         def _mem_dets(basis: str) -> list[list[int]]:
@@ -2973,20 +2996,26 @@ def export_uhr_surface_multislot_interface_card(
                     dets.append(sorted([x_out_b[-1][i]] + [data_rec[n_a + q] for q in _bits(row)]))
             return dets
 
-        z_target = zb_full[sa] ^ zb_full[k_a + slot_b]
+        out_bars, surv_bars = (zb_full, xb_full) if axis == "Z" else (xb_full, zb_full)
+        out_ch, surv_ch = ("Z", "X") if axis == "Z" else ("X", "Z")
+        tag_pair = "zz" if axis == "Z" else "xx"
+        enc_out, ro_out, dets_out = (enc_z_ticks, ro_z_ops, _mem_dets("Z")) if axis == "Z" else (enc_x_ticks, ro_x_ops, _mem_dets("X"))
+        enc_surv, ro_surv, dets_surv = (enc_x_ticks, ro_x_ops, _mem_dets("X")) if axis == "Z" else (enc_z_ticks, ro_z_ops, _mem_dets("Z"))
+
+        out_target = out_bars[sa] ^ out_bars[k_a + slot_b]
         r_outcome, _wa, _ya = _solve_outcome_recs(
-            t_op=z_target,
-            diff_h_base=hz_base,
+            t_op=out_target,
+            diff_h_base=diff_h_base,
             ker_T_anc=ker_T_anc,
             ker_T_data=ker_T_data,
-            merge_diff_first=z_merge[0],
-            in_diff_last=z_in_a[-1] + z_in_b[-1],
+            merge_diff_first=merge_diff[0],
+            in_diff_last=in_diff_last,
         )
-        obs_zz_z: list[list[int]] = [sorted(r_outcome + [ref_rec[sa], ref_rec[k_a + slot_b]])]
-        ref_paulis_zz_z: list[str] = ["".join("Z" if idx in (sa, k_a + slot_b) else "I" for idx in range(k_tot))]
+        obs_out: list[list[int]] = [sorted(r_outcome + [ref_rec[sa], ref_rec[k_a + slot_b]])]
+        ref_paulis_out: list[str] = ["".join(out_ch if idx in (sa, k_a + slot_b) else "I" for idx in range(k_tot))]
         for l in range(k_tot):
-            obs_zz_z.append(sorted([data_rec[q] for q in _bits(zb_full[l])] + [ref_rec[l]]))
-            ref_paulis_zz_z.append("".join("Z" if idx == l else "I" for idx in range(k_tot)))
+            obs_out.append(sorted([data_rec[q] for q in _bits(out_bars[l])] + [ref_rec[l]]))
+            ref_paulis_out.append("".join(out_ch if idx == l else "I" for idx in range(k_tot)))
 
         def _solve_split_frame(p_op: int) -> int:
             s_l = 0
@@ -2995,64 +3024,62 @@ def export_uhr_surface_multislot_interface_card(
                     s_l |= 1 << j
             p_l = _gf2_solve_col_linear(T_anc, n_anc_s, s_l)
             if p_l is None:
-                raise AssertionError(f"Fredholm split_frame_Z solvability failed on slot {sa}")
+                raise AssertionError(f"Fredholm split_frame_{axis} solvability failed on slot {sa}")
             return p_l
 
-        obs_zz_x: list[list[int]] = []
-        ref_paulis_zz_x: list[str] = []
-        x_pair = xb_full[sa] ^ xb_full[k_a + slot_b]
-        pf_pair = _solve_split_frame(x_pair)
-        obs_zz_x.append(
+        obs_surv: list[list[int]] = []
+        ref_paulis_surv: list[str] = []
+        s_pair = surv_bars[sa] ^ surv_bars[k_a + slot_b]
+        pf_pair = _solve_split_frame(s_pair)
+        obs_surv.append(
             sorted(
-                [data_rec[q] for q in _bits(x_pair)]
+                [data_rec[q] for q in _bits(s_pair)]
                 + [ref_rec[sa], ref_rec[k_a + slot_b]]
                 + [split_recs[a] for a in _bits(pf_pair)]
             )
         )
-        ref_paulis_zz_x.append("".join("X" if idx in (sa, k_a + slot_b) else "I" for idx in range(k_tot)))
+        ref_paulis_surv.append("".join(surv_ch if idx in (sa, k_a + slot_b) else "I" for idx in range(k_tot)))
         for j in range(k_tot):
             if j in (sa, k_a + slot_b):
                 continue
-            p_spec = xb_full[j]
+            p_spec = surv_bars[j]
             pf_j = _solve_split_frame(p_spec)
-            obs_zz_x.append(
+            obs_surv.append(
                 sorted(
                     [data_rec[q] for q in _bits(p_spec)]
                     + [ref_rec[j]]
                     + [split_recs[a] for a in _bits(pf_j)]
                 )
             )
-            ref_paulis_zz_x.append("".join("X" if idx == j else "I" for idx in range(k_tot)))
+            ref_paulis_surv.append("".join(surv_ch if idx == j else "I" for idx in range(k_tot)))
 
-        obs_zz_x_wit = [sorted([data_rec[q] for q in _bits(xb_full[sa])] + [ref_rec[sa]])]
-        ref_paulis_wit = ["".join("X" if idx == sa else "I" for idx in range(k_tot))]
+        obs_wit = [sorted([data_rec[q] for q in _bits(surv_bars[sa])] + [ref_rec[sa]])]
+        ref_paulis_wit = ["".join(surv_ch if idx == sa else "I" for idx in range(k_tot))]
 
-        dets_z = _mem_dets("Z")
-        dets_x = _mem_dets("X")
-        p_z = f"circuits/s{sa}_zz_z.stim"
-        p_x = f"circuits/s{sa}_zz_x.stim"
-        p_w = f"circuits/s{sa}_zz_x_wit.stim"
-        idir.joinpath(p_z).write_text(
-            _render_stim_zones(ref_qs, enc_z_ticks, r_in_ticks, inst_ticks, r_out_ticks, ro_z_ops, dets_z, obs_zz_z, m_total),
+        p_out = f"circuits/s{sa}_{tag_pair}_{out_ch.lower()}.stim"
+        p_surv = f"circuits/s{sa}_{tag_pair}_{surv_ch.lower()}.stim"
+        p_w = f"circuits/s{sa}_{tag_pair}_{surv_ch.lower()}_wit.stim"
+        idir.joinpath(p_out).write_text(
+            _render_stim_zones(ref_qs, enc_out, r_in_ticks, inst_ticks, r_out_ticks, ro_out, dets_out, obs_out, m_total),
             encoding="utf-8",
         )
-        idir.joinpath(p_x).write_text(
-            _render_stim_zones(ref_qs, enc_x_ticks, r_in_ticks, inst_ticks, r_out_ticks, ro_x_ops, dets_x, obs_zz_x, m_total),
+        idir.joinpath(p_surv).write_text(
+            _render_stim_zones(ref_qs, enc_surv, r_in_ticks, inst_ticks, r_out_ticks, ro_surv, dets_surv, obs_surv, m_total),
             encoding="utf-8",
         )
         idir.joinpath(p_w).write_text(
-            _render_stim_zones(ref_qs, enc_x_ticks, r_in_ticks, inst_ticks, r_out_ticks, ro_x_ops, dets_x, obs_zz_x_wit, m_total),
+            _render_stim_zones(ref_qs, enc_surv, r_in_ticks, inst_ticks, r_out_ticks, ro_surv, dets_surv, obs_wit, m_total),
             encoding="utf-8",
         )
-        ctx_op = {"A": {"slot": sa, "basis": "Z"}, "B": {"slot": slot_b, "basis": "Z"}}
+        ctx_op = {"A": {"slot": sa, "basis": axis}, "B": {"slot": slot_b, "basis": axis}}
         for cid, chk, cpath, rp, npred in (
-            (f"s{sa}_zz_z", "outcome", p_z, ref_paulis_zz_z, len(obs_zz_z)),
-            (f"s{sa}_zz_x", "survival", p_x, ref_paulis_zz_x, len(obs_zz_x)),
-            (f"s{sa}_zz_x_wit", "witness", p_w, ref_paulis_wit, 1),
+            (f"s{sa}_{tag_pair}_{out_ch.lower()}", "outcome", p_out, ref_paulis_out, len(obs_out)),
+            (f"s{sa}_{tag_pair}_{surv_ch.lower()}", "survival", p_surv, ref_paulis_surv, len(obs_surv)),
+            (f"s{sa}_{tag_pair}_{surv_ch.lower()}_wit", "witness", p_w, ref_paulis_wit, 1),
         ):
             ctx_entries.append({
                 "context_id": cid,
-                "basis": "Z",
+                "basis": axis,
                 "check": chk,
                 "circuit_path": cpath,
                 "operator_classes": ctx_op,
@@ -3066,8 +3093,8 @@ def export_uhr_surface_multislot_interface_card(
 
     routing_tile = fp - (n_a + len(hx_a) + len(hz_a) + n_b + len(hx_b) + len(hz_b))
     op_cls = {
-        "A": [{"slots": list(slot_list), "bases": ["Z"]}],
-        "B": [{"slots": [slot_b], "bases": ["Z"]}],
+        "A": [{"slots": list(slot_list), "bases": [axis]}],
+        "B": [{"slots": [slot_b], "bases": [axis]}],
     }
     prim_entry: dict[str, Any] = {
         "primitive": "PPM_X",
@@ -3110,6 +3137,7 @@ def export_uhr_surface_multislot_interface_card(
         "card_dir": str(idir),
         "card_digest": card["card_digest"],
         "slots_a": slot_list,
+        "axis": axis,
         "m_layers": eff_m,
         "r_merge": eff_r,
         "footprint_qubits": fp,

@@ -426,3 +426,5 @@ The license changes are listed under Changed above.
 - Kept `aft-correlated-cert-1` backward-compatible tagged `window_binding='unbound-legacy'`; added `P0`–`P7` and `C123`–`C130` in `ftqc_compose.test_aft_placed_controls`.
 
 - **2026-12-20 (`ftqc_priced_cards`):** Added zero-float `timeline_relifter.py` (coupled EDF factory-cap scheduler, 2-pass backward right-shift buffer minimizer, and `FastTimelineModel` exact C2v2 evaluator) plus `timeline_relifter_test.py` (P0-P2, P7).
+
+- **2026-12-24 (`ftqc_cards.uhr`, `ftqc_cards.hgp`, `ftqc_decoders` — HGP10):** Added `hgp_spec.py`, `circuit_diff.py`, `hgp_circuit_profiles.py`, `idle_aware_scheduler.py`, WalkSAT parity-repair compressor and symmetric ordering in `schedules.py`, `axis="X"` and `round_layers_override` in `competition_export.py`, `t_paths_override`/`cycles_override` order preservation in `extractor_builder.py`, `css_sector_split.py`, `decoder_loss_report.py`, `wave2_candidates.py`, `run_wave2_decoder.py`, and bit-exact pow2/fast-s1 upgrades in `accel/relay_bp_exact.cpp` (rebased onto `6a2115f` consolidation layout).

@@ -154,7 +154,7 @@
     "cwd": "root"
   },
   "ftqc_cards/uhr": {
-    "cmd": "python3 -B tools/ftqc_cards/uhr/selftest.py && PYTHONPATH=tools python3 -B -m unittest ftqc_cards.uhr.tests.test_hgp_roster ftqc_cards.uhr.tests.test_hgp_public",
+    "cmd": "python3 -B tools/ftqc_cards/uhr/selftest.py && PYTHONPATH=tools python3 -B -m unittest ftqc_cards.uhr.tests.test_hgp_roster ftqc_cards.uhr.tests.test_hgp_public ftqc_cards.uhr.tests.test_hgp10_tools",
     "cwd": "root"
   },
   "ftqc_uhr_gadgets": {

@@ -38,6 +38,16 @@ static inline int64_t floor_div_pos(int64_t a, int64_t b) {
     return q;
 }
 
+static inline int pow2_shift(int64_t b) {
+    if (b > 0 && (b & (b - 1)) == 0) return __builtin_ctzll(static_cast<uint64_t>(b));
+    return -1;
+}
+
+static inline int64_t floor_div_pow2(int64_t a, int shift, int64_t mask) {
+    // Exact Euclidean floor division for b = 2^shift > 0 and |a| < 2^62.
+    return (a >= 0) ? (a >> shift) : -(((-a) + mask) >> shift);
+}
+
 static inline int64_t clamp_i64(int64_t v, int64_t lo, int64_t hi) {
     if (v > hi) return hi;
     if (v < lo) return lo;
@@ -210,6 +220,7 @@ struct Params {
     int64_t cap_msg = -1;
     std::string stage2 = "none"; // "none", "osd_0", "osd_cs_10", "osd_e_10", "all"
     int osd_depth = 10;
+    bool fast_s1 = false;
 };
 
 struct DerivedFixed {
@@ -220,6 +231,10 @@ struct DerivedFixed {
     int64_t g_max_num = 0;
     int64_t a_num = 0;
     int64_t a_den = 0;
+    bool a_is_one = false;
+    int a_shift = -1;
+    int g_shift = -1;
+    int64_t g_mask = 0;
     bool use_i32 = false;
     std::vector<int64_t> l0_clamped;
     std::vector<int32_t> l0_clamped_i32;
@@ -254,6 +269,10 @@ static DerivedFixed derive_and_guard(const Problem &P, const Params &pr) {
     if (df.g_min_num > df.g_max_num) throw std::runtime_error("INVALID-GAMMA-WINDOW");
     df.a_num = pr.alpha.first;
     df.a_den = pr.alpha.second;
+    df.a_is_one = (df.a_num == df.a_den);
+    df.a_shift = pow2_shift(df.a_den);
+    df.g_shift = pow2_shift(df.g_den);
+    df.g_mask = (df.g_shift >= 0) ? ((int64_t{1} << df.g_shift) - 1) : 0;
 
     uint64_t max_g = std::max({
         abs_u64_diff_g(df.g_den, df.g0_num),
@@ -413,7 +432,7 @@ static RelayResult run_relay_dmem_impl(
     wb.lam_vec.resize(n);
     wb.prev_lam.resize(n);
     wb.l_post.resize(n);
-    wb.best_post = l0_typed;
+    if (!(pr.fast_s1 && !need_post_on_conv)) wb.best_post = l0_typed;
     wb.v2c_buf.resize(P.max_check_deg);
     wb.syn_buf.resize(m);
     wb.active_v.clear();
@@ -461,8 +480,26 @@ static RelayResult run_relay_dmem_impl(
 
     const uint64_t span = static_cast<uint64_t>(df.g_max_num) - static_cast<uint64_t>(df.g_min_num) + 1ULL;
     const bool serial = (pr.schedule == "serial");
+    const bool a_is_one = df.a_is_one;
+    const int a_shift = df.a_shift;
+    const int g_shift = df.g_shift;
+    const int64_t g_mask = df.g_mask;
+    const int64_t g_den = df.g_den;
+    const int64_t a_num = df.a_num;
+    const int64_t a_den = df.a_den;
+    const int64_t cap = df.cap;
+    const bool skip_best_post = pr.fast_s1 && !need_post_on_conv;
+    auto scale_mag = [&](int64_t best_mag) -> int64_t {
+        if (a_is_one) return (best_mag > cap) ? cap : best_mag;
+        int64_t sc = (a_shift >= 0) ? ((a_num * best_mag) >> a_shift) : ((a_num * best_mag) / a_den);
+        return (sc > cap) ? cap : sc;
+    };
+    auto div_g = [&](int64_t num) -> int64_t {
+        return (g_shift >= 0) ? floor_div_pow2(num, g_shift, g_mask) : floor_div_pos(num, g_den);
+    };
 
     for (int leg_id = 0; leg_id <= pr.num_relays; ++leg_id) {
+        const bool leg0_g0 = (leg_id == 0 && df.g0_num == 0);
         int n_iters = (leg_id == 0) ? pr.pre_iters : pr.iters_per_relay;
         if (n_iters <= 0) continue;
 
@@ -481,12 +518,16 @@ static RelayResult run_relay_dmem_impl(
         std::fill(wb.msg_c2v.begin(), wb.msg_c2v.end(), MsgT{0});
 
         if (!serial) {
-            for (int v = 0; v < n; ++v) {
-                int64_t g = wb.gammas[v];
-                wb.lam_vec[v] = static_cast<MsgT>(clamp_i64(
-                    floor_div_pos((df.g_den - g) * df.l0_clamped[v] + g * static_cast<int64_t>(wb.m_prev[v]), df.g_den),
-                    -df.cap, df.cap
-                ));
+            if (leg0_g0) {
+                for (int v = 0; v < n; ++v) wb.lam_vec[v] = l0_typed[v];
+            } else {
+                for (int v = 0; v < n; ++v) {
+                    int64_t g = wb.gammas[v];
+                    wb.lam_vec[v] = static_cast<MsgT>(clamp_i64(
+                        div_g((g_den - g) * df.l0_clamped[v] + g * static_cast<int64_t>(wb.m_prev[v])),
+                        -cap, cap
+                    ));
+                }
             }
             for (int c = 0; c < m; ++c) {
                 for (int e = P.c_ptr[c]; e < P.c_ptr[c + 1]; ++e) {
@@ -495,12 +536,14 @@ static RelayResult run_relay_dmem_impl(
             }
             for (int it = 1; it <= n_iters; ++it) {
                 total_iters += 1;
-                for (int v = 0; v < n; ++v) {
-                    int64_t g = wb.gammas[v];
-                    wb.lam_vec[v] = static_cast<MsgT>(clamp_i64(
-                        floor_div_pos((df.g_den - g) * df.l0_clamped[v] + g * static_cast<int64_t>(wb.m_prev[v]), df.g_den),
-                        -df.cap, df.cap
-                    ));
+                if (!leg0_g0) {
+                    for (int v = 0; v < n; ++v) {
+                        int64_t g = wb.gammas[v];
+                        wb.lam_vec[v] = static_cast<MsgT>(clamp_i64(
+                            div_g((g_den - g) * df.l0_clamped[v] + g * static_cast<int64_t>(wb.m_prev[v])),
+                            -cap, cap
+                        ));
+                    }
                 }
                 for (int c = 0; c < m; ++c) {
                     int beg = P.c_ptr[c], end = P.c_ptr[c + 1];
@@ -519,8 +562,7 @@ static RelayResult run_relay_dmem_impl(
                         int64_t val = static_cast<int64_t>(wb.msg_v2c[e]);
                         int other_neg = total_neg ^ (val < 0 ? 1 : 0);
                         int64_t best_mag = (e == min1_idx) ? min2 : min1;
-                        int64_t sc = (df.a_num * best_mag) / df.a_den;
-                        if (sc > df.cap) sc = df.cap;
+                        int64_t sc = scale_mag(best_mag);
                         wb.msg_c2v[e] = static_cast<MsgT>(other_neg ? -sc : sc);
                     }
                 }
@@ -537,7 +579,7 @@ static RelayResult run_relay_dmem_impl(
                 int unsat = count_unsat_syn_sparse(P, wb.active_v, syn, wb.syn_buf);
                 if (unsat < best_unsat) {
                     best_unsat = unsat;
-                    wb.best_post = wb.l_post;
+                    if (!skip_best_post) wb.best_post = wb.l_post;
                 }
                 if (unsat == 0) {
                     consider_solution(leg_id, it);
@@ -556,15 +598,24 @@ static RelayResult run_relay_dmem_impl(
             std::fill(wb.l_post.begin(), wb.l_post.end(), MsgT{0});
             for (int it = 1; it <= n_iters; ++it) {
                 total_iters += 1;
-                for (int v = 0; v < n; ++v) {
-                    int64_t g = wb.gammas[v];
-                    int64_t lam = clamp_i64(
-                        floor_div_pos((df.g_den - g) * df.l0_clamped[v] + g * static_cast<int64_t>(wb.m_prev[v]), df.g_den),
-                        -df.cap, df.cap
-                    );
-                    int64_t next_lp = static_cast<int64_t>(wb.l_post[v]) + (lam - static_cast<int64_t>(wb.prev_lam[v]));
-                    wb.l_post[v] = static_cast<MsgT>(next_lp);
-                    wb.prev_lam[v] = static_cast<MsgT>(lam);
+                if (leg0_g0) {
+                    if (it == 1) {
+                        for (int v = 0; v < n; ++v) {
+                            wb.l_post[v] = l0_typed[v];
+                            wb.prev_lam[v] = l0_typed[v];
+                        }
+                    }
+                } else {
+                    for (int v = 0; v < n; ++v) {
+                        int64_t g = wb.gammas[v];
+                        int64_t lam = clamp_i64(
+                            div_g((g_den - g) * df.l0_clamped[v] + g * static_cast<int64_t>(wb.m_prev[v])),
+                            -cap, cap
+                        );
+                        int64_t next_lp = static_cast<int64_t>(wb.l_post[v]) + (lam - static_cast<int64_t>(wb.prev_lam[v]));
+                        wb.l_post[v] = static_cast<MsgT>(next_lp);
+                        wb.prev_lam[v] = static_cast<MsgT>(lam);
+                    }
                 }
                 for (int c = 0; c < m; ++c) {
                     int beg = P.c_ptr[c], end = P.c_ptr[c + 1];
@@ -586,8 +637,7 @@ static RelayResult run_relay_dmem_impl(
                         int64_t val = static_cast<int64_t>(wb.v2c_buf[e - beg]);
                         int other_neg = total_neg ^ (val < 0 ? 1 : 0);
                         int64_t best_mag = (e == min1_idx) ? min2 : min1;
-                        int64_t sc = (df.a_num * best_mag) / df.a_den;
-                        if (sc > df.cap) sc = df.cap;
+                        int64_t sc = scale_mag(best_mag);
                         int64_t new_c2v = other_neg ? -sc : sc;
                         int64_t next_lp = static_cast<int64_t>(wb.l_post[v]) + (new_c2v - static_cast<int64_t>(wb.msg_c2v[e]));
                         wb.l_post[v] = static_cast<MsgT>(next_lp);
@@ -603,7 +653,7 @@ static RelayResult run_relay_dmem_impl(
                 int unsat = count_unsat_syn_sparse(P, wb.active_v, syn, wb.syn_buf);
                 if (unsat < best_unsat) {
                     best_unsat = unsat;
-                    wb.best_post = wb.l_post;
+                    if (!skip_best_post) wb.best_post = wb.l_post;
                 }
                 if (unsat == 0) {
                     consider_solution(leg_id, it);
@@ -632,21 +682,28 @@ static RelayResult run_relay_dmem_impl(
     } else {
         out.converged = false;
         out.min_unsat = best_unsat;
-        int64_t sw = 0;
-        int hw = 0;
-        out.error_mask.assign(n, 0);
-        out.best_post.resize(n);
-        for (int v = 0; v < n; ++v) {
-            int64_t bp = static_cast<int64_t>(wb.best_post[v]);
-            out.best_post[v] = bp;
-            if (bp < 0) {
-                out.error_mask[v] = 1;
-                sw += P.weights[v];
-                hw += 1;
+        if (skip_best_post) {
+            out.error_mask.assign(n, 0);
+            out.best_post.clear();
+            out.soft_weight = 0;
+            out.hamming_weight = 0;
+        } else {
+            int64_t sw = 0;
+            int hw = 0;
+            out.error_mask.assign(n, 0);
+            out.best_post.resize(n);
+            for (int v = 0; v < n; ++v) {
+                int64_t bp = static_cast<int64_t>(wb.best_post[v]);
+                out.best_post[v] = bp;
+                if (bp < 0) {
+                    out.error_mask[v] = 1;
+                    sw += P.weights[v];
+                    hw += 1;
+                }
             }
+            out.soft_weight = sw;
+            out.hamming_weight = hw;
         }
-        out.soft_weight = sw;
-        out.hamming_weight = hw;
     }
     return out;
 }
@@ -1186,6 +1243,7 @@ int main(int argc, char **argv) {
             else if (a == "--stage2") pr.stage2 = need(a);
             else if (a == "--osd-depth") pr.osd_depth = std::stoi(need(a));
             else if (a == "--dump-posts") dump_posts = true;
+            else if (a == "--fast-s1") pr.fast_s1 = true;
             else if (a == "--shot-start") shot_start = std::stoull(need(a));
             else if (a == "--shot-count") shot_count = std::stoull(need(a));
             else if (a == "--dump-fails") { dump_fail_syns = true; fail_out_path = need(a); }
@@ -1200,6 +1258,7 @@ int main(int argc, char **argv) {
             else throw std::runtime_error("Unknown arg: " + a);
         }
         if (prob_path.empty()) throw std::runtime_error("--problem required");
+        if (pr.fast_s1 && (mode != "stream" || pr.stage2 != "none" || dump_posts)) throw std::runtime_error("--fast-s1 requires --mode stream --stage2 none and no --dump-posts");
 
         Problem P = load_problem(prob_path);
         DerivedFixed df = derive_and_guard(P, pr);
