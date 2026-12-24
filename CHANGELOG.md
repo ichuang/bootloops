@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased (feat/season0-proofreader-bb288-ppmx-2026-12-23)
+
+### Added
+- `tools/ftqc_decoders/accel/proofreader.hpp`: zero-dependency C++17 Proofreader verified-proposal Stage 2 (`ExactArbiter` C1 exact GF(2) parity + integer DEM cost monotonicity, C2 dominance anchored window extractor, C3 exact O-pin/V-pin reductions with Guards O-1/V-0/V-1, and C4 zero-float `int64_t` tree evaluator with Step-0 UB-free validator WF-1..WF-5).
+- `tools/ftqc_decoders/accel/hybrid_card_decoder.cpp`: opt-in Proofreader stage (`UHR_PROOFREAD_ENABLE=0` default OFF, bit-identical to `origin/ftqc_integration`) supporting `V1`/`V2`/`VW`/`VAR`/`V3` (BP-OSD + V-pins + serial DMem-Relay + margin-guarded O-pin + symmetric horizon-2 window cleanup + anchored `VW(s, c0)`); also fixed missing `w_int` population in the `dropped_rows_out > 0` branch of `build_filtered_dem`.
+- `tools/ftqc_decoders/proofreader.py`: zero-float exact-integer offline boosted tree trainer, P6 holdout-seed auditor, and C++17 model header exporter.
+- `tools/ftqc_decoders/test_proofreader.py`: unit, white-box C++17 C1–C4, P3 corruption, P4 default-off, P4b counter/guard, and P6 seed-audit tests; wired into `tools/BATTERIES.json` (`ftqc_decoders`) and documented in `tools/ftqc_decoders/GUIDE.md` (`10/10` P9 single-defect mutants killed, P8 8 GiB referee check PASS).
+
 ## Unreleased (feat/season0-HGP11-trigger-v2)
 
 ### Changed
