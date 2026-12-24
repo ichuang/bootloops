@@ -51,10 +51,8 @@ class ForwardTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_moved_submodule_is_still_an_attribute(self):
-        self.ok("-c", "import ftqc_uhr_gadgets as u, ftqc_compose.convolved_seed as new
-"
-                      "assert u.convolved_seed is new
-assert not hasattr(u, no_such_name)")
+        self.ok("-c", "import ftqc_uhr_gadgets as u, ftqc_compose.convolved_seed as new; "
+                      "assert u.convolved_seed is new; assert not hasattr(u, 'no_such_name')")
 
     def test_table_and_list_agree(self) -> None:
         for a, b in MOVED:
