@@ -203,7 +203,8 @@ class UhrGadgetsTests(unittest.TestCase):
 
     def test_ast_zero_float_zero_div_all_modules(self) -> None:
         pkg_dir = Path(__file__).resolve().parent
-        py_files = sorted(pkg_dir.glob("*.py"))
+        moved = [pkg_dir.parent.joinpath(f) for f in ("ftqc_decoders/interleaved_schedules.py", "ftqc_compose/convolved_seed.py")]
+        py_files = sorted(pkg_dir.glob("*.py")) + moved
         self.assertGreaterEqual(len(py_files), 8)
         for pyf in py_files:
             tree = ast.parse(pyf.read_text(encoding="utf-8"), filename=str(pyf))
