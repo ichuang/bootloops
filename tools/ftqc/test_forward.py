@@ -54,6 +54,24 @@ class ForwardTest(unittest.TestCase):
         self.ok("-c", "import ftqc_uhr_gadgets as u, ftqc_compose.convolved_seed as new; "
                       "assert u.convolved_seed is new; assert not hasattr(u, 'no_such_name')")
 
+    def test_a_missing_dependency_is_named(self):
+        """A moved package that cannot import must report what is missing, not blame the forwarding table."""
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "zz_new").mkdir()
+            (Path(d) / "zz_new/__init__.py").write_text("import zz_not_installed\n")
+            self.ok("-c", f"""
+import sys
+sys.path.insert(0, {d!r})
+from ftqc import _forward
+_forward.TABLE["zz_old"] = "zz_new.part"
+try:
+    import zz_old
+except ModuleNotFoundError as e:
+    assert e.name == "zz_not_installed", e
+else:
+    raise AssertionError("imported")
+""")
+
     def test_table_and_list_agree(self) -> None:
         for a, b in MOVED:
             with self.subTest(a):
