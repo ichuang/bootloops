@@ -14,7 +14,7 @@ the Open Champions FTQC Arithmetic competition (`uhr_ftqc_arithmetic_competition
 - `decoder_launcher.py` — Portable source-hashed Python launcher (`run_mwpm.py` /
   `run_bposd.py`) compiling `.cpp` decoders once per host SHA into cache for cluster portability.
 - `miniature_builders.py` — Eight Measured Board miniature benchmark builders (`m01`–`m08`)
-  reusing `lppm_reference` reversible arithmetic gadgets.
+  reusing `ftqc_lppm.reference` reversible arithmetic gadgets.
 - `lppm_lifter.py` — Compiles logical L-PPM compute & factory DAG schedules onto certified
   Price Cards and Factory Price Cards (`lift_schedule`, `lift_schedule_with_factory_card`) with
   conflict-free block/tile scheduling, reaction-latency (`ell=10`) timing, mandatory `M_T=S*X` twirl
@@ -93,7 +93,7 @@ python3 tools/ftqc_priced_cards/selftest.py
 
 The battery (~5 s) checks rotated surface-code Manhattan-1 adjacency and CNOT tick collision
 freedom (`d = 3, 5, 7`), gross-code stabilizer/logical counts (`seq` & `interleaved`), all eight
-miniature schedules (`m01`–`m08`) against `lppm_reference.sim`, and physical lifting invariants.
+miniature schedules (`m01`–`m08`) against `ftqc_lppm.reference.sim`, and physical lifting invariants.
 
 The mixed-distance checks pin guard failures, factory-card injection and
 memory prices, and the timing of a transfer followed by a conditional

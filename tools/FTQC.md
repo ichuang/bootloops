@@ -1487,9 +1487,9 @@ licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
 
 
-## 12. qLDPC and sparse L-PPM magic-state factories: `ftqc_qldpc_msd`
+## 12. qLDPC and sparse L-PPM magic-state factories: `ftqc_lppm.msd`
 
-See [`ftqc_qldpc_msd/GUIDE.md`](ftqc_qldpc_msd/GUIDE.md) for 3D abelian group-algebra cup-product search, binary/`GF(8)` `CCZ -> TOF` parity-projection compilation, arbitrary-rank sparse L-PPM scheduling, and Schur-square cultivation boundary checks.
+See [`ftqc_lppm/msd/GUIDE.md`](ftqc_lppm/msd/GUIDE.md) for 3D abelian group-algebra cup-product search, binary/`GF(8)` `CCZ -> TOF` parity-projection compilation, arbitrary-rank sparse L-PPM scheduling, and Schur-square cultivation boundary checks.
 
 ## 13. Certified UHR competition price cards: `ftqc_uhr_cards`
 

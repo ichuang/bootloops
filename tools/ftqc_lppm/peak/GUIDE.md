@@ -1,6 +1,6 @@
-# `ftqc_lppm_peak` — Peak-Qubit × Duration (`V_box`) Optimizer for L-PPM FTQC Schedules
+# `ftqc_lppm.peak` — Peak-Qubit × Duration (`V_box`) Optimizer for L-PPM FTQC Schedules
 
-`tools/ftqc_lppm_peak` optimizes L-PPM arithmetic competition submissions (`lppm-dag-v1` + `lppm-compute-v1`) and standalone MSD factories (`lppm-factory-v1`) for minimum bounding-box volume
+`tools/ftqc_lppm/peak` optimizes L-PPM arithmetic competition submissions (`lppm-dag-v1` + `lppm-compute-v1`) and standalone MSD factories (`lppm-factory-v1`) for minimum bounding-box volume
 
 $$V_{\text{box}} = \left(Q_{\text{comp,peak}} + Q_{\text{buf,peak}} + \sum_{F : \mathbb{E}[A(F)] > 0} K_F W_{\text{peak}}(F)\right) T_{\text{comp}},$$
 
@@ -20,8 +20,8 @@ with 100% Python stdlib, zero IEEE-754 float literals, and zero `ast.Div` (`/`).
 ## Quick Usage
 
 ```bash
-COMP_ROOT=/path/to/comp python3 -B tools/ftqc_lppm_peak/selftest.py
-python3 -m ftqc_lppm_peak opt-submission --dag dag.json.gz --compute compute.json.gz --out-dag opt_dag.json.gz --out-compute opt_comp.json.gz
+COMP_ROOT=/path/to/comp python3 -B tools/ftqc_lppm/peak/selftest.py
+python3 -m ftqc_lppm.peak opt-submission --dag dag.json.gz --compute compute.json.gz --out-dag opt_dag.json.gz --out-compute opt_comp.json.gz
 ```
 
 ## Five-Frontiers `V_total` Extensions (`2026-12-15`)

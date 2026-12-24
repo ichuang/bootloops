@@ -1,14 +1,14 @@
-# ftqc_qldpc_msd — GUIDE
+# ftqc_lppm.msd — GUIDE
 
-Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
+Overview of the FTQC tools: [`../../FTQC.md`](../../FTQC.md).
 
 KIND: package (100% Python standard library; zero floating-point literals or
-`ast.Div`; imports exact primitives from `ftqc_magic` and `ftqc_lppm_factories.exact_math`
+`ast.Div`; imports exact primitives from `ftqc_magic` and `ftqc_lppm.factories.exact_math`
 without modifying any `ftqc_magic/*.py` source file). Battery class: selftest.
 
 ## PURPOSE
 
-`ftqc_qldpc_msd` searches, audits, and compiles qLDPC, abelian group-algebra,
+`ftqc_lppm.msd` searches, audits, and compiles qLDPC, abelian group-algebra,
 binary-extension-field (`GF(2^s)`), extended-BCH (`ebch_triorth_builder.py`),
 quasi-cyclic/doubled triorthogonal, symmetry-certified Reed--Muller (`RM(2,9)` and
 non-uniform `RM(2,8)`), cyclic regular-summand (`regular_orbit_macwilliams`,
@@ -59,7 +59,7 @@ cultivation / single-shot qLDPC boundaries.
 Run from the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
 
 ```bash
-python3 -B tools/ftqc_qldpc_msd/selftest.py
+python3 -B tools/ftqc_lppm/msd/selftest.py
 ```
 
 The battery enforces `P0` (zero float literals and zero `/` AST nodes),

@@ -1,8 +1,8 @@
-# lppm_reference — GUIDE
+# ftqc_lppm.reference — GUIDE
 
-Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
+Overview of the FTQC tools: [`../../FTQC.md`](../../FTQC.md).
 
-KIND: library and CLI (`python3 -m lppm_reference.<module>` with `tools/` on
+KIND: library and CLI (`python3 -m ftqc_lppm.reference.<module>` with `tools/` on
 `PYTHONPATH`), Python standard library only, no floating-point literals outside
 the test oracle `sim.py`, exact JSON input (`dag.load_json_exact` refuses
 IEEE-754 literals). Battery class: selftest (`selftest.py`).
@@ -56,12 +56,12 @@ own `verify.py` scores; this package never computes a score itself.
 ```bash
 export PYTHONPATH=tools
 # one reference witness with a given stack (bottom..top)
-python3 -m lppm_reference.build 02_lcu_select_256x64 T1_20T_4T_d2,T1_8T_1CCZ_d2 out/ --comp $COMP
+python3 -m ftqc_lppm.reference.build 02_lcu_select_256x64 T1_20T_4T_d2,T1_8T_1CCZ_d2 out/ --comp $COMP
 # full stack enumeration (43 candidates), scored by the competition verifier
-python3 -m lppm_reference.enumerate_stacks 02_lcu_select_256x64 enum/02/ --comp $COMP
+python3 -m ftqc_lppm.reference.enumerate_stacks 02_lcu_select_256x64 enum/02/ --comp $COMP
 # list / build factorial candidates
-python3 -m lppm_reference.factorial list 13_gf2_inversion_24 track1 champ ref --comp $COMP
-python3 -m lppm_reference.cellrun KEY 13_gf2_inversion_24 track1 champ ref T1_8T_1CCZ_d2_cczout 0.001 --comp $COMP
+python3 -m ftqc_lppm.reference.factorial list 13_gf2_inversion_24 track1 champ ref --comp $COMP
+python3 -m ftqc_lppm.reference.cellrun KEY 13_gf2_inversion_24 track1 champ ref T1_8T_1CCZ_d2_cczout 0.001 --comp $COMP
 ```
 
 `$COMP` is a checkout of the competition repository (scores in the campaign use commit
@@ -76,7 +76,7 @@ The AlphaTensor factorizations in `data/` are CC BY 4.0 (see `THIRD_PARTY.md`).
 
 ## SELFTEST
 
-`python3 tools/lppm_reference/selftest.py` runs the unit tests against `sim.py`
+`python3 tools/ftqc_lppm/reference/selftest.py` runs the unit tests against `sim.py`
 (gadgets, adders, lookup, GF(2) logic, GF(2^n), integer and modular arithmetic,
 each with a planted corruption that must fail), the stack-rule test and the
 no-float check, plus:

@@ -1,4 +1,4 @@
-# `ftqc_lppm_factories`: Exact L-PPM Factory Compiler, Open-Box Search & Verifier Bridges
+# `ftqc_lppm.factories`: Exact L-PPM Factory Compiler, Open-Box Search & Verifier Bridges
 
 Certified zero-float, zero-`ast.Div` (`P0`-compliant) package supporting L-PPM magic-state
 distillation, compression, open-box binary cubic search, qLDPC / Clifford-check auditing,
@@ -28,7 +28,7 @@ L-PPM model (`SPECIFICATION.md`).
   `Min-Heo`, `HBW`), and Hybrid W1-EC bounds (`d_Z <= 5` exclusion vs `d_Z >= 6`).
 - `catalytic_lppm.py`: Exact $\mathbb{Q}(\omega_8)$ CPTP oracle (`P6`) for `[[10,2,2]]` & acyclic
   $M$-round `C2T` (`{I, SX}` vs `{I, Z}`/untwirled) and Tier B individual $T$-marginal evaluation.
-- `champion_wiring.py`: Multi-port / multi-stage DAG rewiring (`lppm_reference.dag` compatible)
+- `champion_wiring.py`: Multi-port / multi-stage DAG rewiring (`ftqc_lppm.reference.dag` compatible)
   with strict holdout guards (`04_chemistry_thc_512`, `06_antisym_sort_8x8`, `09_aes128_subbytes`,
   `12_shor_win_modmul_256`), untouched `verify.py` / `verify_factory.py` execution, and
   re-exported mixed-fleet primitives from `mixed_fleet_opt.py`.
@@ -45,9 +45,9 @@ L-PPM model (`SPECIFICATION.md`).
 
 Run from `bootloops/`:
 ```bash
-python3 -B tools/ftqc_lppm_factories/selftest.py
+python3 -B tools/ftqc_lppm/factories/selftest.py
 ```
 To include live `P4` parity against untouched competition verifier `verify_factory.py`:
 ```bash
-COMP_ROOT=/path/to/custom_msd_arithmetic_competition python3 -B tools/ftqc_lppm_factories/selftest.py
+COMP_ROOT=/path/to/custom_msd_arithmetic_competition python3 -B tools/ftqc_lppm/factories/selftest.py
 ```

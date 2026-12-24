@@ -124,12 +124,12 @@
     "cmd": "python3 tools/ftqc_lang/selftest.py",
     "cwd": "root"
   },
-  "ftqc_lppm_factories": {
-    "cmd": "python3 -B tools/ftqc_lppm_factories/selftest.py",
+  "ftqc_lppm/factories": {
+    "cmd": "python3 -B tools/ftqc_lppm/factories/selftest.py",
     "cwd": "root"
   },
-  "ftqc_lppm_peak": {
-    "cmd": "python3 -B tools/ftqc_lppm_peak/selftest.py",
+  "ftqc_lppm/peak": {
+    "cmd": "python3 -B tools/ftqc_lppm/peak/selftest.py",
     "cwd": "root"
   },
   "ftqc_magic": {
@@ -145,8 +145,8 @@
     "cwd": "root",
     "notes": "Use --competition PATH for interface export and fixed-start placement controls."
   },
-  "ftqc_qldpc_msd": {
-    "cmd": "python3 tools/ftqc_qldpc_msd/selftest.py",
+  "ftqc_lppm/msd": {
+    "cmd": "python3 tools/ftqc_lppm/msd/selftest.py",
     "cwd": "root"
   },
   "ftqc_uhr_cards": {
@@ -197,8 +197,8 @@
     "cmd": "python3 selftest.py",
     "cwd": "package"
   },
-  "lppm_reference": {
-    "cmd": "python3 tools/lppm_reference/selftest.py",
+  "ftqc_lppm/reference": {
+    "cmd": "python3 tools/ftqc_lppm/reference/selftest.py",
     "cwd": "root"
   },
   "maxcut": {
