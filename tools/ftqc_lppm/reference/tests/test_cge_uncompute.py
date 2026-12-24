@@ -8,9 +8,9 @@ import sys
 from decimal import Decimal
 from pathlib import Path
 
-from lppm_reference import cge_uncompute as cge
-from lppm_reference.dag import load_json_exact
-from lppm_reference.sim import Sim, fidelity_up_to_phase
+from ftqc_lppm.reference import cge_uncompute as cge
+from ftqc_lppm.reference.dag import load_json_exact
+from ftqc_lppm.reference.sim import Sim, fidelity_up_to_phase
 
 
 def _oracle_cmodadd(n: int, P: int, x: int) -> int:

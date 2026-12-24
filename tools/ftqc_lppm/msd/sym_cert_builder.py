@@ -16,8 +16,8 @@ from itertools import combinations, product
 import math
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from ftqc_lppm_factories.exact_math import DECIMAL_PREC, frac_div, parse_exact_fraction
-from ftqc_qldpc_msd.sparse_lppm_compiler import gf2_rank, gf2_rref_rows, popcount
+from ftqc_lppm.factories.exact_math import DECIMAL_PREC, frac_div, parse_exact_fraction
+from ftqc_lppm.msd.sparse_lppm_compiler import gf2_rank, gf2_rref_rows, popcount
 
 
 def apply_perm_to_row(row: int, perm: Sequence[int]) -> int:

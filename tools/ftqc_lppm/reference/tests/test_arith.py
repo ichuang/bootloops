@@ -3,8 +3,8 @@ import random, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1])); sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_gadgets import run_check
-from lppm_reference.prog import P
-from lppm_reference import arith
+from ftqc_lppm.reference.prog import P
+from ftqc_lppm.reference import arith
 
 def field(k, off, n): return (k >> off) & ((1 << n) - 1)
 

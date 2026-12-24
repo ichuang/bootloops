@@ -14,9 +14,9 @@ from itertools import combinations, product
 import random
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-from ftqc_lppm_factories.compiler import _compress_css_schedule_retiming, _schedule_volume
-from ftqc_qldpc_msd.rm2_exterior_packer import TargetSpec, make_ideal_state_json
-from ftqc_qldpc_msd.sparse_lppm_compiler import (
+from ftqc_lppm.factories.compiler import _compress_css_schedule_retiming, _schedule_volume
+from ftqc_lppm.msd.rm2_exterior_packer import TargetSpec, make_ideal_state_json
+from ftqc_lppm.msd.sparse_lppm_compiler import (
     gf2_invert_submatrix,
     gf2_nullspace,
     gf2_rank,
@@ -27,7 +27,7 @@ from ftqc_qldpc_msd.sparse_lppm_compiler import (
     solve_stabilizer_cz_free_powers,
     xor_expr,
 )
-from ftqc_qldpc_msd.sym_cert_builder import apply_perm_to_row, build_rm2_symmetry_cert, rm2_canonical_rows
+from ftqc_lppm.msd.sym_cert_builder import apply_perm_to_row, build_rm2_symmetry_cert, rm2_canonical_rows
 
 
 def _has_anf_deg_le(vec: int, m: int, max_deg: int) -> bool:

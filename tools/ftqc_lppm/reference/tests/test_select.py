@@ -1,7 +1,7 @@
 """P5: the stack rule picks the planted optimum; planted traps are rejected."""
 import glob, json, sys
 from fractions import Fraction
-from lppm_reference.enumerate_stacks import select_order, candidates, MENUS
+from ftqc_lppm.reference.enumerate_stacks import select_order, candidates, MENUS
 
 def row(stack, V, passed):
     return {"stack": stack, "V_total_exact": V, "passed": passed}

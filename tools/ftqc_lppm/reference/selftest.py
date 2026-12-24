@@ -1,4 +1,4 @@
-"""Battery: run every tests/test_*.py of lppm_reference; exit 1 on any failure."""
+"""Battery: run every tests/test_*.py of ftqc_lppm.reference; exit 1 on any failure."""
 import os
 import subprocess
 import sys
@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-TOOLS = HERE.parent
+TOOLS = HERE.parents[1]
 
 
 def main() -> int:

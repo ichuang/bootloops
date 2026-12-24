@@ -33,7 +33,7 @@ from ftqc_priced_cards.surface_card_builder import (
     export_surface_card,
     export_surface_interface,
 )
-from lppm_reference.sim import Sim, fidelity_up_to_phase
+from ftqc_lppm.reference.sim import Sim, fidelity_up_to_phase
 
 
 def _check_circuit_ticks_and_grid(txt: str, *, check_manhattan: bool = True) -> None:
@@ -359,7 +359,7 @@ def main(competition: Path | None = None) -> int:
         except ValueError:
             pass
     # Check Sim on a compact 3-qubit Toffoli gadget (< 1 MB RAM)
-    from lppm_reference.prog import P, Prog
+    from ftqc_lppm.reference.prog import P, Prog
     rng = random.Random(7)
     for a_v, b_v, c_v in ((1, 1, 0), (1, 0, 1), (0, 1, 0)):
         pg = Prog({"X": ["x", "y", "z"]}, prefix="_t")

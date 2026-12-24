@@ -7,11 +7,11 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-_TOOLS_ROOT = str(Path(__file__).resolve().parent.parent)
+_TOOLS_ROOT = str(Path(__file__).resolve().parents[2])
 if _TOOLS_ROOT not in sys.path:
     sys.path.insert(0, _TOOLS_ROOT)
 
-from ftqc_lppm_factories.exact_math import parse_exact_fraction  # noqa: E402
+from ftqc_lppm.factories.exact_math import parse_exact_fraction  # noqa: E402
 
 from .box_audit import audit_box_decomposition  # noqa: E402
 from .factory_peak_opt import pinned_factory_ids  # noqa: E402

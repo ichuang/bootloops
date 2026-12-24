@@ -8,11 +8,11 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-_TOOLS_ROOT = str(Path(__file__).resolve().parent.parent)
+_TOOLS_ROOT = str(Path(__file__).resolve().parents[2])
 if _TOOLS_ROOT not in sys.path:
     sys.path.insert(0, _TOOLS_ROOT)
 
-from ftqc_lppm_factories.champion_wiring import _extract_input_tau  # noqa: E402
+from ftqc_lppm.factories.champion_wiring import _extract_input_tau  # noqa: E402
 
 from .box_audit import audit_box_decomposition  # noqa: E402
 
@@ -309,7 +309,7 @@ def retime_dag_buffers(
     else:
         _, after_q, after_v = best_key
     changed_t = any(int(b["t_done"]) != orig_t[bid] for bid, b in batches.items())
-    from ftqc_lppm_factories.exact_math import frac_to_dec_str
+    from ftqc_lppm.factories.exact_math import frac_to_dec_str
     return cand_dag, {
         "changed": changed_t,
         "before_Q_buf_peak": int(base_box["Q_buf_peak"]),

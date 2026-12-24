@@ -3,7 +3,7 @@
 Circuit: Peralta's posted file AESDEPTH16SIZE125 (https://www.cs.yale.edu/homes/peralta/CircuitStuff/AESDEPTH16SIZE125,
 linked from https://www.cs.yale.edu/homes/peralta/CircuitStuff/CMT.html; 125 gates: 34 AND, 87 XOR, 4 XNOR),
 the circuit of Boyar & Peralta, "A Small Depth-16 Circuit for the AES S-Box", SEC 2012 (IFIP AICT 376).
-Read from $LPPM_BP_AES (default lppm_reference/data/AESDEPTH16SIZE125.txt; sha256 in DATA_SHA256).
+Read from $LPPM_BP_AES (default ftqc_lppm/reference/data/AESDEPTH16SIZE125.txt; sha256 in DATA_SHA256).
 Bit convention: U0 = MSB of the input byte, S0 = MSB of the output (checked against FIPS-197 for all 256 inputs).
 
 Per S-box: XOR/XNOR gates are free symbolic Parities of X qubits and AND outputs; each AND is one

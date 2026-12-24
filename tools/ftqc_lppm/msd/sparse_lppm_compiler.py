@@ -1530,8 +1530,8 @@ def compile_symmetric_pure_z_lppm(
     seed: int = 42,
 ) -> Optional[Tuple[Dict[str, Any], Dict[str, int]]]:
     """Thin dispatch hook routing symmetry-certified CSS factories to Pure Z-Projection."""
-    from ftqc_qldpc_msd.pure_z_projection_compiler import compile_pure_z_projection_lppm
-    from ftqc_qldpc_msd.rm2_exterior_packer import multi_copy_spec
+    from ftqc_lppm.msd.pure_z_projection_compiler import compile_pure_z_projection_lppm
+    from ftqc_lppm.msd.rm2_exterior_packer import multi_copy_spec
 
     spec = multi_copy_spec(target_name, copies)
     return compile_pure_z_projection_lppm(

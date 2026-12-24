@@ -17,7 +17,7 @@ from itertools import combinations
 import random
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
-from ftqc_qldpc_msd.sparse_lppm_compiler import (
+from ftqc_lppm.msd.sparse_lppm_compiler import (
     gf2_rank,
     gf2_rref_rows,
     gf2_solve,

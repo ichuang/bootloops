@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_gadgets import run_check  # noqa: E402
-from lppm_reference import gfmul as G  # noqa: E402
+from ftqc_lppm.reference import gfmul as G  # noqa: E402
 
 M24 = (1 << 24) | 0x1B
 M4 = 0b10011      # x^4 + x + 1

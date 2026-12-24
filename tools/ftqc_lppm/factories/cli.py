@@ -1,4 +1,4 @@
-"""Command-line interface for `ftqc_lppm_factories` (pilots, search workers, compile, & replay)."""
+"""Command-line interface for `ftqc_lppm.factories` (pilots, search workers, compile, & replay)."""
 from __future__ import annotations
 
 import argparse

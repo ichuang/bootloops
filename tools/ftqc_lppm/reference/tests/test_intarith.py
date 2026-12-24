@@ -5,10 +5,10 @@ import os
 import random, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1])); sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lppm_reference.prog import P, Prog
-from lppm_reference.sim import Sim, fidelity_up_to_phase
-from lppm_reference import intarith
-from lppm_reference.benchmarks import b05_normsq, b10_kyber, b14_mul
+from ftqc_lppm.reference.prog import P, Prog
+from ftqc_lppm.reference.sim import Sim, fidelity_up_to_phase
+from ftqc_lppm.reference import intarith
+from ftqc_lppm.reference.benchmarks import b05_normsq, b10_kyber, b14_mul
 
 
 def run_dom(build, names, fn, sample_key, trials=12, seed=1, nkeys=5):

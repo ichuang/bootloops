@@ -1,4 +1,4 @@
-"""ftqc_lppm_factories: exact L-PPM factory compiler, open-box search, and verifier bridges.
+"""ftqc_lppm.factories: exact L-PPM factory compiler, open-box search, and verifier bridges.
 
 100% Python standard library, MIT-licensed, zero IEEE-754 float/complex literals or calls,
 zero ast.Div (`/`) operators. Certified arithmetic uses integers, `Fraction`, and 80-digit

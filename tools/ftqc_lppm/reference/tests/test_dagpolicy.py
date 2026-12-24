@@ -1,4 +1,4 @@
-"""Batching-policy invariants of lppm_reference.dag (synthetic factories): exact completion
+"""Batching-policy invariants of ftqc_lppm.reference.dag (synthetic factories): exact completion
 times (one cycle before first use), each state used once, events taken in time order, no
 parent batch fed twice by one child batch, child batches of at most m states, correct
 rewiring of every level above the bottom, 3-level stacks, and the loader's bundle rule."""
@@ -9,7 +9,7 @@ import tempfile
 from collections import defaultdict
 from pathlib import Path
 
-from lppm_reference.dag import build_dag, load_factory, rewire
+from ftqc_lppm.reference.dag import build_dag, load_factory, rewire
 
 
 def fac(fid, n_in, m, T, out_type):
@@ -136,7 +136,7 @@ def main():
           [10, 11, 11, 12, 20, 20, 21, 30, 31], 3)
     loader()
     # the factorial builder must obey the same policy for any state types
-    from lppm_reference import factorial as F
+    from ftqc_lppm.reference import factorial as F
     gen = lambda ev, st: F.build_dag_general(ev, st, "track1")
     check([fac("C", 5, 3, 2, "T"), fac("TOP", 6, 4, 3, "TOF")], [7, 7, 8], 4, gen)
     check([fac("A", 3, 2, 2, "T"), fac("B", 4, 4, 2, "T"), fac("TOP", 5, 3, 3, "TOF")],

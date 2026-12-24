@@ -12,13 +12,13 @@
 """
 from pathlib import Path
 
-from lppm_reference.prog import P, Prog
-from lppm_reference.unary import unary_iterate
-from lppm_reference.gf2logic import parse_slp
-from lppm_reference import gf2logic, modarith
-from lppm_reference.expr import Expr, ZERO
-from lppm_reference.intarith import alloc_zero
-from lppm_reference.lookup import qroam_clean
+from ftqc_lppm.reference.prog import P, Prog
+from ftqc_lppm.reference.unary import unary_iterate
+from ftqc_lppm.reference.gf2logic import parse_slp
+from ftqc_lppm.reference import gf2logic, modarith
+from ftqc_lppm.reference.expr import Expr, ZERO
+from ftqc_lppm.reference.intarith import alloc_zero
+from ftqc_lppm.reference.lookup import qroam_clean
 
 
 def unary_counts():
@@ -46,7 +46,7 @@ def slp():
 
 
 def normsq_counters():
-    from lppm_reference.benchmarks import b05_normsq
+    from ftqc_lppm.reference.benchmarks import b05_normsq
     n = 3
     names = [f"p{i}" for i in range(3 * n)] + [f"y{i}" for i in range(2 * n + 2)]
     prog = Prog({"R": names})

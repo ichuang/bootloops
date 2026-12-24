@@ -3,7 +3,7 @@ benchmark-08 circuit is checked against), using hashlib's SHA3 as an independent
 SHA3-256 and SHA3-512 of several messages, sponge built here from keccak_round alone."""
 import hashlib
 
-from lppm_reference.gf2logic import keccak_round
+from ftqc_lppm.reference.gf2logic import keccak_round
 
 
 def sha3(msg: bytes, out_bits: int) -> bytes:

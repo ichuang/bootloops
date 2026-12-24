@@ -14,8 +14,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from lppm_reference.prog import P, Prog  # noqa: E402
-from lppm_reference.sim import Sim, fidelity_up_to_phase  # noqa: E402
+from ftqc_lppm.reference.prog import P, Prog  # noqa: E402
+from ftqc_lppm.reference.sim import Sim, fidelity_up_to_phase  # noqa: E402
 
 
 def run_check(build, names, fn, trials=40, seed=1, corrupt=None):

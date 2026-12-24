@@ -9,14 +9,14 @@ The circuit factor is a compute schedule; the factory factor is a *protocol pool
     the same codes fed from two sources).
 
 A cross cell feeds the circuit's MAGIC_IN demand from the pool with the same fixed
-batching policy as the references (lppm_reference.dag), enumerating every chain of
+batching policy as the references (ftqc_lppm.reference.dag), enumerating every chain of
 <= 3 levels whose top emits the consumed state type and whose bottom is fed by RAW_T,
 and keeps the minimum V_total scored by verify.py.  The (champion, champion) cell is
 the champion's own witness, scored unchanged (control P7).
 
 Usage (one task = one cell candidate, so the farm can shard it):
-  python -m lppm_reference.factorial list   BENCH TRACK CIRCUIT POOL --comp C
-  python -m lppm_reference.factorial build  BENCH TRACK CIRCUIT POOL STACK OUTDIR --comp C
+  python -m ftqc_lppm.reference.factorial list   BENCH TRACK CIRCUIT POOL --comp C
+  python -m ftqc_lppm.reference.factorial build  BENCH TRACK CIRCUIT POOL STACK OUTDIR --comp C
 CIRCUIT in {ref, champ}; POOL in {ref, champ}; STACK = comma-separated factory ids.
 """
 from __future__ import annotations
@@ -128,7 +128,7 @@ def rewire(fac: dict, new_id: str, child_id: str, child_type: str) -> dict:
 
 
 def build_dag_general(magic_events, stack: Sequence[dict], track: str, p_raw: str = "0.001") -> dict:
-    """Same batching policy as lppm_reference.dag.build_dag, any state types."""
+    """Same batching policy as ftqc_lppm.reference.dag.build_dag, any state types."""
     ids = [f"L{i}_{fac['id']}" for i, fac in enumerate(stack)]
     facs: List[dict] = []
     for i, fac in enumerate(stack):

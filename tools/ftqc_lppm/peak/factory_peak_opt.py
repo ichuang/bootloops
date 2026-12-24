@@ -8,11 +8,11 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-_TOOLS_ROOT = str(Path(__file__).resolve().parent.parent)
+_TOOLS_ROOT = str(Path(__file__).resolve().parents[2])
 if _TOOLS_ROOT not in sys.path:
     sys.path.insert(0, _TOOLS_ROOT)
 
-from ftqc_lppm_factories.compiler import (  # noqa: E402
+from ftqc_lppm.factories.compiler import (  # noqa: E402
     _audit_schedule_causality_strict,
     _delay_allocs_in_schedule,
     _extract_cond_vars,

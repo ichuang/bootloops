@@ -1,7 +1,7 @@
 """01_qrom_4096x32, unary-iteration QROM variant (Babbush et al., PRX 8, 041015 (2018),
 "Unary Iteration"; uncontrolled root saves one AND -> L - 2 = 4094 ANDs, Lee et al. PRX Quantum
 2, 030305 (2021) Sec. III C). Each leaf is a multi-target CNOT of T[x] into Y.
-Not in build.py MODULES; build with lppm_reference.benchmarks.b01_qrom_unary.build.
+Not in build.py MODULES; build with ftqc_lppm.reference.benchmarks.b01_qrom_unary.build.
 """
 from __future__ import annotations
 

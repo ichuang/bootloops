@@ -16,9 +16,9 @@ from __future__ import annotations
 from itertools import combinations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from ftqc_qldpc_msd.rm2_exterior_packer import RMExteriorEngine, TARGETS, TargetSpec
-from ftqc_qldpc_msd.sparse_lppm_compiler import gf2_rank, gf2_rref_rows, popcount
-from ftqc_qldpc_msd.sym_cert_builder import apply_perm_to_row, check_regular_complement
+from ftqc_lppm.msd.rm2_exterior_packer import RMExteriorEngine, TARGETS, TargetSpec
+from ftqc_lppm.msd.sparse_lppm_compiler import gf2_rank, gf2_rref_rows, popcount
+from ftqc_lppm.msd.sym_cert_builder import apply_perm_to_row, check_regular_complement
 
 
 # Primitive polynomials matching standard GF(2^m) fields (n = 2^m - 1)

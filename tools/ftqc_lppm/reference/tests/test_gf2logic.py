@@ -3,13 +3,13 @@ import json, os, random, sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1])); sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_gadgets import run_check
-from lppm_reference.benchmarks import b07_mq, b08_keccak, b09_aes
+from ftqc_lppm.reference.benchmarks import b07_mq, b08_keccak, b09_aes
 
 C = Path(os.environ.get("LPPM_COMP", "/nonexistent"))
 if not (C / "benchmarks").is_dir():
     print("SKIP test_gf2logic: set LPPM_COMP to a competition checkout")
     sys.exit(0)
-from lppm_reference.benchmarks.b09_aes import SLP_PATH as _SLP
+from ftqc_lppm.reference.benchmarks.b09_aes import SLP_PATH as _SLP
 HAVE_AES = _SLP.exists()
 
 

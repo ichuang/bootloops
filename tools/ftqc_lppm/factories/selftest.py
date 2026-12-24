@@ -1,4 +1,4 @@
-"""Self-certification battery (`P0`–`P6` + red triggers) for `ftqc_lppm_factories`."""
+"""Self-certification battery (`P0`–`P6` + red triggers) for `ftqc_lppm.factories`."""
 from __future__ import annotations
 
 from fractions import Fraction
@@ -13,7 +13,7 @@ from typing import Callable
 
 
 def _ensure_tools_root() -> Path:
-    tools_root = Path(__file__).resolve().parents[1]
+    tools_root = Path(__file__).resolve().parents[2]
     s = str(tools_root)
     if s not in sys.path:
         sys.path.insert(0, s)
@@ -22,25 +22,25 @@ def _ensure_tools_root() -> Path:
 
 _ensure_tools_root()
 
-from ftqc_lppm_factories.catalytic_lppm import (  # noqa: E402
+from ftqc_lppm.factories.catalytic_lppm import (  # noqa: E402
     audit_c2t_catalytic_lppm,
     audit_catalytic_10_2_2_lppm,
     evaluate_individual_t_marginals,
 )
-from ftqc_lppm_factories.champion_wiring import (  # noqa: E402
+from ftqc_lppm.factories.champion_wiring import (  # noqa: E402
     HOLDOUT_BENCHMARKS,
     TRAINING_BENCHMARKS,
     evaluate_on_competition_verifier,
     inspect_champion_dag,
 )
-from ftqc_lppm_factories.compiler import (  # noqa: E402
+from ftqc_lppm.factories.compiler import (  # noqa: E402
     _audit_schedule_causality_strict,
     compile_css_factory,
     compile_symbol_ccz_factory,
     compress_lppm_schedule,
     statevector_verify_lppm,
 )
-from ftqc_lppm_factories.mixed_fleet_opt import (
+from ftqc_lppm.factories.mixed_fleet_opt import (
     build_partial_t_doped_l1_ccz_ladder,
     exact_error_sum_80d,
     optimize_mixed_fleet_exact,
@@ -51,7 +51,7 @@ from ftqc_lppm_factories.mixed_fleet_opt import (
     small_r0_doping_pareto,
     tighten_dag_buffers_in_place,
 )
-from ftqc_lppm_factories.exact_math import (  # noqa: E402
+from ftqc_lppm.factories.exact_math import (  # noqa: E402
     QOmega8,
     ast_zero_float_div_audit,
     dump_json_strict,
@@ -60,19 +60,19 @@ from ftqc_lppm_factories.exact_math import (  # noqa: E402
     frac_to_dec_str,
     reject_float_json_load,
 )
-from ftqc_lppm_factories.qldpc_audit import (  # noqa: E402
+from ftqc_lppm.factories.qldpc_audit import (  # noqa: E402
     audit_clifford_check_factory,
     audit_hybrid_w1_ec,
     compare_tricycle_vs_klein,
     standard_tricycle_catalog,
     wrap_ftqc_magic_tricycle,
 )
-from ftqc_lppm_factories.mixed_fleet_opt import (  # noqa: E402
+from ftqc_lppm.factories.mixed_fleet_opt import (  # noqa: E402
     pick_best_explicit_routing_t_doping,
     rank_g0_columns_by_sensitivity,
     upgrade_factory_to_explicit_routing,
 )
-from ftqc_lppm_factories.symbol_search import (  # noqa: E402
+from ftqc_lppm.factories.symbol_search import (  # noqa: E402
     build_f4_cs_factory_receipts,
     build_pg28_denniston_candidates,
     evaluate_ccz_code_exact,
@@ -377,7 +377,7 @@ def leg_p4_unmodified_verifier_parity() -> str:
     comp_root = os.environ.get("COMP_ROOT")
     if not comp_root:
         # Check standard qisx sibling path `../comp`
-        cand = Path(__file__).resolve().parents[3].joinpath("comp")
+        cand = Path(__file__).resolve().parents[4].joinpath("comp")
         if cand.joinpath("verify_factory.py").is_file():
             comp_root = str(cand)
     if not comp_root or not Path(comp_root).joinpath("verify_factory.py").is_file():
@@ -446,7 +446,7 @@ def leg_p5_upstream_and_tier_b_f4() -> str:
     f8_d4 = search_f8_d4_multi_tof(m_in_range=(10, 10), m_f_list=(2,), d8_list=(5,), trials=4, seed=1, compile_top=0)
     for h in f8_d4:
         assert h["d_sym"] >= 4 and h["rank_total"] <= 22
-    import ftqc_lppm_factories.symbol_search as _ss_mod
+    import ftqc_lppm.factories.symbol_search as _ss_mod
     _orig_synth = _ss_mod._synthesize_f8_even_weight_matrices
     _orig_split = _ss_mod._split_symbol_matrix_to_ab
     _orig_eval = _ss_mod.evaluate_ccz_code_exact

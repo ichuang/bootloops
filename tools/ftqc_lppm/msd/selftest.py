@@ -1,4 +1,4 @@
-"""Planted-truth P0-P8 selftest battery for `ftqc_qldpc_msd` (zero floats, zero ast.Div)."""
+"""Planted-truth P0-P8 selftest battery for `ftqc_lppm.msd` (zero floats, zero ast.Div)."""
 from __future__ import annotations
 
 import argparse
@@ -10,59 +10,59 @@ import random
 import sys
 import unittest
 
-_TOOLS_DIR = str(Path(__file__).resolve().parents[1])
+_TOOLS_DIR = str(Path(__file__).resolve().parents[2])
 if _TOOLS_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_DIR)
 
 from ftqc_magic.catalog import get_catalog_factory
 from ftqc_magic.galois import build_gprw_64t_2ccz_trace_factory
-from ftqc_qldpc_msd.ag_ccz_proj import (
+from ftqc_lppm.msd.ag_ccz_proj import (
     CCZProjectionSpec,
     build_ccz_to_tof_stage,
     klein_quartic_f8_points,
     verify_ccz_projection_phase_anf,
 )
-from ftqc_qldpc_msd.cultivation_audit import (
+from ftqc_lppm.msd.cultivation_audit import (
     audit_code_schur_capacity,
     audit_non_css_clifford_checks,
     build_bicycle_chain_hx,
 )
-from ftqc_qldpc_msd.cyclic_sym_search import (
+from ftqc_lppm.msd.cyclic_sym_search import (
     affine_rm2_subspace_punctured,
     build_multiblock_t_code,
     cyclic_shift_perm,
     punctured_rm_rows_cyclic,
     search_affine_punctured_rm,
 )
-from ftqc_qldpc_msd.ebch_triorth_builder import build_ebch256_ffm4, verify_ebch_triorthogonal
-from ftqc_qldpc_msd.pure_z_projection_compiler import compile_pure_z_projection_lppm
-from ftqc_qldpc_msd.rm2_exterior_packer import (
+from ftqc_lppm.msd.ebch_triorth_builder import build_ebch256_ffm4, verify_ebch_triorthogonal
+from ftqc_lppm.msd.pure_z_projection_compiler import compile_pure_z_projection_lppm
+from ftqc_lppm.msd.rm2_exterior_packer import (
     RMExteriorEngine,
     TARGETS,
     multi_copy_spec,
     pack_target_m8_nonuniform,
     pack_target_m9,
 )
-from ftqc_qldpc_msd.sparse_lppm_compiler import (
+from ftqc_lppm.msd.sparse_lppm_compiler import (
     compile_sparse_css_lppm,
     evaluate_css_error_80d,
     find_sparse_hz_basis,
     gf2_rank,
     popcount,
 )
-from ftqc_qldpc_msd.sparse_triorth import (
+from ftqc_lppm.msd.sparse_triorth import (
     generate_algebraic_triorthogonal_candidates,
     harvest_ftqc_magic_catalog,
     search_doubled_triorthogonal,
 )
-from ftqc_qldpc_msd.sym_cert_builder import (
+from ftqc_lppm.msd.sym_cert_builder import (
     apply_perm_to_row,
     build_cyclic_symmetry_cert,
     build_rm2_symmetry_cert,
     evaluate_symmetric_error_80d,
     rm2_canonical_rows,
 )
-from ftqc_qldpc_msd.tricycle_search import (
+from ftqc_lppm.msd.tricycle_search import (
     audit_menon_tricycle_lppm,
 )
 
@@ -112,8 +112,8 @@ def _tiny_ccz_proj_spec() -> CCZProjectionSpec:
 def _find_comp_root() -> Path | None:
     here = Path(__file__).resolve()
     candidates = [
-        here.parents[3].joinpath("custom_msd_arithmetic_competition"),
-        here.parents[3].joinpath("competition"),
+        here.parents[4].joinpath("custom_msd_arithmetic_competition"),
+        here.parents[4].joinpath("competition"),
     ]
     for cand in candidates:
         if cand.joinpath("verify_factory.py").is_file():

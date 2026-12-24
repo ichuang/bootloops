@@ -1,4 +1,4 @@
-"""CLI front door for tools/ftqc_lppm_peak."""
+"""CLI front door for tools/ftqc_lppm/peak."""
 from __future__ import annotations
 
 import argparse
@@ -6,11 +6,11 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-_TOOLS_ROOT = str(Path(__file__).resolve().parent.parent)
+_TOOLS_ROOT = str(Path(__file__).resolve().parents[2])
 if _TOOLS_ROOT not in sys.path:
     sys.path.insert(0, _TOOLS_ROOT)
 
-from ftqc_lppm_factories.exact_math import dump_json_strict, reject_float_json_load  # noqa: E402
+from ftqc_lppm.factories.exact_math import dump_json_strict, reject_float_json_load  # noqa: E402
 
 from .box_audit import audit_box_decomposition, audit_factory_peak_metrics  # noqa: E402
 from .buffer_peak_opt import joint_optimize_buffer_and_jit  # noqa: E402

@@ -8,16 +8,16 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
-_TOOLS_ROOT = str(Path(__file__).resolve().parent.parent)
+_TOOLS_ROOT = str(Path(__file__).resolve().parents[2])
 if _TOOLS_ROOT not in sys.path:
     sys.path.insert(0, _TOOLS_ROOT)
 
-from ftqc_lppm_factories.champion_wiring import (  # noqa: E402
+from ftqc_lppm.factories.champion_wiring import (  # noqa: E402
     _extract_input_tau,
     evaluate_on_competition_verifier,
 )
-from ftqc_lppm_factories.compiler import _schedule_volume  # noqa: E402
-from ftqc_lppm_factories.exact_math import (  # noqa: E402
+from ftqc_lppm.factories.compiler import _schedule_volume  # noqa: E402
+from ftqc_lppm.factories.exact_math import (  # noqa: E402
     frac_div,
     frac_to_dec_str,
     parse_exact_fraction,
@@ -70,7 +70,7 @@ def find_comp_root(explicit: str | Path | None = None) -> Optional[Path]:
     env = os.environ.get("COMP_ROOT")
     if env:
         candidates.append(Path(env))
-    root3 = Path(__file__).resolve().parents[3]
+    root3 = Path(__file__).resolve().parents[4]
     candidates.append(root3.joinpath("comp"))
     candidates.append(root3.joinpath("custom_msd_arithmetic_competition"))
     for cand in candidates:

@@ -5,10 +5,10 @@ import json
 import tempfile
 from pathlib import Path
 
-from lppm_reference.dag import load_json_exact
+from ftqc_lppm.reference.dag import load_json_exact
 
 _UP = Path(__file__).resolve().parent.parent
-PKG = _UP if (_UP / "prog.py").exists() else _UP / "lppm_reference"
+PKG = _UP if (_UP / "prog.py").exists() else _UP / "reference"
 ORACLE = {"sim.py"}  # dense statevector test oracle (complex amplitudes by design)
 
 

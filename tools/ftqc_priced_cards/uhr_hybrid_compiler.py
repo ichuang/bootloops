@@ -1055,8 +1055,8 @@ def build_m03_theta_column_comp(
     to 45 cycles (360 PPM_X_C, 5,157 MEM_C, eps=4.67e-4 ops) while preserving exact
     25-Toffoli count, classical function, and 3-branch relative phases via 0-T HMR uncopy.
     """
-    from lppm_reference.gf2logic import RC
-    from lppm_reference.prog import P, Prog
+    from ftqc_lppm.reference.gf2logic import RC
+    from ftqc_lppm.reference.prog import P, Prog
     from ftqc_priced_cards.lppm_lifter import wire_miniature_factories
 
     io = {"X": [f"x{i}" for i in range(25)], "Y": [f"y{i}" for i in range(25)]}

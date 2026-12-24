@@ -1,4 +1,4 @@
-"""Zero-float acceptance battery P0-P6 (with P4 data-gated parity & red controls) for ftqc_lppm_peak."""
+"""Zero-float acceptance battery P0-P6 (with P4 data-gated parity & red controls) for ftqc_lppm.peak."""
 from __future__ import annotations
 
 import argparse
@@ -12,19 +12,19 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
-_TOOLS_ROOT = str(Path(__file__).resolve().parent.parent)
+_TOOLS_ROOT = str(Path(__file__).resolve().parents[2])
 if _TOOLS_ROOT not in sys.path:
     sys.path.insert(0, _TOOLS_ROOT)
 
-from ftqc_lppm_factories.compiler import _audit_schedule_causality_strict, statevector_verify_lppm  # noqa: E402
-from ftqc_lppm_factories.exact_math import (  # noqa: E402
+from ftqc_lppm.factories.compiler import _audit_schedule_causality_strict, statevector_verify_lppm  # noqa: E402
+from ftqc_lppm.factories.exact_math import (  # noqa: E402
     QOmega8,
     ast_zero_float_div_audit,
     dump_json_strict,
     parse_exact_fraction,
     reject_float_json_load,
 )
-from ftqc_lppm_peak import (  # noqa: E402
+from ftqc_lppm.peak import (  # noqa: E402
     audit_box_decomposition,
     audit_factory_peak_metrics,
     consolidate_identical_factories,
@@ -48,8 +48,8 @@ from ftqc_lppm_peak import (  # noqa: E402
     trim_leading_empty_cycles,
     verify_submission_with_comp,
 )
-from ftqc_lppm_peak.cli import main as cli_main  # noqa: E402
-from ftqc_lppm_peak.compute_peak_opt import _pack_sources_to_cycles, analyze_linear_xor_expr  # noqa: E402
+from ftqc_lppm.peak.cli import main as cli_main  # noqa: E402
+from ftqc_lppm.peak.compute_peak_opt import _pack_sources_to_cycles, analyze_linear_xor_expr  # noqa: E402
 
 
 def _make_trivial_t_factory(fid: str, *, lead_zero: int = 0, peak_spike: bool = False) -> Dict[str, Any]:
@@ -447,7 +447,7 @@ def leg_p1_planted_recovery() -> str:
     c_x_jit, _ = jit_delay_allocs(c_x)
     c_x_opt, st_x = refactor_xppm_accumulators(c_x_jit, k_cycles=4, min_acc_count=4)
     assert st_x["changed"] and st_x["new_acc"] == 3 and st_x["old_acc"] == 8
-    from ftqc_lppm_peak.compute_peak_opt import _pack_sources_to_cycles
+    from ftqc_lppm.peak.compute_peak_opt import _pack_sources_to_cycles
     _, acc_k3 = _pack_sources_to_cycles(["s1", "s2", "s3"], {"y1": ["s1", "s2"], "y2": ["s2", "s3"], "y3": ["s1", "s3"]}, 2)
     assert sum(acc_k3.values()) >= 4  # Guard G5 catches cyclic K3 >=4 req cleanly
     c_fan = _make_fanout_comp()
@@ -498,7 +498,7 @@ def leg_p1_planted_recovery() -> str:
     berrs_b = {f"bb{i}": {"p_acc": "1", "P_block": "1/1000"} for i in range(32)}
     d_rb, st_b = retime_dag_buffers(dag_b, comp_b, batch_errs=berrs_b)
     assert st_b["before_Q_buf_peak"] == 32 and st_b["after_Q_buf_peak"] == 0
-    from ftqc_lppm_peak.buffer_peak_opt import _fast_buf_key
+    from ftqc_lppm.peak.buffer_peak_opt import _fast_buf_key
     bmap_b = {b["batch_id"]: b for b in batches_b}
     te_b = [(f"bb{i}", 9, 1) for i in range(32)]
     k_vt = _fast_buf_key(10, bmap_b, te_b, [], {}, objective="v_total")
@@ -632,7 +632,7 @@ def leg_p1_planted_recovery() -> str:
     td_l2_j = next(int(b["t_done"]) for b in d_cj["batches"] if b["batch_id"] == "b_l2")
     assert jm_cj["mode"] != "orig" and (td_l2_j - 4 + 1 >= td_l1_j + 1), f"joint_opt kept un-causal orig: mode={jm_cj['mode']} l1={td_l1_j} l2={td_l2_j}"
     # 1j. Interleaving-safe chronological rewiring eliminates scrambled buffer hold at depth 2 and depth 3
-    from ftqc_lppm_peak.buffer_peak_opt import _check_independent_inputs
+    from ftqc_lppm.peak.buffer_peak_opt import _check_independent_inputs
     f_ch_rw = {
         "id": "ch_rw",
         "inputs": [{"count": 2, "source": "RAW_T", "state_type": "T", "width": 1}],
@@ -839,7 +839,7 @@ def leg_p2_loud_corruptions() -> str:
     f_sym = _make_trivial_t_factory("sym_bad")
     f_sym["error_model"] = {"method": "symbol_macwilliams", "generator_matrix": {}}
     f_sym["schedule"]["cycles"][-1]["alloc"] = [{"op": "INIT", "q": "late_q", "state": "+"}]
-    from ftqc_lppm_peak.factory_peak_opt import _passes_symbol_late_alloc_guard
+    from ftqc_lppm.peak.factory_peak_opt import _passes_symbol_late_alloc_guard
     assert not _passes_symbol_late_alloc_guard(f_sym)
     f_bad = copy.deepcopy(_make_trivial_t_factory("unfreed"))
     del f_bad["schedule"]["cycles"][1]["meas"]
@@ -865,10 +865,10 @@ def leg_p2_loud_corruptions() -> str:
         raised = True
     assert raised
     # 2e. Commuting-PPM red guard: non-commuting X vs Z axes must NOT be flagged commuting
-    from ftqc_lppm_peak.factory_peak_opt import _axes_commute
+    from ftqc_lppm.peak.factory_peak_opt import _axes_commute
     assert _axes_commute("Z", "Z") is True and _axes_commute("X", "Z") is False and _axes_commute("NONCOMM", "Z") is False
     # 2f. Nested 2D io_qubits flattening parity with schedule_audit._flatten_io
-    from ftqc_lppm_peak.box_audit import _io_qubit_set, compute_schedule_profile
+    from ftqc_lppm.peak.box_audit import _io_qubit_set, compute_schedule_profile
     c_2d = {
         "schema_version": "lppm-compute-v1",
         "T_comp": 2,

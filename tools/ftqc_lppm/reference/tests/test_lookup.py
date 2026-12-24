@@ -6,8 +6,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_gadgets import run_check  # noqa: E402
-from lppm_reference.prog import P  # noqa: E402
-from lppm_reference import lookup, arith  # noqa: E402
+from ftqc_lppm.reference.prog import P  # noqa: E402
+from ftqc_lppm.reference import lookup, arith  # noqa: E402
 
 
 def field(k, off, n):
@@ -52,8 +52,8 @@ def t_qroam(n, b, k, kp, d=None, seed=0):
 
 def run_check_y0(build, names, f, n, seed, trials=25):
     import random as R
-    from lppm_reference.prog import Prog
-    from lppm_reference.sim import Sim, fidelity_up_to_phase
+    from ftqc_lppm.reference.prog import Prog
+    from ftqc_lppm.reference.sim import Sim, fidelity_up_to_phase
     rng = R.Random(seed)
     worst = 1.0
     for _ in range(trials):
@@ -150,7 +150,7 @@ def t_comparator(n=3, seed=2):
 
 def t_alias_core(nl=2, nk=2, seed=4):
     """b03 core: keep/alt in registers; f = [keep <= sig] held; swap l<->alt; z ^= l'; undo."""
-    from lppm_reference.arith import _forward, _undo_step, neg
+    from ftqc_lppm.reference.arith import _forward, _undo_step, neg
     names = ([f"l{i}" for i in range(nl)] + [f"k{i}" for i in range(nk)] + [f"t{i}" for i in range(nl)]
              + [f"g{i}" for i in range(nk)] + [f"z{i}" for i in range(nl)])
 

@@ -1,4 +1,4 @@
-"""Module entrypoint for `python3 -m ftqc_lppm_factories`."""
+"""Module entrypoint for `python3 -m ftqc_lppm.factories`."""
 from __future__ import annotations
 
 import sys

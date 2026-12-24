@@ -1,6 +1,6 @@
 """Exhaustive factory-stack enumeration, scored by the competition's own verify.py.
 
-python -m lppm_reference.enumerate_stacks BENCH OUTDIR --comp COMP_ROOT [--menu track1]
+python -m ftqc_lppm.reference.enumerate_stacks BENCH OUTDIR --comp COMP_ROOT [--menu track1]
 
 Frozen rule (CONTROLS_AND_GATES.md): every stack of <= 3 levels drawn from the
 menu whose top level emits TOF; lower levels emit T. Each candidate is built and

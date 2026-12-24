@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from lppm_reference.build import build_compute
+from ftqc_lppm.reference.build import build_compute
 
 GOLDEN = {
     "01_qrom_4096x32": "fea87a3b4c284ca54132fdd0ee83d4234e1183df30f272f831266e8750e166b7",

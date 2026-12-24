@@ -1,4 +1,4 @@
-"""ftqc_lppm_peak: zero-float peak-qubit * duration (V_box) optimizer for L-PPM FTQC schedules.
+"""ftqc_lppm.peak: zero-float peak-qubit * duration (V_box) optimizer for L-PPM FTQC schedules.
 
 100% Python standard library, MIT-licensed, zero IEEE-754 float literals, zero ast.Div (`/`).
 All exact accounting uses int, Fraction, and 80-digit Decimal arithmetic.
@@ -8,7 +8,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-_TOOLS_ROOT = str(Path(__file__).resolve().parent.parent)
+_TOOLS_ROOT = str(Path(__file__).resolve().parents[2])
 if _TOOLS_ROOT not in sys.path:
     sys.path.insert(0, _TOOLS_ROOT)
 

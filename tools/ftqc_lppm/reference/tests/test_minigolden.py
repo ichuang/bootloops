@@ -19,8 +19,8 @@ DIGEST = "589e0ae6a24ecbf542d9bad9abe80febb02628107b8adf67b3039313580d578f"
 
 
 def main():
-    import lppm_reference.prog as prog_mod
-    import lppm_reference.sim as sim_mod
+    import ftqc_lppm.reference.prog as prog_mod
+    import ftqc_lppm.reference.sim as sim_mod
     h = hashlib.sha256()
     n = [0]
     orig = prog_mod.Prog.finish

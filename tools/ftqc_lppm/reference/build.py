@@ -1,4 +1,4 @@
-"""Build a reference witness: python -m lppm_reference.build BENCH STACK OUTDIR --comp COMP_ROOT
+"""Build a reference witness: python -m ftqc_lppm.reference.build BENCH STACK OUTDIR --comp COMP_ROOT
 
 STACK is a comma-separated list of commons factory schedule ids, bottom to top,
 e.g. T1_15T_1T_d3,T1_15T_1T_d3,T1_8T_1CCZ_d2.
@@ -33,7 +33,7 @@ MODULES = {
 
 
 def build_compute(bench: str, comp_root: Path):
-    mod = importlib.import_module(f"lppm_reference.benchmarks.{MODULES[bench]}")
+    mod = importlib.import_module(f"ftqc_lppm.reference.benchmarks.{MODULES[bench]}")
     prog = mod.build(comp_root)
     return prog
 

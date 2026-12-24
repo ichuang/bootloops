@@ -14,14 +14,14 @@ from decimal import Decimal, localcontext, ROUND_CEILING
 import random
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from ftqc_lppm_factories.exact_math import DECIMAL_PREC
-from ftqc_qldpc_msd.sparse_lppm_compiler import (
+from ftqc_lppm.factories.exact_math import DECIMAL_PREC
+from ftqc_lppm.msd.sparse_lppm_compiler import (
     gf2_rank,
     gf2_rref_rows,
     popcount,
     solve_cz_free_powers,
 )
-from ftqc_qldpc_msd.sym_cert_builder import (
+from ftqc_lppm.msd.sym_cert_builder import (
     apply_perm_to_row,
     build_cyclic_symmetry_cert,
     evaluate_symmetric_error_80d,

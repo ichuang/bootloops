@@ -1,6 +1,6 @@
 """One farm task: build one factorial / sensitivity cell candidate and score it with verify.py.
 
-python -m lppm_reference.cellrun KEY BENCH TRACK CIRCUIT POOL STACK P_RAW --comp C [--vroot V] [--full SEED]
+python -m ftqc_lppm.reference.cellrun KEY BENCH TRACK CIRCUIT POOL STACK P_RAW --comp C [--vroot V] [--full SEED]
 
 CIRCUIT/POOL in {ref, champ}; STACK comma-separated pool ids, or "asis" to score the
 champion's own witness unchanged (only CIRCUIT=POOL=champ) with dag p_raw set to P_RAW.
