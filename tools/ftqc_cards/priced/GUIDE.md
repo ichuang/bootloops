@@ -1,38 +1,96 @@
-# ftqc_priced_cards — Priced FTQC Primitive Cards & L-PPM Lifter
+# ftqc_cards.priced
+
+## What it does
+
+`ftqc_cards.priced` does two jobs for the card competition:
+
+- It builds price cards for rotated surface-code patches, for the memory and input or output of the 144-qubit gross
+  code, and for magic-state factories.
+- It takes a logical program in the L-PPM model and rewrites it onto priced code blocks. Each logical cycle becomes
+  physical operations with a start tick, a block and a card.
+
+It can also move idle qubits to a cheaper block, reschedule factories, and answer what a program would cost if a
+card's numbers were different.
+
+## When to use it
+
+Use it when you have a logical program and want its physical space-time cost, or when you need a surface-code or factory
+card.
+
+Use a neighbour instead in these cases:
+
+- Cards for other high-rate codes, or interfaces to them: `ftqc_cards.uhr`.
+- The logical program itself, or its factories: `ftqc_lppm`.
+- A certified error for a whole algorithm rather than a competition price: `ftqc_compose`, study kind
+  `algorithm-cert`.
+
+## What the output means
+
+- Lifting functions return a compute schedule and a factory graph with physical start times in ticks. Volumes are in
+  physical qubit-ticks.
+- A newly exported surface card carries the placeholder `"0.5"` as its certified error. That is not a result. The
+  number is set when the competition referee scores the card.
+- `whatif_cards.py` gives hypothetical prices. They are not certified and must be labelled that way.
+- `timeline_relifter.py` returns `feasible`. `False` means the new timing exceeds the error target.
+- A refusal is a `ValueError` with a sentence saying what is wrong. Mixed-distance lifting, for example, is refused for
+  any program outside its short list. A missing competition checkout raises `FileNotFoundError`.
+
+## Before you believe it
+
+The battery takes about a second. It checks the circuits of surface cards at distances 3, 5 and 7, compares eight small
+programs with a separate simulator, and checks lifted timings:
+
+```sh
+python3 tools/ftqc_cards/priced/selftest.py
+```
+
+These tests check the what-if and rescheduling tools against small cases with known answers:
+
+```sh
+PYTHONPATH=tools python3 -m unittest ftqc_cards.priced.whatif_cards_test ftqc_cards.priced.timeline_relifter_test
+```
+
+The independent check is the referee in a checkout of the card competition: `verify_card.py` for a card and `verify.py`
+for a lifted program. Exporting a card needs that checkout too. Give its path as an argument, set
+`UHR_COMPETITION_ROOT`, or place `uhr_ftqc_arithmetic_competition` beside this repository.
+
+## Usage
+
+Overview of the FTQC tools: [`../../FTQC.md`](../../FTQC.md).
 
 Standalone exact-integer / 80-digit-rational builders and physical-cost compilers for
 the Open Champions FTQC Arithmetic competition (`uhr_ftqc_arithmetic_competition`).
 
-## Components
+### Components
 
-- `surface_card_builder.py` — Rotated `[[d^2, 1, d]]` surface-code generators for all five
+- `surface_card_builder.py`: Rotated `[[d^2, 1, d]]` surface-code generators for all five
   priced primitives (`MEM`, `IO`, `PPM_IN`, `PPM_X`, `INJ`) under `grid` (`rot_xy` Manhattan-1)
   and `free` contracts, with perpendicular hook-error CNOT ordering and paired Z/X Choi + E02
   anticommuting witness contexts, plus `export_surface_card`.
-- `gross_card_builder.py` — `[[144, 12, 12]]` bivariate bicycle gross-code `MEM` & `IO`
+- `gross_card_builder.py`: `[[144, 12, 12]]` bivariate bicycle gross-code `MEM` & `IO`
   circuit builders (`seq` 14-tick & `interleaved` 9-tick Bravyi et al. schedules) on `free`.
-- `decoder_launcher.py` — Portable source-hashed Python launcher (`run_mwpm.py` /
-  `run_bposd.py`) compiling `.cpp` decoders once per host SHA into cache for cluster portability.
-- `miniature_builders.py` — Eight Measured Board miniature benchmark builders (`m01`–`m08`)
-  reusing `ftqc_lppm.reference` reversible arithmetic gadgets.
-- `lppm_lifter.py` — Compiles logical L-PPM compute & factory DAG schedules onto certified
+- `decoder_launcher.py`: Portable source-hashed Python launcher (`run_mwpm.py` /
+  `run_bposd.py`; the source of the second comes from a competition checkout) compiling `.cpp` decoders once per host SHA into cache for cluster portability.
+- `miniature_builders.py`: Eight Measured Board miniature benchmark builders (`m01`–`m08`)
+  using the reversible arithmetic gadgets of `ftqc_lppm.reference`.
+- `lppm_lifter.py`: Compiles logical L-PPM compute & factory DAG schedules onto certified
   Price Cards and Factory Price Cards (`lift_schedule`, `lift_schedule_with_factory_card`) with
   conflict-free block/tile scheduling, reaction-latency (`ell=10`) timing, mandatory `M_T=S*X` twirl
   annotations, and factory `physical_primitive_counts`.
-- `factory_card_builder.py` — Zero-Monte-Carlo `uhr-ftqc-factory-card-v1` Factory Price Card
+- `factory_card_builder.py`: Zero-Monte-Carlo `uhr-ftqc-factory-card-v1` Factory Price Card
   builders (`export_peierls_factory_card`, `export_exact_dm_factory_card`, `export_composed_factory_card`,
   `solve_peierls_cw_witness`, `audit_soft_surface_contract`) wrapping `matching_peierls` CW bounds,
   exact `Q(omega_8)` DM replay, and Claim 03-R Form B composition.
 
-- `whatif_cards.py` - What-if card replay: re-scores a competition entry with chosen certified
+- `whatif_cards.py`: What-if card replay: re-scores a competition entry with chosen certified
   fields overlaid on its registry cards (`overlay_referee`, `run_entry`), without touching card
   files or digests; re-prices composed factory cards exactly on an overlaid code card
   (`reprice_composed_factory`); and rewrites a factory DAG so leaf T factories are replaced by raw
   injection (`rewrite_dag_f1`). Overlays are decimal strings only; an overlay naming a card outside
   the entry's set, or a field with no price meaning, is refused. Results are hypothetical prices, not
-  certified ones. Tests: `python3 -m unittest tools.ftqc_cards.priced.whatif_cards_test`.
+  certified ones. Tests: `PYTHONPATH=tools python3 -m unittest tools.ftqc_cards.priced.whatif_cards_test`.
 
-## Staging a surface interface
+### Staging a surface interface
 
 With the competition repository on the Python import path, call
 `export_surface_interface(out_dir, party_a, party_b)` from `surface_card_builder`.
@@ -44,7 +102,7 @@ until the referee certifies each primary and verifies the receipt. Anchor
 counts are sampling parameters and require pilots for the chosen geometry.
 The default shot count is only a starting point.
 
-## Mixed-distance QROM and LCU lifts
+### Mixed-distance QROM and LCU lifts
 
 Pass `factory_card` and `interface_card` to `lift_schedule` to use two surface code
 cards. The interface must certify logical `ZZ` on slot 0 of both cards.
@@ -59,7 +117,7 @@ The acceptance battery compares an ordinary QROM lift and a mixed-distance
 one on a coherent two-branch input, and checks the factory placement of each
 source and the routing of each transfer.
 
-## Fixed-start lifetime placement
+### Fixed-start lifetime placement
 
 Use `placement_groups(compute)` on a homogeneous surface timeline with a
 dedicated slot-zero patch for each qubit. It groups prepared and measured
@@ -83,15 +141,15 @@ overlap, reaction timing and exact cost on the resulting candidate.
 The opt-in tests compare each legal small selection to a dense tick tally
 under both contracts and check the slot, binding and allocation guards.
 
-## Acceptance Battery
+### Acceptance Battery
 
-Run from the BootLoops repository root:
+Run from the repository root:
 
 ```bash
 python3 tools/ftqc_cards/priced/selftest.py
 ```
 
-The battery (~5 s) checks rotated surface-code Manhattan-1 adjacency and CNOT tick collision
+The battery (about a second) checks rotated surface-code Manhattan-1 adjacency and CNOT tick collision
 freedom (`d = 3, 5, 7`), gross-code stabilizer/logical counts (`seq` & `interleaved`), all eight
 miniature schedules (`m01`–`m08`) against `ftqc_lppm.reference.sim`, and physical lifting invariants.
 
@@ -104,10 +162,13 @@ independent referee and run the placement controls, use:
 python3 tools/ftqc_cards/priced/selftest.py --competition /path/to/competition
 ```
 
+A referee that accepts only decoders listed in its `verifier/pinned_decoders.json` refuses this check with code `F18`
+if the decoder it uses is not on that list.
+
 The referee test builds both parties and the interface in a temporary
 directory and checks their binding, geometry, and noiseless channel.
 
-## UHR Hybrid Entry Compiler (`uhr_hybrid_compiler.py`)
+### UHR Hybrid Entry Compiler (`uhr_hybrid_compiler.py`)
 
 Zero-float (`Decimal` + `Fraction`, zero `ast.Div`) compiler for competition-verified
 strict-`v2` UHR-surface hybrid entries and matched all-surface controls:
@@ -123,12 +184,28 @@ strict-`v2` UHR-surface hybrid entries and matched all-surface controls:
 - `build_m03_theta_column_comp`: compact 45-cycle `m03_keccak_f25` builder sharing
   `C[0..4]`, `D[0..4]`, and `B[0..24]` with 0-T HMR uncomputation (`25` TOF gates).
 
-Run `python3 -m unittest tools/ftqc_cards/priced/uhr_hybrid_compiler_test.py` (also run
+Run `PYTHONPATH=tools python3 -m unittest tools/ftqc_cards/priced/uhr_hybrid_compiler_test.py` (also run
 automatically inside `selftest.py`).
 
-## Factory-Occupancy Timeline Re-Lifter (`timeline_relifter.py`)
+### Factory-Occupancy Timeline Re-Lifter (`timeline_relifter.py`)
 
-- **What it does:** Zero-float (`int`, `Decimal`, `Fraction`) coupled forward EDF list scheduler with two-pass backward right-shift buffer minimization that compiles an existing valid `v1` or `v2` Season 0 `(compute, dag)` pair onto explicit per-factory instance caps `K_f` (`dag.instances`, `t_start_phys`, `t_done_phys`) under monotonic cycle shifts (Claim C2v2).
+- **Job:** Zero-float (`int`, `Decimal`, `Fraction`) coupled forward EDF list scheduler with two-pass backward right-shift buffer minimization that compiles an existing valid `v1` or `v2` `(compute, dag)` pair onto explicit per-factory instance caps `K_f` (`dag.instances`, `t_start_phys`, `t_done_phys`) under monotonic cycle shifts (Claim C2v2).
 - **When to reach for it:** Re-scheduling an entry to minimize standing-factory spacetime volume `V_phys_timeline` without altering the logical circuit or sampling new price cards. Use `lppm_lifter.py` instead for initial logical-to-physical lifting.
 - **What its output means:** `FastTimelineModel.evaluate_fast(cap)` returns exact integers `D_ticks`, `Q_peak_present`, `V_phys_present`, `Q_peak_timeline`, `V_phys_timeline`, `peak_factory_qubits`, `peak_concurrent_copies`, `eps_total`, and boolean `feasible` (`eps_total <= target_eps`). A `feasible == False` output means the stretched idle MEM gaps exceeded the board error budget; escalate to a higher-distance registry card.
-- **Acceptance test:** Run `python3 -m unittest tools/ftqc_cards/priced/timeline_relifter_test.py` (included in `selftest.py`), and always validate materialized winners through unmodified `verify.py`.
+- **Acceptance test:** Run `PYTHONPATH=tools python3 -m unittest tools/ftqc_cards/priced/timeline_relifter_test.py` (included in `selftest.py`), and always validate materialized winners through unmodified `verify.py`.
+
+## Modules
+
+- `surface_card_builder.py`: circuits and cards for rotated surface-code patches, and interfaces between two patches.
+- `gross_card_builder.py`: memory and input or output cards for the 144-qubit gross code.
+- `factory_card_builder.py`: cards for magic-state factories, without sampling.
+- `decoder_launcher.py`: writes a launcher that compiles a card's C++ decoder on first use (needs a compiler).
+- `lppm_lifter.py`: rewrites a logical program and its factories onto priced blocks.
+- `placement.py`: moves whole qubit lifetimes to a lower-distance surface card.
+- `uhr_hybrid_compiler.py`: programs that store idle qubits on a high-rate block, and matching surface-only controls.
+- `timeline_relifter.py`: reschedules a lifted program to use fewer standing factories.
+- `whatif_cards.py`: prices a program again with chosen card numbers changed.
+- `miniature_builders.py`: eight small benchmark programs.
+- `reference_decoders/mwpm_decoder.cpp`: C++ matching decoder shipped with surface cards.
+- `reference_decoders/run_mwpm.py`: compiles and starts that decoder.
+- `selftest.py`: the acceptance battery.

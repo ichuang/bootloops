@@ -297,7 +297,7 @@
     "cmd": "PYTHONPATH=tools python3 -m unittest ftqc_extractors.inblock.selftest",
     "cwd": "root"
   },
-  "ftqc_extractors_lpu": {
+  "ftqc_extractors/lpu": {
     "cmd": "PYTHONPATH=tools python3 -m pytest tools/ftqc_extractors/test_lpu.py -q -p no:cacheprovider",
     "cwd": "root"
   },

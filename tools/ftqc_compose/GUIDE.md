@@ -1,4 +1,83 @@
-# ftqc_compose — GUIDE
+# ftqc_compose
+
+## What it does
+
+`ftqc_compose` joins operations that other tools have certified and works out what follows for the whole. It checks that
+each output meets the next input's requirements, and it bounds the failure probability under a stated noise law.
+
+Every study is one JSON file with a `kind`. The `check` command runs it and writes a receipt. The `verify` command
+recomputes the receipt from the same input. The main groups of studies are:
+
+- joins of certified operations, and reduction from one level of encoding to the next;
+- tail bounds, purification trees, schedule cost, and magic states carried into a logical T gate;
+- lattice surgery in decoding windows (`windowed-cluster`), and the qubits, ticks and total error of a whole
+  algorithm (`algorithm-cert`);
+- case studies of particular constructions, mostly 512-bit adders.
+
+## When to use it
+
+Use it when two or more certified operations run together and you need one statement about the result, or when an
+algorithm needs a single checkable claim of space, time and error.
+
+Use a neighbour instead in these cases:
+
+- Distance or parameters of a code: `ftqc_codes`, or `ftqc_distance` for a harder distance.
+- Faults inside one circuit: `ftqc_faults`.
+- The error bound of one decoding problem: `ftqc_decoders`.
+- One gadget or one surgery instrument: `ftqc_gadgets`. The ancilla system for a logical measurement: `ftqc_extractors`.
+- A distillation protocol on its own: `ftqc_magic`.
+- Transversal gates with few syndrome rounds: `ftqc_aft`.
+- An algorithm that is easier to write as a program than as JSON: `ftqc_lang`, which produces input for this package.
+- A price for the card competition rather than a certified bound: `ftqc_cards`.
+
+## What the output means
+
+A receipt has schema `ftqc_compose-2`. Its `result` holds a `status`, exact rational numbers, and the premises that the
+result depends on.
+
+| Status | Meaning |
+|---|---|
+| `proved` | holds within the scope that the receipt states |
+| `conditional` | holds if the listed premises hold, for example a noise law or a quoted theorem |
+| `computed` | a number was computed, with no pass or fail claim |
+| `counterexample` | a concrete failure was found; the receipt contains it |
+| `no bound` | the method gives no useful bound for this input |
+| `certified`, `conditional-certified` | `algorithm-cert` only: the algorithm meets its target, outright or under premises |
+| `unreached_within_max_levels` | `renormalize` only: the target was not reached within the allowed levels |
+
+In `algorithm-cert`, `Q_peak` is in physical qubits, `D_ticks` in ticks and `V_QxD` in qubit-ticks. Error bounds are
+upper bounds and many are loose. Do not read them as estimates.
+
+`check` exits 0 on success and 1 on a counterexample, with the receipt still written. A refusal exits 2, writes no
+receipt and prints `ftqc_compose: reason` on stderr. For example, an unknown `kind` gives `unknown study kind`.
+
+## Before you believe it
+
+Run a case with a known answer and its negative control. The first study joins two logical Z measurements on one
+eight-qubit memory and must be `proved`. The second has a harmful order of gates and must be a `counterexample`:
+
+```sh
+export PYTHONPATH=tools
+out=$(mktemp -d)
+echo '{"kind":"hgp-repeat","variant":"edge-extractor"}' > "$out/good.json"
+python3 -m ftqc_compose check "$out/good.json" -o "$out/good.receipt.json"
+python3 -m ftqc verify "$out/good.receipt.json" --spec "$out/good.json"
+echo '{"kind":"hgp-repeat","variant":"edge-hook"}' > "$out/bad.json"
+python3 -m ftqc_compose check "$out/bad.json" -o "$out/bad.receipt.json"; echo "exit $?"
+```
+
+The verdict must be `EXACT`, and the last line must be `exit 1`. `verify` reruns the same code, so it shows that a
+receipt matches its input. It is not a second derivation.
+
+The tests of a study plant defects that must be refused. These two sets take a few seconds:
+
+```sh
+PYTHONPATH=tools python3 -m unittest ftqc_compose.test_algorithm_cert ftqc_compose.test_windowed_cluster
+```
+
+The full battery is described under GATES below. Before you rely on a result, read its premises in the receipt.
+
+## Usage
 
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
 
@@ -21,7 +100,38 @@ page indexed in the [README](README.md#arithmetic-case-studies). Optional
 comparisons: `compare_autdec.py`, `compare_bicycle_compiler.py`. Tests
 `test_*.py`, `examples/`. Battery class: selftest.
 
-## PURPOSE
+### Topic pages
+
+Each page states one result, its scope and its receipt. The [README](README.md#arithmetic-case-studies) has a sentence on most of them.
+
+**Comparisons and whole adders**: [512-bit comparison](../ftqc_experimental/compose/CUCCARO_COMPARISON.md), [runway adder](RUNWAY_ADDER.md),
+[polynomial adder](../ftqc_experimental/compose/POLYNOMIAL_ADDER.md), [CRT adder](../ftqc_experimental/compose/CRT_ADDER.md), [lower bounds for a Cuccaro ripple](../ftqc_experimental/compose/CUCCARO_SCREEN.md),
+[measured-share adder](../ftqc_experimental/compose/MEASURED_SHARE_ADDER.md), [measured evaluation](../ftqc_experimental/compose/CUCCARO_MEASURED_EVAL.md),
+[share memory](../ftqc_experimental/compose/CUCCARO_SHARE_MEMORY.md), [share recovery](../ftqc_experimental/compose/SHARE_CHANNEL_AUDIT.md), [top-slice additions](../ftqc_experimental/compose/CUCCARO_TOP_SLICE.md),
+[cyclic four-bit words](../ftqc_experimental/compose/four_root_cyclic.md), [four-bit cell](../ftqc_experimental/compose/CUCCARO_FOUR_ROOT.md).
+
+**Protected carries**: [two stages](../ftqc_experimental/compose/CARRY_HANDOFF.md), [Bell relay](../ftqc_experimental/compose/CARRY_RELAY.md), [rail-window shift](../ftqc_experimental/compose/RAIL_WINDOW_SHIFT.md),
+[re-entry of the outgoing carry](../ftqc_experimental/compose/GRADED_CARRY_REENTRY.md).
+
+**Packed BCH memory**: [fetch](../ftqc_experimental/compose/PACKED_FETCH.md), [writeback](../ftqc_experimental/compose/PACKED_WRITEBACK.md), [four-carry window](../ftqc_experimental/compose/PACKED_FOUR_WINDOW.md).
+
+**Surface-patch Toffolis and the Cuccaro ripple**: [Toffoli on three registers](../ftqc_experimental/compose/surface_universal.md),
+[protected pair](../ftqc_experimental/compose/PROTECTED_PAIR.md), [check of the pair](../ftqc_experimental/compose/active_cut_pair_audit.md), [top of the ripple](../ftqc_experimental/compose/PROTECTED_PAIR_TURN.md),
+[reverse sum](../ftqc_experimental/compose/PROTECTED_PAIR_SUBSYSTEM.md), [reverse Toffoli](../ftqc_experimental/compose/PROTECTED_REVERSE.md), [state after the reverse](../ftqc_experimental/compose/REVERSE_SHARED_AUDIT.md),
+[three forward carries](../ftqc_experimental/compose/PROTECTED_FORWARD_THREE.md), [control tail](../ftqc_experimental/compose/CUCCARO_CONTROL_TAIL.md),
+[Hadamard consumers](../ftqc_experimental/compose/CUCCARO_CLIFFORD_JOIN.md), [first gauge step](../ftqc_experimental/compose/CUCCARO_GAUGE.md), [role bounds](../ftqc_experimental/compose/CUCCARO_ROLE_BOUNDS.md),
+[complete role conversion](../ftqc_experimental/compose/CUCCARO_SIX_PIVOTS.md), [active checks on two gates](../ftqc_experimental/compose/ACTIVE_SIX.md), [on three gates](../ftqc_experimental/compose/ACTIVE_SIX_THREE.md),
+[width bound](../ftqc_experimental/compose/ACTIVE_SIX_WIDTH.md), [logical at the carry cut](../ftqc_experimental/compose/active_cut.md), [cat-state gauge checks](../ftqc_experimental/compose/active_cut_cat.md).
+
+**Memory and the midpoint**: [patch register bank](../ftqc_experimental/compose/CUCCARO_MEMORY.md), [midpoint phase test](../ftqc_experimental/compose/CUCCARO_MIDPOINT.md),
+[one circuit for every public addend](../ftqc_experimental/compose/CUCCARO_PUBLIC_FRAME.md), [passive input bound](../ftqc_experimental/compose/cuccaro_uniform_passive.md),
+[active storage](../ftqc_experimental/compose/cuccaro_uniform_storage.md).
+
+**Carry circuits on Golay blocks and ordinary patches**: [Golay carry repair](../ftqc_experimental/compose/GOLAY_CARRY_REPAIR.md),
+[clocked Golay correction](../ftqc_experimental/compose/GOLAY_CLOCKED.md), [grid carry repair](../ftqc_experimental/compose/GRID_CARRY_REPAIR.md),
+[standard grid decoding](../ftqc_experimental/compose/STANDARD_DECODE_GRID.md).
+
+### PURPOSE
 
 Join operations whose receipts come from the other tools and compute what
 follows for the whole: whether each output meets the next input's
@@ -38,7 +148,7 @@ engines of `ftqc_decoders`, and `algorithm-cert` joins a physical schedule,
 its factories and a fault-tail bound into one certificate of space-time
 volume and total error for an algorithm.
 
-## SCOPE
+### SCOPE
 
 Results are exact rational computations on finite objects. Their meaning
 depends on premises that the receipt lists: noise laws (independence or the
@@ -53,7 +163,7 @@ minimum-weight matching on graphlike fault modes, and `cluster_cert` for a
 decoder it accepts as local; decoding itself is instantaneous and ideal, with
 only a stated reaction latency.
 
-## USE-WHEN
+### USE-WHEN
 
 - Two or more certified operations are used in sequence or in parallel and
   their interfaces (wires, codes, logical bases, decoders, frames) must match.
@@ -67,16 +177,16 @@ only a stated reaction latency.
 - An algorithm needs one checkable claim of physical qubits, ticks and total
   error against a target (`algorithm-cert`).
 
-## NOT-FOR
+### NOT-FOR
 
 - Discharging the quoted theorems or the noise hypotheses: they remain
   premises.
 - Tight logical error rates. Most bounds are union bounds; see FOOTGUNS.
 - Simulation or sampling, except where a study says so.
 
-## INVOKE
+### INVOKE
 
-From the BootLoops root with `export PYTHONPATH="$PWD/tools"`:
+From the repository root with `export PYTHONPATH="$PWD/tools"`:
 
     python3 -m ftqc_compose check STUDY.json -o RECEIPT.json
     python3 -m ftqc_compose verify STUDY.json RECEIPT.json
@@ -86,7 +196,7 @@ still written) and 2 for invalid input, a failed join, a refused resource or
 a refusal by `algorithm-cert` or `windowed-cluster` (no receipt is written).
 `verify` exits 0 when the receipt replays faithfully and 2 otherwise.
 
-## INPUTS
+### INPUTS
 
 The `kind` field selects the study. Most have a section below; the case-study
 kinds are described on the pages indexed in the [README](README.md).
@@ -119,7 +229,7 @@ kinds are described on the pages indexed in the [README](README.md).
 
 Inputs are trusted JSON; do not run files from sources you do not trust.
 
-## OUTPUTS
+### OUTPUTS
 
 A receipt (schema `ftqc_compose-2`, backward-compatible with `ftqc_compose-1`)
 with the input digest, deterministic `bootloops` provenance (`version`,
@@ -134,11 +244,12 @@ supports tiered verification (`EXACT`, `CLAIM-EQUIVALENT`, `SOUND-STRONGER`,
 `REFUSED`) via [`ftqc`](../ftqc/GUIDE.md) and `--dep-dir` content-addressed
 resolution (`phaseN_id`, `phaseN_sha256`).
 
-## GATES
+### GATES
 
-`python3 -m unittest discover -s tools/ftqc_compose -t tools` (the
-registered battery): 264 tests in about 80 s, four times the toolkit's 20 s
-standard; tests that need Stim are skipped without it. The cone and filter
+`python3 -m unittest discover -s tools/ftqc_compose -t tools` (the registered battery, with
+`tools` on the Python path): 516 tests. It takes more than two minutes. Tests that need Stim are skipped without it.
+Tests of the non-CSS engines need the C++ helper `tools/ftqc_non_css/accel/symplectic_cluster_enum` to be compiled first,
+and CaDiCaL to be installed. The cone and filter
 tests compare the bounds with exact enumeration, exact accepted-output laws
 and sampled physical failures; 17 planted defects in the cone bounds and 42
 in the filter calculus each fail them. Receipt tests refuse tampered
@@ -150,7 +261,7 @@ a short buffer, a heuristic magic formula, cultivation, a non-local decoder)
 and check that each is refused; the `windowed-cluster` tests do the same for
 a short buffer, early feed-forward, a missing idle and a non-adjacent gate.
 
-## FOOTGUNS
+### FOOTGUNS
 
 - **Union bounds are loose.** The decoded surface-code ZZ example has no
   single-fault failure, yet at p = 10⁻⁵ its bound is 1.2 × 10⁻⁴ because every
@@ -171,7 +282,7 @@ a short buffer, early feed-forward, a missing idle and a non-adjacent gate.
   leaves; each physical location must have one identity in the enclosing
   circuit.
 
-## KNOWN GAPS
+### KNOWN GAPS
 
 - The general combinatorial theorems behind both end-to-end chains are quoted,
   not derived inside Python. `closure` removes declared ancilla contracts and
@@ -219,19 +330,19 @@ a short buffer, early feed-forward, a missing idle and a non-adjacent gate.
   (`"circuit"`) the certified threshold of the cluster tail can fall below
   10⁻⁴; see section 6.2 of [`../FTQC.md`](../FTQC.md).
 
-## Bad-support families
+### Bad-support families
 
 Build and replay finite bad-support calculations from He, Nguyen and Pattison, §2. A support is bad when it contains a listed generator. The receipt counts inclusion-minimal generators by size. This polynomial gives a union bound when the event family covers physical failures and the supplied noise law obeys the local-stochastic subset condition.
 
 With `tools` on PYTHONPATH, run `python3 -m ftqc_compose check SPEC -o RECEIPT` and `python3 -m ftqc_compose verify SPEC RECEIPT`. The `family` input takes an `expression` whose operations are `family` (sites and minimal supports), `union`, `product` (left and right), or `substitute` (outer expression and an expression for each outer site under `at`). Products and substituted children require disjoint physical domains. Every generated family receipt checks every subset against an independent Boolean interpreter, up to 16 physical sites. Larger domains are refused. [Paper](https://arxiv.org/abs/2508.08246)
 
-## Typed contracts
+### Typed contracts
 
 A `contract` study supplies an ordered tree under `program` using `sequence` and `parallel`. The `accepted-diagonal-pauli` scope tracks correctness of accepted branches under stochastic Pauli faults. It permits correlated fault supports. Every join matches the ordered wire coordinates, classical or quantum kind, code, logical basis and decoder. Avoidance of the output's bad residual supports must imply avoidance of the next input's bad supports. Sequential and parallel composition take the union of the physical bad families on disjoint location domains.
 
 The built-in classical leaves are three fallible preparations of zero (`prepare0`), an ideal classical `majority` decoder and an ideal `bit-wire`. A `hypothesis` leaf can name other simulation obligations and one factor of a friendly filter per input bundle, or null if friendliness is unproved. These declarations yield a conditional receipt with its unresolved premises. Set `require_closed` to require checked leaves, and `require_friendly` to require a filter derivation. Parallel composition needs both filters. Sequential composition inherits the first gadget's filter under a valid join (Prop. 4.9). A friendly conditional receipt depends on its declared hypotheses. Fully coherent faults and unconditional postselection probabilities require separate proofs.
 
-## One-edge HGP contract
+### One-edge HGP contract
 
 Use `{"kind":"hgp-repeat","variant":"edge-extractor"}` to check two nondestructive measurements of logical Z1 on the same eight-qubit memory. Use `edge-hook` to replay the negative control. The underlying `hgp-z` leaf takes an instance name and a variant. It can also appear in an ordered contract tree. Its output bundles are the updated quantum memory and one classical measurement bit. A second measurement in parallel with a classical wire preserves the first reported bit.
 
@@ -241,7 +352,7 @@ Each good leaf rejects 121 single-location modes and accepts 12 with the correct
 
 A checked counterexample makes `check` exit 1 and still writes its receipt. A successful `verify` exits 0 for a faithfully replayed proof or counterexample. Invalid inputs, failed joins and receipt mismatches exit 2. A conditional receipt lists the hypotheses on which its conclusion depends.
 
-## Define and replay a contract
+### Define and replay a contract
 
 This closed classical example recovers a zero bit after up to one faulty preparation. The three physical location IDs must be unique in the enclosing circuit.
 
@@ -265,7 +376,7 @@ The canonical battery is registered as `selftest`. It requires Python 3.10+ and 
 
 Credit: Zhiyang He, Quynh T. Nguyen and Christopher A. Pattison, *Composable Quantum Fault-Tolerance*, §§2 and 4. The support operations and typed composition rules follow their framework. The classical fixtures and finite diagonal-Pauli HGP checks are BootLoops implementations. The HGP ideal-flow checks come from ftqc_extractors and its forward transporter from ftqc_faults.audit.
 
-## Level reduction
+### Level reduction
 
 A `level` study constructs the physical circuit by expanding an ordered DAG of gadgets. Name its external input bundles, output wires, physical sites and vertices. Each vertex binds a unique ID to a gadget and ordered input/output wire names. Quantum and classical wires are consumed once. All vertex location domains, including ideal sites, must partition the stated physical universe. The `outer` family is over all contracted vertex IDs. Each of its generators is replaced with the disjoint product of the local bad families. The result records the minimal physical support cover.
 
@@ -273,13 +384,13 @@ Theorem 4.11 needs trivial external codes and output-adjacent gadgets with empty
 
 The theorem gives an avoiding logical fault, potentially a general operation with environment. To conclude correctness one must also establish that every such logical fault preserves the intended output. Set `output_check` to `classical` for exhaustive logical truth-table verification on the native classical network, or `none` for the simulation conclusion alone. Use `require_closed` to refuse declared premises. The classical checker limits external bits plus vertices to 16; the explicit family lift limits generated terms to 200,000.
 
-## Local-stochastic bounds
+### Local-stochastic bounds
 
 A `local-stochastic` study embeds a checked `source` study and an exact rate `p`, for example `"0.01"` or `"1/100"`. The checker regenerates the support cover and evaluates its nonnegative weight enumerator using rational arithmetic. It reports the raw sum and the probability bound capped at one. The premise bounds the joint inclusion probability for **every** subset of locations. It allows correlations. Per-site marginals alone are insufficient.
 
 Optionally provide a finite `law`, a list of objects with fields `support` and `mass`. The checker verifies normalization and every subset inequality on up to 16 physical sites, then calculates the actual covered-event probability. Without a law, the distribution condition is an explicit assumption. A family source gives an event bound. A level source with a checked logical output proof also bounds the unconditional output distance. An accepted-run contract bounds the joint probability of acceptance and harm under its input promise. A conditional error rate on accepted runs would also require an acceptance lower bound.
 
-## XOR syndrome envelopes
+### XOR syndrome envelopes
 
 A `syndrome-envelope` study bounds the unconditional probability that the
 observed syndrome lies in a specified set. Supply one class per group of
@@ -309,7 +420,7 @@ requires a positive lower bound on acceptance. The Python function
 `ftqc_compose.syndrome.syndrome_envelope` exposes all per-syndrome upper
 weights for studying several predicates on the same circuit.
 
-## Tail bounds over fault cones
+### Tail bounds over fault cones
 
 A `cone-bound` study takes a block-level `program` in the format of `ftqc_gadgets cones`, an exact rate `p`, the `inner` code's `n` and `t`, and `contracts` for the ancilla kinds the program uses. It recomputes the cones, checks that linear propagation stays inside them, and sums a bound over the decoding events. A decoding event is wrong only if more than t of its n coordinates are dirty, and a coordinate is dirty when one of the cone's L locations there is faulty or an ancilla in the cone carries an error there.
 
@@ -323,7 +434,7 @@ The tests compare the binomial tail with enumeration, the threshold count with a
 
 Two levels can also be bounded under `local-stochastic` noise, without independence of columns. A set of faulty sources that makes a column dirty lies in that column, and different columns have disjoint sources, so the probability that t₂ + 1 given columns are all dirty is at most the product of their union weights W. The outer event then fails with probability at most C(n₂, t₂+1)·W^(t₂+1). Inner ancillas keep their contract in location equivalents. An outer ancilla needs `{"column_weight": w, "junk": j}` per sector: apart from an event of probability j, charged where it is delivered, the columns of any set A are all dirty with probability at most w^|A|, jointly with the physical locations. The premise list names the disjointness of column sources in place of the independence of columns. The tests compare every term with the formula written out and with the independent-noise result for the same model.
 
-## Regions of several noise rates
+### Regions of several noise rates
 
 A `regions` study takes a checked `source` (as for `local-stochastic`) and `kinds`, a map from every non-ideal physical site to a named kind of location. When a location of kind k is faulty with probability c_k·ε^(w_k), the union bound over the minimal bad supports has leading power ε^τ with τ(w) the minimum of w·n over the vectors n of fault counts by kind. The result lists these vectors with their multiplicities, the componentwise-minimal ones, and for two kinds the vertices of the lower hull with the exponent ratios at which the dominant vertex changes. Each entry of the optional `exponents` list gets its τ, the dominant vectors and the number of minimal supports behind them. With independent faults the bad-support probability has the same exponent and leading coefficient; the tests check this against exact enumeration.
 
@@ -334,7 +445,7 @@ A `regions` study takes a checked `source` (as for `local-stochastic`) and `kind
  "exponents": [{"data": "1", "meas": "1/2"}]}
 ```
 
-## Filter calculus for purification trees
+### Filter calculus for purification trees
 
 A `filter-contract` study derives the contract that a `cone-bound` study takes as a hypothesis: what an accepted purification tree delivers, given that every check on the way accepted. A contract of one sector is a junk probability `pi` and modes `[[w, q], ...]`. Apart from the junk event, the block's error is equivalent to one supported on a random set of dirty coordinates, and every increasing event of that set is at most the sum over modes of w times its probability under independent dirt of rate q.
 
@@ -358,19 +469,19 @@ The result is `conditional`, or `no bound` when the acceptance bound of some che
 
 The tests compare the calculus with two exact computations. One follows the filter rule on two coordinates and sums over everything, for three acceptance rules, including one that accepts exactly the harmful outcomes; with shared sources it shows that multiplying the latest dirt gives bounds that are too small by a factor of two, and that carrying it is sound. The other is the exact law of the accepted output of Steane trees under independent faults (`ftqc_gadgets.factories.accepted_law`), for uniform and one-sided fault labels. Forty-two planted defects each fail the tests; six needed a new check first.
 
-### Local-stochastic noise
+#### Local-stochastic noise
 
 Add `"noise": "local-stochastic"` to a `filter-contract` study of either level. The premise on the noise is then only that the probability of all locations of a set S being faulty is at most p^|S|; faults need not be independent. Every number is the total weight of a family of fault sets that covers an event of the filter rule. Weights of covers on disjoint sources multiply, weights of alternatives add (rates unite as a + b), and the tail of "at least w dirty coordinates" is C(n, w) times a moment. Nothing is conditioned on acceptance: a rejected check is repeated with fresh inputs, the delivered block is the first accepted attempt, and its weights are those of one attempt divided by one minus the weight of rejection. The contract is `{"junk": j, "modes": [[w, q], ...]}` per sector: junk is covered with weight j, and "not junk, and every coordinate of a set A dirty" with weight Σ w·q^|A|. `cone-bound` reads this form under `local-stochastic` noise for inner and outer ancillas; `{"equivalents": k}` and `{"column_weight", "junk"}` are its one-mode special cases. For an encoded tree the inner `contracts` must be in this form. Module `filters_ls.py` states the calculus and the argument for each line, including the three conditions under which dirt that shares sources may be carried in a tree of encoded blocks; the study checks the one that depends on the instance (older dirt of a survivor source-disjoint from the partner's side of its next check) on one column of the tree and refuses otherwise.
 
 The tests compare junk, every moment and the acceptance bound with exact laws of the small models, for independent sources, for shared sources, and for two leaf laws that satisfy the noise condition without independence. One of those laws violates the acceptance bound of the calculus for independent faults. On the Golay example the junk weights are within three percent of the independent-noise values.
 
-## Closure of a two-level program
+### Closure of a two-level program
 
 A `closure` study chains the local-stochastic studies so that no contract is declared: the contracts of the inner ancillas from their physical trees, the contracts of the outer ancillas from their trees of encoded blocks, and the tail bound over the cones of the two-level `program`. Give `p`, `inner` and `outer` (n and t), the `program`, and under `inner_ancillas` and `outer_ancillas` one tree per ancilla kind in the fields of a `filter-contract` study (`tree` and `leaf`, or `factory`; for an outer ancilla `tree` or `factory`, and `raw`).
 
-The result is `conditional`. `upper` bounds the probability that an outer ancilla delivered to the program is junk or that some outer decoding event of the program has more than its radius of dirty columns. Single inner decoding events may fail; their failures are the dirty columns the outer code corrects. `noise_premise` is the single probabilistic premise. `deterministic_premises` lists the quoted statements that the other studies check on the instance: the cone theorem, the filter rule with the classification of tree locations, the acceptance rule with repetition, the bookkeeping of distinct locations, and where a tree of encoded blocks may share sources. `no_longer_premises` lists what the chain replaces: declared contracts, independence, conditioning. The [banked example](examples/closure-two-level-steane.json) has two Steane levels and gives 5.121e-13 at p = 10⁻⁶, scaling as p⁴. `formalization` names the Lean theorem that proves the probabilistic step (`FTQC.Main.two_level_closure`: a cover of total weight U from the deterministic premises and the noise premise) and lists how U differs from `upper`: U charges the junk of every inner ancilla in the cone of an inner event at that event, where this study charges each ancilla once, and U has a finite number of attempts per check. For a study on which the formal bound has been evaluated, `formalization.instance` gives the theorem and its number; for the banked example it is `FTQC.Main.steane_bound` with 5.299e-13, 3.5% above `upper`. The once-per-ancilla accounting behind `upper` is not formalized. For the banked two-level Steane example the field also has an `end_to_end` entry: a second Lean theorem that assumes no deterministic premise, proved in a circuit-level pattern model, with its own bound (3.450e-12), which is larger than `upper` because a retried check contributes the latest correction of every attempt to the cones of the events that read its output. So `upper` itself is not derived from the circuits by the formal proof. The entry's `statement`, `proved` and `differences` give the scope: the bound is for an X-type logical error of the noiselessly decoded output (in the Z sector only a gauge statement holds, since a logical Z acts trivially on the prepared |0⟩); the acceptance rule of an outer check is a definition of the model; and the model has the locations of this study, with no separate idle location for data during a correction. The proof also needed a weaker form of the last deterministic premise: at the same column, the cone of the partner's measurement holds the partner's latest correction, and the cone of the survivor's fresh correction holds the transversal gate and the latest corrections of both sides. The formal theorem allows this and gives the same numbers. The Lean development is the separate repository [Lean-FTQC](https://github.com/QMITcode/Lean-FTQC), named with its commit in `formalization.source`; [FTQC.md](../FTQC.md#what-is-machine-checked) summarizes it.
+The result is `conditional`. `upper` bounds the probability that an outer ancilla delivered to the program is junk or that some outer decoding event of the program has more than its radius of dirty columns. Single inner decoding events may fail; their failures are the dirty columns the outer code corrects. `noise_premise` is the single probabilistic premise. `deterministic_premises` lists the quoted statements that the other studies check on the instance: the cone theorem, the filter rule with the classification of tree locations, the acceptance rule with repetition, the bookkeeping of distinct locations, and where a tree of encoded blocks may share sources. `no_longer_premises` lists what the chain replaces: declared contracts, independence, conditioning. The [banked example](examples/closure-two-level-steane.json) has two Steane levels and gives 5.121e-13 at p = 10⁻⁶, scaling as p⁴. `formalization` names the Lean theorem that proves the probabilistic step (`FTQC.Main.two_level_closure`: a cover of total weight U from the deterministic premises and the noise premise) and lists how U differs from `upper`: U charges the junk of every inner ancilla in the cone of an inner event at that event, where this study charges each ancilla once, and U has a finite number of attempts per check. For a study on which the formal bound has been evaluated, `formalization.instance` gives the theorem and its number; for the banked example it is `FTQC.Main.steane_bound` with 5.299e-13, 3.5% above `upper`. The once-per-ancilla accounting behind `upper` is not formalized. For the banked two-level Steane example the field also has an `end_to_end` entry: a second Lean theorem that assumes no deterministic premise, proved in a circuit-level pattern model, with its own bound (3.450e-12), which is larger than `upper` because a retried check contributes the latest correction of every attempt to the cones of the events that read its output. So `upper` itself is not derived from the circuits by the formal proof. The entry's `statement`, `proved` and `differences` give the scope: the bound is for an X-type logical error of the noiselessly decoded output (in the Z sector only a gauge statement holds, since a logical Z acts trivially on the prepared |0⟩); the acceptance rule of an outer check is a definition of the model; and the model has the locations of this study, with no separate idle location for data during a correction. The proof also needed a weaker form of the last deterministic premise: at the same column, the cone of the partner's measurement holds the partner's latest correction, and the cone of the survivor's fresh correction holds the transversal gate and the latest corrections of both sides. The formal theorem allows this and gives the same numbers. The Lean development is the separate repository [Lean-FTQC](https://github.com/QMITcode/Lean-FTQC), named with its commit in `formalization.source`; [FTQC.md](../ftqc/docs/theorems.md#what-is-machine-checked) summarizes it.
 
-## Volume of a schedule
+### Volume of a schedule
 
 A `volume` study prices what a schedule spends, in expected physical fault locations. It takes a `program` in the format of `ftqc_gadgets cones`, the `inner` code's `n`, for a two-level program the `outer` code's `n`, and `costs`: for each ancilla kind the expected number of physical locations spent to deliver one accepted ancilla, repetitions after rejection included. The counts come from `ftqc_gadgets.cones.ledger`.
 
@@ -380,7 +491,7 @@ Costs are inputs. A physical `filter-contract` study reports the cost of its tre
 
 `ftqc_gadgets.cones.correction_pattern` measures how a schedule follows its gates and idle ticks by inner corrections: how many such steps are followed directly by a correction, by a measurement, or by another step, and the lengths of the runs of steps without a correction. A schedule that corrects after every gate and every idle tick has runs of length one only.
 
-## Correcting 15-to-1 distillation
+### Correcting 15-to-1 distillation
 
 Use `output_check: "distill15"` on a level-reduction circuit of 15 distinct `magic-source` preparations and one `rm15-ideal` processing vertex. The latter denotes a fault-free encoded-plus preparation, 15 coordinate-wise T injections, syndrome extraction with minimum-weight correction, and logical decoding. The output is unconditional. The sources are the fallible physical locations. An explicit support law must assign zero mass to faults on ideal sites.
 
@@ -390,7 +501,7 @@ The logical cover must include every pair of sources and a fault at the distilla
 
 [He, Nguyen and Pattison, Theorem 4.11, Proposition 5.2 and Proposition 7.9](https://arxiv.org/abs/2508.08246)
 
-## Gross-code residual data and frame
+### Gross-code residual data and frame
 
 A `gross-residual` input embeds a native `gross_circuit` specification under `extractor` and its complete `distance_receipt`. Verification replays the distance computation and binds both complementary probes by their circuit hashes. It then transports every location and every allowed Pauli or measurement flip to the 144 output data qubits and the 18 X split records. The counterfactual ideal data readouts reveal the raw X and Z displacements. Their outcomes can be individually random. The fault-free checks and logical tests must still be deterministic.
 
@@ -398,7 +509,7 @@ For split displacement s, port q gets a Z update equal to the parity of s on its
 
 History and split-cycle acceptance leave an open data block. The receipt counts its accepted single-location modes with a nontrivial residual and gives forward-replayed examples. The reported representative weights are constructive upper bounds. A zero representative is exact by row reduction. For t locations, XOR of representatives gives the stated linear spread bound even when multiple detector flips cancel. Under the additional ideal terminal syndrome test the native distance lower bound rules out an incorrect bit or a nontrivial residual below that weight. A downstream circuit that only observes the history must carry the open residual.
 
-## From a distilled qubit to logical T
+### From a distilled qubit to logical T
 
 A `distilled-logical-t` study embeds a `local-stochastic` factory with the `distill15` logical output check, a native extractor `t_gate` and its complete `gate_receipt`. Set `handoff` to `fresh-product-css`. The logical input may be entangled with a reference. The factory supplies a fresh resource independent of that joint input and subsequent faults. Factory processing uses the fault-free operations in the RM15 contract. The gate uses the native flags, repeated parities, and ideal terminal syndrome checks.
 
@@ -410,21 +521,21 @@ The two exact rates `encoder_p` and `online_p` specify separate noise assumption
 
 For a native consumer case with L locations and verified lower distance d, a joint wrong-and-accepted test requires at least d online faults with the ideal resource. Under a local-stochastic online rate q, the union bound for this event is C(L,d)qᵈ. Adding δ and Ne bounds the same test with the supplied factory and encoder. All probabilities are capped at one. A test here is a verifier that would pass a correct output with certainty. For the complete adaptive signed-X readout the checker adds the two possible arms' fault tails, counting the resource contribution once. Noise bounds apply to potential locations before selection of an arm. A rate conditioned on acceptance would additionally need an acceptance lower bound.
 
-## Two-block reading residuals
+### Two-block reading residuals
 
 A `block-reading-residual` input embeds the `gross_block_reading` specification as `extractor`, its replayable `distance_receipt`, and a nonnegative integer `faults`. The result sums the two component spread bounds after the split frame and caps the resulting physical support by the 288 output data qubits. It applies to the open output under the declared clean-input and gate-location model. For one fault the X-reading fixture gives an upper bound of 74 and the Z-reading fixture gives 90. Both count residual support on the 288 data outputs after the frame update.
 
-## Simultaneous Y source and ideal consumers
+### Simultaneous Y source and ideal consumers
 
 The [BB144 consumer example](examples/bb-injection-consumers.json) takes logical slots 2 and 3 of the four-output Y injection. In each ideal S gadget the data controls a CNOT into the resource, its Z measurement selects a Z correction on the data, and a wrong Y sign induces a Z after S. Replay checks both measurement branches on both input basis columns, which determines the linear map on an arbitrary data state. The interface assumes ideal terminal decoding and transfer. Its frame gives one detector-parity bit mask per resource in circuit detector order.
 
 The `injection-batch` verifier rebuilds the actual location responses. Within one physical channel its Pauli alternatives are exclusive. Distinct listed channels are independent and unlisted channels are ideal. A finite convolution tracks the complete postselection syndrome and all output signs, then conditions on their shared acceptance. Set locations to the literal string `all` to request every noisy channel. Exceeding the state budget leaves that guarantee unavailable. The example enables three channels including the noisy CX on physical sites 38 and 254. Conditional on acceptance the two consumers both acquire a Z with probability 1/14988. The receipt supplies the full joint distribution. The empirical BP+OSD histograms in the sampling study are a separate evidence type.
 
-## Signed surgery instruments
+### Signed surgery instruments
 
 See [the surgery interface and replay examples](../ftqc_gadgets/SURGERY.md) for physical measurement receipts, installed feed-forward schedules and conditional residual laws.
 
-## Magic-backed logical T
+### Magic-backed logical T
 
 Run `python3 -m ftqc_compose check study.json -o proof.json` and replay with
 `verify study.json proof.json`. A `magic-logical-t` study embeds the Magic
@@ -441,7 +552,7 @@ transfer and online locations and a resource independent of the logical data,
 reference and later faults are required. A final conditional logical error
 requires a lower bound on the final acceptance probability.
 
-## Correlated logical consumers
+### Correlated logical consumers
 
 A `magic-batch` binds one verified factory attempt to ordered resource-wire
 groups and distinct logical data ports. For a binary producer with an exact
@@ -466,11 +577,11 @@ The [in-situ BB144 factory guide](../ftqc_extractors/BICYCLE_FACTORY.md)
 covers injection batch replay, RM15 input assignment, signed native pivot
 measurements, physical scheduling and full-attempt pricing.
 
-## Code automorphisms
+### Code automorphisms
 
 The `installed-action` study binds physical couplers, ticks and fault propagation to a verified signed code action. Use the ordinary `check` and `verify` commands. The `rm15-action` study transports the 15 rotation axes into a verified frame. The `bb144-rm15` installation checks the signed Gross orbit and replays physical return routes. See [code automorphisms](../FTQC.md#code-automorphisms) for examples and an optional Qiskit comparison.
 
-## Staged programs
+### Staged programs
 
 A `staged-program` study joins the stages of the switched T or the pieceable
 CCZ, checks that consecutive ports match in block order, code digest, logical
@@ -480,7 +591,7 @@ distinct locations is jointly faulty with probability at most p². The banked
 `examples/switched-t.json` gives 44431/10¹² at p = 10⁻⁶. See the
 [staged logical gate guide](../ftqc_gadgets/STAGED.md).
 
-## Discharged level reduction and multivariate renormalization
+### Discharged level reduction and multivariate renormalization
 
 In a `level` study, a vertex with `"op": "verified-gadget"` takes a
 `ftqc_gadgets-receipt-1` carrying a passing `coherent` certificate, replays its
@@ -529,7 +640,7 @@ Propositions 4.9, 5.2 and 7.9. The cone and filter studies use the cone and
 factory certificates of `ftqc_gadgets`; the distillation check follows Bravyi
 and Kitaev's 15-to-1 protocol.
 
-## Protected carries and Fourier addition
+### Protected carries and Fourier addition
 
 The arithmetic case studies (protected carries, packed BCH memory, the CRT,
 polynomial and runway adders, and the surface-patch Cuccaro ripple) each have
@@ -539,7 +650,7 @@ the [512-bit comparison](../ftqc_experimental/compose/CUCCARO_COMPARISON.md). Th
 [Fourier study](../ftqc_uncompute/FOURIER_ADD.md) gives a separate logical
 approximation budget for the whole addition.
 
-## Algorithm space-time and error certification
+### Algorithm space-time and error certification
 
 An `algorithm-cert` study (`algorithm_cert.py`) answers one question for a
 whole algorithm: what physical space-time volume suffices to run it with
@@ -627,7 +738,7 @@ There are no example inputs for `algorithm-cert` in `examples/`. The tests
 are the runnable examples: `test_algorithm_cert.py` (a closed-box Grover
 search on two qubits in a two-level Golay code, and the planted defects),
 `test_multi_call_runway.py`, and `test_surface_magic_factory.py` (a
-closed-box surface-code Grover pilot). From the BootLoops root with
+closed-box surface-code Grover pilot). From the repository root with
 `PYTHONPATH=tools`:
 
     python3 -m unittest ftqc_compose.test_algorithm_cert ftqc_compose.test_multi_call_runway ftqc_compose.test_surface_magic_factory
@@ -635,7 +746,7 @@ closed-box surface-code Grover pilot). From the BootLoops root with
 A receipt is worth trusting when `verify` reproduces it from the same input
 and the planted defects in these tests are refused.
 
-## Windowed spacetime composition (`windowed-cluster`)
+### Windowed spacetime composition (`windowed-cluster`)
 
 A computation chains lattice-surgery operations, and in a real schedule no
 operation starts from a freshly reset code. A `windowed-cluster` study
@@ -724,7 +835,7 @@ Run `check` and `verify` on either input as in [INVOKE](#invoke).
 `test_windowed_cluster.py` holds further inputs, including an adaptive
 `window_sequence` and the refused controls.
 
-## Closed-box surface magic factory & `algorithm-cert` engines
+### Closed-box surface magic factory & `algorithm-cert` engines
 
 `surface_magic_factory.py` builds the non-Clifford resources a surface-code
 algorithm consumes and bounds every error term with an all-order engine,
@@ -794,7 +905,7 @@ or `ftqc_decoders-cluster-cert-1` receipt; a radius given any other way raises
 from `qldpc_factories`, with scheme `surface-ccz`, `surface-rm15`, or
 `audited-magic-transfer` (whereas `msc3_z_flagged` is refused with `CULTIVATION-ESCAPE-GAP`), and the summary emits `resource_breakdown` (`Q_peak`, `data_qubits`, `surgery_bridge_qubits`, `factory_qubits`, `factory_share_exact`). The effective fault order is the certified cluster radius plus one.
 
-### In-block qLDPC & 5-block CCZ magic accounting (`inblock_factory.py`)
+#### In-block qLDPC & 5-block CCZ magic accounting (`inblock_factory.py`)
 
 `inblock_factory.py` provides zero-float (`Fraction`/`int`) contracts for Pinnacle cyclic seed-port
 in-block distillation (`certify_inblock_distillation_factory` wired as `pinnacle-inblock-distill` / `oratomic-5block-ccz` under `qldpc_factories` with `lowering_map.block_packing` enforcement, plus `pinnacle_magic_engine_contract`) and Oratomic five-block Mitten / cyclic-LP
@@ -805,7 +916,7 @@ single-output vs. batch correlation tags (`BATCH-CORRELATION-MISMATCH`). Passing
 exports non-certified `parametric_cultivation_estimate` figures strictly segregated from
 closed-box certificates.
 
-### Concatenated Quantum RS over BB (`rs_over_bb.py`, `rs_over_bb_bicycle.py`)
+#### Concatenated Quantum RS over BB (`rs_over_bb.py`, `rs_over_bb_bicycle.py`)
 
 `rs_over_bb.py` integrates the `concat-rs-bb` engine (`ENGINE_VERSIONS["concat-rs-bb"] =
 "concat-rs-bb-1"`) into `algorithm_cert.py` and `lowering_audit.py`. It composes live certified
@@ -816,7 +927,7 @@ terms with exact `Fraction` outer quantum RS Tier-1/Tier-2 bounds, finite retry-
 `rs_over_bb_bicycle.py` implements the faithful Wills `arXiv:2605.21898v2` Mode B `s = 11` pivot
 verifier with explicit pivot-qubit bandwidth pricing (`C74`). Zero IEEE-754 floats.
 
-### Strengthened 2D surface PPR/two-stage magic factories and pooled corridor certification
+#### Strengthened 2D surface PPR/two-stage magic factories and pooled corridor certification
 
 `surface_magic_factory.py` implements Theorem S1-C corner postselection
 (`certify_surface_t_injection_and_growth`), exact $\mathbb{Z}[\omega]$ logical
@@ -834,8 +945,7 @@ budgets, per-band `magic_routes` corridor verification on every pooled-factory t
 strict `batch_correlated` / `batch_mode` enforcement, `min_spectator_memory_windows`, and
 J3 5-rate `NOISE-RATE-MISMATCH` propagation (`P0`–`P3` and `C53`–`C60`).
 
-
-## Concatenated 2D-Grid Surface Codes (`concat-2d-grid-1`)
+### Concatenated 2D-Grid Surface Codes (`concat-2d-grid-1`)
 
 `concat_2d_grid.py` integrates `stitched_surface.py` (`[[4t^2, 2, 2t]]`),
 `surface_hamming.py` (`[[15,7,3]]`, `[[31,21,3]]`, `[[63,51,3]]`), and
@@ -852,19 +962,7 @@ under `C66-RETIRED-YOKED1D`) with hot `surf2d` ALU workspace and pooled
   universal Markov carryover (`st1_ub_safe`) with outer-EC-confirmed unpack (`C62`),
   and inner-patch `PatchSpan` unpack mutual exclusion (`C64`), verified by `C61`–`C68`.
 
-## License
-
-MIT License. Copyright (c) 2026 MIT. Documentation is
-licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
-root.
-
-The [native CQ-Add-8 profile](RUNWAY_ADDER.md#eight-bit-public-addition-with-an-overflow-output) checks a fixed nine-bit embedding, explicit square-grid tape and unconditional flagged output bound. See its guide for the two executable examples and acceptance criteria.
-
-For strict macro-box 2D schedules the grid validator covers every tick of each active or factory box with the union of the supplied tick bands. A coverage failure reports the first missing tick. Temporal coverage alone does not assign a physical implementation to an arithmetic operand. Run `python3 -m unittest ftqc_compose.test_grid_layout` with `tools` on the Python path.
-
-
-
-## Concatenated RS-over-BB Logic Gate Certification (`concat-rs-bb-2`, `LG-1` to `LG-5`)
+### Concatenated RS-over-BB Logic Gate Certification (`concat-rs-bb-2`, `LG-1` to `LG-5`)
 
 `rs_over_bb_gates.py` and `rs_over_bb.py` (`ENGINE_VERSIONS["concat-rs-bb"] = "concat-rs-bb-2"`) enforce
 costed outer logical-gate lowerings for every strict `concat-rs-bb` submission (`C77`-`C80`):
@@ -880,7 +978,7 @@ costed outer logical-gate lowerings for every strict `concat-rs-bb` submission (
   bound), full `T_tele >= 4*T_tcx + 4` latency, and `HS-3` spectator idle coverage for both Track W1
   (`calls = 1`) and Track W2 SIMD (`calls = 12 * k_outer`).
 
-## Historical competition schemas and the carry pilot
+### Historical competition schemas and the carry pilot
 
 The earlier algorithm-cert description above documents v1/v2 archive replay. `ftqc_algo_cert-3` adds exact arithmetic checks, lowering counts, declared causal timing and planar geometry. Run the old judge on its archived revision to reproduce its own verdict. A v3 resource ledger can certify a property of its program without proving the correspondence of every arithmetic operand to that program. A memory receipt needs a separate installation theorem for use at an active gate. An input-dependent phase changes the logical arithmetic channel even if every basis output is correct.
 
@@ -895,7 +993,7 @@ The [offline Golay CCZ alternative](../ftqc_experimental/compose/GOLAY_CARRY_REP
 
 For physical syndrome rounds, bypassed rejected ancillas and scheduled CCZ consumption, use [clocked Golay correction and injection](../ftqc_experimental/compose/GOLAY_CLOCKED.md).
 
-## Depth Conservation, Transversal CCZ, and Certified qLDPC Factories (`ftqc_algo_cert-4`)
+### Depth Conservation, Transversal CCZ, and Certified qLDPC Factories (`ftqc_algo_cert-4`)
 
 `ftqc_algo_cert-4` (activated automatically when `cert_schema == "ftqc_algo_cert-4"` or `strict_v4=True`) adds three exact structural and fault-tolerance gates without altering `ftqc_algo_cert-3`:
 
@@ -904,7 +1002,7 @@ For physical syndrome rounds, bypassed rejected ancillas and scheduled CCZ consu
 - **Complete GF(2) transversal-CCZ verification and compiled qLDPC factories (`transversal_ccz_verify.py`, `qldpc_magic_factories.py`):** `verify_css_transversal_ccz` checks the three-tuple support-intersection IFF condition for diagonal transversal `CCZ` (including `[m,1,m]_X` fan-out and swapped 3D tricycle codes) and requires circuit-level `cluster_cert` (`t_cl >= 1`) on `oratomic-5block-ccz` and `compiled_inblock_witness` on `pinnacle-inblock-distill`. Tracks F1–F4 certify multi-block transversal-CNOT distillation (`certify_qldpc_transversal_cnot_distill`), swapped 3D tricycle CCZ + CSS surgery (`certify_qldpc_3d_tricycle_factory`), triorthogonal/GF(2^s)-trace distillation, and `soft-d3-twirled` vs `d0` corner Stage-0 seeds (`C85`–`C94` in `test_depth_and_factory_controls.py`).
 - **UHR non-Clifford gadget extensions (`ftqc_uhr_gadgets`, `concat-rs-uhr`):** `algorithm_cert.py`, `rs_over_bb_gates.py`, and `qldpc_magic_factories.py` integrate `uhr-transversal-cnot-distill` (supporting `uhr_convolved_injection` Stage-0 seeds and `stage2_staged_prep`), `uhr-two-tier-rs-ccz` (supporting $6 \mid k_{\mathrm{in}}$ parallel $GF(2^6)$ GRS lanes, live Tier-1 seed verification, sound Bayes `[8,1,2]_8` postselection, and `unpack_to_inner_uhr` pricing), and `uhr-native-ccz` (`GPRW_64_6_4_2CCZ` and custom asymmetric depth-1 CCZ CSS codes with dual-sector circuit `t_cl >= 1`). See `../ftqc_uhr_gadgets/GUIDE.md`.
 
-## Composed 2D-yoked surface storage cards (`concat-yoked2d`, `uhr-ftqc-concat-card-v1`)
+### Composed 2D-yoked surface storage cards (`concat-yoked2d`, `uhr-ftqc-concat-card-v1`)
 
 `yoke_bus.py` builds the merged code of a Litinski-bus product measurement on grid connectivity.
 `build_bus_code(d, patch_origins, bus_cells, axis)` merges rotated distance-d patches (global
@@ -943,12 +1041,12 @@ uncertified Stim and PyMatching epoch oracle; it needs `uv run --with stim --wit
 --with numpy`. At w=4, d=3 and p=1e-3 the Peierls component bounds saturate, so the card's
 bound is 1.
 
-**Superseded for competition cards (2026-12-18):** the competition referee refuses
+**Not for competition cards:** the competition referee refuses
 `export_yoked2d_card` bundles. They predate the referee schema, carry Peierls components, hash a
 digest structure the referee does not compute, and hash gzip bytes. Use `yoked2d_card.py`, below.
 `export_yoked2d_card` stays for the archived Peierls bundles and the `concat_card export` CLI.
 
-### Composed 2D-yoked cards from sampled component cards (`yoked2d_card.py`)
+#### Composed 2D-yoked cards from sampled component cards (`yoked2d_card.py`)
 
 **What it does.** `export_yoked2d_composed_card(out_dir, *, w, d_in, contract, mem_card_dir,
 check_card_dirs={"X": ..., "Z": ...}, epochs=1, r_out=1, memory_windows=None,
@@ -992,10 +1090,10 @@ qubit-round rate and the epoch-rule probe. The probe holds the rate at L-1, L an
 accepts the card through checks 1-5, its exact bound equals the exporter's Fraction, the digests
 are equal, two exports are byte-identical, and planted corruptions are refused. The plants are an
 understated eps_chk, a component re-certified higher and an edited schedule byte. Each real card
-is assembled and refereed by the campaign script `scripts/build_yoked_card.py`, which repeats the
-parity and determinism checks.
+should be assembled and then checked by the referee in the same way, repeating the parity and
+determinism checks.
 
-## Composed RS-over-gross storage cards (`concat-rs-over-gross`, `uhr-ftqc-concat-card-v1`)
+### Composed RS-over-gross storage cards (`concat-rs-over-gross`, `uhr-ftqc-concat-card-v1`)
 
 `rs_concat_card.py` exports a `grs_qudit` concat card: an `m x n` grid of gross blocks whose
 `m-2` data rows each hold one `[[n, n-2(d-1), d]]` GRS codeword over GF(2^11) (`t^11+t^2+1`), with
@@ -1032,3 +1130,75 @@ parity and determinism checks.
 
 At [W]'s Table 3 rates the referee fallback is vacuous (`MEM = 1`). The flat cat tail puts the
 first-order cat failure probability into the space term once per cat slot.
+
+### License
+
+MIT License. Copyright (c) 2026 MIT. Documentation is
+licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
+root.
+
+The [native CQ-Add-8 profile](RUNWAY_ADDER.md#eight-bit-public-addition-with-an-overflow-output) checks a fixed nine-bit embedding, explicit square-grid tape and unconditional flagged output bound. See its guide for the two executable examples and acceptance criteria.
+
+For strict macro-box 2D schedules the grid validator covers every tick of each active or factory box with the union of the supplied tick bands. A coverage failure reports the first missing tick. Temporal coverage alone does not assign a physical implementation to an arithmetic operand. Run `python3 -m unittest ftqc_compose.test_grid_layout` with `tools` on the Python path.
+
+## Modules
+
+Modules marked "(construction-specific)" serve one named code or circuit. The others are general.
+
+- `__main__.py`: the `check` and `verify` commands, receipt writing and replay.
+- `addressable_magic.py`: addressable high-rate QEC logical-T delivery, occupied-slot swap, and batch correlation checks.
+- `algorithm_cert.py`: certifies qubits, ticks and total error of a whole algorithm (`algorithm-cert`).
+- `bicycle_install.py`: (construction-specific) install the signed pivot protocol on BB144 and named external CSS source blocks.
+- `bicycle_price.py`: (construction-specific) exact full-attempt pricing with independent named physical record faults.
+- `bicycle_probe.py`: (construction-specific) independent full-pulse Clifford probes of the adaptive factory.
+- `closure.py`: two-level failure bound from the noise condition alone.
+- `concat_2d_grid.py`: concatenated surface-code storage on a planar grid (`concat-2d-grid-1`).
+- `concat_card.py`: (construction-specific) storage cards for the 2D-yoked surface code, analytic version, with the `export` and `time` commands.
+- `contracts.py`: typed, ordered-bundle composition for accepted diagonal-Pauli branches.
+- `convolved_seed.py`: checks convolved parallel magic seeds and prices their ports.
+- `distill.py`: correcting 15-to-1 magic-state preparation (He et al., Proposition 7.9).
+- `filter_models.py`: small exact models against which the filter calculus is tested.
+- `filters.py`: filter calculus: what an accepted purification tree delivers, with conditioning on acceptance.
+- `filters_ls.py`: filter calculus under local-stochastic noise: weights of covers in place of probabilities.
+- `grid_layout.py`: checks a planar floorplan, its surgery seams and its magic-state routes.
+- `gross_residual.py`: (construction-specific) leftover Pauli errors after a logical Z measurement on the gross code.
+- `hgp.py`: (construction-specific) accepted diagonal-Pauli contract for the shipped eight-qubit HGP instrument.
+- `highrate_chain.py`: the full chain on LP(6,2), from code to composed contract
+- `inblock_factory.py`: magic-factory accounting for in-block distillation and the five-block CCZ design.
+- `injection_batch.py`: exact accepted batch distributions and an ideal logical S consumer.
+- `insitu.py`: (construction-specific) replay native inputs before contracting their joint law through RM15.
+- `level.py`: level reduction of a circuit of gadgets (He, Nguyen and Pattison, Theorem 4.11).
+- `logical_t.py`: compose a correcting RM15 source with an encoded adaptive T instrument.
+- `lowering_audit.py`: checks that a schedule is causal and covers every logical operation.
+- `magic_batch.py`: ideal diagonal injection with a shared source-acceptance event and ordered ports.
+- `magic_correlations.py`: finite joint-mask propagation for ideal CCZ twirls and independent batches.
+- `magic_factories_physical.py`: physical magic-state and AND factories built from the circuit up, for error rates up to 10⁻⁴.
+- `magic_handoff.py`: join a replayed source, a physical CSS transfer and the native T instrument.
+- `multi_call_runway.py`: (construction-specific) adder that chains several calls of the runway construction.
+- `pivot.py`: (construction-specific) signed branches of one published pivot measurement (Xu et al., Fig. 4b).
+- `qldpc_magic_factories.py`: magic-state factories on high-rate codes.
+- `regions.py`: dominant failure mechanisms of a bad-support family under several noise rates.
+- `renorm.py`: multivariate renormalization contraction and universal threshold certificates.
+- `rs_concat_card.py`: (construction-specific) storage cards for a Reed-Solomon code over gross-code blocks.
+- `rs_over_bb.py`: (construction-specific) fault-tolerance bound for a Reed-Solomon code over bivariate bicycle blocks.
+- `rs_over_bb_bicycle.py`: (construction-specific) the same code with an eleven-step pivot syndrome measurement.
+- `rs_over_bb_gates.py`: (construction-specific) logic gates on a Reed-Solomon code over bivariate bicycle blocks.
+- `runway_adder.py`: (construction-specific) complete addition of a known number using independent polynomial meshes; also a command with `--verify`.
+- `runway_audit.py`: (construction-specific) independent coherent-lift, circuit census, and paired-copy moment audit.
+- `runway_symbols.py`: symbol fault bound on cyclic meshes
+- `schedule_checks.py`: schedule causality and the logical counts a program requires
+- `slot_checks.py`: checks of one part of an algorithm certificate: logical checks, macro boxes and factory slots
+- `stim_oracle_yoked.py`: (construction-specific) Stim sampling check of the 2D-yoked card; not a certified path (needs Stim and PyMatching).
+- `stitched_surface.py`: (construction-specific) circuits and error bound for the [[4t², 2, 2t]] stitched surface code.
+- `stochastic.py`: exact arithmetic for the uniform local-stochastic subset condition.
+- `supports.py`: antichains represent upward-closed bad events on named physical locations.
+- `surface_hamming.py`: (construction-specific) Hamming outer code over rotated surface patches, bounded to all orders.
+- `surface_magic_factory.py`: analytic error, size and time of surface-code T, CCZ and AND factories.
+- `surgery.py`: a checked accepted-Pauli leaf for a standalone or placed projective measurement.
+- `syndrome.py`: upper bounds for XOR syndromes under a local-stochastic support law.
+- `tails.py`: tail bounds over fault cones: how likely a decoding event is to see too many dirty coordinates.
+- `volumes.py`: volume of a schedule: expected physical fault locations, from counts and ancilla costs.
+- `windowed_cluster.py`: lattice surgery split into decoding windows, for surface and high-rate codes (`windowed-cluster`).
+- `yoke_bus.py`: (construction-specific) merged code for measuring a check across a row of patches.
+- `yoked2d_card.py`: (construction-specific) storage cards for the 2D-yoked surface code, built from sampled component cards.
+- `yoked_surface.py`: (construction-specific) 2D-yoked surface outer codes [[w², w² - 4w + 2, 4]], bounded to all orders.

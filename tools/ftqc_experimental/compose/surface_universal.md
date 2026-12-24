@@ -1,6 +1,6 @@
 # A protected Toffoli on three surface-patch registers
 
-One 16-tick nearest-neighbor Clifford+T tape implements a coherent Toffoli with joint half-diamond error below **2.216 × 10⁻¹⁴** at physical fault rate 10⁻⁴. The input consists of three ideally encoded logical qubits, possibly entangled with a reference. Each register has seven levels of Reed–Muller protection over ordinary distance-three rotated patches. Both controls use ordinary RM15 and the target uses its CSS dual. The tape uses 4,613,203,125 occupied qubits and reserves 6,150,937,500 grid sites when every three-patch group receives a separate 6-by-6 rectangle. It has no ancilla inputs, measurements, intermediate recoveries or magic factories. [Full replay receipt](../../ftqc_compose/surface_universal.receipt.json)
+One 16-tick nearest-neighbor Clifford+T tape implements a coherent Toffoli with joint half-diamond error below **2.216 × 10⁻¹⁴** at physical fault rate 10⁻⁴. The input consists of three ideally encoded logical qubits, possibly entangled with a reference. Each register has seven levels of Reed–Muller protection over ordinary distance-three rotated patches. Both controls use ordinary RM15 and the target uses its CSS dual. The tape uses 4,613,203,125 occupied qubits and reserves 6,150,937,500 grid sites when every three-patch group receives a separate 6-by-6 rectangle. It has no ancilla inputs, measurements, intermediate recoveries or magic factories. [Full replay receipt](surface_universal.receipt.json)
 
 ## Physical circuit
 

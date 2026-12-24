@@ -166,6 +166,7 @@ ftqc_compose/staged.py	ftqc_gadgets/staged_program.py
 ftqc_compose/standard_decode_grid.py	ftqc_experimental/compose/standard_decode_grid.py
 ftqc_compose/surface_universal.md	ftqc_experimental/compose/surface_universal.md
 ftqc_compose/surface_universal.py	ftqc_experimental/compose/surface_universal.py
+ftqc_compose/surface_universal.receipt.json	ftqc_experimental/compose/surface_universal.receipt.json
 ftqc_compose/surface_universal_check.py	ftqc_experimental/compose/surface_universal_check.py
 ftqc_compose/test_active_six.py	ftqc_experimental/compose/test_active_six.py
 ftqc_compose/test_active_six_three.py	ftqc_experimental/compose/test_active_six_three.py

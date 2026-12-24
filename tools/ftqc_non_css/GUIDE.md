@@ -1,7 +1,92 @@
-# ftqc_non_css — GUIDE
+# ftqc_non_css guide
 
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md), where this package
 is described in [section 10](../FTQC.md#10-non-css-and-rate-one-half-codes-ftqc_non_css).
+
+## What it does
+
+`ftqc_non_css` proves upper bounds on the logical failure probability of stabilizer codes that the CSS tools
+cannot handle: codes whose checks mix X and Z, and codes of rate near one half with a thousand qubits or more.
+It has two kinds of result:
+
+- a lower bound on the distance of a stabilizer code, with a proof that can be replayed;
+- an upper bound on the failure probability of a specific two-stage decoder at physical rate p. Stage I removes
+  small connected clusters of faults, up to weight `t_core`. Stage II bounds the probability that anything larger
+  is left.
+
+The codes come from a built-in list, or from check matrices in Python. The command line covers static codes. Models
+of extraction circuits, ancilla factories and preparation are reached from Python or through the component
+registry of `ftqc`.
+
+## When to use it
+
+- The code is not CSS.
+- The code is CSS, but `cluster_cert` in `ftqc_decoders` gives nothing useful at your p. This is typical at rate
+  near one half and several hundred qubits or more.
+- You need a replayable distance bound for a code with a symmetry group.
+
+Use another package for these cases:
+
+- CSS codes of small or moderate length: `ftqc_decoders` (`cluster_cert`), whose bounds are much tighter there.
+- Surface codes: `ftqc_decoders` (`matching_peierls`).
+- Distance intervals of CSS codes with several proof methods: `ftqc_codes`.
+- One gadget on arbitrary inputs: `ftqc_gadgets`.
+
+The bound is about this package's own decoder. It says nothing about BP+OSD or another practical decoder.
+
+## What the output means
+
+Distances are Pauli weights in qubits, with Y counting one. `t_core` and `w_fail` = `t_core` + 1 are numbers of
+faulty locations. `ler_hi_exact` is a probability, as an exact fraction, for one block and one use of the model.
+`ler_hi_dec30` and `ler_hi_dec60` are the same number rounded up.
+
+The schema tells how much is proved:
+
+- `ftqc_non_css-distance-1`: the distance is at least `d_lb`, with the proof inside the receipt.
+- `ftqc_non_css-percolation-2`: the bound, tied by hash to distance receipts that were checked.
+- `ftqc_non_css-percolation-1`: the bound under a distance that was only declared. `python3 -m ftqc verify` marks
+  it `CONDITIONAL: d_lb unproved`, and refuses it in `--mode sound`.
+
+A second condition is separate. If `claim.stage1_sha256` is empty, the bound also assumes that Stage I is complete.
+Receipts from the `certify` command always have it empty.
+
+Every refusal of the command line prints `ftqc_non_css: ` and a named reason, and exits 2. Examples:
+`DISTANCE-UNBOUND` (no distance receipt was given), `DISTANCE-BUDGET-EXCEEDED` (`t_core` is too large for `d_lb`),
+`KP-INFEASIBLE` (p is too large for the method), `ACCEL-NOT-FOUND` and `CADICAL-NOT-FOUND` (a missing program).
+
+## Before you believe it
+
+These commands need no compiler and no solver. They use a stored distance proof for the [[52,15]] code:
+
+```sh
+export PYTHONPATH="$PWD/tools"
+out=$(mktemp -d); F=tools/ftqc_non_css/fixtures
+python3 -m ftqc verify $F/dist_halved_pp52_d7.json
+python3 -m ftqc_non_css certify --code halved_pp52 --d-lb 7 --t-core 2 --p 1/10000 --distance-receipt $F/dist_halved_pp52_d7.json --out "$out/pp52.json"
+python3 -m ftqc verify "$out/pp52.json" --dep-dir $F --mode sound
+python3 -m ftqc verify "$out/pp52.json"
+```
+
+The first three pass. The bound in the receipt is about 9.23e-7. The last command must be refused with
+`DEPENDENCY-MISSING`, because the distance receipt was not supplied.
+
+`verify` rebuilds the model and checks the stored bound in exact arithmetic, and it replays the distance proof in
+Python. It does not prove Stage I complete.
+
+The self-test compares the bound with the exact failure probability of the decoder on the five-qubit code and on the
+Steane code, and it refuses planted defects. It needs a C++ compiler. Build both helpers first:
+
+```sh
+A=tools/ftqc_non_css/accel
+g++ -O3 -std=c++17 -pthread $A/symplectic_minweight.cpp -o $A/symplectic_minweight
+g++ -O3 -std=c++17 -pthread $A/symplectic_cluster_enum.cpp -o $A/symplectic_cluster_enum
+BOOTLOOPS_NON_CSS_ACCEL_BIN=$PWD/$A/symplectic_minweight python3 tools/ftqc_non_css/selftest.py
+```
+
+Without `symplectic_cluster_enum` the self-test stops with an error in its last part. The checks before that part
+have then passed, but no `PASS` line is printed.
+
+## Usage
 
 KIND: package (Python 3.10+ standard library; no floating-point literals or
 `/` divisions anywhere in the package, which the selftest checks). Optional:
@@ -11,17 +96,20 @@ Modules: `symplectic.py` (codes and folds), `roster.py` (built-in codes),
 `distance_lrat.py` (distance proofs), `bundle_dem.py` (fault model),
 `schedules.py` (extraction circuits and SPAM), `contraction.py` (Stage I),
 `percolation_kp.py` (Stage II), `certify.py` (driver), `selftest.py`.
-Battery class: selftest (two legs skip with a named line when the optional
-binaries are absent).
+`ancilla_factory.py` (ancilla factories), `symplectic_cluster.py` with
+`accel/symplectic_cluster_enum.cpp` (cluster bound), `two_round_symplectic.py` (two-round
+extraction). Battery class: selftest (two legs skip with a named line when CaDiCaL or
+`symplectic_minweight` is absent; the last leg stops with an error when
+`accel/symplectic_cluster_enum` has not been built).
 
 `ftqc_non_css` is loosely coupled to the eight core FTQC packages. It edits
-none of them, it borrows only the receipt provenance of `ftqc` and the LRAT
-checker of `ftqc_codes`, and it reaches the rest through two narrow
+none of them, it borrows only the receipt provenance and the registry's model
+builder of `ftqc`, and the LRAT checker, GF(2) algebra and code list of `ftqc_codes`, and it reaches the rest through two narrow
 interfaces: its receipt schemas are replayed by `python3 -m ftqc verify`
 and the registry, and its percolation bounds enter whole-algorithm
 certificates through one engine of `ftqc_compose` (`windowed-percolation-cert`).
 
-## PURPOSE
+### PURPOSE
 
 Exact upper bounds on the logical failure probability of stabilizer codes
 that the core tools cannot reach: codes that are not CSS, and CSS codes of
@@ -66,7 +154,7 @@ This package works with the full stabilizer group and decodes in two stages.
   roughly as n (p/p_th)^(t_core+1) (`ftqc_non_css-percolation-2` when
   cryptographically bound to distance receipts; `-1` when declared on trust).
 
-## SCOPE
+### SCOPE
 
 Qubit stabilizer codes given as check matrices, with static depolarizing
 noise or one of the compiled extraction circuits above. Noise is independent
@@ -77,7 +165,7 @@ references ([[5,1,3]], Steane, Shor), CSS pair-partition codes PP104, PP248
 and PP576, affine-permutation-matrix codes APM1152, APM2304 and APM4608, and
 halved non-CSS codes from n = 10 to n = 2082.
 
-## USE-WHEN
+### USE-WHEN
 
 - The code is not CSS (for example a halved pair-partition code).
 - The code is CSS but `cluster_cert` gives nothing at the p you need because
@@ -88,7 +176,7 @@ halved non-CSS codes from n = 10 to n = 2082.
 - You need the cost of preparing and reading out a non-CSS block, which has
   no product-state seed and so cannot reuse CSS preparation.
 
-## NOT-FOR
+### NOT-FOR
 
 - CSS codes at small or moderate n where exhaustive cluster enumeration is
   feasible: `ftqc_decoders.cluster_cert` is 10⁴–10⁵ times tighter there
@@ -100,11 +188,18 @@ halved non-CSS codes from n = 10 to n = 2082.
 - Statements about a practical decoder such as BP+OSD. The certificate
   bounds the failure of the two-stage decoder only.
 
-## INVOKE
+### INVOKE
 
-From the repository root, with `PYTHONPATH=$PWD/tools`:
+From the repository root:
 
 ```sh
+export PYTHONPATH="$PWD/tools"
+out=$(mktemp -d)
+A=tools/ftqc_non_css/accel
+# the C++ search is needed by prove-distance --method bnb, and the enumerator by selftest (a compiler is needed)
+g++ -O3 -std=c++17 -pthread $A/symplectic_minweight.cpp -o $A/symplectic_minweight
+g++ -O3 -std=c++17 -pthread $A/symplectic_cluster_enum.cpp -o $A/symplectic_cluster_enum
+export BOOTLOOPS_NON_CSS_ACCEL_BIN=$PWD/$A/symplectic_minweight
 python3 -m ftqc_non_css list-codes
 python3 -m ftqc_non_css prove-distance --code halved_pp52 --d-lb 7 --method bnb --out "$out/pp52.dist.json"
 python3 -m ftqc_non_css certify --code halved_pp52 --d-lb 7 --t-core 2 --p 1/10000 --distance-receipt "$out/pp52.dist.json" --out "$out/pp52.json"
@@ -127,8 +222,7 @@ replays the KP witness, and under `-2` resolves every cited distance receipt via
 `--dep-dir` (`DEPENDENCY-MISSING` if omitted); a lowered bound is refused with
 `FORGED-BIPARTITE-KP-WITNESS`.
 
-To invoke the C++ distance prover from Python (built with
-`g++ -O3 -std=c++17 -pthread accel/symplectic_minweight.cpp -o symplectic_minweight`
+To invoke the C++ distance prover from Python (built as above
 and found through `BOOTLOOPS_NON_CSS_ACCEL_BIN` or `PATH`):
 
 ```python
@@ -157,7 +251,7 @@ The fields each registry entry needs are checked in
 [`ftqc/registry.py`](../ftqc/registry.py); the refusals are exercised by
 controls C31–C36 in `ftqc_compose/test_competition_exploits.py`.
 
-## INPUTS
+### INPUTS
 
 - A roster name, or a `SymplecticCode` built from (X mask, Z mask) pairs.
 - p as an exact rational string (`1/10000`); floats are refused.
@@ -168,7 +262,7 @@ controls C31–C36 in `ftqc_compose/test_competition_exploits.py`.
 - Radii `--r-trap`, `--r-ball`: by default max(1, t_core) and
   max(1, ⌈t_core/2⌉), the values `ftqc verify` uses when it replays.
 
-## OUTPUTS
+### OUTPUTS
 
 JSON receipts with exact rationals and SHA-256 provenance:
 
@@ -179,6 +273,13 @@ JSON receipts with exact rationals and SHA-256 provenance:
 | `ftqc_non_css-trapping-1` | the Stage-I table is complete up to t_core (LRAT) |
 | `ftqc_non_css-percolation-1` | legacy/conditional bound (`d_lb` unproved); superseded by `-2` |
 | `ftqc_non_css-percolation-2` | logical failure ≤ `ler_hi_exact` per window at p, cryptographically bound to verified `ftqc_non_css-distance-1` receipt(s) via `claim.distance_binding` |
+| `ftqc_non_css-cluster-1` | cluster bound for a stabilizer code from exact enumeration up to a size, plus a tail |
+| `ftqc_non_css-ancilla-factory-1` | a compiled ancilla factory: its schedule, cost, rejection rate and output error |
+| `ftqc_non_css-stage1-d2-1` | Stage I is complete by a distance condition; normally embedded in a percolation receipt as `claim.stage1_d2_cert` |
+
+`python3 -m ftqc verify` replays all of these except `-stabilizer-1`, which has no verifier, and
+`-stage1-d2-1`, which is checked inside a percolation receipt or by
+`contraction.verify_stage1_d2_completeness`.
 
 In a percolation receipt, `ler_hi_exact` is the bound; `ler_hi_dec30` and
 `ler_hi_dec60` are the same number rounded upward to 30 and 60 digits;
@@ -186,8 +287,8 @@ In a percolation receipt, `ler_hi_exact` is the bound; `ler_hi_dec30` and
 `theta` and the `witness` are the Kotecký–Preiss certificate.
 
 **Two fields decide what a percolation bound is conditional on.**
-`claim.stage1_sha256` is empty unless a Stage-I LRAT completeness receipt
-was bound; with it empty, the bound assumes Stage I is complete.
+`claim.stage1_sha256` is empty unless a Stage-I completeness receipt (LRAT, or
+`-stage1-d2-1`) was bound; with it empty, the bound assumes Stage I is complete.
 `claim.distance_binding` (in `ftqc_non_css-percolation-2`, paired with
 `diagnostics.d_lb_verified: true`) records `d_lb_proved`, `coverage`
 (`"full"` or `"css_xz"`), and the SHA-256 digests and selectors of the
@@ -209,14 +310,14 @@ Python API refusals raise `ValueError` with a named reason including
 `AMBIGUOUS-TRAPPING-TABLE`, `DISTANCE-BUDGET-EXCEEDED`, `KP-INFEASIBLE` and
 `FORGED-BIPARTITE-KP-WITNESS`.
 
-## GATES
+### GATES
 
 Believe a percolation bound when:
 
 - the receipt uses `ftqc_non_css-percolation-2` (`d_lb_verified: true`) and
   `python3 -m ftqc verify <receipt> --dep-dir <dir> --mode sound` returns
   `CLAIM-EQUIVALENT` (which cryptographically replays every referenced
-  `ftqc_non_css-distance-1` receipt alongside the KP witness — omitting
+  `ftqc_non_css-distance-1` receipt alongside the KP witness; omitting
   `--dep-dir` or supplying a missing/tampered receipt fails with
   `DEPENDENCY-MISSING` or `CODE-RECEIPT-UNVERIFIED`, and `-1` conditional
   receipts fail with `DISTANCE-UNBOUND`);
@@ -225,9 +326,11 @@ Believe a percolation bound when:
   entry SHA-256 digests and cover the code (`full` or CSS `X` + `Z`) at
   `d_lb_proved >= d_lb`;
 - for an unconditional Stage-I statement, `stage1_sha256` is non-empty
-  (today this holds only for t_core ≤ 2).
+  (by LRAT this has been done only for t_core ≤ 2; the
+  distance condition of `-stage1-d2-1` has no such limit).
 
-The selftest (`python3 tools/ftqc_non_css/selftest.py`, under a second)
+The selftest (`python3 tools/ftqc_non_css/selftest.py`, about 7 s with both C++
+helpers built)
 checks:
 
 - **Exact oracle.** On [[5,1,3]] at ten rates from 10⁻⁵ to 2 × 10⁻³, and on
@@ -263,7 +366,7 @@ The research campaign that built the package also ran 15 single-defect
 mutants against the package and its four integration hooks; all 15 were
 caught. That audit is not part of the battery.
 
-## FOOTGUNS
+### FOOTGUNS
 
 - **`--trust-d-lb` emits an unbound `-1` conditional receipt.** `certify`
   now refuses unproved `--d-lb` by default (`DISTANCE-UNBOUND`); passing
@@ -272,7 +375,7 @@ caught. That audit is not part of the battery.
   mode and refuses (`DISTANCE-UNBOUND`) in `--mode sound`.
 - **Stage-I LRAT completeness is required in strict competition judging.**
   In `windowed-percolation-cert` (strict v3 competition mode), every
-  percolation term must carry a verified Stage-I LRAT completeness proof
+  percolation term must carry a verified Stage-I completeness proof (LRAT, or `-stage1-d2-1`)
   or it is refused with `UNVERIFIED-STAGE1-COMPLETENESS`.
 - **Circuit noise rates are explicit in `ftqc_problem-3`.** Problem schemas
   may specify five explicit rates (`p_2q`, `p_1q`, `p_idle`, `p_prep`,
@@ -290,15 +393,16 @@ caught. That audit is not part of the battery.
   unflagged weight-2 hook halves the effective distance.
 - **Radii must match the replay.** Passing other `--r-trap`/`--r-ball`
   values gives a receipt `ftqc verify` may refuse.
-- **Skipped legs still print PASS.** Without the C++ search or CaDiCaL the
+- **Skipped legs still print PASS.** With `symplectic_cluster_enum` built but without the C++ search or CaDiCaL, the
   selftest prints `SKIP` lines and `PASS (…, n named skips)`; the distance
   proofs were then not exercised.
 
-## KNOWN GAPS
+### KNOWN GAPS
 
 - Stage-I LRAT completeness exists only for t_core ≤ 2 on small/halved
   codes (including 5 compact `fixtures/stage1_*.json` fixtures). Deeper
-  orders (`t_core >= 3`) remain unproved and are refused in strict judging.
+  orders (`t_core >= 3`) have no LRAT proof; in strict judging they need a
+  `-stage1-d2-1` certificate.
 - The bound is loose: within 7–9× of the exact failure probability on the
   smallest codes, and 10⁴–10⁵ above cluster enumeration on PP104 and PP248.
   At n ≈ 1000 its convergence stops near p ≈ 10⁻⁴.
@@ -309,7 +413,7 @@ caught. That audit is not part of the battery.
 - `certify` builds the static model only; circuit models are reached from
   Python or through the registry.
 
-## Results
+### Results
 
 From the campaign that built the package (December 2026; the monographs
 *Non-CSS percolation FTQC* and *Rate on trial* in the research repository):
@@ -331,7 +435,7 @@ From the campaign that built the package (December 2026; the monographs
   CCZ factory instead of a PP576 one, Halved-PP186 costs 199–437× the
   earlier best entry.
 
-## Change log
+### Change log
 
 - 2026-12-07. Symplectic cluster certificates, flagged 2-round non-CSS extraction, compiled Mode S2 SPAM, and cross-code composition (Theorems N1-N4):
   - **Theorem N1 (`symplectic_cluster.py`, `accel/symplectic_cluster_enum.cpp`, schema `ftqc_non_css-cluster-1`)**: exact $G^R_{\mathrm{loc}}$ ($R = \max(r+1, 2r_{\mathrm{ball}})$) connected-cluster enumeration & channel-monomial polynomial evaluation with `w_l = q_l` Kotecky-Preiss remainder (`evaluate_symplectic_cluster_polynomial`, C++/Python `diffs == []` parity).
@@ -377,7 +481,7 @@ From the campaign that built the package (December 2026; the monographs
   without `distance_receipts` (e.g. legacy static-model mutation scripts)
   must pass `--trust-d-lb` / `trust_d_lb=True`.
 
-## CREDIT
+### CREDIT
 
 The tail bound is the cluster expansion of Kotecký and Preiss (Commun.
 Math. Phys. 103, 491, 1986). Teleportation error correction follows Knill
@@ -389,7 +493,28 @@ The pair-partition lifted codes follow Lee, Okada, Maskara, Kasai and Zhou,
 LRAT proofs are produced by CaDiCaL (Pollitt, Fleury and Biere, SAT 2023)
 and checked by `ftqc_codes.lrat`.
 
-## License
+### License
 
 MIT License. Copyright (c) 2026 MIT. Documentation is licensed
 CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository root.
+
+## Modules
+
+Test modules and `__init__.py` files are not listed.
+
+- `__main__.py`: command line: `list-codes`, `prove-distance`, `certify`, `selftest`
+- `ancilla_factory.py`: Steane and Knill ancilla factories with verification and retry cost (`ftqc_non_css-ancilla-factory-1`)
+- `bundle_dem.py`: the fault model: one exclusive set of faults per location, and the circuit compiler
+- `certify.py`: driver that joins the distance, Stage I and Stage II
+- `contraction.py`: Stage I: the local decoder and its completeness proofs (`ftqc_non_css-trapping-1`, `-stage1-d2-1`)
+- `distance_lrat.py`: distance proofs by LRAT or branch and bound, and their replay (`ftqc_non_css-distance-1`)
+- `percolation_kp.py`: Stage II: the Kotecky-Preiss bound and its checker (`ftqc_non_css-percolation-1`, `-2`)
+- `reconstruct.py`: rebuild a non-CSS fault model from its registry parameters
+- `roster.py`: the built-in codes and their symmetries
+- `schedules.py`: extraction circuits, and preparation and readout of codes that are not CSS
+- `selftest.py`: the test battery
+- `symplectic.py`: stabilizer codes as X and Z masks, folds and automorphism checks (`ftqc_non_css-stabilizer-1`)
+- `symplectic_cluster.py`: cluster enumeration bound for these codes (`ftqc_non_css-cluster-1`)
+- `two_round_symplectic.py`: flagged two-round extraction circuit and its hook check
+- `accel/symplectic_minweight.cpp`: C++ distance search used by `prove-distance --method bnb` (needs a compiler)
+- `accel/symplectic_cluster_enum.cpp`: C++ cluster enumeration, needed by the self-test (needs a compiler)

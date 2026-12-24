@@ -1,6 +1,81 @@
-# ftqc_uncompute — GUIDE
+# ftqc_uncompute: guide
 
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
+
+## What it does
+
+`ftqc_uncompute` checks reversible arithmetic circuits that save work by
+measuring scratch qubits instead of uncomputing them. It works at the logical
+level. It proves, for every input and every measurement outcome, that:
+
+- scratch is restored and resets act on clean qubits;
+- public outputs do not depend on the measurement outcomes;
+- the phases left by the measurements cancel;
+- each fixed-outcome branch is injective.
+
+It also validates spooky pebbling schedules, checks superposition masks, proves
+wide arithmetic block by block, proves two arithmetic channel profiles, suggests
+rewrites, and counts the ideal cost of an arithmetic circuit.
+
+## When to use it
+
+Use it for a `.kmx` or OpenQASM 3 circuit, an arithmetic DAG or a block program
+with Hadamard-measure-reset steps and phase fix-ups. Tests on basis states do not
+see the errors it looks for.
+
+Use a neighbour instead in these cases:
+
+| Case | Package |
+|---|---|
+| Fault distance of a physical circuit | `ftqc_faults` |
+| Fault cones of a correction schedule | `ftqc_gadgets` (`cones`) |
+| Error, acceptance and cost of the T or CCZ states consumed | `ftqc_magic` |
+| Logical error of a whole algorithm | `ftqc_compose` |
+| Certified programs with placement and scheduling | `ftqc_lang` |
+
+## What the output means
+
+`check` writes `ftqc_uncompute-receipt-1` with `verdict` equal to `CERTIFIED` or
+`REFUSED`. `blocks` writes `ftqc_uncompute-blocks-1` with a status of `proved` or
+`refused`. The arithmetic channel function returns `proved`, `invalid` or
+`unsupported`.
+
+The symbolic proof, the sampled trajectories and the dense Kraus check are
+separate fields. The sampled trajectories ask whether the public registers
+return to their input values with zero phase. A circuit that computes something
+changes them, so `failures` can be large in a `CERTIFIED` receipt: the 4-bit
+adder below reports 473 of 512. The field `epsilon_upper` is a confidence bound
+on that probability, with 2^-128 as the error probability.
+
+`ideal-census` counts qubits, ticks (one tick per operation layer) and
+qubit-ticks under ideal assumptions listed in its section. It does not check what
+the circuit computes.
+
+A refusal names a code such as `DIRTY-RESET-HAZARD` or
+`SYMBOLIC-BUDGET-EXCEEDED`, with a witness input and outcome where one exists.
+Exit codes: 0 success, 1 a refusal or a failed verification, 2 bad usage or
+malformed input. `verify` does not accept a `REFUSED` receipt.
+
+## Before you believe it
+
+Check the 4-bit adder, replay it, then repeat the check with the dense oracle.
+The oracle in `kraus_oracle.py` shares no code with the symbolic check and works
+up to 12 qubits. The block program is a second known case.
+
+```sh
+export PYTHONPATH="$PWD/tools"
+target=tools/ftqc_uncompute/examples/gidney_adder_4bit.kmx
+python3 -m ftqc_uncompute check "$target" -o /tmp/adder.receipt.json
+python3 -m ftqc_uncompute verify /tmp/adder.receipt.json --target "$target"
+python3 -m ftqc_uncompute check tools/ftqc_uncompute/examples/dqi_rs_tiny_mbuc.kmx --kraus -o /tmp/dqi.receipt.json
+python3 -m ftqc_uncompute blocks tools/ftqc_uncompute/examples/block_adder_4bit.json -o /tmp/add4.receipt.json
+python3 tools/ftqc_uncompute/selftest.py
+```
+
+The self-test takes a few seconds. It plants an uncancelled phase, a dirty reset,
+a non-injective branch and other faults, and each must be refused.
+
+## Usage
 
 KIND: library and CLI (`python3 -m tools.ftqc_uncompute`, or
 `python3 -m ftqc_uncompute` with `tools/` on `PYTHONPATH`), Python standard
@@ -10,13 +85,14 @@ library, no floating-point literals. Circuit forms: `ir.py`, `ir_dag.py`,
 trajectories), `kraus_oracle.py` (dense numerical check for small widths),
 `pebbling.py`, `masking.py`, `decimal_bounds.py`. Wide constant addition:
 `carry_workload.py`, `fourier_add.py`, `rail_shift.py`, `crt_coset.py`,
-`clifford_order.py`. `suggest.py` (rewrite
+`clifford_order.py`. Arithmetic circuits: `arith_circuits.py`,
+`arith_verify.py`, `ideal_census.py`. `suggest.py` (rewrite
 advisor), `certify.py`, `cli.py`, `adapters/` (bridges to `ftqc_faults`,
 OpenQASM 3, and optional `qualtran`, `cirq`, `qiskit`, `kickmix`, which skip by
 name when absent), `selftest.py`, `selftest_blocks.py`, `examples/`. Battery
 class: selftest.
 
-## PURPOSE
+### PURPOSE
 
 Logical-level checks of three ways to avoid the compute-copy-uncompute cost of
 reversible arithmetic, each with a trap that testing on computational basis
@@ -49,7 +125,7 @@ states does not catch.
 arithmetic DAGs; with `--apply` it applies the KickMix rewrites and checks the
 public action of the result.
 
-## SCOPE
+### SCOPE
 
 Logical circuits whose branches are monomial: permutations of basis states
 (X, CX, CCX, SWAP, CSWAP), diagonal phases (Z, CZ, CCZ, Z_POW, NEG), classical
@@ -58,7 +134,7 @@ logic, resets and HMR. The global symbolic check has a budget; past it,
 exact rank for affine maps, by enumeration up to twelve input bits, or from
 restored scratch; otherwise `check` refuses (`INJECTIVITY-NOT-PROVED`).
 
-## USE-WHEN
+### USE-WHEN
 
 - A `.kmx`, OpenQASM 3 or arithmetic-DAG circuit uses mid-circuit HMR or
   resets with conditioned phase fix-ups, spooky pebbling or masked
@@ -67,7 +143,7 @@ restored scratch; otherwise `check` refuses (`INJECTIVITY-NOT-PROVED`).
   correction schedule bound to it.
 - A rewrite to save Toffolis or qubits should be applied and checked.
 
-## NOT-FOR
+### NOT-FOR
 
 - Branches that create superpositions (general H or √X inside a branch).
 - Physical fault distance: lower the Clifford and HMR parts through
@@ -75,7 +151,7 @@ restored scratch; otherwise `check` refuses (`INJECTIVITY-NOT-PROVED`).
 - End-to-end resource estimates: the pricing functions combine logical counts
   with supplied factory, contract and latency numbers.
 
-## INVOKE
+### INVOKE
 
 From the BootLoops root:
 
@@ -95,29 +171,35 @@ python3 tools/ftqc_uncompute/selftest.py
 compares every regenerated field. `check` also takes `--shots` (trajectory
 samples, default 512) and `--kraus` (add the dense Kraus check). `suggest`
 reports no rewrites for the shipped examples; give it your own circuit. The
-other subcommands are `selftest` and `price-staged` (see
-[below](#code-automorphisms)). The studies `carry-workload`, `fourier-add`
+other subcommands are `selftest`, `price-staged` (see
+[below](#code-automorphisms)) and `ideal-census` (see
+[below](#ideal-arithmetic-census)). The command
+`python3 -m ftqc verify RECEIPT` also verifies these receipts. For a `.kmx`
+source leave out `--spec`, which reads JSON only; a `blocks` receipt needs
+`--spec`. The studies `carry-workload`, `fourier-add`
 and `clifford-order` are run through `python3 -m ftqc_compose check`; the
 rail-shift and CRT-coset checks are Python functions, described on their
 pages.
 
-## OUTPUTS
+### OUTPUTS
 
 `ftqc_uncompute-receipt-1` and `ftqc_uncompute-blocks-1` receipts (tagged with
-deterministic `bootloops` provenance; verifiers remain backward-compatible with
-untagged receipts). The symbolic proof, the trajectory
+deterministic `bootloops` provenance when `tools/` is on `PYTHONPATH`; verifiers
+also accept untagged receipts). The symbolic proof, the trajectory
 sampling (a confidence bound, not a proof), and the optional dense Kraus
 check (numerical, 44-digit `Decimal`, widths up to 12) are separate fields.
 Refusals carry a named code and, where one exists, a witness input and
 outcome.
 
-## GATES
+### GATES
 
 The registered battery runs `python3 tools/ftqc_uncompute/selftest.py` (22
-legs in 2.8 s on a four-core Linux virtual machine; last line
+legs in about 3 s; last line
 `SELF-TEST: ALL PASS (rc 0)`) and then the unit tests of the wide-addition
 studies, `test_carry_workload`, `test_fourier_add`, `test_rail_shift`,
-`test_clifford_order` and `test_crt_coset`, plus the arithmetic and competition-channel suites below.
+`test_clifford_order` and `test_crt_coset`, plus the arithmetic and competition-channel suites below
+(`test_arith_verify` and `test_arith_channel`). `test_ideal_census` is not in the
+battery; run it by hand.
 
 - `L0` no floats or complex numbers; separate lineage of `kraus_oracle.py`.
 - `L1` GF(2^m) identities, `.kmx` digest invariance, OpenQASM 3 round trip.
@@ -141,7 +223,7 @@ studies, `test_carry_workload`, `test_fourier_add`, `test_rail_shift`,
   mask, a float in a receipt.
 - `M1–M4` four code mutations in scratch copies are caught.
 
-## FOOTGUNS
+### FOOTGUNS
 
 1. **Non-injective branches void the coherent bound.** Khattar et al.'s
    bound D_tr ≤ 2√ε + 2πτ needs each fixed-outcome branch to be injective on
@@ -163,7 +245,7 @@ studies, `test_carry_workload`, `test_fourier_add`, `test_rail_shift`,
    logical X frame, the AND resource and the classical control are ideal; the
    relation's `reading` text is carried into the receipt unchecked.
 
-## KNOWN GAPS
+### KNOWN GAPS
 
 - Everything is at the logical level; physical faults enter only through the
   bridge to `ftqc_faults` for Clifford and HMR parts.
@@ -172,7 +254,7 @@ studies, `test_carry_workload`, `test_fourier_add`, `test_rail_shift`,
 - DAG rewriting is verified only where a concrete lowering exists; abstract
   nodes are costed and not proved.
 
-## Competition arithmetic channel
+### Competition arithmetic channel
 
 Use `ftqc_uncompute.arith_verify.verify_arithmetic_channel_qasm3(text, problem_spec)`
 with an organizer-supplied problem when the claim is the exact ideal arithmetic
@@ -226,7 +308,7 @@ Cirq Core 1.7.0, Qiskit 2.6.2 and Qualtran 0.7.0. Those tests certify this
 small interchange example. Other SDK constructs require their own coverage.
 A skipped dependency has no live interoperability evidence at that version.
 
-## Wide arithmetic: cuts and block programs
+### Wide arithmetic: cuts and block programs
 
 `verify_hmr_circuit` writes every wire as one polynomial in the circuit inputs. A ripple carry doubles at every bit, so a 16-bit adder already exceeds the budget and is refused with `SYMBOLIC-BUDGET-EXCEEDED`. `cuts.py` proves the same obligations locally.
 
@@ -245,7 +327,7 @@ A specification is `{"kind": "block-program", "program": ..., "spec": {"relation
 
 With `"layers"` (a scheduled program in the format of `ftqc_gadgets cones`) the result also **binds** the schedule to the program: without its error-correction steps it must have the same operations on every wire and every classical bit in the same order as the tool's own lowering, every controlled correction in a later layer than its measurement, and no wire used twice in a layer. Two words with equal projections on every wire and bit are the same circuit. The lowering replaces `AND` and `ERASE` by measurement gadgets, and `gadget_identities` runs exactly those lowered operations on every basis input and outcome. The identities hold only with their Pauli-frame terms (X on t when both outcomes of an AND are 1; Z on z when the outcome of an ERASE is 1). Those terms and `XF` have no location in the layers. They belong to the classical control, which is assumed perfect, and the AND resource is assumed ideal.
 
-## Code automorphisms
+### Code automorphisms
 
 Pass `installed_action_per_reaction=spec` to `estimate_reaction_decoder_latency` to charge one verified physical action per reaction. Supply the allocated data width, peak ancillas and coupler budget in the usual schedule metrics. The estimator replays the route and charges its elapsed ticks once per reaction, alongside active rounds and decoder stalls. See the [installation example](../FTQC.md#code-automorphisms).
 
@@ -253,7 +335,7 @@ Pass `installed_action_per_reaction=spec` to `estimate_reaction_decoder_latency`
 
 CREDIT: Implemented from the published specifications; no third-party source is bundled. KickMix gate model, `.kmx` grammar, Fiat-Shamir trajectory verification, coherent trace-distance theorem, and 0-Toffoli GF(2^m) / DQI MBUC constructions follow T. Khattar, C. Gidney, M. P. Harrigan, R. Babbush and co-authors [Khattar26] (whose upstream `kickmix` package is Apache-2.0 and is never bundled here). Temporary logical-AND (`init_and`/`del_and`), ripple-carry HMR addition, and phase-gradient catalysis follow C. Gidney [Gid18]; QROM `del_lookup` follows D. W. Berry, C. Gidney, M. Motta, J. R. McClean and R. Babbush [BCB19] and M. B. Mansky et al.; sequential spooky pebbling and carry runways follow C. Gidney [Gid19a] and N. Kornerup, J. Sadun and D. Soloveichik [KSS25]; parallel spooky pebbling (`Blast`/`Unblast`, A-sequence, and canonical backward A*) follows G. D. Kahanamoku-Meyer, S. Ragavan and K. Van Kirk [KMRV26]; superposition masking (|M_N⟩, |R_N⟩), streaming Fibonacci traveling-eigenstate ladders, and the worst-case Euclidean Dialog support bound follow K. Van Kirk and C. Gidney [VKG26]. Bracketed keys resolve in `REFERENCES.md` at the repository root.
 
-## Wide constant addition
+### Wide constant addition
 
 The [carry workload](../ftqc_experimental/uncompute/CARRY_WORKLOAD.md) proves the all-addend logical action and checks the degree of each projected physical port. The [Fourier workload](FOURIER_ADD.md) counts controlled rotations and bounds coherent approximation error.
 
@@ -261,16 +343,18 @@ The [carry workload](../ftqc_experimental/uncompute/CARRY_WORKLOAD.md) proves th
 
 The [CRT coset proof](../ftqc_experimental/uncompute/CRT_COSET.md) bounds whole-word addition for every classical addend. The [Clifford order screen](CLIFFORD_ORDER.md) gives a space bound for an exact reusable increment on a fixed encoding.
 
-## License
+### License
 
 MIT License. Copyright (c) 2026 MIT. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
 
-## Ideal arithmetic census
+### Ideal arithmetic census
 
 Run `python3 -m ftqc_uncompute ideal-census circuit.qasm` with `PYTHONPATH=tools`
 to price a previously verified arithmetic program in the BootLoops QASM dialect.
+That dialect is what `arith_circuits.build_arithmetic_qasm3` emits. The output of the
+`convert` command can be refused, as it is for the 4-bit adder example.
 Use this when a physical implementation needs a matched noiseless denominator.
 Use the arithmetic channel verifier separately to establish what the program computes.
 
@@ -295,3 +379,35 @@ Run `python3 -m unittest ftqc_uncompute.test_ideal_census` with the same module
 path. A lone CX on three reserved qubits gives one gate, two active sites,
 one idle and two fault locations. The CQ-Add-8 public-173 carry example gives
 166 gates and 94 ticks across 17 wires.
+
+## Modules
+
+- `__main__.py`: entry point for `python3 -m ftqc_uncompute`.
+- `adapters/cirq_bridge.py`: optional conversion from Cirq circuits. Skips when `cirq` is absent.
+- `adapters/ftqc_bridge.py`: passes Clifford and measurement parts to `ftqc_faults` and `ftqc_extractors`.
+- `adapters/kickmix_bridge.py`: optional comparison with the upstream `kickmix` package.
+- `adapters/qiskit_qasm3.py`: imports and exports an OpenQASM 3 subset, with an optional Qiskit bridge.
+- `adapters/qualtran_bridge.py`: optional conversion from Qualtran bloqs.
+- `adapters/staged.py`: prices the capacity, feedback and service budgets of a staged gate study.
+- `arith_circuits.py`: generates `.kmx` and OpenQASM 3 circuits for the supported arithmetic tasks.
+- `arith_verify.py`: checks what an arithmetic circuit computes, and proves the arithmetic channel profiles.
+- `blocks.py`: arithmetic programs on code blocks, their relations and their binding to a schedule.
+- `certify.py`: builds and replays `ftqc_uncompute-receipt-1`.
+- `cli.py`: command-line interface.
+- `clifford_order.py`: space bound for an exact increment on a fixed, Clifford-invariant encoding.
+- `cuts.py`: proofs with cuts for circuits too wide for one polynomial, and integer relations between wires.
+- `decimal_bounds.py`: directed square root for decimal bounds.
+- `fourier_add.py`: error budget for constant addition by truncated Fourier transforms.
+- `gf2.py`: GF(2), GF(2^m) and algebraic normal form arithmetic.
+- `hmr.py`: the symbolic proof for Hadamard-measure-reset circuits.
+- `ideal_census.py`: counts ideal qubits, ticks and gates of an arithmetic QASM circuit.
+- `ir_dag.py`: typed arithmetic and uncomputation DAG.
+- `ir_kickmix.py`: `.kmx` parser, emitter and builder.
+- `kickmix_sim.py`: sampled trajectories and their confidence bound.
+- `kraus_oracle.py`: separate dense channel check for up to 12 qubits.
+- `masking.py`: checks of superposition masks and of the streaming Fibonacci ladder.
+- `pebbling.py`: validates and builds spooky pebbling schedules.
+- `qasm_dag.py`: depth and conditional chains of an OpenQASM 3 circuit.
+- `selftest.py`: the self-test.
+- `selftest_blocks.py`: the self-test leg for `cuts.py` and `blocks.py`.
+- `suggest.py`: finds rewrites, applies them and checks the result.

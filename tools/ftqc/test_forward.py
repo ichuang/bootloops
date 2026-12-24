@@ -29,7 +29,12 @@ SAME = """
 import importlib, sys
 for pair in sys.argv[2:]:
     first, second = pair.split(":")[::int(sys.argv[1])]
-    a, b = importlib.import_module(first), importlib.import_module(second)
+    try:
+        a, b = importlib.import_module(first), importlib.import_module(second)
+    except ModuleNotFoundError as exc:
+        if exc.name.split(".")[0] not in ("numpy", "scipy", "stim", "networkx", "sinter", "pymatching", "gurobipy"):
+            raise
+        continue  # an optional library is missing here
     assert a is b and sys.modules[first] is sys.modules[second], pair
     assert a.__name__ == a.__spec__.name == pair.split(":")[1], (a.__name__, a.__spec__)
 """
