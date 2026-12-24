@@ -179,6 +179,44 @@ def _recompute_hint(stored: dict[str, Any]) -> str | None:
     )
 
 
+def _exact_report(
+    schema: str, stored: dict[str, Any], rebuilds: list[Any], prov_cmp: dict[str, Any], **extra: Any
+) -> dict[str, Any]:
+    """`EXACT` if a rebuilt receipt has the stored canonical bytes, otherwise a refusal.
+
+    `rebuilds` are functions, tried in order. The first is the default way to build the receipt;
+    the differences are reported against it. Later ones are optional settings that the receipt
+    does not record, so one that cannot run here is passed over.
+    """
+    want, first = canonical(stored), None
+    for i, rebuild in enumerate(rebuilds):
+        try:
+            recomp = rebuild()
+        except Exception:
+            if i == 0:
+                raise
+            continue
+        if canonical(recomp) == want:
+            return {
+                "verified": True,
+                "verdict": "EXACT",
+                "schema": schema,
+                **extra,
+                "claim_diffs": [],
+                "diagnostics_diffs": [],
+                "provenance_comparison": prov_cmp,
+            }
+        first = recomp if first is None else first
+    return _refusal_report(
+        schema=schema,
+        reason="EXACT-MISMATCH: recomputed receipt differs from stored receipt under --mode exact",
+        category="EXACT-MISMATCH",
+        provenance_cmp=prov_cmp,
+        diagnostics_diffs=diff_dicts(first, stored),
+        hint="Rerun with `--mode claim` to check the claims alone.",
+    )
+
+
 def verify_receipt(
     receipt_obj_or_path: Any,
     *,
@@ -359,9 +397,13 @@ def verify_receipt(
 
         try:
             lines = codes_verify(stored, full=full)
+            if mode == "exact":
+                from ftqc_codes.__main__ import exact_replay
+
+                return _exact_report(schema, stored, [lambda: exact_replay(stored)], prov_cmp, checks=lines)
             return {
                 "verified": True,
-                "verdict": "EXACT" if mode == "exact" else "CLAIM-EQUIVALENT",
+                "verdict": "CLAIM-EQUIVALENT",
                 "schema": schema,
                 "checks": lines,
                 "claim_diffs": [],
@@ -479,9 +521,19 @@ def verify_receipt(
 
         try:
             res = magic_verify(spec, stored, strict_source_sha=(mode == "exact"))
+            if mode == "exact":
+                from ftqc_magic.certify import build_receipt as magic_build
+
+                return _exact_report(
+                    schema,
+                    stored,
+                    [lambda: magic_build(spec), lambda: magic_build(spec, crosscheck_external=True)],
+                    prov_cmp,
+                    details=res,
+                )
             return {
                 "verified": True,
-                "verdict": "EXACT" if mode == "exact" else "CLAIM-EQUIVALENT",
+                "verdict": "CLAIM-EQUIVALENT",
                 "schema": schema,
                 "details": res,
                 "claim_diffs": [],
@@ -505,9 +557,19 @@ def verify_receipt(
 
         try:
             res = borrowed_id_verify(spec, stored, strict_source_sha=(mode == "exact"))
+            if mode == "exact":
+                from ftqc_borrowed_id.certify import build_receipt as borrowed_id_build
+
+                return _exact_report(
+                    schema,
+                    stored,
+                    [lambda: borrowed_id_build(spec), lambda: borrowed_id_build(spec, crosscheck_statevector=True)],
+                    prov_cmp,
+                    details=res,
+                )
             return {
                 "verified": True,
-                "verdict": "EXACT" if mode == "exact" else "CLAIM-EQUIVALENT",
+                "verdict": "CLAIM-EQUIVALENT",
                 "schema": schema,
                 "details": res,
                 "claim_diffs": [],

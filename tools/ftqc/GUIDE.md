@@ -52,8 +52,10 @@ Use another package for these cases:
 
 `verify` prints one verdict:
 
-- `EXACT`: the recomputed receipt has the same canonical JSON. For `ftqc_codes`, `ftqc_magic` and
-  `ftqc_borrowed_id`, `--mode exact` only relabels a pass of the package's own verifier.
+- `EXACT`: the recomputed receipt has the same canonical JSON, provenance included. For `ftqc_codes`, `ftqc_magic` and
+  `ftqc_borrowed_id` this is tested only with `--mode exact`; the other modes print `CLAIM-EQUIVALENT`. An
+  `ftqc_codes` receipt is rebuilt from the code and the command line stored in it, so those two are copied, not
+  checked. One that used the SAT or Lean leg contains solver times and is always refused in this mode.
 - `CLAIM-EQUIVALENT`: every claim matches. Provenance or diagnostic fields may differ, and the differences
   are listed. For most packages this verdict means that the package's own verifier accepted the receipt.
 - `SOUND-STRONGER`: the other claims match and the recomputed error bounds are at most the stored ones, with

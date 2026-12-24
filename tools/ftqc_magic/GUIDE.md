@@ -63,7 +63,7 @@ refuses with exit code 2. A refusal of a named hazard is JSON on stderr with
 
 `verify` recomputes `kind`, `contract`, `optimality_gap` and `exports`. It does
 not compare `details`, so do not quote a number from `details` on the strength
-of a verified receipt. The SOFT receipts are compared in full.
+of a verified receipt. `python3 -m ftqc verify --mode exact` does compare it. The SOFT receipts are compared in full.
 
 ## Before you believe it
 
@@ -211,8 +211,8 @@ active and total qubits, correlation mode, exact and decimal
 `unnormalized_failure_upper`, `expected_wire_ticks_per_output_upper`,
 `premises`), `optimality_gap` where a lower bound is known, `exports` for the
 sibling tools, and stage `details`. `python3 -m ftqc verify RECEIPT --spec SPEC`
-also verifies `ftqc_magic-receipt-1` receipts; it compares `source_sha256` only
-with `--mode exact`. `python3 -m ftqc render RECEIPT` draws one as SVG. The other kinds write their own schemas, which `ftqc verify`
+also verifies `ftqc_magic-receipt-1` receipts; it compares `source_sha256` and
+`details` only with `--mode exact`. `python3 -m ftqc render RECEIPT` draws one as SVG. The other kinds write their own schemas, which `ftqc verify`
 refuses. Use `python3 -m ftqc_magic verify SPEC RECEIPT` for
 `ftqc-soft-reference-1`, `ftqc-soft-d3-1`, `ftqc-soft-surface-2`,
 `ftqc-soft-d5-point-1`, `ftqc_magic-switched-source-1` and
