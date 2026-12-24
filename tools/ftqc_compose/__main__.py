@@ -20,6 +20,20 @@ def digest(value):
     return hashlib.sha256(canonical(value).encode()).hexdigest()
 
 
+EXPERIMENT_KINDS = frozenset({
+    "polynomial-adder",
+    "crt-adder",
+    "packed-writeback",
+    "packed-fetch",
+    "rail-window-shift",
+    "carry-comparison",
+    "carry-handoff",
+    "carry-relay",
+    "graded-teleport",
+    "carry-workload",
+})
+
+
 def receipt(spec, *, schema_version: int = 2):
     from .contracts import Violation
 
@@ -47,7 +61,8 @@ def receipt(spec, *, schema_version: int = 2):
         "input_sha256": digest(spec),
         "bootloops": bootloops_provenance(
             "ftqc_compose",
-            dependencies=("ftqc_codes", "ftqc_decoders", "ftqc_gadgets", "ftqc_uncompute"),
+            dependencies=("ftqc_codes", "ftqc_decoders", "ftqc_gadgets", "ftqc_uncompute")
+            + (("ftqc_experimental",) if isinstance(spec, dict) and spec.get("kind") in EXPERIMENT_KINDS else ()),
         ),
         "claim": claim,
         "claim_sha256": digest(claim),
@@ -56,6 +71,10 @@ def receipt(spec, *, schema_version: int = 2):
 
 
 def evaluate(spec):
+    if spec["kind"] in EXPERIMENT_KINDS:
+        from ftqc.hooks import service
+
+        return service("experiment_study")(spec)
     if spec["kind"] == "algorithm-cert":
         from .algorithm_cert import algorithm_cert_result
         return algorithm_cert_result(spec)
@@ -68,45 +87,15 @@ def evaluate(spec):
     if spec["kind"] == "runway-adder":
         from .runway_adder import certify
         return certify(spec)
-    if spec["kind"] == "polynomial-adder":
-        from .polynomial_adder import polynomial_adder_result
-        return polynomial_adder_result(spec)
-    if spec["kind"] == "crt-adder":
-        from .crt_adder import crt_adder_result
-        return crt_adder_result(spec)
-    if spec["kind"] == "packed-writeback":
-        from .packed_writeback import packed_writeback_result
-        return packed_writeback_result(spec)
-    if spec["kind"] == "packed-fetch":
-        from .packed_fetch import packed_fetch_result
-        return packed_fetch_result(spec)
     if spec["kind"] == "clifford-order":
         from ftqc_uncompute.clifford_order import clifford_order_result
         return clifford_order_result(spec)
-    if spec["kind"] == "rail-window-shift":
-        from .rail_window_shift import shift_result
-        return shift_result(spec)
-    if spec["kind"] == "carry-comparison":
-        from .carry_comparison import comparison_result
-        return comparison_result(spec)
-    if spec["kind"] == "carry-handoff":
-        from .carry_handoff import handoff_result
-        return handoff_result(spec)
-    if spec["kind"] == "carry-relay":
-        from .carry_relay import relay_result
-        return relay_result(spec)
-    if spec["kind"] == "graded-teleport":
-        from ftqc_gadgets.graded_teleport import teleport_result
-        return teleport_result(spec)
     if spec["kind"] == "carry-rails":
         from ftqc_gadgets.carry_rails import rails_result
         return rails_result(spec)
     if spec["kind"] == "fourier-add":
         from ftqc_uncompute.fourier_add import fourier_result
         return fourier_result(spec)
-    if spec["kind"] == "carry-workload":
-        from ftqc_uncompute.carry_workload import workload_result
-        return workload_result(spec)
     if spec["kind"] == "staged-program":
         from ftqc_gadgets.staged_program import program
         return program(spec)

@@ -34,6 +34,6 @@ The [33-tick continuation](PROTECTED_REVERSE.md) executes the next reverse Toffo
 
 ~~~sh
 export PYTHONPATH=tools
-python3 -B -m unittest ftqc_compose.test_protected_pair_subsystem
-python3 -B -m ftqc_compose.protected_pair_subsystem --verify tools/ftqc_compose/examples/protected-pair-subsystem.receipt.json
+python3 -B -m unittest ftqc_experimental.compose.test_protected_pair_subsystem
+python3 -B -m ftqc_experimental.compose.protected_pair_subsystem --verify tools/ftqc_experimental/compose/examples/protected-pair-subsystem.receipt.json
 ~~~

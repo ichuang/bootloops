@@ -4,12 +4,18 @@ from fractions import Fraction
 from itertools import product
 
 from ftqc_codes.bch_address import bch_address, check_read_support
-from ftqc_decoders.transported_golay import sector_upper, transported_bound
-from ftqc_gadgets.bch_fetch_tape import FIRST_MEMORY, WIDTH, fetch_geometry, fetch_tape, verify_fetch_tape
-from ftqc_gadgets.bch_writeback import verify_writeback_tape, writeback_tape
-from ftqc_uncompute.rail_shift import verify_workload_prefix
+from ftqc_experimental.decoders.transported_golay import sector_upper, transported_bound
+from ftqc_experimental.gadgets.bch_fetch_tape import (
+    FIRST_MEMORY,
+    WIDTH,
+    fetch_geometry,
+    fetch_tape,
+    verify_fetch_tape,
+)
+from ftqc_experimental.gadgets.bch_writeback import verify_writeback_tape, writeback_tape
+from ftqc_experimental.uncompute.rail_shift import verify_workload_prefix
 
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from ftqc.exact import probability
 from ftqc.exact import fields
 from ftqc.exact import sci

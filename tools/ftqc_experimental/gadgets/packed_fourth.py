@@ -9,7 +9,7 @@ from functools import lru_cache
 from itertools import product
 
 from ftqc_codes.bch_address import bch_address, bch_basis
-from ftqc_uncompute.carry_workload import constant_adder
+from ftqc_experimental.uncompute.carry_workload import constant_adder
 from .bch_fetch_tape import fetch_geometry
 from .carry_tape import carry_schedule, verify_schedule
 

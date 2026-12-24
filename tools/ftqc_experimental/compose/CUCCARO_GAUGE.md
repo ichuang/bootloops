@@ -132,6 +132,6 @@ run
 
 ~~~sh
 export PYTHONPATH=tools
-python3 -B -m ftqc_compose.cuccaro_gauge --verify tools/ftqc_compose/examples/cuccaro-gauge-pivot.receipt.json
-python3 -B -m ftqc_compose.cuccaro_gauge --research-root /path/to/RESEARCH-fault-tolerant-quantum-arithmetic-2026 --verify tools/ftqc_compose/examples/cuccaro-gauge-pivot.receipt.json
+python3 -B -m ftqc_experimental.compose.cuccaro_gauge --verify tools/ftqc_experimental/compose/examples/cuccaro-gauge-pivot.receipt.json
+python3 -B -m ftqc_experimental.compose.cuccaro_gauge --research-root /path/to/RESEARCH-fault-tolerant-quantum-arithmetic-2026 --verify tools/ftqc_experimental/compose/examples/cuccaro-gauge-pivot.receipt.json
 ~~~

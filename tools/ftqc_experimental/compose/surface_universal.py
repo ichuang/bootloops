@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ftqc_codes.codes import rotated_surface
 from ftqc_codes.gf2 import dot
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .cuccaro_gauge import SIMPLEX, DSPACE, ONES, span
 from ftqc.exact import binomial_tail, up
 

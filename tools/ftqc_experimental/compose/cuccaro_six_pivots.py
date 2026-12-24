@@ -9,8 +9,8 @@ from itertools import product
 from pathlib import Path
 
 from ftqc_codes.codes import rotated_surface
-from .__main__ import digest
-from .cuccaro_gauge import SIMPLEX,DSPACE,ONES,six_pivots,span
+from ftqc_compose.__main__ import digest
+from .cuccaro_gauge import SIMPLEX, DSPACE, ONES, six_pivots, span
 from .surface_universal import schedule as toffoli, signed_columns, code_checks, step
 
 WIDTH = 45

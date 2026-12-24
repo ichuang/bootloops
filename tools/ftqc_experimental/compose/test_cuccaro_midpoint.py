@@ -29,7 +29,8 @@ class MidpointTests(unittest.TestCase):
 
     def test_receipt(self):
         folder = Path(__file__).parent/"examples"
-        def read(name):
+        core = Path(__file__).resolve().parents[2]/"ftqc_compose/examples"
+        def read(name, folder=folder):
             return json.loads((folder/name).read_text())
-        result = midpoint_screen(read("polynomial-adder-512.json"),read("polynomial-adder-512.receipt.json"))
+        result = midpoint_screen(read("polynomial-adder-512.json",core),read("polynomial-adder-512.receipt.json",core))
         self.assertEqual(result, read("cuccaro-midpoint-512.receipt.json"))

@@ -4,7 +4,7 @@
 updates on two independently encoded windows. Use this tape when the next
 quantum data bit enters from a separate register and a borrowed interface bit
 must be returned. It extends the two old-window permutations in
-[CARRY_RAILS.md](CARRY_RAILS.md) with a cross-window phase and a receiving
+[CARRY_RAILS.md](../../ftqc_gadgets/CARRY_RAILS.md) with a cross-window phase and a receiving
 carry. All three public bits select the circuit before execution.
 
 The old window encodes five logical bits as an excitation of one of 32 rails.
@@ -79,7 +79,7 @@ receiving sections. Its result counts verified columns, cuts, ticks and
 elementary locations for one coordinate. The code-level recovery and
 whole-register error bound are separate parts of the composed receipt.
 
-Run `PYTHONPATH=tools python3 -m unittest ftqc_gadgets.test_rail_shift_tape`
+Run `PYTHONPATH=tools python3 -m unittest ftqc_experimental.gadgets.test_rail_shift_tape`
 from the BootLoops root. Controls remove a phase without changing the
 label permutation, remove the prebias or unloading bridge, corrupt a
 Hadamard, omit an idle and insert a nonlocal or cross-boundary gate.

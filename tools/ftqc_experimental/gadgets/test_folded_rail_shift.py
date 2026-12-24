@@ -2,7 +2,7 @@
 from itertools import product
 import unittest
 
-from ftqc_uncompute.rail_shift import verify_folded_logical_shift
+from ftqc_experimental.uncompute.rail_shift import verify_folded_logical_shift
 from .folded_rail_shift import folded_shift_tape, verify_folded_shift_tape
 
 

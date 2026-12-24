@@ -39,7 +39,7 @@ The bounds apply to a role conversion acting as logical identity or to a reusabl
 From the BootLoops root run
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_role_bounds --verify tools/ftqc_compose/examples/cuccaro-role-bounds.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.cuccaro_role_bounds --verify tools/ftqc_experimental/compose/examples/cuccaro-role-bounds.receipt.json
 ~~~
 
 ## Whole-increment counterexample at any one of 509 systematic carry cuts
@@ -49,5 +49,5 @@ Entangle the input words zero and all ones with a single reference bit. The lite
 Suppose the physical label of that intermediate value is the unmasked ordinary logical bit of a single distance-three surface patch at a fixed tick on any one such join. A logical Z on its straight row acts as a relative minus sign on the two reference branches. This conclusion holds even while the carry remains coherently correlated with the rest of the register. The complement ambiguity test above now applies to this two-column subspace of the *whole adder*. Every remaining Cuccaro operation, any physical re-encoding and the final arbitrary recovery can be included in the decoder receiving the extra information. The end-to-end half-diamond error under a permitted noise law is at least **2.9998 × 10⁻⁸**, or 299.98 times the full budget. Each of the 509 positions separately admits this witness. A protected distributed role switch avoids its single-patch premise. [Full increment witness](examples/cuccaro-carry-cut-512.receipt.json)
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_carry_cut --verify tools/ftqc_compose/examples/cuccaro-carry-cut-512.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.cuccaro_carry_cut --verify tools/ftqc_experimental/compose/examples/cuccaro-carry-cut-512.receipt.json
 ~~~

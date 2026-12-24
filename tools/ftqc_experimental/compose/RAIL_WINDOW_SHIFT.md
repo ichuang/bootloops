@@ -24,13 +24,13 @@ old bank's encoding. The incoming bit can differ from the borrower and
 from every bit on the old bank. The exact checks use all 256 basis inputs,
 including dirty carry targets and an unknown borrower, and compare relative
 phases. This verifies the linear map on superpositions.
-[Physical exchange and proof](../ftqc_gadgets/FOLDED_RAIL_SHIFT.md).
+[Physical exchange and proof](../gadgets/FOLDED_RAIL_SHIFT.md).
 
 The second circuit uses a parity-controlled phase between the two windows.
 It transfers the outgoing carry masked by x₄, cancels the mask contribution
 to the new carry, and restores x₄. Its inner and outer encodings trade space
-and time for a smaller certified error. [Phase transfer](../ftqc_gadgets/RAIL_SHIFT_TAPE.md)
-and [decoded action](../ftqc_uncompute/RAIL_SHIFT.md).
+and time for a smaller certified error. [Phase transfer](../gadgets/RAIL_SHIFT_TAPE.md)
+and [decoded action](../uncompute/RAIL_SHIFT.md).
 
 ### Fault and interface accounting
 
@@ -43,8 +43,8 @@ The worst active contribution is at most 9.55270 × 10⁻¹³, and the memory
 contributes at most 3.23748 × 10⁻¹³. The union bound allows correlations
 between all registers. For the longer circuit, the active rails use three
 Golay levels and the BCH memory uses five-qubit inner blocks.
-[Active decoder proof](../ftqc_decoders/RAIL_SHIFT_BOUND.md) and
-[idle-memory proof](../ftqc_codes/CONCATENATED_IDLE.md).
+[Active decoder proof](../decoders/RAIL_SHIFT_BOUND.md) and
+[idle-memory proof](../codes/CONCATENATED_IDLE.md).
 
 Both experiments start with ideally encoded data in the stated bank layout
 and end with a fixed ideal recovery, inverse rail isometries, and an abort
@@ -64,8 +64,8 @@ From the BootLoops root run
 
 ```sh
 export PYTHONPATH=tools
-python3 -m ftqc_compose verify tools/ftqc_compose/examples/rail-window-shift-512.json tools/ftqc_compose/examples/rail-window-shift-512.receipt.json
-python3 -m ftqc_compose verify tools/ftqc_compose/examples/rail-window-fourier-512.json tools/ftqc_compose/examples/rail-window-fourier-512.receipt.json
+python3 -m ftqc_compose verify tools/ftqc_experimental/compose/examples/rail-window-shift-512.json tools/ftqc_experimental/compose/examples/rail-window-shift-512.receipt.json
+python3 -m ftqc_compose verify tools/ftqc_experimental/compose/examples/rail-window-fourier-512.json tools/ftqc_experimental/compose/examples/rail-window-fourier-512.receipt.json
 ```
 
 The receipt records each triple's compiled wire IDs, signed checks at every

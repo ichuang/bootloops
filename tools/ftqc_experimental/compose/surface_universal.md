@@ -1,6 +1,6 @@
 # A protected Toffoli on three surface-patch registers
 
-One 16-tick nearest-neighbor Clifford+T tape implements a coherent Toffoli with joint half-diamond error below **2.216 × 10⁻¹⁴** at physical fault rate 10⁻⁴. The input consists of three ideally encoded logical qubits, possibly entangled with a reference. Each register has seven levels of Reed–Muller protection over ordinary distance-three rotated patches. Both controls use ordinary RM15 and the target uses its CSS dual. The tape uses 4,613,203,125 occupied qubits and reserves 6,150,937,500 grid sites when every three-patch group receives a separate 6-by-6 rectangle. It has no ancilla inputs, measurements, intermediate recoveries or magic factories. [Full replay receipt](surface_universal.receipt.json)
+One 16-tick nearest-neighbor Clifford+T tape implements a coherent Toffoli with joint half-diamond error below **2.216 × 10⁻¹⁴** at physical fault rate 10⁻⁴. The input consists of three ideally encoded logical qubits, possibly entangled with a reference. Each register has seven levels of Reed–Muller protection over ordinary distance-three rotated patches. Both controls use ordinary RM15 and the target uses its CSS dual. The tape uses 4,613,203,125 occupied qubits and reserves 6,150,937,500 grid sites when every three-patch group receives a separate 6-by-6 rectangle. It has no ancilla inputs, measurements, intermediate recoveries or magic factories. [Full replay receipt](../../ftqc_compose/surface_universal.receipt.json)
 
 ## Physical circuit
 
@@ -25,7 +25,7 @@ $$
 76p+\binom{336}{2}p^2=0.0081628.
 $$
 
-An outer ordinary RM15 logical column is uniform over $C+b\mathbf 1$, where $C$ contains the punctured four-variable linear forms with zero constant. The dual replaces $C$ by $D=(C+\langle\mathbf 1\rangle)^\perp$, the punctured polynomials of degree at most two with zero constant. A coordinatewise Toffoli adds the product of the two controls to the target. For every control representative in the two ordinary blocks, subtracting the product of their logical bits leaves an element of $D$. This addition permutes the target coset onto the required new coset with no phase. The verifier checks all 1,024 control pairs. [Graded-code derivation](../ftqc_codes/CARRY_RM.md)
+An outer ordinary RM15 logical column is uniform over $C+b\mathbf 1$, where $C$ contains the punctured four-variable linear forms with zero constant. The dual replaces $C$ by $D=(C+\langle\mathbf 1\rangle)^\perp$, the punctured polynomials of degree at most two with zero constant. A coordinatewise Toffoli adds the product of the two controls to the target. For every control representative in the two ordinary blocks, subtracting the product of their logical bits leaves an element of $D$. This addition permutes the target coset onto the required new coset with no phase. The verifier checks all 1,024 control pairs. [Graded-code derivation](../../ftqc_codes/CARRY_RM.md)
 
 A product of three distance-three blocks corrects any joint error on one common coordinate, even if the identity of the coordinate is unknown. Products of errors on two candidate coordinates restrict to weight at most two on each block and obey the Knill–Laflamme condition. The terminal recovery can decode all leaves and then recover recursively. Each bad-coordinate event depends solely on indicators in its own disjoint subtree. Consequently each level maps $q$ to at most $1-(1-q)^{15}-15q(1-q)^{14}$. Seven applications with upward rounding give the quoted bound. The proof allows correlated Pauli labels across sites. For every indicator support outside the cover, the same decoder realizes the intended logical action on any reference. The probability of the cover bounds the half-diamond error.
 
@@ -40,5 +40,5 @@ This receipt prices one gate on the stated hybrid input and output encodings. It
 From the BootLoops root, replay with
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.surface_universal --verify tools/ftqc_compose/surface_universal.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.surface_universal --verify tools/ftqc_experimental/compose/surface_universal.receipt.json
 ~~~

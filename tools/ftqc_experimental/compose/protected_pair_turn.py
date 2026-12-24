@@ -11,7 +11,7 @@ from ftqc_codes.codes import rotated_surface
 from ftqc_codes.carry_rm import ccx_check
 from ftqc_decoders.carry_bound import carry_sector_bound
 from .carry_handoff import _ceil_probability
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from . import protected_pair as pair
 
 # Widen the last two columns of E; F occupies the site immediately to its right.

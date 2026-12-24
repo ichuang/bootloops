@@ -6,7 +6,7 @@ from math import prod
 from pathlib import Path
 
 from ftqc_codes.codes import rotated_surface
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .active_six_three import DATA, SIDE, PATCHES, advance, circuit, lift
 from .carry_handoff import _recover
 from .protected_pair import CHECKS, count_cover, native_modes, recovery_table, transport

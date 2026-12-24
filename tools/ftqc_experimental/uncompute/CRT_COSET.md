@@ -55,7 +55,7 @@ different boundary from V.
 `verify_coset_layout` checks the guard and coprimality for a chosen set of
 moduli. `verify_digit_shifts` binds a shift vector to a particular public
 integer. From the BootLoops root run
-`PYTHONPATH=tools python3 -m unittest ftqc_uncompute.test_crt_coset`.
+`PYTHONPATH=tools python3 -m unittest ftqc_experimental.uncompute.test_crt_coset`.
 The test enumerates integer-amplitude columns directly in digit coordinates,
 computes every entry of their difference Gram matrix, and covers every
 known addend at four small widths. A missing guard permits a translated

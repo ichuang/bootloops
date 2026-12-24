@@ -5,7 +5,7 @@ import json
 from math import comb
 from pathlib import Path
 
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 
 
 def gauge_rows(m,low,high):

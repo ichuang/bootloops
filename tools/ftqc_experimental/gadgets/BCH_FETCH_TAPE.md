@@ -54,7 +54,7 @@ For an addressed CSS code, the source parity is constant over the codeword
 coset for its logical value, so the final coupling preserves all other
 packed logicals.
 
-Run `PYTHONPATH=tools python3 -m unittest ftqc_gadgets.test_bch_fetch_tape`
+Run `PYTHONPATH=tools python3 -m unittest ftqc_experimental.gadgets.test_bch_fetch_tape`
 from the BootLoops root. An independent integer path-sum check uses dirty
 words and verifies the final Fourier amplitudes. Dropping one BCH coordinate,
 a sign or a return layer fails replay. A memory-side operation during the

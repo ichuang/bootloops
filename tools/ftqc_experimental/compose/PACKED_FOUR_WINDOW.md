@@ -18,7 +18,7 @@ and return to |0⟩ in the ideal circuit. Neither an encoded zero ancilla nor
 an ideal intermediate recovery enters the calculation. The endpoint is
 an ideal decoder. The arithmetic checker matches the first four forward
 operations to the compiler and verifies the raw signed Clifford action
-and x₃ update against integer majority. [Circuit and compiler checks](../ftqc_gadgets/packed_four_window.py).
+and x₃ update against integer majority. [Circuit and compiler checks](../gadgets/packed_four_window.py).
 
 ## Reading the raw bus and correcting the data
 
@@ -43,7 +43,7 @@ have verified rank 640. Solving those binary equations and applying the
 result with P₀ corrects the data whenever all 640 estimates are right.
 The whole procedure uses stabilizers and the recovered raw buses. It
 needs neither a BCH logical measurement nor an arithmetic operation in
-the decoder. [Terminal correction](../ftqc_decoders/window_margin.py).
+the decoder. [Terminal correction](../decoders/window_margin.py).
 
 The compiler proposes masks using forward propagation of all elementary
 Pauli generators, then verifies every cone by a backwards propagation
@@ -68,7 +68,7 @@ CDF value upwards to a multiple of 2⁻³². The resulting discrete variable
 is stochastically smaller than the mark-dependent lower margin. Independent
 copies of this comparison variable are valid on disjoint child blocks,
 even when the fault labels depend on the joint mark pattern.
-[Golay coset and mark-shell proof](../ftqc_decoders/TRANSPORTED_GOLAY.md).
+[Golay coset and mark-shell proof](../decoders/TRANSPORTED_GOLAY.md).
 
 Denote the rounded integer masses by aₘ, with denominator B = 2³².
 Encode the negative and positive masses in polynomials R and U, respectively.
@@ -101,15 +101,15 @@ polynomial multiplication and rational upward rounding. The independent
 oracle checks the conditional CDF with a separate integer recurrence.
 The final union covers the active estimates and both data sectors of
 every idle BCH site. It permits correlated estimates on different rails.
-[Independent margin oracle](../ftqc_decoders/test_window_margin_oracle.py).
+[Independent margin oracle](../decoders/test_window_margin_oracle.py).
 
 From the BootLoops root, replay the entire circuit and run its component
 tests.
 
 ```sh
 export PYTHONPATH=tools
-python3 -m ftqc_compose.packed_four_window --verify tools/ftqc_compose/examples/packed-four-window-512.receipt.json
-python3 -m unittest ftqc_gadgets.test_packed_four_window ftqc_decoders.test_window_margin ftqc_decoders.test_window_margin_oracle
+python3 -m ftqc_experimental.compose.packed_four_window --verify tools/ftqc_experimental/compose/examples/packed-four-window-512.receipt.json
+python3 -m unittest ftqc_experimental.gadgets.test_packed_four_window ftqc_experimental.decoders.test_window_margin ftqc_experimental.decoders.test_window_margin_oracle
 ```
 
 The [512-bit receipt](examples/packed-four-window-512.receipt.json) gives

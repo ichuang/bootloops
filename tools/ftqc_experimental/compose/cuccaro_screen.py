@@ -11,7 +11,7 @@ from fractions import Fraction
 from math import comb, isqrt
 from pathlib import Path
 
-from .__main__ import receipt
+from ftqc_compose.__main__ import receipt
 
 
 def patch_ambiguity(d, p):

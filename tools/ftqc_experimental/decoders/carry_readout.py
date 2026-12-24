@@ -2,7 +2,7 @@
 
 from math import comb
 
-from .carry_bound import rm_sector_correction
+from ftqc_decoders.carry_bound import rm_sector_correction
 
 
 def _ceil_log2(n):

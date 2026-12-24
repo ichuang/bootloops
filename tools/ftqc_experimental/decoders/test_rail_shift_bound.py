@@ -3,7 +3,7 @@ from itertools import combinations, product
 import unittest
 
 from .rail_shift_bound import _sector_recovery, rail_cones, rail_shift_bound
-from .staged import syndrome
+from ftqc_decoders.staged import syndrome
 
 
 class RailShiftBoundTests(unittest.TestCase):

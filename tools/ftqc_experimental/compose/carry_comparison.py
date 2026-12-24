@@ -4,7 +4,7 @@ from fractions import Fraction
 from itertools import product
 
 from ftqc_gadgets.carry_rails import rails_result
-from ftqc_uncompute.carry_workload import workload_result
+from ftqc_experimental.uncompute.carry_workload import workload_result
 from .carry_handoff import handoff_result
 from ftqc.exact import probability
 from ftqc.exact import fields

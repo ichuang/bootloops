@@ -81,8 +81,8 @@ def writeback_diagnostic():
     from math import prod
 
     from ftqc_compose.__main__ import digest
-    from ftqc_decoders.rail_shift_bound import rail_shift_bound
-    from ftqc_uncompute.rail_shift import verify_workload_prefix
+    from ftqc_experimental.decoders.rail_shift_bound import rail_shift_bound
+    from ftqc_experimental.uncompute.rail_shift import verify_workload_prefix
     from .bch_fetch_tape import fetch_tape, verify_fetch_tape
 
     p, target = Fraction(1,10000), Fraction(1,10**10)

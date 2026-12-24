@@ -22,6 +22,6 @@ From the BootLoops root replay with
 
 ~~~sh
 export PYTHONPATH=tools
-python3 -B -m unittest ftqc_compose.test_cuccaro_midpoint
-python3 -B -m ftqc_compose.cuccaro_midpoint tools/ftqc_compose/examples/polynomial-adder-512.json tools/ftqc_compose/examples/polynomial-adder-512.receipt.json --verify tools/ftqc_compose/examples/cuccaro-midpoint-512.receipt.json
+python3 -B -m unittest ftqc_experimental.compose.test_cuccaro_midpoint
+python3 -B -m ftqc_experimental.compose.cuccaro_midpoint tools/ftqc_compose/examples/polynomial-adder-512.json tools/ftqc_compose/examples/polynomial-adder-512.receipt.json --verify tools/ftqc_experimental/compose/examples/cuccaro-midpoint-512.receipt.json
 ~~~

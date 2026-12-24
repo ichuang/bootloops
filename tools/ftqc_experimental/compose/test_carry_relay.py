@@ -1,7 +1,7 @@
 from fractions import Fraction
 import unittest
 
-from ftqc_gadgets.carry_tape import carry_schedule
+from ftqc_experimental.gadgets.carry_tape import carry_schedule
 from .carry_relay import relay_result
 
 

@@ -11,6 +11,6 @@ Convert children first. The remaining node gauges are now measured on encoded ch
 A coherent unitary implementation on a square grid also has a finite-speed constraint. Degree-six logical X can occupy three-site strips in 7³ leaf patches. An ordinary output logical bit flip in the degree-two code requires at least 3 × 127³ data sites. Expanding an input strip through t nearest-neighbor layers reaches at most 2t²+6t+3 sites. Every unitary converting the two named encodings while preserving the bit must spread at least one Pauli component of the input X across the output distance, even with clean workspace. The resulting lower bound is **94 ticks**. This light-cone proof concerns coherent unitary converters. A measurement-based solution instead needs noisy meters, record service or tracked corrections, active data storage and a joint proof through the next Toffoli. [Light-cone argument](CUCCARO_ROLE_BOUNDS.md) · [Cold meter example and its failure](active_cut_cat.md)
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.graded_carry_reentry --verify tools/ftqc_compose/examples/graded-carry-reentry.receipt.json
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_graded_carry_reentry
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.graded_carry_reentry --verify tools/ftqc_experimental/compose/examples/graded-carry-reentry.receipt.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_graded_carry_reentry
 ~~~

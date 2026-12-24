@@ -8,7 +8,7 @@ from pathlib import Path
 from ftqc.compat import compare_claims, extract_claim
 from ftqc_codes.codes import rotated_surface
 from ftqc_codes.gf2 import dot
-from .__main__ import canonical, digest, receipt
+from ftqc_compose.__main__ import canonical, digest, receipt
 from .cuccaro_screen import forward_triples, independent_lower, patch_ambiguity
 
 

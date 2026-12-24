@@ -1,10 +1,15 @@
 from fractions import Fraction
 import unittest
 
-from ftqc_decoders.character_basis import select_characters
-from ftqc_decoders.rail_shift_bound import _backward, _enumerate_ticks
-from ftqc_decoders.window_margin import (batch_cones, check_data_basis, conditional_parent_cdf,
-                                          raw_bus_correction, window_sector_upper)
+from ftqc_experimental.decoders.character_basis import select_characters
+from ftqc_experimental.decoders.rail_shift_bound import _backward, _enumerate_ticks
+from ftqc_experimental.decoders.window_margin import (
+    batch_cones,
+    check_data_basis,
+    conditional_parent_cdf,
+    raw_bus_correction,
+    window_sector_upper,
+)
 
 
 class WindowMarginTests(unittest.TestCase):

@@ -2,7 +2,7 @@ from copy import deepcopy
 from itertools import combinations
 import unittest
 
-from ftqc_decoders.carry_readout import readout_circuit, readout_service, run_readout
+from ftqc_experimental.decoders.carry_readout import readout_circuit, readout_service, run_readout
 
 
 def classical_code(m, degree):

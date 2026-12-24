@@ -4,7 +4,7 @@ from dataclasses import replace
 import json
 import unittest
 
-from ftqc_uncompute.carry_workload import constant_adder, workload_result
+from ftqc_experimental.uncompute.carry_workload import constant_adder, workload_result
 from ftqc_uncompute.kickmix_sim import simulate_trajectories
 
 

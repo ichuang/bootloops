@@ -72,7 +72,7 @@ def independent_cdf(atoms,spectrum,n,d):
 
 @lru_cache(None)
 def independent_hard_class(count):
-    from .test_packed_transport_replay import bounded_histograms,independent_spectrum
+    from .test_packed_transport_replay import bounded_histograms, independent_spectrum
     with localcontext() as ctx:
         ctx.prec=80
         q=1-Decimal('0.9999')**count
@@ -104,7 +104,7 @@ def independent_hard_class(count):
 
 @lru_cache(None)
 def independent_sector(count):
-    from .test_packed_transport_replay import bounded_histograms,independent_spectrum
+    from .test_packed_transport_replay import bounded_histograms, independent_spectrum
     with localcontext() as ctx:
         ctx.prec=65
         spec=independent_spectrum()
@@ -123,7 +123,7 @@ def independent_sector(count):
 
 
 def forward_histogram(bits,masks):
-    from ftqc_gadgets.packed_four_window import prepared_window_tape,WIDTH
+    from ftqc_experimental.gadgets.packed_four_window import prepared_window_tape, WIDTH
     signatures=[0]*(2*WIDTH)
     source=0
     for stage in prepared_window_tape(bits):
@@ -183,7 +183,7 @@ class WindowMarginOracle(unittest.TestCase):
         self.assertLess(actual/Fraction(prob)-1,Fraction(1,10**20))
 
     def test_complete_four_window_receipt(self):
-        path=Path(__file__).resolve().parent.parent/'ftqc_compose'/'examples'/'packed-four-window-512.receipt.json'
+        path=Path(__file__).resolve().parent.parent/'compose'/'examples'/'packed-four-window-512.receipt.json'
         receipt=json.loads(path.read_text())
         worst=Decimal(0)
         for row in receipt['cases']:

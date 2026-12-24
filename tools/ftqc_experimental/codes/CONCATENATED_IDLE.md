@@ -2,8 +2,8 @@
 
 `shift_memory(bits, depth, p, budget)` bounds the failure of `bits` spectator
 qubits that wait idle for `depth` physical ticks, for example during the rail
-shift of [`ftqc_compose.rail_window_shift`](../ftqc_compose/RAIL_WINDOW_SHIFT.md).
-It compares three code profiles: the [packed BCH memory](PACKED_IDLE.md)
+shift of [`ftqc_experimental.compose.rail_window_shift`](../compose/RAIL_WINDOW_SHIFT.md).
+It compares three code profiles: the [packed BCH memory](../../ftqc_codes/PACKED_IDLE.md)
 alone, and the same memory with one or two levels of the five-qubit perfect
 code inside each BCH site.
 
@@ -22,6 +22,6 @@ charged an idle for every physical tick. The BCH certificate itself uses one
 effective site event for the entire interval. The result records separately
 the full physical depth, the location count and the storage layout.
 
-Run `PYTHONPATH=tools python3 -m unittest ftqc_codes.test_concatenated_idle`
+Run `PYTHONPATH=tools python3 -m unittest ftqc_experimental.codes.test_concatenated_idle`
 from the BootLoops root to replay the short- and long-duration selections, the
 exact endpoint tests, and an independent check of the inner tail.

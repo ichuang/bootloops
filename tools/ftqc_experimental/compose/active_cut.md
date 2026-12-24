@@ -9,5 +9,5 @@ Entangle the data with a reference in a logical Bell test. Rate p is applied onl
 Replay from the BootLoops root.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.active_cut --verify tools/ftqc_compose/examples/active-cut.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.active_cut --verify tools/ftqc_experimental/compose/examples/active-cut.receipt.json
 ~~~

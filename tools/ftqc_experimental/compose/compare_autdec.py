@@ -12,7 +12,7 @@ def main():
     import numpy as np
     from autdec import code_capacity
 
-    sys.path.append(str(Path(__file__).resolve().parents[1]))
+    sys.path.append(str(Path(__file__).resolve().parents[2]))
     from ftqc_codes import basis, codes, interchange
     from ftqc_decoders.dem import DecodingProblem
     from ftqc_decoders.effective_distance import run_decoder

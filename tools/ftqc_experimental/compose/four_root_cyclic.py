@@ -5,7 +5,7 @@ import json
 from math import comb, prod
 from pathlib import Path
 
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .carry_handoff import _ceil_probability
 from .cuccaro_four_root import circuit, CORNERS, PATCHES, P
 from .protected_pair import transport

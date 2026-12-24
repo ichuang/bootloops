@@ -88,7 +88,7 @@ separate conditional comparison, declaring one tick for ideal decoding
 and distribution gives a depth of 14 and an upper bound of 1.91464 × 10⁻¹¹
 at p = 10⁻⁴. The timed controller uses the longer service schedule.
 
-Run `PYTHONPATH=tools python3 -m unittest -v ftqc_compose.test_carry_relay`
+Run `PYTHONPATH=tools python3 -m unittest -v ftqc_experimental.compose.test_carry_relay`
 from the BootLoops root. The battery checks the old site's source IDs and
 rates, rejects inserted resets and invalid level profiles, checks each
 lifetime and location count against a hand calculation, and tests the

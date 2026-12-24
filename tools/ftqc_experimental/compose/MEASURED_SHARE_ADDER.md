@@ -25,6 +25,6 @@ For one call, sum the read-failure bound, conditional evaluator bound, final-wri
 This is an all-addend Cuccaro implementation on modular shares. A conventional Cuccaro baseline whose separate logical surface wires carry the quantum data throughout the MAJ/UMA chain has its own input encoding and handoff obligations. Neither the two-share isometry nor a conversion from ordinary protected data is free inside such a baseline. The certified 5,060,880 qubit-tick polynomial design costs about 9,630 times less than the named distance-25 construction when each starts in its own ideal encoding. This ratio describes the two explicit schedules. [Conventional-baseline resource hypotheses and polynomial result](CUCCARO_COMPARISON.md)
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_measured_share --verify tools/ftqc_compose/examples/cuccaro-measured-share-native-512.receipt.json
-PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_measured_share --primary --verify tools/ftqc_compose/examples/cuccaro-measured-share-primary-512.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.cuccaro_measured_share --verify tools/ftqc_experimental/compose/examples/cuccaro-measured-share-native-512.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.cuccaro_measured_share --primary --verify tools/ftqc_experimental/compose/examples/cuccaro-measured-share-primary-512.receipt.json
 ~~~

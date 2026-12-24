@@ -26,8 +26,8 @@ Reproduce the result with
 
 ~~~sh
 export PYTHONPATH=tools
-python3 -B -m unittest ftqc_compose.test_protected_forward_three
-python3 -B -m ftqc_compose.protected_forward_three --verify tools/ftqc_compose/examples/protected-forward-three.receipt.json
+python3 -B -m unittest ftqc_experimental.compose.test_protected_forward_three
+python3 -B -m ftqc_experimental.compose.protected_forward_three --verify tools/ftqc_experimental/compose/examples/protected-forward-three.receipt.json
 ~~~
 
 ### Appending a fourth stage on these inputs
@@ -39,6 +39,6 @@ A different proposed repair gives H degree zero at every layer, making its evalu
 The [independent signed fault audit](forward_three_audit.py) reproduces the 28-tick full-bank bound. To replay the 35-tick interface checks run
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_forward_four_interface
-PYTHONPATH=tools python3 -B -m ftqc_compose.forward_four_interface --verify tools/ftqc_compose/examples/forward-four-interface.receipt.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_forward_four_interface
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.forward_four_interface --verify tools/ftqc_experimental/compose/examples/forward-four-interface.receipt.json
 ~~~

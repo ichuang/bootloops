@@ -2,7 +2,7 @@ from hashlib import sha256
 import json
 import unittest
 
-from .cyclic_mesh import mesh_route, mesh_ticks
+from ftqc_gadgets.cyclic_mesh import mesh_route, mesh_ticks
 from .polynomial_route_audit import audit_modulus, audit_primes, audit_result
 
 

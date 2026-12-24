@@ -11,7 +11,7 @@ from pathlib import Path
 from ftqc_codes.codes import rotated_surface
 from ftqc_codes.carry_rm import carry_profile
 from ftqc_decoders.carry_bound import carry_sector_bound
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .surface_universal import ROOTS, code_checks, recovery_table, schedule, signed_columns, step
 from .carry_handoff import _ceil_probability
 

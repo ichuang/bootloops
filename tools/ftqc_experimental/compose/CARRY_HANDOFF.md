@@ -10,8 +10,8 @@ depend on the public bits.
 From the BootLoops directory, generate and replay evidence with
 
 ```sh
-PYTHONPATH=tools python3 -m ftqc_compose check tools/ftqc_compose/examples/graded-carry-512-prefix.json -o /tmp/carry-proof.json
-PYTHONPATH=tools python3 -m ftqc_compose verify tools/ftqc_compose/examples/graded-carry-512-prefix.json /tmp/carry-proof.json
+PYTHONPATH=tools python3 -m ftqc_compose check tools/ftqc_experimental/compose/examples/graded-carry-512-prefix.json -o /tmp/carry-proof.json
+PYTHONPATH=tools python3 -m ftqc_compose verify tools/ftqc_experimental/compose/examples/graded-carry-512-prefix.json /tmp/carry-proof.json
 ```
 
 The example implements the first two nonlinear forward carries of the 512-bit
@@ -31,7 +31,7 @@ in a square grid. Logical CCX multiplies the control polynomials into the
 target polynomial. Logical CX adds its control polynomial to its target.
 The degree inequalities, and exact verification of the entire physical gate
 on all 32 basis columns including phases, establish the ideal map.
-[Code and distance proof](../ftqc_codes/CARRY_RM.md).
+[Code and distance proof](../../ftqc_codes/CARRY_RM.md).
 
 The independent Bernoulli indicators belong to elementary gates and idles.
 Their rates are bounded by the supplied `p`. The post-gate Pauli labels may
@@ -47,7 +47,7 @@ Every Pauli term in that expansion respects the sector-specific source envelope.
 For each block and sector the deterministic bad-support predicate is an
 increasing event on coordinate marks. Its probability follows from the
 logical-word intersection counts and all-orders remainder in the
-[decoder proof](../ftqc_decoders/CARRY_BOUND.md). After a syndrome measurement
+[decoder proof](../../ftqc_decoders/CARRY_BOUND.md). After a syndrome measurement
 at the final boundary, a good X sector has trivial logical X component in every
 surviving term. The same holds separately for Z. The resulting outer support
 can therefore be bounded separately for each sector. Disjoint coordinates of
@@ -65,10 +65,10 @@ remaining probability upper-bounds half the diamond norm of the difference.
 ### Other receipt kinds
 
 * `carry-rails` uses 32 rails, an independent physical realization on the
-  same five logical ports. [Circuit and proof](../ftqc_gadgets/CARRY_RAILS.md).
+  same five logical ports. [Circuit and proof](../../ftqc_gadgets/CARRY_RAILS.md).
 * `carry-workload` verifies the full logical adder for all classical addends
   and identifies the first incompatible encoded port in a direct extension.
-  [Logical workload and placement](../ftqc_uncompute/CARRY_WORKLOAD.md).
+  [Logical workload and placement](../uncompute/CARRY_WORKLOAD.md).
 
 A full-width physical receipt needs an encoded carry of the right degree
 at each gate, protected scratch supply and disposal, each carry-to-data sum,
@@ -99,7 +99,7 @@ qubits. The checker bounds failure on the entire packed register in six ticks
 by 3.17343e-17 and on the active register by 5.33828e-18. Adding these bounds
 covers arbitrary entanglement between the registers. All four public-bit
 pairs have the same depth and upper bound in the square layouts.
-[Packed idle code and decoder proof](../ftqc_codes/PACKED_IDLE.md).
+[Packed idle code and decoder proof](../../ftqc_codes/PACKED_IDLE.md).
 
 The [archived 512-bit-context receipt](examples/carry-comparison-512.receipt.json) contains the four individual cases for each current design. Replay the three current rows with the example below. The line comparison
 uses `carry-comparison-line-512.json` with the same command.

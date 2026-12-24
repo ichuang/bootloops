@@ -3,12 +3,12 @@
 from fractions import Fraction
 from math import prod
 
-from ftqc_decoders.rail_shift_bound import _profile as css_profile
+from ftqc_experimental.decoders.rail_shift_bound import _profile as css_profile
 from ftqc_gadgets.carry_rails import CHECKS, fixed_recovery
-from ftqc_gadgets.crt_rotation import rotation_route, verify_rotation
-from ftqc_uncompute.crt_coset import coset_plan, verify_digit_shifts
+from ftqc_experimental.gadgets.crt_rotation import rotation_route, verify_rotation
+from ftqc_experimental.uncompute.crt_coset import coset_plan, verify_digit_shifts
 
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from ftqc.exact import probability
 from ftqc.exact import fields
 from ftqc.exact import binomial_tail, up, sci

@@ -255,11 +255,11 @@ CREDIT: Implemented from the published specifications; no third-party source is 
 
 ## Wide constant addition
 
-The [carry workload](CARRY_WORKLOAD.md) proves the all-addend logical action and checks the degree of each projected physical port. The [Fourier workload](FOURIER_ADD.md) counts controlled rotations and bounds coherent approximation error.
+The [carry workload](../ftqc_experimental/uncompute/CARRY_WORKLOAD.md) proves the all-addend logical action and checks the degree of each projected physical port. The [Fourier workload](FOURIER_ADD.md) counts controlled rotations and bounds coherent approximation error.
 
-[Signed rail-window cuts](RAIL_SHIFT.md) bind the physical transfer to the first three nonlinear carries in the compiled adder.
+[Signed rail-window cuts](../ftqc_experimental/uncompute/RAIL_SHIFT.md) bind the physical transfer to the first three nonlinear carries in the compiled adder.
 
-The [CRT coset proof](CRT_COSET.md) bounds whole-word addition for every classical addend. The [Clifford order screen](CLIFFORD_ORDER.md) gives a space bound for an exact reusable increment on a fixed encoding.
+The [CRT coset proof](../ftqc_experimental/uncompute/CRT_COSET.md) bounds whole-word addition for every classical addend. The [Clifford order screen](CLIFFORD_ORDER.md) gives a space bound for an exact reusable increment on a fixed encoding.
 
 ## License
 

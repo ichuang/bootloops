@@ -10,7 +10,7 @@ from pathlib import Path
 from ftqc_codes.carry_rm import ccx_check
 from ftqc_codes.codes import rotated_surface
 from ftqc_decoders.carry_bound import carry_sector_bound
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .carry_handoff import _ceil_probability
 from .protected_pair import check_rows, count_cover, gate_rows, native_modes, transport
 from .surface_universal import recovery_table

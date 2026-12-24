@@ -21,6 +21,6 @@ With three shares, $V|x\rangle=M^{-1}\sum_{r,s}|r,s,x-r-s\rangle$ obeys the same
 The audit enumerates exact powers of $\omega$ on every computational term of every branch, checks the entire recovered support and verifies phase equality across all input columns. The control battery covers moduli 2, 4 and 8 for two and three shares, and detects both a wrong restored word and an omitted syndrome correction.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.share_channel_audit --modulus 8 --rows 2
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_share_channel_audit
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.share_channel_audit --modulus 8 --rows 2
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_share_channel_audit
 ~~~

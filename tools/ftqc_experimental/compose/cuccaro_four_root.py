@@ -4,7 +4,7 @@ from fractions import Fraction
 import json
 from pathlib import Path
 
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .carry_handoff import _recover
 from .protected_pair import transport
 

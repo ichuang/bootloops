@@ -73,7 +73,7 @@ per-level bounds at 10⁻⁴⁸ to control the size of exact denominators.
 From the BootLoops root run
 
 ```sh
-PYTHONPATH=tools python3 -m unittest ftqc_decoders.test_rail_shift_bound
+PYTHONPATH=tools python3 -m unittest ftqc_experimental.decoders.test_rail_shift_bound
 ```
 
 The tests compare the two backward cones with forward single-fault injection,

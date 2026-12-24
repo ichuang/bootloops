@@ -74,7 +74,7 @@ operand and the unchanged encoded output of the preceding carry, with
 coordinatewise CCX and no code conversion. A register's degree is its allowed
 polynomial degree, including the randomness in encoded basis states.
 
-The existing [logical CCX criterion](../ftqc_codes/CARRY_RM.md) requires
+The existing [logical CCX criterion](../../ftqc_codes/CARRY_RM.md) requires
 $w\ge u+v$ for control degrees $u,v$ and target degree $w$. Starting with
 the degree-$r$ alias $c_1$, induction gives $\deg C_i\ge i r$.
 Equality is achievable for every forward carry by assigning exactly those
@@ -125,7 +125,7 @@ result therefore sets `full_clean_adder_certified` to `false`.
 
 ## Replay
 
-Call `ftqc_uncompute.carry_workload.workload_result` with the JSON-style
+Call `ftqc_experimental.uncompute.carry_workload.workload_result` with the JSON-style
 mapping below. Coordinates are reported exactly as a power of two minus one.
 For exponents up to 4,096 the report also includes the integer value.
 
@@ -139,7 +139,7 @@ independent bit-packed simulator for an in-place adder with coherent inverse
 gates. Run its regression checks from the repository root.
 
 ```sh
-PYTHONPATH=tools python3 -m unittest ftqc_uncompute.test_carry_workload
+PYTHONPATH=tools python3 -m unittest ftqc_experimental.uncompute.test_carry_workload
 ```
 
 The tests exhaust every $(x,a)$ for widths 4, 5 and 6, check wraparound and

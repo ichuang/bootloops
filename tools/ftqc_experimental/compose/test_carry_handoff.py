@@ -1,7 +1,7 @@
 from fractions import Fraction
 import unittest
 
-from .__main__ import receipt
+from ftqc_compose.__main__ import receipt
 from .carry_handoff import handoff_result
 
 

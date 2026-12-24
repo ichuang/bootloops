@@ -7,8 +7,8 @@ from pathlib import Path
 
 from ftqc_codes.carry_rm import code_parameters, make_code
 from .cuccaro_gauge import span
-from .protected_pair_turn import DATA,PATCHES,projected_covers,compressed,held_bank
-from .__main__ import digest
+from .protected_pair_turn import DATA, PATCHES, projected_covers, compressed, held_bank
+from ftqc_compose.__main__ import digest
 from .carry_handoff import _ceil_probability
 from ftqc_decoders.carry_bound import carry_sector_bound
 

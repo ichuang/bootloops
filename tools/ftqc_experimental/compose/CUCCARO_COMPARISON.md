@@ -1,6 +1,6 @@
 # The 512-bit comparison at a whole-channel tolerance of 10⁻¹⁰
 
-The revised polynomial circuit takes **5,060,880 qubit-ticks**, with half-diamond error at most **9.7097160 × 10⁻¹¹** for every addend at independent elementary fault rates up to 0.0001. The previous polynomial circuit used 35,644,590 qubit-ticks. The new design uses ordinary nearest-neighbor CXs and idles throughout the operation. Both benchmarks admit their own ideally encoded inputs and one fixed mathematical decoder at the external boundary. The polynomial decoder includes a measured range flag. [New circuit](RUNWAY_ADDER.md) · [Original circuit](POLYNOMIAL_ADDER.md)
+The revised polynomial circuit takes **5,060,880 qubit-ticks**, with half-diamond error at most **9.7097160 × 10⁻¹¹** for every addend at independent elementary fault rates up to 0.0001. The previous polynomial circuit used 35,644,590 qubit-ticks. The new design uses ordinary nearest-neighbor CXs and idles throughout the operation. Both benchmarks admit their own ideally encoded inputs and one fixed mathematical decoder at the external boundary. The polynomial decoder includes a measured range flag. [New circuit](../../ftqc_compose/RUNWAY_ADDER.md) · [Original circuit](POLYNOMIAL_ADDER.md)
 
 | Circuit or required allocation | Peak physical qubits | Elementary ticks | Q × D | Cuccaro floor divided by new polynomial Q × D |
 |---|---:|---:|---:|---:|
@@ -34,5 +34,5 @@ A different two-share construction runs the full Cuccaro evaluator on a uniforml
 Replay from the BootLoops root.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_runway tools/ftqc_compose/examples --verify tools/ftqc_compose/examples/cuccaro-runway-512.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.cuccaro_runway tools/ftqc_compose/examples --verify tools/ftqc_experimental/compose/examples/cuccaro-runway-512.receipt.json
 ~~~

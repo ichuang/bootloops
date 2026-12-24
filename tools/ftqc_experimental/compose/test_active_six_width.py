@@ -2,7 +2,7 @@ from fractions import Fraction
 from itertools import product
 import unittest
 
-from .active_six_width import pilot,report
+from .active_six_width import pilot, report
 
 
 class WidthTests(unittest.TestCase):

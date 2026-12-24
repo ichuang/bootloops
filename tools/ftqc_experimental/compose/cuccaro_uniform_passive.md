@@ -9,6 +9,6 @@ Take the top qubit maximally entangled with an external reference and every lowe
 The exact replay checks the two neighboring integer powers at the transition. Tests check the clone map on every matrix unit, the overlap matrix on three qubits and widths immediately below the applicable range. From the BootLoops root run:
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_uniform_passive --verify tools/ftqc_compose/examples/cuccaro-uniform-passive-512.receipt.json
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_cuccaro_uniform_passive
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.cuccaro_uniform_passive --verify tools/ftqc_experimental/compose/examples/cuccaro-uniform-passive-512.receipt.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_cuccaro_uniform_passive
 ~~~

@@ -2,7 +2,7 @@
 
 For an odd prime p, the fixed code below stores one p-dimensional quantum digit in p field symbols. A cyclic permutation of those complete symbols implements every known modular addition exactly. Each symbol uses the ordinary binary representation of its value, with ⌈log₂ p⌉ qubits. The code distance in symbols is (p+1)/2.
 
-The [CRT coset construction](../ftqc_uncompute/CRT_COSET.md) requires a known translation within each of its coprime factors. Use this code when an odd prime factor needs both a translation by a physical permutation and correction of symbol errors or erasures. The binary [polynomial carry codes](CARRY_RM.md) instead encode a bit by a missing evaluation. This module specifies the digit isometry, the signed logical action of the symbol permutation, and the terminal recovery guarantee. Preparing the code, routing symbols through noisy gates and counting the resulting joint failures belong to the consuming circuit.
+The [CRT coset construction](../ftqc_experimental/uncompute/CRT_COSET.md) requires a known translation within each of its coprime factors. Use this code when an odd prime factor needs both a translation by a physical permutation and correction of symbol errors or erasures. The binary [polynomial carry codes](CARRY_RM.md) instead encode a bit by a missing evaluation. This module specifies the digit isometry, the signed logical action of the symbol permutation, and the terminal recovery guarantee. Preparing the code, routing symbols through noisy gates and counting the resulting joint failures belong to the consuming circuit.
 
 ## The fixed isometry
 

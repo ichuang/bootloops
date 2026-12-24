@@ -1,7 +1,16 @@
 import unittest
 from itertools import product
 
-from .cuccaro_control_tail import DATA,PACKED,STRIPED,bookends,check_bookend,check_cosets,projection_counts,tick
+from .cuccaro_control_tail import (
+    DATA,
+    PACKED,
+    STRIPED,
+    bookends,
+    check_bookend,
+    check_cosets,
+    projection_counts,
+    tick,
+)
 
 
 class ControlTailTests(unittest.TestCase):

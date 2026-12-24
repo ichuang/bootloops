@@ -1,6 +1,6 @@
 # Two consecutive carry updates on five sites
 
-Use `ftqc_gadgets.carry_tape` to produce the physical leaf circuit for a
+Use `ftqc_experimental.gadgets.carry_tape` to produce the physical leaf circuit for a
 known pair of classical addend bits. On the path `0--1--2--3--4`, the
 first stage XORs the carry of sites 0 and 1 and constant `a` into site 2.
 The second uses that updated site and site 3 with constant `b` and XORs the
@@ -9,7 +9,7 @@ them to zero gives the usual forward carry calculation. Site 2 stays live
 at the stage boundary.
 
 ```python
-from ftqc_gadgets.carry_tape import carry_schedule, locations, verify_schedule
+from ftqc_experimental.gadgets.carry_tape import carry_schedule, locations, verify_schedule
 
 tape = carry_schedule(0, 1, "clifford_t")
 verify_schedule(tape, 0, 1, "clifford_t")
@@ -69,5 +69,5 @@ phase that preserves all computational-basis measurement distributions.
 Run it from the BootLoops root.
 
 ```sh
-PYTHONPATH=tools python3 -m unittest -v ftqc_gadgets.test_carry_tape
+PYTHONPATH=tools python3 -m unittest -v ftqc_experimental.gadgets.test_carry_tape
 ```

@@ -5,8 +5,7 @@ from fractions import Fraction
 
 from .cuccaro_gauge import six_pivots
 from .cuccaro_role_bounds import repetition_error
-from .cuccaro_six_pivots import (geometry,pivot,check_cosets,memory_witness,toffoli_layer,
-                                PATCH_X,PATCH_Z)
+from .cuccaro_six_pivots import geometry, pivot, check_cosets, memory_witness, toffoli_layer, PATCH_X, PATCH_Z
 
 
 def signed_native(x,z,phase,tape):

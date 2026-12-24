@@ -2,7 +2,7 @@
 
 from math import isqrt
 
-from .carry_rails import physical_round, route_permutation
+from ftqc_gadgets.carry_rails import physical_round, route_permutation
 
 
 def _parameters(modulus, shift):

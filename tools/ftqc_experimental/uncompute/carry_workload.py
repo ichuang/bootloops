@@ -4,7 +4,7 @@ from itertools import product
 
 from ftqc_codes.carry_rm import ccx_check
 
-from .ir_kickmix import KickMixCircuit, KickMixOp, Qubit, RegisterSpec
+from ftqc_uncompute.ir_kickmix import KickMixCircuit, KickMixOp, Qubit, RegisterSpec
 
 
 def _check_width(width):

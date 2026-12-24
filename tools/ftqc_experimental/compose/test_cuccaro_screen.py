@@ -4,8 +4,15 @@ import unittest
 from fractions import Fraction
 from itertools import product
 
-from .cuccaro_screen import (carry_cx_path, cost_floor, distance_test, forward_triples,
-                             gate_order_floor, mixed_space, patch_ambiguity)
+from .cuccaro_screen import (
+    carry_cx_path,
+    cost_floor,
+    distance_test,
+    forward_triples,
+    gate_order_floor,
+    mixed_space,
+    patch_ambiguity,
+)
 
 
 def folded_ccx_on_increment(n):

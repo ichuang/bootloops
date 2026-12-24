@@ -9,7 +9,7 @@ from ftqc_codes import gf2
 from ftqc_codes.codes import golay, qr, steane
 from ftqc.exact import probability
 from ftqc.exact import binomial_tail, sci
-from .staged import syndrome
+from ftqc_decoders.staged import syndrome
 
 
 @lru_cache(maxsize=2)

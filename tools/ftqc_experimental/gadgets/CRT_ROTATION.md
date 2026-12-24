@@ -43,7 +43,7 @@ to those lines.
 `verify_rotation(m,s,route)` checks all edge endpoints, locality, disjointness,
 label transport, restored padding and round counts. `rotation_ticks` emits
 the actual dense CX/idle tape after verification. From the BootLoops root run
-`PYTHONPATH=tools python3 -m unittest ftqc_gadgets.test_crt_rotation`.
+`PYTHONPATH=tools python3 -m unittest ftqc_experimental.gadgets.test_crt_rotation`.
 The tests check all shifts through m=27, sizes surrounding square boundaries,
 and a 449-rail case with an independent binary-matrix propagation of every
 physical CX. Wrong shift, distant edge, colliding swaps and missing rounds

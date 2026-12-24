@@ -5,7 +5,7 @@ import json
 from math import prod
 from pathlib import Path
 
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .carry_handoff import _recover
 from .protected_pair_subsystem import PATCHES, fill, fused
 from .protected_pair_turn import held_bank, projected_covers

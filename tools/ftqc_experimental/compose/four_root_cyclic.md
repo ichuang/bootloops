@@ -17,8 +17,8 @@ On all other leaves use the ordinary surface-code terminal recovery. One marked 
 The tests check translations in dimensions 2, 4 and 16, the wrong all-rows translation, every weight-at-most-two generalized Pauli in the dimension-four side-three code, the logical operators of weight three, and the physical mark union against a signed Pauli oracle for every command. Use the four-bit cell and this instrument to check a partial-width workload whose public command changes only the high word. Extending it to an arbitrary constant requires physical carry operations between words.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_four_root_cyclic
-PYTHONPATH=tools python3 -B -m ftqc_compose.four_root_cyclic --verify tools/ftqc_compose/examples/four-root-cyclic-512.receipt.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_four_root_cyclic
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.four_root_cyclic --verify tools/ftqc_experimental/compose/examples/four-root-cyclic-512.receipt.json
 ~~~
 
 ## The carry into the next cyclic word
@@ -30,5 +30,5 @@ There is a stronger obstruction for circuits using only some of the row shares a
 For a 512-bit increment the incoming carry to the top word equals the product of 127 indicators that each lower word equals 15. In each lower word select 15 of its 21 independent shares, with every other share initially zero. An order-15 mixed unit difference of its indicator starting at zero equals 1. Taking the mixed difference of the full product separates across the 127 disjoint groups, yielding 1 mod 16. Thus one of the top-word output components of such a permutation must depend on at least **1,905 independent lower-word share variables**. Variables are copied in the physical code; each variable counts once regardless of the number of copies. A circuit with cross-row communications, adaptive quantum instruments or a change of encoding would require its own fault and resource analysis. This deterministic witness concerns the proposed row-local extension at zero noise. [All mixed differences and scope](examples/four-root-cyclic-interface.receipt.json)
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.four_root_cyclic --interface --verify tools/ftqc_compose/examples/four-root-cyclic-interface.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.four_root_cyclic --interface --verify tools/ftqc_experimental/compose/examples/four-root-cyclic-interface.receipt.json
 ~~~

@@ -4,8 +4,13 @@ import unittest
 
 from ftqc_codes import gf2
 from ftqc_codes.codes import steane
-from .character_basis import (_outer, _outer_decision, character_bound, select_characters,
-                              terminal_pauli_correction)
+from .character_basis import (
+    _outer,
+    _outer_decision,
+    character_bound,
+    select_characters,
+    terminal_pauli_correction,
+)
 
 
 class CharacterBasisTests(unittest.TestCase):

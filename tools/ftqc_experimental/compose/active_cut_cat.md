@@ -9,5 +9,5 @@ At gauge boundaries the X stabilizer space A is between the ordinary simplex C a
 A single X on the target of factory CNOT 862→861 at tick 59 propagates to three data Zs, while the same fault at 866→867 on tick 124 produces six. These two Z strings multiply to a carry logical Z after conversion. A surviving cat X changes an X-readout branch only by a scalar sign; the induced data Z commutes through all six gauge observations and all X corrections up to such signs. Hence the transcript cannot distinguish a singleton event from the other singleton when the two are complementary. Giving the decoder that pair information leaves Bayes error p for two equal-rate locations. The Bell test therefore lower-bounds the full channel error by p. The witness uses only these two faults and survives perfect data memory. A factory that verifies cat bit correlations would require a fresh physical fault analysis.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.active_cut_cat --verify tools/ftqc_compose/examples/active-cut-cat.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.active_cut_cat --verify tools/ftqc_experimental/compose/examples/active-cut-cat.receipt.json
 ~~~

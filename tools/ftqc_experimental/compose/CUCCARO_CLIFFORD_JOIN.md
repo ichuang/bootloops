@@ -120,5 +120,5 @@ run the following command, replacing the final path with the research
 checkout's location.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_clifford_join --verify tools/ftqc_compose/examples/cuccaro-clifford-join.receipt.json --research-root /path/to/RESEARCH-fault-tolerant-quantum-arithmetic-2026
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.cuccaro_clifford_join --verify tools/ftqc_experimental/compose/examples/cuccaro-clifford-join.receipt.json --research-root /path/to/RESEARCH-fault-tolerant-quantum-arithmetic-2026
 ~~~

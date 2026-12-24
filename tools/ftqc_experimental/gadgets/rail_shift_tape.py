@@ -1,6 +1,6 @@
 """Physically load an independent receiving rail window, then perform its carry."""
 
-from .carry_rails import _stage_route
+from ftqc_gadgets.carry_rails import _stage_route
 
 OLD = 32
 WIDTH = 40

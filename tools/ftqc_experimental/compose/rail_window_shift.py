@@ -3,13 +3,21 @@
 from fractions import Fraction
 from itertools import product
 
-from ftqc_codes.concatenated_idle import shift_memory
-from ftqc_decoders.rail_shift_bound import rail_shift_bound
-from ftqc_gadgets.folded_rail_shift import folded_geometry, folded_shift_tape, verify_folded_shift_tape
-from ftqc_gadgets.rail_shift_tape import geometry, shift_tape, verify_shift_tape
-from ftqc_uncompute.carry_workload import workload_result
-from ftqc_uncompute.rail_shift import verify_folded_logical_shift, verify_logical_shift, verify_workload_prefix
-from .__main__ import digest
+from ftqc_experimental.codes.concatenated_idle import shift_memory
+from ftqc_experimental.decoders.rail_shift_bound import rail_shift_bound
+from ftqc_experimental.gadgets.folded_rail_shift import (
+    folded_geometry,
+    folded_shift_tape,
+    verify_folded_shift_tape,
+)
+from ftqc_experimental.gadgets.rail_shift_tape import geometry, shift_tape, verify_shift_tape
+from ftqc_experimental.uncompute.carry_workload import workload_result
+from ftqc_experimental.uncompute.rail_shift import (
+    verify_folded_logical_shift,
+    verify_logical_shift,
+    verify_workload_prefix,
+)
+from ftqc_compose.__main__ import digest
 from ftqc.exact import probability
 from ftqc.exact import fields
 from ftqc.exact import sci

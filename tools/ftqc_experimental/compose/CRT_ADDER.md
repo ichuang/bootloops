@@ -28,7 +28,7 @@ The receipt includes individual route digests, physical CX and idle counts
 for the selected addend, and uniform space and depth. The archived addend
 is B−1. All 16,401 distinct digit rotations for the 512-bit layout have
 also been checked, including every padding site, for a total of 4,900,218
-basis columns. [Grid routing proof](../ftqc_gadgets/CRT_ROTATION.md)
+basis columns. [Grid routing proof](../gadgets/CRT_ROTATION.md)
 and [exhaustive route receipt](examples/crt-routes-512.receipt.json).
 
 ## Half-diamond guarantee
@@ -41,7 +41,7 @@ bound therefore gives half-diamond distance at most **2.0579516 × 10⁻¹¹**
 even with an arbitrary reference. The fixed terminal decoder applies the
 inverse isometry on its range and flags its orthogonal complement. The
 channel comparison includes the flag without conditioning on success.
-[Arithmetic proof](../ftqc_uncompute/CRT_COSET.md).
+[Arithmetic proof](../uncompute/CRT_COSET.md).
 
 Each binary site uses two inner five-qubit codes followed by the 47-qubit
 quantum quadratic-residue code, giving 1,175 physical coordinates.
@@ -72,12 +72,12 @@ From the BootLoops root run
 ```sh
 export PYTHONPATH=tools
 python3 -m ftqc_compose verify tools/ftqc_compose/examples/crt-adder-512.json tools/ftqc_compose/examples/crt-adder-512.receipt.json
-python3 -m ftqc_gadgets.crt_audit 512 72 --verify tools/ftqc_compose/examples/crt-routes-512.receipt.json
+python3 -m ftqc_experimental.gadgets.crt_audit 512 72 --verify tools/ftqc_experimental/compose/examples/crt-routes-512.receipt.json
 ```
 
-The [study input](examples/crt-adder-512.json) can specify another canonical
+The [study input](../../ftqc_compose/examples/crt-adder-512.json) can specify another canonical
 addend. Run `ftqc_compose check` to compile and check that particular circuit.
-The [full receipt](examples/crt-adder-512.receipt.json) records both error
+The [full receipt](../../ftqc_compose/examples/crt-adder-512.receipt.json) records both error
 contributions, the dirty probability at each level, and the occupied volume.
 A space–time comparison to a surface-code Cuccaro adder requires an
 independently certified baseline with matching boundary and noise conventions.

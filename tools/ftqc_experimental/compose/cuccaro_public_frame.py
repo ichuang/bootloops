@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .cuccaro_reverse import ordered_increment_path
 
 

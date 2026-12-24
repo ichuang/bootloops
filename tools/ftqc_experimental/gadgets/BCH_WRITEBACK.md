@@ -34,7 +34,7 @@ only CNOTs and idles, the reported linear map determines every matrix
 element including its phase. Tests evolve the joined fetch and writeback
 on dirty basis words and both Fourier branches with signed integer
 amplitudes. They also corrupt the parity selection, coupling, memory
-tree and a relative phase. [BCH logical basis](../ftqc_codes/BCH_ADDRESS.md).
+tree and a relative phase. [BCH logical basis](../../ftqc_codes/BCH_ADDRESS.md).
 
 ### Joined fault diagnostic
 
@@ -62,8 +62,8 @@ From the BootLoops root run
 
 ```sh
 export PYTHONPATH=tools
-python3 -m unittest ftqc_gadgets.test_bch_writeback
-python3 -m ftqc_gadgets.bch_writeback --verify tools/ftqc_gadgets/examples/bch-writeback-512.receipt.json
+python3 -m unittest ftqc_experimental.gadgets.test_bch_writeback
+python3 -m ftqc_experimental.gadgets.bch_writeback --verify tools/ftqc_experimental/gadgets/examples/bch-writeback-512.receipt.json
 ```
 
 The [diagnostic receipt](examples/bch-writeback-512.receipt.json)

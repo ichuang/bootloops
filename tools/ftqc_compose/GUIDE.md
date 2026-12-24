@@ -113,7 +113,7 @@ kinds are described on the pages indexed in the [README](README.md).
 | `windowed-cluster` | lattice surgery cut into commit-plus-buffer windows, priced by `matching_peierls` (surface) or `cluster_cert` (qLDPC) |
 | `algorithm-cert` | physical qubits, ticks and total error of an algorithm against a target, in closed-box mode by default |
 | `runway-adder`, `multi-call-runway-adder`, `polynomial-adder`, `crt-adder` | whole 512-bit adders of a public addend (case studies) |
-| [Ordinary patch carry grid](GRID_CARRY_REPAIR.md) | compile encoded CQ/QQ arithmetic and diagnose excessive uncorrected storage in the emitted nearest-neighbor tape |
+| [Ordinary patch carry grid](../ftqc_experimental/compose/GRID_CARRY_REPAIR.md) | compile encoded CQ/QQ arithmetic and diagnose excessive uncorrected storage in the emitted nearest-neighbor tape |
 | `carry-handoff`, `carry-relay`, `carry-comparison`, `rail-window-shift`, `packed-fetch`, `packed-writeback` | protected carries and packed BCH memory (case studies) |
 | `graded-teleport`, `carry-rails`, `clifford-order`, `fourier-add`, `carry-workload` | studies of `ftqc_gadgets` and `ftqc_uncompute` that this command also dispatches |
 
@@ -534,8 +534,8 @@ and Kitaev's 15-to-1 protocol.
 The arithmetic case studies (protected carries, packed BCH memory, the CRT,
 polynomial and runway adders, and the surface-patch Cuccaro ripple) each have
 a page; the [README](README.md#arithmetic-case-studies) indexes them. Start
-with [two successive carries](CARRY_HANDOFF.md) across a physical handoff and
-the [512-bit comparison](CUCCARO_COMPARISON.md). The
+with [two successive carries](../ftqc_experimental/compose/CARRY_HANDOFF.md) across a physical handoff and
+the [512-bit comparison](../ftqc_experimental/compose/CUCCARO_COMPARISON.md). The
 [Fourier study](../ftqc_uncompute/FOURIER_ADD.md) gives a separate logical
 approximation budget for the whole addition.
 
@@ -888,12 +888,12 @@ For the exact 8-bit CQ and QQ tasks, use the [strict channel profile](../ftqc_un
 
 The development [entrant-defined shift factorization](RUNWAY_ADDER.md#entrant-defined-shift-factorization-development-profile) accepts bounded per-chunk commands and compiles them into checked physical tapes.
 
-[Standard grid decode/compute baseline and rigorous error floor](STANDARD_DECODE_GRID.md).
-For a full physical Golay lowering of fixed CQ/QQ carry entries and an explicit two-site depolarization lower bound, use the [all-to-all parity-bus obstruction](GOLAY_CARRY_REPAIR.md). It returns a costed failure of the candidate even after ideal arithmetic is established.
+[Standard grid decode/compute baseline and rigorous error floor](../ftqc_experimental/compose/STANDARD_DECODE_GRID.md).
+For a full physical Golay lowering of fixed CQ/QQ carry entries and an explicit two-site depolarization lower bound, use the [all-to-all parity-bus obstruction](../ftqc_experimental/compose/GOLAY_CARRY_REPAIR.md). It returns a costed failure of the candidate even after ideal arithmetic is established.
 
-The [offline Golay CCZ alternative](GOLAY_CARRY_REPAIR.md#alternative-with-an-installed-ccz-source) measures an explicit physical resource implementation where data wires interact with magic only through transversal gates.
+The [offline Golay CCZ alternative](../ftqc_experimental/compose/GOLAY_CARRY_REPAIR.md#alternative-with-an-installed-ccz-source) measures an explicit physical resource implementation where data wires interact with magic only through transversal gates.
 
-For physical syndrome rounds, bypassed rejected ancillas and scheduled CCZ consumption, use [clocked Golay correction and injection](GOLAY_CLOCKED.md).
+For physical syndrome rounds, bypassed rejected ancillas and scheduled CCZ consumption, use [clocked Golay correction and injection](../ftqc_experimental/compose/GOLAY_CLOCKED.md).
 
 ## Depth Conservation, Transversal CCZ, and Certified qLDPC Factories (`ftqc_algo_cert-4`)
 

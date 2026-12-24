@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ftqc_codes.codes import rotated_surface
 from ftqc_codes.gf2 import dot, nullspace, supp
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from ftqc.exact import sci, up
 
 P = Fraction(1,10000)
@@ -294,8 +294,13 @@ def six_pivots():
 
 
 def joined(root,pivot):
-    from .cuccaro_clifford_join import (RESEARCH_BLOBS, RESEARCH_COMMIT,bind_research,
-                                        terminal_h_signatures, upper_step)
+    from .cuccaro_clifford_join import (
+        RESEARCH_BLOBS,
+        RESEARCH_COMMIT,
+        bind_research,
+        terminal_h_signatures,
+        upper_step,
+    )
     surface = bind_research(root)
     from raw_t import columns,schedule
     from raw_t_outer import adjoint_check,groups_bound,observations

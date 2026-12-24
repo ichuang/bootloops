@@ -18,6 +18,6 @@ The next folded UMA CNOT would add higher-grade $C$ to lower-grade $D$. For the 
 
 ~~~sh
 export PYTHONPATH=tools
-python3 -B -m ftqc_compose.protected_pair_turn --verify tools/ftqc_compose/examples/protected-pair-turn-512.receipt.json
-python3 -B -m unittest ftqc_compose.test_protected_pair_turn
+python3 -B -m ftqc_experimental.compose.protected_pair_turn --verify tools/ftqc_experimental/compose/examples/protected-pair-turn-512.receipt.json
+python3 -B -m unittest ftqc_experimental.compose.test_protected_pair_turn
 ~~~

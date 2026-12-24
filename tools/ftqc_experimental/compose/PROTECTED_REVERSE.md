@@ -28,7 +28,7 @@ From the BootLoops root run
 
 ~~~sh
 export PYTHONPATH=tools
-python3 -B -m unittest ftqc_compose.test_protected_reverse
-python3 -B -m ftqc_compose.protected_reverse --verify tools/ftqc_compose/examples/protected-reverse-six.receipt.json
-python3 -B -m ftqc_compose.protected_reverse --sum --verify tools/ftqc_compose/examples/protected-reverse-seven.receipt.json
+python3 -B -m unittest ftqc_experimental.compose.test_protected_reverse
+python3 -B -m ftqc_experimental.compose.protected_reverse --verify tools/ftqc_experimental/compose/examples/protected-reverse-six.receipt.json
+python3 -B -m ftqc_experimental.compose.protected_reverse --sum --verify tools/ftqc_experimental/compose/examples/protected-reverse-seven.receipt.json
 ~~~

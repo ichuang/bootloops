@@ -9,7 +9,7 @@ distances in the interior, and any implementation in which each retained
 logical CNOT occupies its endpoints for at least one tick. It assigns zero
 cost to every other operation. At uniform final distance 23 or above,
 both space and depth are strictly smaller for the polynomial-field adder.
-[Complete polynomial-adder certificate](examples/polynomial-adder-512.receipt.json) · [Comparison receipt](examples/cuccaro-polynomial-512.receipt.json)
+[Complete polynomial-adder certificate](../../ftqc_compose/examples/polynomial-adder-512.receipt.json) · [Comparison receipt](examples/cuccaro-polynomial-512.receipt.json)
 
 | Final data-patch family at 512 bits | Physical qubits, lower bound | Physical ticks, lower bound | Q × D, lower bound |
 |---|---:|---:|---:|
@@ -194,9 +194,9 @@ checks detect.
 
 ```sh
 export PYTHONPATH=tools
-python3 -B -m unittest ftqc_compose.test_cuccaro_screen
-python3 -B -m ftqc_compose.cuccaro_screen tools/ftqc_compose/examples/crt-adder-512.json tools/ftqc_compose/examples/crt-adder-512.receipt.json --verify tools/ftqc_compose/examples/cuccaro-screen-512.receipt.json
-python3 -B -m ftqc_compose.cuccaro_screen tools/ftqc_compose/examples/polynomial-adder-512.json tools/ftqc_compose/examples/polynomial-adder-512.receipt.json --verify tools/ftqc_compose/examples/cuccaro-polynomial-512.receipt.json
+python3 -B -m unittest ftqc_experimental.compose.test_cuccaro_screen
+python3 -B -m ftqc_experimental.compose.cuccaro_screen tools/ftqc_compose/examples/crt-adder-512.json tools/ftqc_compose/examples/crt-adder-512.receipt.json --verify tools/ftqc_experimental/compose/examples/cuccaro-screen-512.receipt.json
+python3 -B -m ftqc_experimental.compose.cuccaro_screen tools/ftqc_compose/examples/polynomial-adder-512.json tools/ftqc_compose/examples/polynomial-adder-512.receipt.json --verify tools/ftqc_experimental/compose/examples/cuccaro-polynomial-512.receipt.json
 ```
 
 ## Reversible UMA with any retained Toffoli implementation
@@ -212,5 +212,5 @@ The terminal ambiguity bound above rules out eleven independent distance-six-or-
 From the BootLoops root run
 
 ```sh
-PYTHONPATH=tools python3 -m ftqc_compose.cuccaro_reverse tools/ftqc_compose/examples/polynomial-adder-512.json tools/ftqc_compose/examples/polynomial-adder-512.receipt.json --verify tools/ftqc_compose/examples/cuccaro-reverse-512.receipt.json
+PYTHONPATH=tools python3 -m ftqc_experimental.compose.cuccaro_reverse tools/ftqc_compose/examples/polynomial-adder-512.json tools/ftqc_compose/examples/polynomial-adder-512.receipt.json --verify tools/ftqc_experimental/compose/examples/cuccaro-reverse-512.receipt.json
 ```

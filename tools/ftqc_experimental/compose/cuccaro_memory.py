@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ftqc_codes.codes import rotated_plaquettes
 from ftqc_faults.audit.library import surface
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 
 
 def signatures(d, axis, bad=False):

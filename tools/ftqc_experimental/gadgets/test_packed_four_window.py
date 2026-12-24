@@ -2,8 +2,20 @@ from itertools import product
 from random import Random
 import unittest
 
-from .packed_four_window import (BORROWER, BRIDGES, FIRST_MEMORY, LEFT, RAILS, WIDTH,
-                                 geometry, prepared_window_tape, verify_prepared_window, verify_window, verify_window_compiler, window_tape)
+from .packed_four_window import (
+    BORROWER,
+    BRIDGES,
+    FIRST_MEMORY,
+    LEFT,
+    RAILS,
+    WIDTH,
+    geometry,
+    prepared_window_tape,
+    verify_prepared_window,
+    verify_window,
+    verify_window_compiler,
+    window_tape,
+)
 
 
 def signed_raw_trial(bits,tape,base,h,t4,memory,dirty):

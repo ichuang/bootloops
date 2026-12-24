@@ -19,9 +19,9 @@ encoding and final recursive syndrome recovery are ideal external
 interfaces. The circuit uses independent elementary fault indicators
 with arbitrary local Pauli labels. The bound charges every gate and
 occupied idle in the complete tape, with no intermediate recovery.
-[Address and pairing](../ftqc_codes/BCH_ADDRESS.md),
-[physical tape](../ftqc_gadgets/BCH_FETCH_TAPE.md) and
-[decoder argument](../ftqc_decoders/RAIL_SHIFT_BOUND.md).
+[Address and pairing](../../ftqc_codes/BCH_ADDRESS.md),
+[physical tape](../gadgets/BCH_FETCH_TAPE.md) and
+[decoder argument](../decoders/RAIL_SHIFT_BOUND.md).
 
 The verifier matches the three forward carries to the 512-bit compiler
 prefix, checks all 128 raw generators and their pairwise phases at each
@@ -29,7 +29,7 @@ cut, and builds the terminal fault cones for each of the eight elementary
 tapes. The union of the active and idle bounds allows correlations between
 different logical rails. The receipt records physical resource counts,
 individual contributions, and the limiting fault-cone paths. The next
-packed sum operation has its own [joined diagnostic](../ftqc_gadgets/BCH_WRITEBACK.md).
+packed sum operation has its own [joined diagnostic](../gadgets/BCH_WRITEBACK.md).
 
 From the BootLoops root run
 
@@ -38,5 +38,5 @@ export PYTHONPATH=tools
 python3 -m ftqc_compose verify tools/ftqc_compose/examples/packed-fetch-512.json tools/ftqc_compose/examples/packed-fetch-512.receipt.json
 ```
 
-[Input specification](examples/packed-fetch-512.json) and
-[certified receipt](examples/packed-fetch-512.receipt.json).
+[Input specification](../../ftqc_compose/examples/packed-fetch-512.json) and
+[certified receipt](../../ftqc_compose/examples/packed-fetch-512.receipt.json).

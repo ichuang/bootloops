@@ -5,10 +5,10 @@ from itertools import product
 from pathlib import Path
 
 from ftqc.compat import compare_claims, extract_claim
-from ftqc_decoders.rail_shift_bound import rail_cones
-from ftqc_gadgets.folded_rail_shift import folded_shift_tape
-from ftqc_gadgets.rail_shift_tape import shift_tape
-from .__main__ import canonical, receipt
+from ftqc_experimental.decoders.rail_shift_bound import rail_cones
+from ftqc_experimental.gadgets.folded_rail_shift import folded_shift_tape
+from ftqc_experimental.gadgets.rail_shift_tape import shift_tape
+from ftqc_compose.__main__ import canonical, receipt
 
 EXAMPLES = Path(__file__).parent / "examples"
 

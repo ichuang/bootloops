@@ -91,7 +91,7 @@ reverse cleanup and further shifts require additional physical gates.
 From the BootLoops root run
 
 ```sh
-PYTHONPATH=tools python3 -m unittest ftqc_uncompute.test_rail_shift
+PYTHONPATH=tools python3 -m unittest ftqc_experimental.uncompute.test_rail_shift
 ```
 
 The tests include all eight classical triples, a planted phase on an old

@@ -279,7 +279,7 @@ arithmetic gadgets. Each has its own page with the proof and a replay command.
   a coordinatewise CCX is a logical CCX.
 - [Packed idle memory](PACKED_IDLE.md) (`packed_idle.py`): idle spectator
   qubits stored in dual-containing BCH blocks, with an exact memory bound.
-- [Concatenated idle memory](CONCATENATED_IDLE.md) (`concatenated_idle.py`):
+- [Concatenated idle memory](../ftqc_experimental/codes/CONCATENATED_IDLE.md) (`concatenated_idle.py`):
   the same memory charged over a whole idle interval, optionally with
   five-qubit inner blocks.
 - [BCH address certificate](BCH_ADDRESS.md) (`bch_address.py`): a paired

@@ -2,7 +2,7 @@
 
 from fractions import Fraction
 
-from ftqc_gadgets.graded_teleport import MAX_SERVICE_TICKS, dirty_upper, teleport_result
+from ftqc_experimental.gadgets.graded_teleport import MAX_SERVICE_TICKS, dirty_upper, teleport_result
 from .carry_handoff import _ceil_probability, _recover, handoff_result
 from ftqc.exact import probability
 from ftqc.exact import fields
@@ -38,7 +38,7 @@ def relay_result(spec):
     degrees = profile["degrees"]
     controller = None
     if lookup:
-        from ftqc_decoders.carry_readout import readout_service
+        from ftqc_experimental.decoders.carry_readout import readout_service
         controller = readout_service(m, degrees[4], len(levels))
         wait = controller["ticks_with_broadcast" if apply_frame else "ticks"]
         service = "timed classical minimum-weight readout controller"

@@ -4,7 +4,7 @@ from collections import Counter, deque
 from fractions import Fraction
 import json
 from pathlib import Path
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .cuccaro_gauge import DSPACE, SIMPLEX, ONES, six_pivots, span
 from .cuccaro_six_pivots import geometry, toffoli_layer, WIDTH, PATCH_Z, PATCH_X
 from .active_cut import block_labels

@@ -1,7 +1,7 @@
 from collections import Counter
 from itertools import product
 import unittest
-from .graded_carry_reentry import correction,gauge_rows
+from .graded_carry_reentry import correction, gauge_rows
 
 
 class GaugeReentry(unittest.TestCase):

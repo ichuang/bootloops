@@ -3,7 +3,7 @@ import argparse
 import json
 from pathlib import Path
 
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .protected_forward_three import LEVELS, overlap_circuit
 from .active_six_three import PATCHES
 from .protected_pair import gate_rows

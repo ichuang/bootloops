@@ -11,5 +11,5 @@ At each elementary location the oracle records projected masks of all exact term
 For the vulnerable degree-six outer sectors, the second calculation obtains the quadratic dual weight spectrum by appending one row and column to an alternating matrix: the new vector either lies in its row space or raises rank by two. It evaluates MacWilliams coefficients directly as products of two binomials. All shells through 16 marks are included, with an elementary bound on the probability of at least seventeen. The other grades use the more conservative distance-only bound. All level roundings are rational and upward.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.active_cut_pair_audit --verify tools/ftqc_compose/examples/active-cut-pair-audit.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.active_cut_pair_audit --verify tools/ftqc_experimental/compose/examples/active-cut-pair-audit.receipt.json
 ~~~

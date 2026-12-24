@@ -1,6 +1,6 @@
 """Carry transfer by exchanging a folded rail parity with an arbitrary binary port."""
 
-from .carry_rails import _stage_route
+from ftqc_gadgets.carry_rails import _stage_route
 from .rail_shift_tape import OLD, _apply, _bits, _occupied, _physical_operations, _swaps, geometry
 
 BINARY = 32

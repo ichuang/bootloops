@@ -11,6 +11,6 @@ For the two highest forward stages, name the inputs A,B and the target C; the ne
 Tests exhaust every input and command for widths three through six, including scratch restoration, and reject removal of a public carry initialization or reverse gate. The receipt checks the sixteen local truth-table rows, the actual wire labels and common gate order at width 512, and full-width basis inputs including wraparound and alternating commands.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_cuccaro_public_frame
-PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_public_frame --verify tools/ftqc_compose/examples/cuccaro-public-frame-512.receipt.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_cuccaro_public_frame
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.cuccaro_public_frame --verify tools/ftqc_experimental/compose/examples/cuccaro-public-frame-512.receipt.json
 ~~~

@@ -11,7 +11,7 @@ For each extracted output X or Z, propagate an enclosing Pauli span backwards. C
 The independent test expands the physical root circuit on every input and reconstructs the signed compression of the surface strings. It measures all 128 command/sector cone counts, and detects a conditional phase, failed scratch cleanup and a reversed CNOT. [Independent check](four_root_audit.py)
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_four_root_audit
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_four_root_audit
 ~~~
 
 ## Sixteen full-register commands with independently encoded input bits
@@ -23,6 +23,6 @@ Consider first the ideal circuit. Each output bit equals the corresponding input
 For a noise bound in the *input* code, fix the mathematical correction that transports the ordinary product recovery to the output by conjugation with the ideal physical unitary on data and retained scratch. The cold preparation happens before any operation on the meter and can be represented by an initial zero and a local preparation fault. The recovery restores the ideal scratch as well. On the noiseless encoded image this correction is the identity. It is followed by the gauge extraction above, so the physical circuit supplies every output label. For an input logical observable, propagate its terms **forward** from the surface string and count locations intersecting its transported support just after the gate. A Pauli fault at any other location commutes with that observable in the input frame. This also holds for products of errors transported to the common frame. On the 508 held wires the chosen row or column sees at most three opportunities per tick. For L opportunities the probability of any fault is bounded by 1−(1−p)^L. Distinct coordinate cells have independent location sets. The usual minimum-weight RM recursion bounds each sector of the product code at the input frame. Union over all 1,024 bit/sector pairs gives the receipt. There is one external recovery and no postselection.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_four_root --verify tools/ftqc_compose/examples/cuccaro-four-root-512.receipt.json
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_four_root_input_audit
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.cuccaro_four_root --verify tools/ftqc_experimental/compose/examples/cuccaro-four-root-512.receipt.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_four_root_input_audit
 ~~~

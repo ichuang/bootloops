@@ -15,8 +15,8 @@ import json
 import unittest
 
 from ftqc_codes.codes import golay
-from ftqc_gadgets.bch_fetch_tape import fetch_tape
-from ftqc_gadgets.bch_writeback import writeback_tape
+from ftqc_experimental.gadgets.bch_fetch_tape import fetch_tape
+from ftqc_experimental.gadgets.bch_writeback import writeback_tape
 
 
 def injected_cones(ticks, cut, width):
@@ -143,7 +143,7 @@ class PackedTransportReplay(unittest.TestCase):
         self.assertEqual(independent_spectrum(),((7,253),(11,1288),(15,506),(23,1)))
 
     def test_complete_receipt(self):
-        path = Path(__file__).resolve().parent.parent/'ftqc_compose'/'examples'
+        path = Path(__file__).resolve().parents[2]/'ftqc_compose'/'examples'
         spec = json.loads((path/'packed-writeback-512.json').read_text())
         self.assertEqual((spec['width'],spec['golay_levels'],spec['cuts'],Fraction(spec['p'])),
                          (512,3,[41,38],Fraction(1,10000)))

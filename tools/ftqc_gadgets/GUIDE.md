@@ -591,18 +591,18 @@ Run `python3 -m ftqc_gadgets installed-action spec.json` to verify a physical un
 
 ## Arithmetic handoffs
 
-The [carry tape](CARRY_TAPE.md) checks the two ideal arithmetic maps and the occupied grid locations. The [rail implementation](CARRY_RAILS.md) checks the same maps on a one-excitation register. The [Bell transfer](GRADED_TELEPORT.md) lowers the polynomial degree using encoded quantum resources.
+The [carry tape](../ftqc_experimental/gadgets/CARRY_TAPE.md) checks the two ideal arithmetic maps and the occupied grid locations. The [rail implementation](CARRY_RAILS.md) checks the same maps on a one-excitation register. The [Bell transfer](../ftqc_experimental/gadgets/GRADED_TELEPORT.md) lowers the polynomial degree using encoded quantum resources.
 
-The [folded exchange](FOLDED_RAIL_SHIFT.md) and [Fourier-borrow transfer](RAIL_SHIFT_TAPE.md) route the carry between two independent input banks.
+The [folded exchange](../ftqc_experimental/gadgets/FOLDED_RAIL_SHIFT.md) and [Fourier-borrow transfer](../ftqc_experimental/gadgets/RAIL_SHIFT_TAPE.md) route the carry between two independent input banks.
 
-The [BCH fetch](BCH_FETCH_TAPE.md) and [selective writeback](BCH_WRITEBACK.md) check the physical maps on the receiving window and packed memory. The [CRT router](CRT_ROTATION.md) emits and verifies occupied elementary schedules for cyclic digit shifts.
+The [BCH fetch](../ftqc_experimental/gadgets/BCH_FETCH_TAPE.md) and [selective writeback](../ftqc_experimental/gadgets/BCH_WRITEBACK.md) check the physical maps on the receiving window and packed memory. The [CRT router](../ftqc_experimental/gadgets/CRT_ROTATION.md) emits and verifies occupied elementary schedules for cyclic digit shifts.
 
-The [45-tick BCH writeback](BCH_FUSED.md) fuses the fetch and update. A [fourth-carry test](packed_fourth.md) identifies the non-Clifford operation and a single-fault limit of exposing its target. [Two-pass cyclic meshes](CYCLIC_MESH.md) route protected polynomial digits on the square lattice.
+The [45-tick BCH writeback](../ftqc_experimental/gadgets/BCH_FUSED.md) fuses the fetch and update. A [fourth-carry test](../ftqc_experimental/gadgets/packed_fourth.md) identifies the non-Clifford operation and a single-fault limit of exposing its target. [Two-pass cyclic meshes](CYCLIC_MESH.md) route protected polynomial digits on the square lattice.
 
-The [four-carry receiving window](PACKED_FOUR_WINDOW.md) gives the square-grid
+The [four-carry receiving window](../ftqc_experimental/gadgets/PACKED_FOUR_WINDOW.md) gives the square-grid
 circuit and raw signed verification of four forward carries with a packed x₃
 sum; its decoder and error bound are in
-[`ftqc_compose`](../ftqc_compose/PACKED_FOUR_WINDOW.md).
+[`ftqc_compose`](../ftqc_experimental/compose/PACKED_FOUR_WINDOW.md).
 
 ## What runs publicly
 

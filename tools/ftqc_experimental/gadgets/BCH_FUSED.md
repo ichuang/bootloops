@@ -20,7 +20,7 @@ the resulting memory map P and the addressed support A, the transported
 operators satisfy P X(A) P† = X(b) and P Z(A) P† = Z(b) at receiver site b.
 Both identities are compatible because A has odd weight. The same support
 has the required X and Z pairing with every slot of the packed code.
-[BCH addressing](../ftqc_codes/BCH_ADDRESS.md).
+[BCH addressing](../../ftqc_codes/BCH_ADDRESS.md).
 
 In parallel, the old rail permutations compute the first two carries. In
 each Fourier branch the receiver folds all rails satisfying d XOR k = 1
@@ -90,7 +90,7 @@ must be nonpositive. Markov's inequality and independence of their
 mark envelopes give probability at most b^w. Summing over the full QR
 odd weight enumerator bounds each component's error. The enumeration
 includes 4,324 words of weight 11 and 2²³ odd words in total.
-[Golay margin proof](../ftqc_decoders/TRANSPORTED_GOLAY.md).
+[Golay margin proof](../decoders/TRANSPORTED_GOLAY.md).
 
 A final union bound covers all 256 active estimates and both sectors of
 each of the 1,984 idle memory sites. Each idle site takes 45 noisy idles
@@ -106,8 +106,8 @@ evidence for every public setting.
 
 ```sh
 export PYTHONPATH=tools
-python3 -m unittest ftqc_gadgets.test_bch_fused ftqc_decoders.test_character_basis
-python3 -m ftqc_gadgets.bch_fused --verify tools/ftqc_gadgets/examples/bch-fused-512.receipt.json
+python3 -m unittest ftqc_experimental.gadgets.test_bch_fused ftqc_experimental.decoders.test_character_basis
+python3 -m ftqc_experimental.gadgets.bch_fused --verify tools/ftqc_experimental/gadgets/examples/bch-fused-512.receipt.json
 ```
 
 The [receipt](examples/bch-fused-512.receipt.json) gives every mask and the

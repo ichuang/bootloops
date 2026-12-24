@@ -2,7 +2,7 @@
 
 **Arithmetic competition.** Use the [quantum channel gate](ftqc_uncompute/GUIDE.md), [native carry example](ftqc_compose/RUNWAY_ADDER.md) and [organizer registry guide](ftqc/GUIDE.md) for the scoped arithmetic pilot. The public entry point and signed rules live in QMITcode/FTQC_Certificates, season1.
 
-The [ordinary-patch carry recipe](ftqc_compose/GRID_CARRY_REPAIR.md) compiles standard encoded arithmetic and supplies an independently checkable lower error bound from live storage.
+The [ordinary-patch carry recipe](ftqc_experimental/compose/GRID_CARRY_REPAIR.md) compiles standard encoded arithmetic and supplies an independently checkable lower error bound from live storage.
 
 Eight core packages, `ftqc_codes`, `ftqc_faults`, `ftqc_extractors`,
 `ftqc_gadgets`, `ftqc_decoders`, `ftqc_compose`, `ftqc_magic` and
@@ -691,8 +691,8 @@ wrong bit, but the pair union bound charges every pair and gives about
 The arithmetic case studies of `ftqc_compose` (512-bit Cuccaro, CRT, runway
 and polynomial-digit adders, protected carries, packed fetch and writeback)
 are indexed in the [compose README](ftqc_compose/README.md), starting from
-the [two-stage carry comparison](ftqc_compose/CARRY_HANDOFF.md). The
-[Golay carry installation](ftqc_compose/GOLAY_CARRY_REPAIR.md) binds logical
+the [two-stage carry comparison](ftqc_experimental/compose/CARRY_HANDOFF.md). The
+[Golay carry installation](ftqc_experimental/compose/GOLAY_CARRY_REPAIR.md) binds logical
 ports to an all-to-all physical tape and gives a quantitative obstruction
 from noisy concentrated parity.
 
@@ -1456,8 +1456,8 @@ in separate environments with `PYTHONPATH` unset, so that the BootLoops
 ```sh
 env -u PYTHONPATH "$QEC_PYTHON" tools/ftqc_codes/producers/discover_actions.py qldpc steane "$out/qldpc" --gates H
 env -u PYTHONPATH "$QEC_PYTHON" tools/ftqc_codes/producers/discover_actions.py autqec "$ex/five_qubit.stabilizer.json" "$out/autqec"
-env -u PYTHONPATH "$QEC_PYTHON" tools/ftqc_compose/compare_autdec.py
-env -u PYTHONPATH "$BICYCLE_PYTHON" tools/ftqc_compose/compare_bicycle_compiler.py --table "$out/table_gross.dat"
+env -u PYTHONPATH "$QEC_PYTHON" tools/ftqc_experimental/compose/compare_autdec.py
+env -u PYTHONPATH "$BICYCLE_PYTHON" tools/ftqc_experimental/compose/compare_bicycle_compiler.py --table "$out/table_gross.dat"
 ```
 
 These compare action discovery with [qLDPC](https://github.com/qLDPCOrg/qLDPC)

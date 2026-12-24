@@ -3,7 +3,7 @@ from itertools import product
 
 from .bch_fused import _HORIZONTAL, _VERTICAL
 from .rail_shift_tape import _occupied, _physical_operations
-from ftqc_uncompute.rail_shift import _pass_stage
+from ftqc_experimental.uncompute.rail_shift import _pass_stage
 
 RAILS = 256
 LEFT, RIGHT = 256,272
@@ -183,7 +183,7 @@ def verify_window(bits,tape,compact=False,prepared=False):
 
 def verify_window_compiler(width,bits):
     """Reconcile eight receiver label bits with the first four actual compiler operations."""
-    from ftqc_uncompute.carry_workload import constant_adder
+    from ftqc_experimental.uncompute.carry_workload import constant_adder
 
     if type(width) is not int or not 6 <= width <= 512:
         raise ValueError('the fourth compiler carry needs six or more bits')

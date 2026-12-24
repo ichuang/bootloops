@@ -23,6 +23,6 @@ The receipt rounds the bracketed availability down at every iteration using inte
 From the BootLoops root run
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.active_six --verify tools/ftqc_compose/examples/active-six.receipt.json
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_active_six
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.active_six --verify tools/ftqc_experimental/compose/examples/active-six.receipt.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_active_six
 ~~~

@@ -1,12 +1,12 @@
 # A fourth forward carry on the packed BCH layout
 
-The restored receiver stores the first five label bits in computational order and the third forward-carry target in the Fourier basis of its sixth label bit. The independent binary borrower holds x₄. The fourth forward-carry target (wire 515 at width 512) occupies slot 508 of the same BCH block as x₃. This construction implements the fourth carry on these ports, preserves its two controls, and returns the same encoding. It applies after the [three-carry prefix](../ftqc_compose/PACKED_FETCH.md), including after the existing [x₃ sum writeback](BCH_WRITEBACK.md) when that update is scheduled. Its noiseless circuit is exact. A single elementary fault can flip its packed output with trivial syndrome, so this particular circuit cannot meet the stated error budget.
+The restored receiver stores the first five label bits in computational order and the third forward-carry target in the Fourier basis of its sixth label bit. The independent binary borrower holds x₄. The fourth forward-carry target (wire 515 at width 512) occupies slot 508 of the same BCH block as x₃. This construction implements the fourth carry on these ports, preserves its two controls, and returns the same encoding. It applies after the [three-carry prefix](../compose/PACKED_FETCH.md), including after the existing [x₃ sum writeback](BCH_WRITEBACK.md) when that update is scheduled. Its noiseless circuit is exact. A single elementary fault can flip its packed output with trivial syndrome, so this particular circuit cannot meet the stated error budget.
 
 The earlier packed fetch proves a three-carry operation, the writeback implements a Clifford update, and the five-site [carry circuit](CARRY_TAPE.md) supplies an exact native Toffoli synthesis. A fourth carry also needs to use the Fourier label as a *control* and act on a distinct, named packed target. The new construction composes the native Toffoli synthesis with these operations. From the BootLoops root run
 
 ```sh
-PYTHONPATH=tools python3 -m unittest ftqc_gadgets.test_packed_fourth
-PYTHONPATH=tools python3 -m ftqc_gadgets.packed_fourth
+PYTHONPATH=tools python3 -m unittest ftqc_experimental.gadgets.test_packed_fourth
+PYTHONPATH=tools python3 -m ftqc_experimental.gadgets.packed_fourth
 ```
 
 ### Isolating physical ports without a recovery

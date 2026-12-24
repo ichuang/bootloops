@@ -1,7 +1,7 @@
 """Physical fetch from 63 BCH coordinates into a bank that contains no input x3."""
 
 from .rail_shift_tape import _bits, _occupied, _physical_operations, _swaps
-from ftqc_uncompute.rail_shift import _pass_stage
+from ftqc_experimental.uncompute.rail_shift import _pass_stage
 
 RAILS = 64
 BORROWER = 64

@@ -4,7 +4,7 @@ from fractions import Fraction
 import json
 from pathlib import Path
 
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .cuccaro_measured_eval import report as evaluated
 from .cuccaro_share_memory import report as stored
 from .share_channel_audit import verify

@@ -7,6 +7,7 @@ from importlib import import_module
 from .hooks import provide
 
 PROVIDERS = {
+    "experiment_study": ("ftqc_experimental.studies", "run"),
     "verify_receipt": ("ftqc.verify", "verify_receipt"),
     "compose_receipt": ("ftqc_compose.__main__", "receipt"),
     "algorithm_cert_result": ("ftqc_compose.algorithm_cert", "algorithm_cert_result"),

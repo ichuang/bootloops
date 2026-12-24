@@ -35,6 +35,6 @@ remove the exchange, conditional phase and return circuit, and attempt an
 illegal gate on the old bank during the third carry.
 
 From the BootLoops root run
-`PYTHONPATH=tools python3 -m unittest ftqc_gadgets.test_folded_rail_shift`.
-The [decoder proof](../ftqc_decoders/RAIL_SHIFT_BOUND.md) supplies the
+`PYTHONPATH=tools python3 -m unittest ftqc_experimental.gadgets.test_folded_rail_shift`.
+The [decoder proof](../decoders/RAIL_SHIFT_BOUND.md) supplies the
 separate all-orders noise bound for this circuit.

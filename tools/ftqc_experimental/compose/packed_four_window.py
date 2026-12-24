@@ -6,16 +6,23 @@ from itertools import product
 
 from ftqc_codes import gf2
 from ftqc_codes.bch_address import bch_address, bch_basis, check_read_support
-from ftqc_decoders.character_basis import select_characters
-from ftqc_decoders.window_margin import batch_cones, check_data_basis, window_sector_upper
-from ftqc_gadgets.packed_four_window import (BORROWER, FIRST_MEMORY, LEFT, WIDTH, geometry,
-                                             prepared_window_tape, verify_prepared_window,
-                                             verify_window_compiler)
+from ftqc_experimental.decoders.character_basis import select_characters
+from ftqc_experimental.decoders.window_margin import batch_cones, check_data_basis, window_sector_upper
+from ftqc_experimental.gadgets.packed_four_window import (
+    BORROWER,
+    FIRST_MEMORY,
+    LEFT,
+    WIDTH,
+    geometry,
+    prepared_window_tape,
+    verify_prepared_window,
+    verify_window_compiler,
+)
 from ftqc.exact import sci
 
 
 def four_window_result():
-    from .__main__ import digest
+    from ftqc_compose.__main__ import digest
 
     address = bch_address()
     support = address["support"]

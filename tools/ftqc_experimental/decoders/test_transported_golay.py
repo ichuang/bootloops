@@ -5,8 +5,7 @@ from itertools import combinations
 from math import comb
 
 from ftqc_codes.codes import golay
-from .transported_golay import (_conditional_moments, _spectrum, coset_costs,
-                                sector_upper, transported_cones)
+from .transported_golay import _conditional_moments, _spectrum, coset_costs, sector_upper, transported_cones
 
 
 class TransportedDecoderTests(unittest.TestCase):

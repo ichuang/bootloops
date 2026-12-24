@@ -8,7 +8,7 @@ from math import isqrt, prod
 from pathlib import Path
 
 from ftqc_decoders.carry_bound import carry_sector_bound
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .cuccaro_memory import periodic_edges, signatures, walk_bound
 
 P = Fraction(1, 10000)

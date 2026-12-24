@@ -29,8 +29,8 @@ Take all logical input bits zero apart from B in a superposition. Let $U,L$ be t
 The independent finite check uses seven punctured positions. Both control words may have a varying coefficient, and their product contributes a quadratic. It evaluates all 64 logical inputs against an independent Boolean output formula. It then compares their complete quantum columns, represented by equal positive coefficients on distinct computational terms. The target gauge support is the same zero column for every logical input. The compatible example covers 524,288 terms. Removing one generator from the fourth wire gives another 262,144 terms and exact overlap $1/2$ before the joint correction. The tests also omit the physical reverse Toffoli and omit the mixed gauge correction to ensure the audit detects both defects.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.reverse_shared_audit --verify
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_reverse_shared_audit
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.reverse_shared_audit --verify
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_reverse_shared_audit
 ~~~
 
 ## A top register with smaller input grade
@@ -50,7 +50,7 @@ The noise audit takes the literal gate tape and input grades as its specificatio
 Both full-bank fractions and all 72 singleton, pair and triple counts across the two schedules match the production receipts. Applying the same 33-tick screen at the *previous* 26-tick circuit's six archived grades instead saturates at one in four sectors (A phase, B phase, D phase and F bit). This leaves the original grades unresolved.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m ftqc_compose.reverse_shared_noise_audit --verify tools/ftqc_compose/examples/protected-reverse-six.receipt.json
-PYTHONPATH=tools python3 -B -m ftqc_compose.reverse_shared_noise_audit --sum --verify tools/ftqc_compose/examples/protected-reverse-seven.receipt.json
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_reverse_shared_noise_audit
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.reverse_shared_noise_audit --verify tools/ftqc_experimental/compose/examples/protected-reverse-six.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.reverse_shared_noise_audit --sum --verify tools/ftqc_experimental/compose/examples/protected-reverse-seven.receipt.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_reverse_shared_noise_audit
 ~~~

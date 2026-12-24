@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ftqc_codes.polynomial_digit import physical_shift, polynomial_digit, verify_translation
 from .crt_audit import _encoded
-from .cyclic_mesh import mesh_layout, mesh_route, verify_mesh
+from ftqc_gadgets.cyclic_mesh import mesh_layout, mesh_route, verify_mesh
 
 
 def audit_primes(width, padding_bits, first_prime):

@@ -19,7 +19,7 @@ Each distance-29 patch uses 841 data and 840 cold check meters on a nearest-neig
 Use the parameterized report for the intended middle duration. Its scope includes the memory and the two physical classical-share endpoints. The middle evaluator and any additional routing or storage on its own wires add their own cost and failure probabilities.
 
 ~~~sh
-PYTHONPATH=tools python3 -B -m unittest ftqc_compose.test_cuccaro_share_memory
-PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_share_memory --verify tools/ftqc_compose/examples/cuccaro-share-memory-512.receipt.json
-PYTHONPATH=tools python3 -B -m ftqc_compose.cuccaro_share_memory --shares 3 --verify tools/ftqc_compose/examples/cuccaro-three-share-memory-512.receipt.json
+PYTHONPATH=tools python3 -B -m unittest ftqc_experimental.compose.test_cuccaro_share_memory
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.cuccaro_share_memory --verify tools/ftqc_experimental/compose/examples/cuccaro-share-memory-512.receipt.json
+PYTHONPATH=tools python3 -B -m ftqc_experimental.compose.cuccaro_share_memory --shares 3 --verify tools/ftqc_experimental/compose/examples/cuccaro-three-share-memory-512.receipt.json
 ~~~

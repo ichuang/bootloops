@@ -32,6 +32,6 @@ From the BootLoops root run
 
 ~~~sh
 export PYTHONPATH=tools
-python3 -B -m unittest ftqc_compose.test_cuccaro_six_pivots
-python3 -B -m ftqc_compose.cuccaro_six_pivots --verify tools/ftqc_compose/examples/cuccaro-six-pivots.receipt.json
+python3 -B -m unittest ftqc_experimental.compose.test_cuccaro_six_pivots
+python3 -B -m ftqc_experimental.compose.cuccaro_six_pivots --verify tools/ftqc_experimental/compose/examples/cuccaro-six-pivots.receipt.json
 ~~~

@@ -34,6 +34,6 @@ From the BootLoops root run the following with the indicated research checkout. 
 
 ~~~sh
 export PYTHONPATH=tools
-python3 -B -m unittest ftqc_compose.test_cuccaro_control_tail
-python3 -B -m ftqc_compose.cuccaro_control_tail --research-root /path/to/RESEARCH-fault-tolerant-quantum-arithmetic-2026 --verify tools/ftqc_compose/examples/cuccaro-control-tail.receipt.json
+python3 -B -m unittest ftqc_experimental.compose.test_cuccaro_control_tail
+python3 -B -m ftqc_experimental.compose.cuccaro_control_tail --research-root /path/to/RESEARCH-fault-tolerant-quantum-arithmetic-2026 --verify tools/ftqc_experimental/compose/examples/cuccaro-control-tail.receipt.json
 ~~~

@@ -56,8 +56,10 @@ class ReversibleTests(unittest.TestCase):
         self.assertLessEqual(2*edges,2*3*len(choices))
 
     def test_archived(self):
-        root=Path(__file__).parent/"examples"
-        read=lambda n:json.loads((root/n).read_text())
-        result=reverse_screen(read("polynomial-adder-512.json"),read("polynomial-adder-512.receipt.json"))
+        folder = Path(__file__).parent/"examples"
+        core = Path(__file__).resolve().parents[2]/"ftqc_compose/examples"
+        def read(name, folder=folder):
+            return json.loads((folder/name).read_text())
+        result=reverse_screen(read("polynomial-adder-512.json",core),read("polynomial-adder-512.receipt.json",core))
         self.assertEqual(result, read("cuccaro-reverse-512.receipt.json"))
         self.assertEqual(result["product_lower"],37227796)

@@ -6,9 +6,9 @@ from math import isqrt
 from ftqc_codes.polynomial_digit import polynomial_digit, physical_shift, verify_translation
 from ftqc_decoders.polynomial_symbols import symbol_profile, digit_fault_bound
 from ftqc_gadgets.cyclic_mesh import mesh_layout, mesh_route, verify_mesh
-from ftqc_uncompute.crt_coset import verify_coset_layout, _dimensions
+from ftqc_experimental.uncompute.crt_coset import verify_coset_layout, _dimensions
 
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from ftqc.exact import probability
 from ftqc.exact import fields
 from ftqc.exact import sci

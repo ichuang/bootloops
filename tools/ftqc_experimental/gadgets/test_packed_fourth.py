@@ -2,8 +2,19 @@ import unittest
 from itertools import combinations, product
 from fractions import Fraction
 
-from .packed_fourth import (address_stars, diagnostic, fourth_core, fourth_slot, inner_step,
-                            local_route, memory_layout, physical_tick, routed_length, verify_core, witness)
+from .packed_fourth import (
+    address_stars,
+    diagnostic,
+    fourth_core,
+    fourth_slot,
+    inner_step,
+    local_route,
+    memory_layout,
+    physical_tick,
+    routed_length,
+    verify_core,
+    witness,
+)
 
 
 class FourthCarryTests(unittest.TestCase):

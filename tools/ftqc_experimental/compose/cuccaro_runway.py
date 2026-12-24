@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .cuccaro_midpoint import midpoint_screen
 from .cuccaro_reverse import reverse_screen
-from .runway_adder import certify
+from ftqc_compose.runway_adder import certify
 
 
 def comparison(old_spec,old_receipt,new_spec,new_receipt):

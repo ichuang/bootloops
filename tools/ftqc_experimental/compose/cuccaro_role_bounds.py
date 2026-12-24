@@ -8,7 +8,7 @@ from math import comb
 from pathlib import Path
 
 from ftqc_codes.codes import rotated_surface,rotated_boundaries
-from .cuccaro_gauge import SIMPLEX,DSPACE,ONES,span
+from .cuccaro_gauge import SIMPLEX, DSPACE, ONES, span
 
 
 def x_distance(space,logical):

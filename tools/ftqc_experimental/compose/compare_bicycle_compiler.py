@@ -13,7 +13,7 @@ def main():
     from qiskit.circuit.library import PauliProductRotationGate
     from qiskit.quantum_info import Pauli
 
-    sys.path.append(str(Path(__file__).resolve().parents[1]))
+    sys.path.append(str(Path(__file__).resolve().parents[2]))
     from ftqc_extractors.bicycle import mapping
     from ftqc_extractors.bicycle_ports import route
     from ftqc_magic.insitu import rm15_program

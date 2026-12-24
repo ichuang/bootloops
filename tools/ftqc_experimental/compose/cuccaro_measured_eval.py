@@ -5,7 +5,7 @@ import json
 from math import comb
 from pathlib import Path
 
-from .__main__ import digest
+from ftqc_compose.__main__ import digest
 from .cuccaro_public_frame import compile_addend
 from .surface_universal import path_ccz
 

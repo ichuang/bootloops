@@ -6,7 +6,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 
-from ftqc_uncompute.crt_coset import coset_plan
+from ftqc_experimental.uncompute.crt_coset import coset_plan
 from .crt_rotation import rotation_route, verify_rotation
 
 

@@ -1,8 +1,8 @@
 from itertools import product
 import unittest
 
-from ftqc_gadgets.rail_shift_tape import shift_tape
-from ftqc_uncompute.rail_shift import _ideal_cuts, verify_logical_shift, verify_workload_prefix
+from ftqc_experimental.gadgets.rail_shift_tape import shift_tape
+from ftqc_experimental.uncompute.rail_shift import _ideal_cuts, verify_logical_shift, verify_workload_prefix
 
 
 class RailShiftLogicTests(unittest.TestCase):
