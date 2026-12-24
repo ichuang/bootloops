@@ -149,7 +149,7 @@ class TestRSOverBB(unittest.TestCase):
 
     def test_zero_float_ast_in_compose_modules(self) -> None:
         root = Path(__file__).resolve().parent
-        for name in ("rs_over_bb.py", "rs_over_bb_gates.py", "rs_over_bb_bicycle.py", "lowering_audit.py"):
+        for name in ("rs_over_bb.py", "rs_over_bb_gates.py", "rs_over_bb_bicycle.py", "lowering_audit.py", "schedule_checks.py"):
             tree = ast.parse((root / name).read_text(encoding="utf-8"), filename=name)
             bad = [
                 n.lineno

@@ -50,6 +50,7 @@ class TestFTQCProvenanceAndZeroFloat(unittest.TestCase):
         self.assertIn("package_source_sha256", p1)
         self.assertEqual(len(p1["package_source_sha256"]), 64)
         self.assertIn("ftqc_codes", p1["dependency_source_sha256"])
+        self.assertIn("ftqc", p1["dependency_source_sha256"])  # ftqc.exact does the rounding
         txt = json.dumps(p1)
         self.assertNotIn("/Users/", txt)
         self.assertNotIn("/home/", txt)

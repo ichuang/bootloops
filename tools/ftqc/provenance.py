@@ -174,7 +174,8 @@ def bootloops_provenance(
     """Build deterministic BootLoops provenance metadata for any FTQC receipt."""
     ginfo = _git_info_for_root(str(REPO_ROOT))
     dep_hashes = {}
-    for dep in sorted(set(dependencies)):
+    # The base package holds the exact arithmetic every other package rounds with, so it is always hashed.
+    for dep in sorted(set(dependencies) | {"ftqc"} - {package}):
         sha = compute_package_source_sha256(dep)
         if sha:
             dep_hashes[dep] = sha

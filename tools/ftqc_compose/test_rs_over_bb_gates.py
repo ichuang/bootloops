@@ -68,7 +68,7 @@ class TestRSOverBBGates(unittest.TestCase):
 
     def test_p0_zero_float_ast_and_runtime_refusal(self) -> None:
         compose_dir = REPO_ROOT / "tools" / "ftqc_compose"
-        for fname in ("rs_over_bb_gates.py", "rs_over_bb.py", "lowering_audit.py"):
+        for fname in ("rs_over_bb_gates.py", "rs_over_bb.py", "lowering_audit.py", "schedule_checks.py"):
             tree = ast.parse((compose_dir / fname).read_text(encoding="utf-8"), filename=fname)
             bad = [
                 n.lineno
