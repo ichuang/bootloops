@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from ftqc import _forward
 from ftqc.provenance import TOOLS_ROOT, compute_package_source_sha256
@@ -63,6 +64,7 @@ class ForwardTest(unittest.TestCase):
 import sys
 sys.path.insert(0, {d!r})
 from ftqc import _forward
+_forward.install()
 _forward.TABLE["zz_old"] = "zz_new.part"
 try:
     import zz_old
