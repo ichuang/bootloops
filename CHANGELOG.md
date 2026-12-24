@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (feat/season0-bb288-ppmx-closure-2026-12-23)
+
+### Added
+- `tools/ftqc_decoders/accel/hybrid_card_decoder.cpp`: optional disordered-memory Relay-BP Stage 1 (`UHR_TELE_DMEM`, `UHR_TELE_PAR`, `UHR_TELE_S0_EARLY`, named presets `UHR_TELE_PRESET=dmem_relay_v1|dmem_relay_serial|dmem_relay_px1`) reconciling IBG1 card-local `telescope_decoder.cpp` (`861fb554`) and fixing the `early_s2a` short-circuit bug, plus bounded-window exact-cost Tesseract fallback (`UHR_HYBRID_WINDOW`, default `0` = off; defaults bit-identical to `81b79899`).
+- `tools/ftqc_decoders/relay_bp.py`: recorded frozen preset `PX1_DMEM_RELAY_PRESET` with SHA-256 and tuning provenance (`ANALYSIS-season0-bb288-ppmx-closure-2026-12-23`).
+- `tools/ftqc_decoders/test_tesseract_hybrid.py`: added preset, P5 windowed monotonicity, P6 two-window locality tests, and extended P9 single-defect mutation audit (`15/15` mutants killed); documented in `tools/ftqc_decoders/GUIDE.md`.
+
 ## Unreleased (feat/season0-HGP11-tesseract-hybrid-hgp-cards-2026-12-23)
 
 ### Changed
