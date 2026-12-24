@@ -14,6 +14,8 @@ Exit codes: 0 ok, 1 refusal (not a CSS code, receipt fails, legs disagree),
 2 usage or malformed spec.
 """
 import argparse
+import contextlib
+import io
 import json
 import os
 import sys
@@ -34,7 +36,7 @@ def _targets(items):
     return out
 
 
-def main(argv=None):
+def _parser():
     ap = argparse.ArgumentParser(prog="ftqc_codes", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -69,7 +71,69 @@ def main(argv=None):
     s.add_argument("spec")
     s.add_argument("-o", "--out")
     sub.add_parser("families")
-    a = ap.parse_args(argv)
+    return ap
+
+
+_LEGS = {"A", "B", "C", "D", "E", "G"}
+
+
+def _legs(text):
+    raw = [x.strip().upper() for x in text.split(",") if x.strip()]
+    legs = [] if raw == ["NONE"] else raw
+    if set(legs) - _LEGS:
+        raise codes.SpecError("--legs takes a subset of A,B,C,D,E,G or none")
+    return legs
+
+
+def _certify(code, a):
+    """The receipt that `certify` writes for this code and these arguments."""
+    legs, targets = _legs(a.legs), _targets(a.target)
+    rec = certify.build(code, targets, a.max_combos, legs)
+    if "D" in legs:
+        from . import bch
+        bch.run_leg(rec, code)
+    if "E" in legs:
+        from . import cuts
+        cuts.run_leg(rec, code)
+    if "G" in legs:
+        from . import orbit_minweight
+        orbit_minweight.run_leg(rec, code, targets=targets, max_nodes=a.max_combos)
+    if "B" in legs:
+        from . import sat
+        sat.run_leg(rec, code, targets, a.workdir, a.sat_timeout)
+    if "C" in legs:
+        from . import leangen
+        leangen.run_leg(rec, code, targets, a.workdir, a.lean_timeout)
+    return rec
+
+
+def exact_replay(receipt):
+    """Rebuild a receipt from its own code block and the `certify` command it records.
+
+    The code and the command are inputs, so they are copied, not checked.  Legs B and C record
+    how long a solver ran, so a receipt that used them cannot be rebuilt byte for byte."""
+    tool = receipt.get("tool")
+    argv = tool.get("argv") if isinstance(tool, dict) else None
+    if not isinstance(argv, list) or not all(isinstance(x, str) for x in argv) or argv[:1] != ["certify"]:
+        argv_used = ["certify", "-"]   # built through the Python interface: default settings
+    else:
+        argv_used = argv
+    try:
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            a = _parser().parse_args(argv_used)
+    except SystemExit:
+        raise certify.Refusal("the recorded command line is not a valid certify command") from None
+    timed = sorted({"B", "C"} & set(_legs(a.legs)))
+    if timed:
+        raise certify.Refusal(f"leg {', '.join(timed)} records solver times, so this receipt "
+                              "cannot be reproduced byte for byte; use --mode claim")
+    rec = _certify(codes.CSSCode.from_json(receipt["code"]), a)
+    rec["tool"]["argv"] = argv
+    return rec
+
+
+def main(argv=None):
+    a = _parser().parse_args(argv)
     try:
         if a.cmd == "families":
             for k, (_, doc) in sorted(codes.FAMILIES.items()):
@@ -177,28 +241,7 @@ def main(argv=None):
                 print("ok  ", line)
             print(certify.summary(rec))
             return 0
-        raw_legs = [x.strip().upper() for x in a.legs.split(",") if x.strip()]
-        legs = [] if raw_legs == ["NONE"] else raw_legs
-        if set(legs) - {"A", "B", "C", "D", "E", "G"}:
-            raise codes.SpecError("--legs takes a subset of A,B,C,D,E,G or none")
-        code = codes.load(a.spec)
-        targets = _targets(a.target)
-        rec = certify.build(code, targets, a.max_combos, legs)
-        if "D" in legs:
-            from . import bch
-            bch.run_leg(rec, code)
-        if "E" in legs:
-            from . import cuts
-            cuts.run_leg(rec, code)
-        if "G" in legs:
-            from . import orbit_minweight
-            orbit_minweight.run_leg(rec, code, targets=targets, max_nodes=a.max_combos)
-        if "B" in legs:
-            from . import sat
-            sat.run_leg(rec, code, targets, a.workdir, a.sat_timeout)
-        if "C" in legs:
-            from . import leangen
-            leangen.run_leg(rec, code, targets, a.workdir, a.lean_timeout)
+        rec = _certify(codes.load(a.spec), a)
         certify.verify(rec)
         for ev in rec["evidence"]:
             print(f"leg {ev['leg']} {ev['quantity']:7s} {ev['status']:8s} "

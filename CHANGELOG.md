@@ -29,10 +29,14 @@ No claim, schema name or verdict changed. Old imports keep working. Old file pat
 - `run_selftests.py` runs a battery that covers one part of a package. The entries for `ftqc_extractors/lpu` and for
   GeneCS (`genecs_synth`, now `ftqc_extractors/inblock/genecs`) had no folder of their own and were always skipped.
 
+- `ftqc verify --mode exact` rebuilds `ftqc_codes`, `ftqc_magic` and `ftqc_borrowed_id` receipts and prints `EXACT`
+  only if the canonical bytes are the same. Before, any receipt that passed the package's own verifier was called
+  `EXACT`, even with edited fields that the verifier does not read, such as `details` in a magic receipt. An `EXACT`
+  printed earlier for these three formats shows no more than `CLAIM-EQUIVALENT`. The `claim` and `sound` modes are
+  unchanged.
+
 ### Known, not changed
 - `ftqc_lppm.reference` `test_cge_uncompute` fails with `KeyError: 422` when the competition files are present.
-- `ftqc verify --mode exact` prints `EXACT` without a byte comparison for `ftqc_codes`, `ftqc_magic` and
-  `ftqc_borrowed_id` receipts.
 - `ftqc_extractors` refuses an `installed-hgp-adapter` receipt written at any other commit, because it compares a
   version stamp nested in the result.
 
