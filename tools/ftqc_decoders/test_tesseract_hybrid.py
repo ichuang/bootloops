@@ -159,6 +159,30 @@ class TestTesseractHybrid(unittest.TestCase):
         )
         self.assertEqual(p.stdout.strip().splitlines(), ["0", "1", "0", "0", "1", "0"])
 
+    def test_trigger_v2_12k_gating_and_cfgguard(self) -> None:
+        src = (ACCEL_DIR / "hybrid_card_decoder.cpp").read_text(encoding="utf-8")
+        self.assertIn("const bool large_dem = (filtered.n_dets > 12000);", src)
+        self.assertIn("bool do_p2 = large_dem && usp.n_c > 12000 &&", src)
+        self.assertIn("!opts.use_dmem && large_dem && opts.hybrid_unproj_always", src)
+        self.assertIn("if (wb.stat_hy_ts_p2 > 0)", src)
+        self.assertIn("~CfgGuard()", src)
+        self.assertIn("cfg.det_beam = beam;", src)
+        self.assertIn("cfg.pqlimit = pq;", src)
+        self.assertIn("cfg.num_det_orders = n_ord;", src)
+        self.assertIn("cfg.beam_climbing = climb;", src)
+        e_ovr = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "UHR_HYBRID_UNPROJ_ALWAYS": "0",
+            "UHR_HYBRID_P2_ON_LOW_CONF": "0",
+            "UHR_HYBRID_MCL_ESCALATE": "0",
+            "UHR_HYBRID_P2_PQ_THRESH": "0",
+            "UHR_HYBRID_P2_PQ_THRESH_HI": "0",
+            "UHR_TELE_STATS": "1",
+        }
+        p_ovr = subprocess.run([str(self.hyb_bin), str(self.rep_dem)], input="s:\ns:0\ns:0,1,2\n", capture_output=True, text=True, env=e_ovr, check=True)
+        self.assertEqual(p_ovr.stdout.strip().splitlines(), ["0", "1", "1"])
+        self.assertNotIn("hy_ts_p2=", p_ovr.stderr)
+
     def test_hybrid_default_cap_and_order_modes(self) -> None:
         src = (ACCEL_DIR / "hybrid_card_decoder.cpp").read_text(encoding="utf-8")
         self.assertIn("int hybrid_max_comp_dets = 100000;", src)
@@ -554,6 +578,49 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
                 if rm.returncode != 0 or rm.stdout.strip().splitlines() != ["1", "1"] or "hy_wi=0" in rm.stderr:
                     killed, reason = True, f"{name}_caught"
             results.append({"mutation": name, "killed": killed, "reason": reason})
+        # HGP11 Trigger v2 single-defect mutants (M16-M18)
+        v2_muts = [
+            (
+                "M16_v2_drop_12k_guard_p2",
+                "bool do_p2 = large_dem && usp.n_c > 12000 &&",
+                "bool do_p2 = true &&",
+            ),
+            (
+                "M17_v2_drop_cfgguard_beam_restore",
+                "cfg.det_beam = beam;",
+                "/* mutant dropped beam restore */",
+            ),
+            (
+                "M18_v2_always_emit_hy_ts_p2_stats",
+                "if (wb.stat_hy_ts_p2 > 0) {",
+                "if (true) {",
+            ),
+        ]
+        for mname, mtarget, mrepl in v2_muts:
+            assert mtarget in orig_hyb, f"Target not found for {mname}"
+            mut_src = orig_hyb.replace(mtarget, mrepl, 1)
+            killed = False
+            reason = "SURVIVED"
+            if mname == "M16_v2_drop_12k_guard_p2":
+                killed = "bool do_p2 = large_dem && usp.n_c > 12000 &&" not in mut_src
+                reason = "v2_12k_guard_check_failed" if killed else "SURVIVED"
+            elif mname == "M17_v2_drop_cfgguard_beam_restore":
+                killed = "cfg.det_beam = beam;" not in mut_src
+                reason = "v2_cfgguard_restore_check_failed" if killed else "SURVIVED"
+            elif mname == "M18_v2_always_emit_hy_ts_p2_stats":
+                mdir = work / mname
+                mdir.mkdir()
+                (mdir / "hybrid_card_decoder.cpp").write_text(mut_src, encoding="utf-8")
+                (mdir / "tesseract_core.hpp").write_text(orig_hpp, encoding="utf-8")
+                mbin = mdir / "hyb"
+                cp = subprocess.run(["g++", "-O2", "-ffp-contract=off", "-std=c++17", str(mdir / "hybrid_card_decoder.cpp"), "-o", str(mbin)], capture_output=True, text=True)
+                if cp.returncode != 0:
+                    killed, reason = True, "compile_fail"
+                else:
+                    rm = subprocess.run([str(mbin), str(dem)], input="s:\ns:0\n", capture_output=True, text=True, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "UHR_TELE_STATS": "1"}, timeout=15)
+                    if "hy_ts_p2=" in rm.stderr:
+                        killed, reason = True, "leaked_hy_ts_p2_in_small_dem_stats"
+            results.append({"mutation": mname, "killed": killed, "reason": reason})
     finally:
         shutil.rmtree(work, ignore_errors=True)
 

@@ -728,6 +728,8 @@ x86_64/arm64 determinism (`P5`). Controlled via environment variables `UHR_HYBRI
 `UHR_HYBRID_BEAM`, `UHR_HYBRID_PQLIMIT`, `UHR_HYBRID_ORDERS`, `UHR_HYBRID_SPARSIFY_K`,
 `UHR_HYBRID_MAX_DETS`, `UHR_HYBRID_QUANT_SCALE`, and `UHR_HYBRID_FORCE_ALL`.
 
+**Trigger v2 defaults (HGP11, strictly gated on `filtered.n_dets > 12000` / `usp.n_c > 12000`):** `M6` (`12000 < n_c <= 40000`) enables always-on unprojected rescue (guarded by `!opts.use_dmem` so `dmem_relay_*` presets remain invariant), `s0_legs=2`, `unproj_legs=0(8)`, `mcl_escalate=39` (`mcl_only_nonconv=1`), and Pass-2 `pq_thresh=1e6`, `beam=20`, `pq_limit=5e5`, `orders=16`, `beam_climbing=1`, `on_low_conf=1`. `Z6` (`n_c > 40000`) sets Pass-2 `pq_thresh_hi=1.75e6`, `beam_hi=22`, `pq_limit_hi=7e5`, `orders_hi=16` while keeping `mcl` and `unproj_legs` capped at `40000` detectors. `hy_ts_p2` is emitted in `TELE_STATS` only when non-zero; DEMs with `<= 12000` detectors remain bit-exact with `81b7989`.
+
 ## Modules
 
 Test modules and `__init__.py` files are not listed.
