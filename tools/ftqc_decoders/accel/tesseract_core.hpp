@@ -149,6 +149,17 @@ struct DetectorCostTuple {
     uint32_t detectors_count = 0;
 };
 
+struct StampedTuple {
+    uint32_t base_gen = 0;
+    uint32_t next_gen = 0;
+    uint32_t base_val = 0; // bits 0..29: detectors_count; bit 30: node_blocked; bit 31: iter_blocked
+    uint32_t next_cnt = 0;
+
+    static constexpr uint32_t CNT_MASK = 0x3fffffffU;
+    static constexpr uint32_t NODE_BLK = 0x40000000U;
+    static constexpr uint32_t ITER_BLK = 0x80000000U;
+};
+
 struct ErrorCost {
     double likelihood_cost = 0.0;
     double min_cost = 0.0;
@@ -202,7 +213,11 @@ public:
 
     std::vector<std::vector<int>> d2e;
     std::vector<std::vector<int>> edets;
+    std::vector<std::vector<int>> dneighbors;
     std::vector<std::vector<int>> eneighbors;
+    std::vector<uint8_t> eneighbors_ready;
+    std::vector<uint32_t> en_stamp;
+    uint32_t en_stamp_cur = 0;
     std::vector<ErrorCost> error_costs;
     std::vector<std::vector<size_t>> detector_orders;
 
@@ -221,8 +236,14 @@ public:
     std::vector<uint8_t> sparse_detector_fired;
     bool sparse_d2e_needs_full_rebuild = true;
 
-    // Reusable arena
+    // Reusable arena and generation-stamped search buffers (Opt A: bit-exact)
     std::vector<ErrorChainNode> error_chain_arena;
+    std::vector<StampedTuple> stamped_tuples;
+    uint32_t tuple_base_gen = 0;
+    uint32_t tuple_next_gen = 0;
+    std::vector<double> det_cost_cache;
+    std::vector<uint32_t> det_cost_gen;
+    uint32_t cur_cache_gen = 0;
 
     TesseractCore() = default;
 
@@ -238,39 +259,82 @@ public:
         error_to_orig.clear();
 
         if (config.merge_errors) {
-            struct Key {
-                std::vector<int> dets;
-                std::vector<int> obs;
-                bool operator<(const Key &o) const {
-                    if (dets != o.dets) return dets < o.dets;
-                    return obs < o.obs;
-                }
+            struct HashSlot {
+                uint64_t hash = 0;
+                uint32_t eid_plus1 = 0;
             };
-            std::map<Key, size_t> merged_idx;
+            auto hash_key = [](const std::vector<int> &dets, const std::vector<int> &obs) -> uint64_t {
+                uint64_t h = 0x517cc1b727220a95ULL ^ static_cast<uint64_t>(dets.size());
+                for (int d : dets) h = splitmix64(h ^ static_cast<uint64_t>(static_cast<uint32_t>(d)));
+                h = splitmix64(h ^ 0xffffffffffffffffULL ^ static_cast<uint64_t>(obs.size()));
+                for (int o : obs) h = splitmix64(h ^ static_cast<uint64_t>(static_cast<uint32_t>(o)));
+                return h;
+            };
+            size_t cap = 1024;
+            while (cap < raw_mechs.size() * 2 + 16) cap <<= 1;
+            std::vector<HashSlot> htab(cap);
+            size_t hmask = cap - 1;
+            size_t n_ins = 0;
+            auto rehash_htab = [&]() {
+                size_t ncap = cap << 1;
+                std::vector<HashSlot> ntab(ncap);
+                size_t nm = ncap - 1;
+                for (const auto &sl : htab) {
+                    if (!sl.eid_plus1) continue;
+                    size_t pos = static_cast<size_t>(sl.hash) & nm;
+                    while (ntab[pos].eid_plus1) pos = (pos + 1) & nm;
+                    ntab[pos] = sl;
+                }
+                htab.swap(ntab);
+                cap = ncap;
+                hmask = nm;
+            };
+            std::vector<int> kd, ko;
+            kd.reserve(16);
+            ko.reserve(16);
             for (size_t i = 0; i < raw_mechs.size(); ++i) {
                 double p = raw_mechs[i].probability;
                 if (!(p > 0.0 && p < 1.0)) continue;
-                Key k{raw_mechs[i].detectors, raw_mechs[i].observables};
-                std::sort(k.dets.begin(), k.dets.end());
-                k.dets.erase(std::unique(k.dets.begin(), k.dets.end()), k.dets.end());
-                std::sort(k.obs.begin(), k.obs.end());
-                k.obs.erase(std::unique(k.obs.begin(), k.obs.end()), k.obs.end());
-                if (k.dets.empty()) continue;
-
-                auto it = merged_idx.find(k);
-                if (it == merged_idx.end()) {
-                    size_t eid = errors.size();
-                    merged_idx.emplace(k, eid);
+                kd = raw_mechs[i].detectors;
+                if (kd.size() > 1) {
+                    std::sort(kd.begin(), kd.end());
+                    kd.erase(std::unique(kd.begin(), kd.end()), kd.end());
+                }
+                if (kd.empty()) continue;
+                ko = raw_mechs[i].observables;
+                if (ko.size() > 1) {
+                    std::sort(ko.begin(), ko.end());
+                    ko.erase(std::unique(ko.begin(), ko.end()), ko.end());
+                }
+                uint64_t h = hash_key(kd, ko);
+                if (n_ins * 2 >= cap) rehash_htab();
+                size_t pos = static_cast<size_t>(h) & hmask;
+                size_t eid = std::numeric_limits<size_t>::max();
+                while (htab[pos].eid_plus1) {
+                    if (htab[pos].hash == h) {
+                        size_t cand = static_cast<size_t>(htab[pos].eid_plus1 - 1);
+                        if (errors[cand].detectors == kd && errors[cand].observables == ko) {
+                            eid = cand;
+                            break;
+                        }
+                    }
+                    pos = (pos + 1) & hmask;
+                }
+                if (eid == std::numeric_limits<size_t>::max()) {
+                    size_t new_eid = errors.size();
+                    htab[pos] = {h, static_cast<uint32_t>(new_eid + 1)};
+                    ++n_ins;
                     Mechanism m;
                     m.probability = p;
-                    m.detectors = std::move(k.dets);
-                    m.observables = std::move(k.obs);
+                    m.detectors = std::move(kd);
+                    m.observables = std::move(ko);
+                    kd.clear();
+                    ko.clear();
                     m.orig_index = i;
                     errors.push_back(std::move(m));
                     error_to_orig.push_back(i);
-                    orig_to_error[i] = eid;
+                    orig_to_error[i] = new_eid;
                 } else {
-                    size_t eid = it->second;
                     double p1 = errors[eid].probability;
                     errors[eid].probability = p1 * (1.0 - p) + p * (1.0 - p1);
                     orig_to_error[i] = eid;
@@ -325,31 +389,33 @@ public:
             });
         }
 
-        // 3. Build eneighbors (Opt 1) using compact flat bitset — fast & zero Boost!
-        eneighbors.assign(num_errors, {});
+        // 3. Opt C: build compact per-detector dneighbors once; lazily materialize eneighbors[ei] on demand
+        dneighbors.assign(num_detectors, {});
         {
             std::vector<uint32_t> stamp(num_detectors, 0);
             uint32_t cur = 0;
-            for (size_t ei = 0; ei < num_errors; ++ei) {
+            for (size_t d = 0; d < num_detectors; ++d) {
                 if (++cur == 0) {
                     std::fill(stamp.begin(), stamp.end(), 0);
                     cur = 1;
                 }
-                for (int d : edets[ei]) stamp[d] = cur;
-                auto &nb = eneighbors[ei];
-                for (int d : edets[ei]) {
-                    for (int oei : d2e[d]) {
-                        for (int od : edets[oei]) {
-                            if (stamp[od] != cur) {
-                                stamp[od] = cur;
-                                nb.push_back(od);
-                            }
+                stamp[d] = cur;
+                auto &nb = dneighbors[d];
+                for (int oei : d2e[d]) {
+                    for (int od : edets[oei]) {
+                        if (stamp[od] != cur) {
+                            stamp[od] = cur;
+                            nb.push_back(od);
                         }
                     }
                 }
                 std::sort(nb.begin(), nb.end());
             }
         }
+        eneighbors.assign(num_errors, {});
+        eneighbors_ready.assign(num_errors, 0);
+        en_stamp.assign(num_detectors, 0);
+        en_stamp_cur = 0;
 
         // 4. Sparsification structures (PR #352)
         if (config.sparsify_errors) {
@@ -378,6 +444,14 @@ public:
 
         // 5. Build deterministic detector orderings
         build_detector_orders();
+
+        // 6. Allocate generation-stamped reusable buffers (Opt A)
+        stamped_tuples.assign(num_errors, StampedTuple{});
+        tuple_base_gen = 0;
+        tuple_next_gen = 0;
+        det_cost_cache.assign(num_detectors, 0.0);
+        det_cost_gen.assign(num_detectors, 0);
+        cur_cache_gen = 0;
     }
 
     CoreDecodeResult decode(const std::vector<int> &detections, double upper_bound = INF_COST) {
@@ -464,23 +538,7 @@ private:
         size_t n_ord = std::max<size_t>(1, config.num_det_orders);
         detector_orders.reserve(n_ord);
 
-        std::vector<std::vector<size_t>> adj;
-        if (config.order_method == DetOrderMethod::BFS) {
-            adj.assign(num_detectors, {});
-            for (size_t ei = 0; ei < num_errors; ++ei) {
-                const auto &ds = edets[ei];
-                for (size_t i = 0; i < ds.size(); ++i) {
-                    for (size_t j = i + 1; j < ds.size(); ++j) {
-                        adj[ds[i]].push_back(static_cast<size_t>(ds[j]));
-                        adj[ds[j]].push_back(static_cast<size_t>(ds[i]));
-                    }
-                }
-            }
-            for (auto &v : adj) {
-                std::sort(v.begin(), v.end());
-                v.erase(std::unique(v.begin(), v.end()), v.end());
-            }
-        }
+        // Opt C: BFS reuses prebuilt sorted, deduplicated dneighbors directly (zero extra RAM copy).
 
         for (size_t oi = 0; oi < n_ord; ++oi) {
             std::vector<size_t> ord;
@@ -519,13 +577,14 @@ private:
                     while (!q.empty()) {
                         size_t cur = q.front();
                         q.pop();
-                        auto nb = adj[cur];
+                        auto nb = dneighbors[cur];
                         // Deterministic Fisher-Yates shuffle
                         for (size_t i = nb.size(); i > 1; --i) {
                             size_t j = rng.next_index(i);
                             std::swap(nb[i - 1], nb[j]);
                         }
-                        for (size_t nxt : nb) {
+                        for (int nxt_i : nb) {
+                            size_t nxt = static_cast<size_t>(nxt_i);
                             if (!vis[nxt]) {
                                 mark(nxt);
                                 q.push(nxt);
@@ -572,6 +631,125 @@ private:
             int min_d = node.min_detector;
             for (int oei : active_d2e[static_cast<size_t>(min_d)]) {
                 tuples[oei].error_blocked = 1;
+                if (oei == ei) break;
+            }
+            for (int d : edets[ei]) {
+                detectors.flip(static_cast<size_t>(d));
+            }
+            w = node.parent_idx;
+        }
+    }
+
+    inline void ensure_base(size_t ei) {
+        auto &st = stamped_tuples[ei];
+        if (st.base_gen != tuple_base_gen) {
+            st.base_gen = tuple_base_gen;
+            st.base_val = 0U;
+        }
+    }
+
+    inline void bump_tuple_base_gen() {
+        if (++tuple_base_gen == 0U) {
+            for (auto &st : stamped_tuples) st.base_gen = 0U;
+            tuple_base_gen = 1U;
+        }
+    }
+
+    inline void bump_tuple_next_gen() {
+        if (++tuple_next_gen == 0U) {
+            for (auto &st : stamped_tuples) st.next_gen = 0U;
+            tuple_next_gen = 1U;
+        }
+    }
+
+    inline const std::vector<int> &get_eneighbors(size_t ei) {
+        if (!eneighbors_ready[ei]) {
+            if (++en_stamp_cur == 0U) {
+                std::fill(en_stamp.begin(), en_stamp.end(), 0U);
+                en_stamp_cur = 1U;
+            }
+            for (int d : edets[ei]) en_stamp[static_cast<size_t>(d)] = en_stamp_cur;
+            auto &nb = eneighbors[ei];
+            for (int d : edets[ei]) {
+                for (int od : dneighbors[static_cast<size_t>(d)]) {
+                    if (en_stamp[od] != en_stamp_cur) {
+                        en_stamp[od] = en_stamp_cur;
+                        nb.push_back(od);
+                    }
+                }
+            }
+            std::sort(nb.begin(), nb.end());
+            eneighbors_ready[ei] = 1;
+        }
+        return eneighbors[ei];
+    }
+
+    inline void bump_cache_gen() {
+        if (++cur_cache_gen == 0U) {
+            std::fill(det_cost_gen.begin(), det_cost_gen.end(), 0U);
+            cur_cache_gen = 1U;
+        }
+    }
+
+    inline double get_detcost_base(size_t d, const std::vector<std::vector<int>> &active_d2e) const {
+        double min_cost = INF_COST;
+        uint32_t min_cnt = std::numeric_limits<uint32_t>::max();
+        const uint32_t bg = tuple_base_gen;
+        for (int ei : active_d2e[d]) {
+            const ErrorCost &ec = error_costs[ei];
+            if (ec.likelihood_cost * static_cast<double>(min_cnt) >=
+                min_cost * static_cast<double>(ec.num_detectors)) {
+                break;
+            }
+            const StampedTuple &st = stamped_tuples[ei];
+            if (st.base_gen != bg) continue; // blocked=0, count=0 -> never improves finite min
+            if (!(st.base_val & StampedTuple::NODE_BLK)) {
+                uint32_t cnt = st.base_val & StampedTuple::CNT_MASK;
+                double c = ec.likelihood_cost;
+                if (c * static_cast<double>(min_cnt) < min_cost * static_cast<double>(cnt)) {
+                    min_cost = c;
+                    min_cnt = cnt;
+                }
+            }
+        }
+        return (min_cost / static_cast<double>(min_cnt)) + config.det_penalty;
+    }
+
+    inline double get_detcost_next(size_t d, const std::vector<std::vector<int>> &active_d2e) const {
+        double min_cost = INF_COST;
+        uint32_t min_cnt = std::numeric_limits<uint32_t>::max();
+        const uint32_t bg = tuple_base_gen;
+        const uint32_t ng = tuple_next_gen;
+        for (int ei : active_d2e[d]) {
+            const ErrorCost &ec = error_costs[ei];
+            if (ec.likelihood_cost * static_cast<double>(min_cnt) >=
+                min_cost * static_cast<double>(ec.num_detectors)) {
+                break;
+            }
+            const StampedTuple &st = stamped_tuples[ei];
+            uint32_t bv = (st.base_gen == bg) ? st.base_val : 0U;
+            if (!(bv & (StampedTuple::NODE_BLK | StampedTuple::ITER_BLK))) {
+                uint32_t cnt = (st.next_gen == ng) ? st.next_cnt : (bv & StampedTuple::CNT_MASK);
+                double c = ec.likelihood_cost;
+                if (c * static_cast<double>(min_cnt) < min_cost * static_cast<double>(cnt)) {
+                    min_cost = c;
+                    min_cnt = cnt;
+                }
+            }
+        }
+        return (min_cost / static_cast<double>(min_cnt)) + config.det_penalty;
+    }
+
+    void flip_detectors_and_block_errors_stamped(int64_t chain_idx, DynBitset &detectors,
+                                                 const std::vector<std::vector<int>> &active_d2e) {
+        int64_t w = chain_idx;
+        while (w != -1) {
+            const auto &node = error_chain_arena[static_cast<size_t>(w)];
+            int ei = node.error_index;
+            int min_d = node.min_detector;
+            for (int oei : active_d2e[static_cast<size_t>(min_d)]) {
+                ensure_base(static_cast<size_t>(oei));
+                stamped_tuples[oei].base_val |= StampedTuple::NODE_BLK;
                 if (oei == ei) break;
             }
             for (int d : edets[ei]) {
@@ -696,7 +874,7 @@ private:
         std::unordered_map<size_t, std::unordered_set<DynBitset, DynBitsetHash>> visited;
 
         DynBitset initial_dets(num_detectors);
-        std::vector<DetectorCostTuple> init_tuples(num_errors);
+        bump_tuple_base_gen();
         size_t init_nd = 0;
         for (int d : detections) {
             if (d < 0 || static_cast<size_t>(d) >= num_detectors) continue;
@@ -704,14 +882,15 @@ private:
                 initial_dets.set(static_cast<size_t>(d));
                 ++init_nd;
                 for (int ei : active_d2e[static_cast<size_t>(d)]) {
-                    ++init_tuples[ei].detectors_count;
+                    ensure_base(static_cast<size_t>(ei));
+                    ++stamped_tuples[ei].base_val;
                 }
             }
         }
         double init_cost = 0.0;
         for (int d : detections) {
             if (d >= 0 && static_cast<size_t>(d) < num_detectors && initial_dets.test(static_cast<size_t>(d))) {
-                init_cost += get_detcost(static_cast<size_t>(d), init_tuples, active_d2e);
+                init_cost += get_detcost_base(static_cast<size_t>(d), active_d2e);
             }
         }
         if (!std::isfinite(init_cost)) {
@@ -732,9 +911,6 @@ private:
 
         DynBitset detectors(num_detectors);
         DynBitset next_detectors(num_detectors);
-        std::vector<DetectorCostTuple> tuples(num_errors);
-        std::vector<DetectorCostTuple> next_tuples(num_errors);
-        std::vector<double> det_cost_cache(num_detectors, -1.0);
 
         while (!pq.empty()) {
             const SearchNode node = pq.top();
@@ -750,8 +926,8 @@ private:
             if (node.num_dets > max_num_dets) continue;
 
             detectors = initial_dets;
-            std::fill(tuples.begin(), tuples.end(), DetectorCostTuple{0, 0});
-            flip_detectors_and_block_errors(node.error_chain_idx, detectors, tuples, active_d2e);
+            bump_tuple_base_gen();
+            flip_detectors_and_block_errors_stamped(node.error_chain_idx, detectors, active_d2e);
 
             if (node.num_dets == 0) {
                 out_errors.resize(node.depth);
@@ -782,11 +958,12 @@ private:
                 while (w) {
                     size_t d = (wi << 6) + static_cast<size_t>(__builtin_ctzll(w));
                     w &= (w - 1);
-                    for (int ei : active_d2e[d]) ++tuples[ei].detectors_count;
+                    for (int ei : active_d2e[d]) {
+                        ensure_base(static_cast<size_t>(ei));
+                        ++stamped_tuples[ei].base_val;
+                    }
                 }
             }
-
-            next_tuples = tuples;
 
             size_t min_detector = std::numeric_limits<size_t>::max();
             for (size_t pos = 0; pos < num_detectors; ++pos) {
@@ -801,25 +978,17 @@ private:
                 return;
             }
 
-            int prev_ei = -1;
-            std::fill(det_cost_cache.begin(), det_cost_cache.end(), -1.0);
+            bump_cache_gen();
 
             for (int ei : active_d2e[min_detector]) {
-                if (tuples[ei].error_blocked) continue;
+                ensure_base(static_cast<size_t>(ei));
+                if (stamped_tuples[ei].base_val & StampedTuple::NODE_BLK) continue;
 
-                if (prev_ei != -1) {
-                    for (int d : edets[prev_ei]) {
-                        int fired = detectors.test(static_cast<size_t>(d)) ? 1 : -1;
-                        for (int oei : active_d2e[static_cast<size_t>(d)]) {
-                            next_tuples[oei].detectors_count += fired;
-                        }
-                    }
-                }
-                prev_ei = ei;
+                // Accumulate ITER_BLK across active_d2e[min_detector] identically to 81b7989 next_tuples
+                stamped_tuples[ei].base_val |= StampedTuple::ITER_BLK;
+                bump_tuple_next_gen();
 
                 next_detectors = detectors;
-                next_tuples[ei].error_blocked = 1;
-
                 double next_cost = node.cost + errors[ei].likelihood_cost;
                 size_t next_num_dets = node.num_dets;
 
@@ -828,7 +997,14 @@ private:
                     int fired = next_detectors.test(static_cast<size_t>(d)) ? 1 : -1;
                     next_num_dets += static_cast<size_t>(fired);
                     for (int oei : active_d2e[static_cast<size_t>(d)]) {
-                        next_tuples[oei].detectors_count += fired;
+                        auto &st = stamped_tuples[oei];
+                        uint32_t bc = (st.base_gen == tuple_base_gen) ? (st.base_val & StampedTuple::CNT_MASK) : 0U;
+                        if (st.next_gen != tuple_next_gen) {
+                            st.next_gen = tuple_next_gen;
+                            st.next_cnt = static_cast<uint32_t>(static_cast<int32_t>(bc) + fired);
+                        } else {
+                            st.next_cnt = static_cast<uint32_t>(static_cast<int32_t>(st.next_cnt) + fired);
+                        }
                     }
                 }
 
@@ -844,23 +1020,25 @@ private:
                 for (int d : edets[ei]) {
                     size_t du = static_cast<size_t>(d);
                     if (detectors.test(du)) {
-                        if (det_cost_cache[du] < 0.0) {
-                            det_cost_cache[du] = get_detcost(du, tuples, active_d2e);
+                        if (det_cost_gen[du] != cur_cache_gen) {
+                            det_cost_cache[du] = get_detcost_base(du, active_d2e);
+                            det_cost_gen[du] = cur_cache_gen;
                         }
                         next_cost -= det_cost_cache[du];
                     } else {
-                        next_cost += get_detcost(du, next_tuples, active_d2e);
+                        next_cost += get_detcost_next(du, active_d2e);
                     }
                 }
 
-                for (int od : eneighbors[ei]) {
+                for (int od : get_eneighbors(ei)) {
                     size_t odu = static_cast<size_t>(od);
                     if (!detectors.test(odu) || !next_detectors.test(odu)) continue;
-                    if (det_cost_cache[odu] < 0.0) {
-                        det_cost_cache[odu] = get_detcost(odu, tuples, active_d2e);
+                    if (det_cost_gen[odu] != cur_cache_gen) {
+                        det_cost_cache[odu] = get_detcost_base(odu, active_d2e);
+                        det_cost_gen[odu] = cur_cache_gen;
                     }
                     next_cost -= det_cost_cache[odu];
-                    next_cost += get_detcost(odu, next_tuples, active_d2e);
+                    next_cost += get_detcost_next(odu, active_d2e);
                 }
 
                 if (!std::isfinite(next_cost) || next_cost >= upper_bound) continue;

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased (feat/season0-HGP11-tesseract-hybrid-hgp-cards-2026-12-23)
+
+### Changed
+- `tools/ftqc_decoders/accel/tesseract_core.hpp`, `hybrid_card_decoder.cpp` (frozen C++ commit `698bf20a`):
+  - **Opt A:** generation-stamped reusable `StampedTuple` (16 B/error) and `det_cost_cache`.
+  - **Opt B:** deterministic open-addressing hash merge in `TesseractCore::init()`.
+  - **Opt C:** compact per-detector `dneighbors` with lazy on-demand `get_eneighbors(ei)` and BFS reading `dneighbors` directly (`ts_init` 17.9-23.3x faster, `VmPeak` 3.1-3.5x lower on HGP DEMs).
+  - **Auto-BFS default (`hybrid_order_mode = 0`):** `DetOrderMethod::BFS` when `sp.n_c > 12000`, `DetOrderMethod::IndexAlternating` when `sp.n_c <= 12000` (overridable via `UHR_HYBRID_ORDER_METHOD=auto|bfs|index`). Preserves 100,000/100,000 bit-exact parity with `81b7989` on TS1 Card-G while fixing HGP link failures (`0/1,000` tuning, `O1` `308/316`).
+  - **Component-size cap default:** `hybrid_max_comp_dets = 100000` (up from `12000`), required for HGP DEMs (`13,671-62,340` detectors).
+  - Added opt-in `UHR_HYBRID_LOG_STAGE3` diagnostics.
+- `tools/ftqc_decoders/test_tesseract_hybrid.py` (`771f673b`): retargeted `M2`/`M10`, added white-box `p9_opt_probe.cpp` killing `M10`/`M11` (`11/11` P9 mutants killed, `6/6` unit tests PASS).
+
 ## Unreleased (feat/season0-tesseract-decoder-comparison-2026-12-23)
 
 ### Added

@@ -156,6 +156,34 @@ class TestTesseractHybrid(unittest.TestCase):
         )
         self.assertEqual(p.stdout.strip().splitlines(), ["0", "1", "0", "0", "1", "0"])
 
+    def test_hybrid_default_cap_and_order_modes(self) -> None:
+        src = (ACCEL_DIR / "hybrid_card_decoder.cpp").read_text(encoding="utf-8")
+        self.assertIn("int hybrid_max_comp_dets = 100000;", src)
+        self.assertIn("sp.n_c > 12000", src)
+        inp = "s:\ns:0\ns:0,1\ns:0,1,2\ns:4\n"
+        outs = {}
+        for mode in ("auto", "index", "bfs"):
+            env = dict(os.environ)
+            env["UHR_HYBRID_FORCE_ALL"] = "1"
+            env["UHR_HYBRID_ORDER_METHOD"] = mode
+            p1 = subprocess.run(
+                [str(self.hyb_bin), str(self.rep_dem)],
+                input=inp, capture_output=True, text=True, env=env, check=True,
+            ).stdout.strip().splitlines()
+            p2 = subprocess.run(
+                [str(self.hyb_bin), str(self.rep_dem)],
+                input=inp, capture_output=True, text=True, env=env, check=True,
+            ).stdout.strip().splitlines()
+            self.assertEqual(p1, p2)
+            self.assertEqual(p1, ["0", "1", "0", "1", "0"])
+            outs[mode] = p1
+            py = subprocess.run(
+                [str(self.hyb_bin), str(self.y_dem)],
+                input="s:\ns:0,1,4,5\n", capture_output=True, text=True, env=env, check=True,
+            ).stdout.strip().splitlines()
+            self.assertEqual(py, ["0", "1"])
+        self.assertEqual(outs["auto"], outs["index"])
+
 
 def _make_p9_oracle_dem(path: Path) -> None:
     """Rich 6-detector DEM exercising merge_errors, non-uniform probability > weight preference,
@@ -194,7 +222,7 @@ def _make_p9_oracle_dem(path: Path) -> None:
 
 
 def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
-    """P9 single-defect mutation audit: plant 8 single-line defects into temporary copies of
+    """P9 single-defect mutation audit: plant 11 single-line defects into temporary copies of
     tesseract_core.hpp and verify every single defect is killed by P0 / exact-cost tests.
     """
     orig_hpp = (ACCEL_DIR / "tesseract_core.hpp").read_text(encoding="utf-8")
@@ -208,8 +236,8 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
         ),
         (
             "M2_corrupt_detcost_cross_mul",
-            "if (c * static_cast<double>(min_cnt) < min_cost * static_cast<double>(dct.detectors_count)) {",
-            "if (c * static_cast<double>(min_cnt) > min_cost * static_cast<double>(dct.detectors_count)) {",
+            "if (c * static_cast<double>(min_cnt) < min_cost * static_cast<double>(cnt)) {",
+            "if (c * static_cast<double>(min_cnt) > min_cost * static_cast<double>(cnt)) {",
         ),
         (
             "M3_disable_obs_xor",
@@ -241,6 +269,21 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
             "return cost > o.cost || (cost == o.cost && num_dets < o.num_dets);",
             "return cost < o.cost;",
         ),
+        (
+            "M9_corrupt_opt_a_gen_stamp",
+            "if (st.base_gen != tuple_base_gen) {",
+            "if (false && st.base_gen != tuple_base_gen) {",
+        ),
+        (
+            "M10_corrupt_opt_b_hash_match",
+            "if (htab[pos].hash == h) {",
+            "if (false) {",
+        ),
+        (
+            "M11_corrupt_opt_c_dneighbors_skip",
+            "if (en_stamp[od] != en_stamp_cur) {",
+            "if (false) {",
+        ),
     ]
 
     work = Path(tempfile.mkdtemp(prefix="bl_ts_p9_"))
@@ -257,6 +300,39 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
         # shot 3: {2,3} -> obs=0
         (work / "p9.dets.b8").write_bytes(bytes([0b000011, 0b011100, 0b100000, 0b001100]))
         (work / "p9.obs.b8").write_bytes(bytes([1, 1, 1, 0]))
+        optbc_mechs = []
+        for d in range(10):
+            optbc_mechs.append(["0.01", [d], 1 if d == 0 else 0])
+        for a in range(10):
+            for b in range(a + 1, 10):
+                optbc_mechs.append(["0.004", [a, b], 1 if (a == 0 and b == 1) else 0])
+        for k in range(64):
+            optbc_mechs.append(["0.001", [10 + k], 0])
+            optbc_mechs.append(["0.001", [10 + k, 10 + ((k + 1) % 64)], 0])
+        optbc_mechs.append(["0.02", [0, 2, 4], 1])
+        optbc_mechs.append(["0.02", [1, 2, 3], 0])
+        optbc_mechs.append(["0.02", [3, 4, 5], 0])
+        optbc_mechs.append(["0.015", [5, 6], 1])
+        optbc_mechs.append(["0.002", [5, 6], 0])
+        optbc_dem = work / "optbc.dem.json"
+        optbc_dem.write_text(json.dumps({"format": "sparse-v1", "syndrome_format": "sparse-lines", "num_detectors": 74, "num_observables": 1, "mechanisms": optbc_mechs}), encoding="utf-8")
+        nb = (74 + 7) // 8
+        def _mk(ds):
+            v = 0
+            for d in ds: v |= (1 << d)
+            return v.to_bytes(nb, "little")
+        (work / "optbc.dets.b8").write_bytes(_mk([0, 2, 4]) + _mk([5, 6]) + _mk([0, 1, 2, 3, 4]))
+        (work / "optbc.obs.b8").write_bytes(bytes([1, 1, 1]))
+
+        probe_src = '\n#include <algorithm>\n#include <cmath>\n#include <iostream>\n#include <map>\n#include <set>\n#include <vector>\n#define private public\n#include "tesseract_core.hpp"\n#undef private\n\nint main() {\n    using namespace bootloops_tesseract;\n    const size_t n_det = 12, n_obs = 2;\n    std::vector<Mechanism> raw;\n    auto add = [&](double p, std::vector<int> ds, std::vector<int> os) {\n        Mechanism m; m.probability = p; m.detectors = ds; m.observables = os; raw.push_back(m);\n    };\n    // Duplicate same dets & obs (must merge: p1+p2-2*p1*p2)\n    add(0.01, {0, 1}, {0});\n    add(0.02, {0, 1}, {0});\n    // Same dets, opposite obs (must NOT merge)\n    add(0.005, {0, 1}, {1});\n    // Multi-hop deg-3 hyperedges + 1-hop chains\n    add(0.008, {1, 2, 3}, {0});\n    add(0.007, {3, 4, 5}, {1});\n    add(0.006, {5, 6}, {0});\n    add(0.006, {6, 7}, {0});\n    add(0.004, {7, 8, 9}, {0, 1});\n    add(0.003, {9, 10}, {1});\n    add(0.002, {10, 11}, {0});\n    add(0.005, {2, 2, 4}, {0}); // duplicate det cancels in real DEMs; here sorted+deduped to {2,4}\n    add(0.009, {11}, {1});\n    add(0.009, {0}, {0});\n    // Extra duplicate deg-3 to stress Opt B lookup\n    add(0.003, {1, 2, 3}, {0});\n    add(0.001, {8, 9}, {0});\n    add(0.002, {8, 9}, {0});\n    add(0.004, {4, 5}, {1});\n    add(0.005, {0, 5, 10}, {0});\n    add(0.006, {2, 7}, {1});\n    add(0.007, {3, 6, 9}, {0});\n\n    TesseractCoreConfig cfg;\n    cfg.merge_errors = true;\n    cfg.order_method = DetOrderMethod::BFS;\n    cfg.num_det_orders = 4;\n    TesseractCore core;\n    core.init(n_det, n_obs, raw, cfg);\n\n    // (a) Independent brute-force merge check (kills M5 & M10)\n    std::map<std::pair<std::vector<int>, std::vector<int>>, double> expected;\n    for (const auto &m : raw) {\n        auto kd = m.detectors;\n        std::sort(kd.begin(), kd.end());\n        kd.erase(std::unique(kd.begin(), kd.end()), kd.end());\n        auto ko = m.observables;\n        std::sort(ko.begin(), ko.end());\n        ko.erase(std::unique(ko.begin(), ko.end()), ko.end());\n        auto key = std::make_pair(kd, ko);\n        if (!expected.count(key)) expected[key] = m.probability;\n        else {\n            double p1 = expected[key], p2 = m.probability;\n            expected[key] = p1 * (1.0 - p2) + p2 * (1.0 - p1);\n        }\n    }\n    if (core.errors.size() != expected.size()) {\n        std::cerr << "FAIL merge count " << core.errors.size() << " vs " << expected.size() << "\\n";\n        return 1;\n    }\n    for (const auto &e : core.errors) {\n        auto key = std::make_pair(e.detectors, e.observables);\n        if (!expected.count(key)) { std::cerr << "FAIL unexpected key\\n"; return 2; }\n        if (std::fabs(e.probability - expected[key]) > 1e-12) {\n            std::cerr << "FAIL merge prob " << e.probability << " vs " << expected[key] << "\\n";\n            return 3;\n        }\n    }\n\n    // (b) Independent brute-force 1-hop dneighbors check\n    for (size_t d = 0; d < n_det; ++d) {\n        std::set<int> exp_dn;\n        for (const auto &e : core.errors) {\n            if (std::find(e.detectors.begin(), e.detectors.end(), static_cast<int>(d)) != e.detectors.end()) {\n                for (int od : e.detectors) if (od != static_cast<int>(d)) exp_dn.insert(od);\n            }\n        }\n        std::vector<int> exp_v(exp_dn.begin(), exp_dn.end());\n        if (core.dneighbors[d] != exp_v) {\n            std::cerr << "FAIL dneighbors[" << d << "]\\n";\n            return 4;\n        }\n    }\n\n    // (c) Independent brute-force 2-hop get_eneighbors check (kills M11)\n    for (size_t ei = 0; ei < core.num_errors; ++ei) {\n        std::set<int> own(core.edets[ei].begin(), core.edets[ei].end());\n        std::set<int> exp_en;\n        for (int d : own) {\n            for (const auto &oe : core.errors) {\n                if (std::find(oe.detectors.begin(), oe.detectors.end(), d) != oe.detectors.end()) {\n                    for (int od : oe.detectors) {\n                        if (!own.count(od)) exp_en.insert(od);\n                    }\n                }\n            }\n        }\n        std::vector<int> exp_v(exp_en.begin(), exp_en.end());\n        if (core.get_eneighbors(ei) != exp_v) {\n            std::cerr << "FAIL eneighbors[" << ei << "]\\n";\n            return 5;\n        }\n    }\n\n    // (d) BFS detector_orders permutation check\n    if (core.detector_orders.size() != 4) { std::cerr << "FAIL n_ord\\n"; return 6; }\n    for (const auto &ord : core.detector_orders) {\n        if (ord.size() != n_det) { std::cerr << "FAIL ord size\\n"; return 7; }\n        auto sorted = ord;\n        std::sort(sorted.begin(), sorted.end());\n        for (size_t i = 0; i < n_det; ++i) {\n            if (sorted[i] != i) { std::cerr << "FAIL ord perm\\n"; return 8; }\n        }\n    }\n    return 0;\n}\n'
+        clean_dir = work / "_clean_probe"
+        clean_dir.mkdir()
+        (clean_dir / "tesseract_core.hpp").write_text(orig_hpp, encoding="utf-8")
+        (clean_dir / "p9_opt_probe.cpp").write_text(probe_src, encoding="utf-8")
+        clean_probe = clean_dir / "probe"
+        subprocess.run(["g++", "-O2", "-ffp-contract=off", "-std=c++17", str(clean_dir / "p9_opt_probe.cpp"), "-o", str(clean_probe)], check=True)
+        rc_clean = subprocess.run([str(clean_probe)], capture_output=True, text=True, timeout=15)
+        assert rc_clean.returncode == 0, f"Clean p9_opt_probe failed rc={rc_clean.returncode}: {rc_clean.stderr}"
 
         for name, target, repl in mutations:
             assert target in orig_hpp, f"Target not found for {name}"
@@ -294,6 +370,31 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
                 if d2["errors_strict"] != 0:
                     killed, reason = True, f"ml_errors_{mode}_{d2['errors_strict']}"
                     break
+                r3 = subprocess.run(
+                    [str(mbin), "--dem-json", str(optbc_dem), "--dets-b8", str(work / "optbc.dets.b8"),
+                     "--obs-b8", str(work / "optbc.obs.b8"), "--mode", mode, "--orders", "1", "--beam", "1"],
+                    capture_output=True, text=True, timeout=15,
+                )
+                if r3.returncode != 0:
+                    killed, reason = True, f"optbc_crash_{mode}"
+                    break
+                d3 = json.loads(r3.stdout)
+                if d3["errors_strict"] != 0:
+                    killed, reason = True, f"optbc_errors_{mode}_{d3['errors_strict']}"
+                    break
+            if not killed:
+                (mdir / "p9_opt_probe.cpp").write_text(probe_src, encoding="utf-8")
+                mprobe = mdir / "probe"
+                cp_p = subprocess.run(
+                    ["g++", "-O2", "-ffp-contract=off", "-std=c++17", str(mdir / "p9_opt_probe.cpp"), "-o", str(mprobe)],
+                    capture_output=True, text=True,
+                )
+                if cp_p.returncode != 0:
+                    killed, reason = True, "opt_probe_compile_fail"
+                else:
+                    rp = subprocess.run([str(mprobe)], capture_output=True, text=True, timeout=15)
+                    if rp.returncode != 0:
+                        killed, reason = True, "opt_probe_failed"
             results.append({"mutation": name, "killed": killed, "reason": reason})
     finally:
         shutil.rmtree(work, ignore_errors=True)

@@ -623,10 +623,13 @@ exact admissible upper-bound pruning `f(n) >= upper_bound`).
    Telescope preserving X/Z Y-error correlations.
 3. **Stage 3 (Exact-cost Tesseract fallback):** On unprojected/projected `S2c` rescue, failure
    to solve, or Stage-1/Stage-2 observable disagreement, lazy-initializes `TesseractCore` on the
-   unprojected component (`<= UHR_HYBRID_MAX_DETS`, default `12000`) with `upper_bound = C_tel`
+   unprojected component (`<= UHR_HYBRID_MAX_DETS`, default `100000`, raised from `12000` in HGP11
+   for 13.7k-62.3k-detector HGP DEMs) with `upper_bound = C_tel`, using `Auto-BFS`
+   (`UHR_HYBRID_ORDER_METHOD=auto`, default: `BFS` when `sp.n_c > 12000`, `IndexAlternating`
+   when `sp.n_c <= 12000`, preserving bit-exact `81b7989` parity on TS1 Card-G).
    and accepts strictly when `ts_cost + 1e-9 < tel_cost`.
 
 Build with `-O2 -ffp-contract=off -std=c++17` (`make -C tools/ftqc_decoders/accel`) for bit-exact
 x86_64/arm64 determinism (`P5`). Controlled via environment variables `UHR_HYBRID_DISABLE`,
 `UHR_HYBRID_BEAM`, `UHR_HYBRID_PQLIMIT`, `UHR_HYBRID_ORDERS`, `UHR_HYBRID_SPARSIFY_K`,
-`UHR_HYBRID_MAX_DETS`, `UHR_HYBRID_QUANT_SCALE`, and `UHR_HYBRID_FORCE_ALL`.
+`UHR_HYBRID_MAX_DETS`, `UHR_HYBRID_ORDER_METHOD`, `UHR_HYBRID_LOG_STAGE3`, `UHR_HYBRID_QUANT_SCALE`, and `UHR_HYBRID_FORCE_ALL`.
