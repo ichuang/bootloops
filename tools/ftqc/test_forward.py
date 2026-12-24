@@ -63,7 +63,8 @@ class ForwardTest(unittest.TestCase):
                 self.assertEqual(OLD.get(old), new)
         for old in PACKAGES:
             # besides the forwarding __init__, only a script that runs the moved selftest
-            self.assertLessEqual({p.name for p in (TOOLS_ROOT / old).glob("*.py")}, {"__init__.py", "selftest.py"})
+            self.assertLessEqual({p.name for p in (TOOLS_ROOT / old).glob("*.py")}, {"__init__.py", "selftest.py"},
+                                 f"{old} has moved to {new}: git mv the other files there, then run this again")
 
     def test_same_objects_in_both_orders(self) -> None:
         groups: dict[str, list[str]] = {}
