@@ -10,6 +10,7 @@
 //   upper-bound pruning f(n) >= C_tel and strict lower-exact-DEM-cost acceptance.
 
 #include "tesseract_core.hpp"
+#include "proofreader.hpp"
 #include <memory>
 //
 // Features:
@@ -854,6 +855,7 @@ struct SparseDem {
 
     std::vector<double> probs;
     std::vector<float> llrs;
+    std::vector<int64_t> w_int;
     std::vector<size_t> checks_ptr;
     std::vector<int> checks_vars;
     std::vector<size_t> v_ptr;
@@ -907,7 +909,9 @@ inline SparseDem build_filtered_dem(
         out.llrs.resize(nm);
         for (int m = 0; m < nm; ++m) {
             double pc = std::min(0.4999999, std::max(1e-15, out.probs[m]));
-            out.llrs[m] = static_cast<float>(std::log((1.0 - pc) / pc));
+            const double lval = std::log((1.0 - pc) / pc);
+        out.llrs[m] = static_cast<float>(lval);
+        out.w_int.push_back(std::max<int64_t>(1, std::llround(1000000.0 * lval)));
             int kd = static_cast<int>(out.v_ptr[m + 1] - out.v_ptr[m]);
             if (kd > out.max_mech_deg) out.max_mech_deg = kd;
         }
@@ -1218,7 +1222,9 @@ inline bool build_projected_dem(
     std::vector<size_t> c_cnt(rel_nd, 0);
     for (int m = 0; m < rel_nm; ++m) {
         double pc = std::min(0.4999999, std::max(1e-15, proj_out.probs[m]));
-        proj_out.llrs[m] = static_cast<float>(std::log((1.0 - pc) / pc));
+        const double lval = std::log((1.0 - pc) / pc);
+        proj_out.llrs[m] = static_cast<float>(lval);
+        proj_out.w_int.push_back(std::max<int64_t>(1, std::llround(1000000.0 * lval)));
         int kd = static_cast<int>(proj_out.v_ptr[m + 1] - proj_out.v_ptr[m]);
         if (kd > proj_out.max_mech_deg) proj_out.max_mech_deg = kd;
         for (size_t p = proj_out.v_ptr[m]; p < proj_out.v_ptr[m + 1]; ++p) {
@@ -1247,6 +1253,7 @@ struct SubProblem {
     std::vector<int> global_dets;
     std::vector<int> global_mechs;
     std::vector<float> llrs;
+    std::vector<int64_t> w_int;
     std::vector<double> exact_probs;
     std::vector<size_t> c_ptr;
     std::vector<int> c_vars;
@@ -1353,6 +1360,7 @@ inline std::vector<SubProblem> build_connected_components(
         for (int v = 0; v < sp.n_v; ++v) {
             int gm = comp_m[v];
             sp.llrs.push_back(dem.llrs[gm]);
+            sp.w_int.push_back(dem.w_int[gm]);
             sp.exact_probs.push_back(dem.probs[gm]);
             sp.v_ptr[v] = total_nnz;
             total_nnz += (dem.v_ptr[gm + 1] - dem.v_ptr[gm]);
@@ -1835,6 +1843,8 @@ struct SolverWorkspace {
     int last_legs_used = 0;
     int last_max_cl = 0;
     std::vector<int> last_unsat_checks;
+    int last_max_cl0 = 0;
+    int64_t last_stage_id = 0;
     uint64_t stat_hy_unproj = 0;
     uint64_t stat_hy_disagree = 0;
     uint64_t stat_hy_ts = 0;
@@ -2380,6 +2390,8 @@ inline bool solve_component_telescope(
     wb.last_legs_used = 0;
     wb.last_max_cl = 0;
     wb.last_unsat_checks.clear();
+    wb.last_max_cl0 = 0;
+    wb.last_stage_id = 8;
     const int nc = sp.n_c;
     const int nv = sp.n_v;
     wb.best_e.assign(nv, 0);
@@ -2952,6 +2964,7 @@ inline bool solve_component_telescope(
         out_c = c_tot;
         wb.stat_max_cl = std::max(wb.stat_max_cl, out_max_cl);
         wb.last_max_cl = std::max(wb.last_max_cl, out_max_cl);
+        wb.last_max_cl0 = std::max(wb.last_max_cl0, out_max_cl);
         return true;
     };
 
@@ -3506,6 +3519,303 @@ inline void parse_syndrome_line(const std::string &line, int n_det, std::vector<
     }
 }
 
+
+// ---------- Proofreader Verified-Proposal Stage (PV1, default OFF) ----------
+inline bootloops_proofreader::ArbiterDem make_arbiter_dem_for_sp(
+    const SubProblem &sp,
+    const SparseDem &active_dem
+) {
+    bootloops_proofreader::ArbiterDem ad;
+    ad.n_c = sp.n_c;
+    ad.n_v = sp.n_v;
+    ad.n_obs = active_dem.n_obs;
+    ad.now = active_dem.n_obs_words;
+    ad.v_ptr = sp.v_ptr;
+    ad.v_checks = sp.v_checks;
+    ad.w_int = sp.w_int;
+    ad.obs_words.resize(static_cast<size_t>(sp.n_v) * static_cast<size_t>(ad.now), 0ULL);
+    for (int v = 0; v < sp.n_v; ++v) {
+        int gm = sp.global_mechs[v];
+        const uint64_t *ow = &active_dem.obs_words[static_cast<size_t>(gm) * static_cast<size_t>(ad.now)];
+        for (int w = 0; w < ad.now; ++w) {
+            ad.obs_words[static_cast<size_t>(v) * static_cast<size_t>(ad.now) + static_cast<size_t>(w)] = ow[w];
+        }
+    }
+    ad.validate_weights_or_throw();
+    return ad;
+}
+
+inline SubProblem subproblem_from_reduced(const bootloops_proofreader::ReducedSystem &rs) {
+    SubProblem psp;
+    psp.n_c = rs.n_c;
+    psp.n_v = rs.n_v;
+    psp.max_c_deg = rs.max_c_deg;
+    psp.llrs = rs.llrs;
+    psp.w_int = rs.w_int;
+    psp.v_ptr = rs.v_ptr;
+    psp.v_checks = rs.v_checks;
+    psp.c_ptr = rs.c_ptr;
+    psp.c_vars = rs.c_vars;
+    psp.global_dets.resize(static_cast<size_t>(rs.n_c));
+    std::iota(psp.global_dets.begin(), psp.global_dets.end(), 0);
+    psp.global_mechs = rs.free_to_orig_v;
+    return psp;
+}
+
+inline bool run_window_tesseract_proposal(
+    const SubProblem &sp,
+    const SparseDem &active_dem,
+    const std::vector<uint8_t> &target_syn,
+    const std::vector<uint8_t> &c0_anchor,
+    const std::vector<int> &seed_vars,
+    const bootloops_proofreader::ProofreadConfig &pcfg,
+    bool use_bfs,
+    std::vector<uint8_t> &out_cand_e
+) {
+    auto ws = bootloops_proofreader::extract_anchored_window(
+        sp, target_syn, c0_anchor, seed_vars, pcfg.window_dets);
+    if (ws.interior_vars.empty() || ws.lit_local_checks.empty()) return false;
+
+    const int nw_c = static_cast<int>(ws.win_checks.size());
+    const int now = active_dem.n_obs_words;
+    std::vector<bootloops_tesseract::Mechanism> mechs;
+    mechs.reserve(ws.interior_vars.size());
+    double cur_interior_cost = 0.0;
+    for (size_t i = 0; i < ws.interior_vars.size(); ++i) {
+        int ov = ws.interior_vars[i];
+        int gm = sp.global_mechs[ov];
+        bootloops_tesseract::Mechanism m;
+        m.probability = active_dem.probs[gm];
+        m.likelihood_cost = static_cast<double>(sp.llrs[ov]);
+        m.orig_index = i;
+        for (size_t ep = sp.v_ptr[ov]; ep < sp.v_ptr[ov + 1]; ++ep) {
+            int lc = ws.check_to_local[sp.v_checks[ep]];
+            if (lc >= 0) m.detectors.push_back(lc);
+        }
+        std::sort(m.detectors.begin(), m.detectors.end());
+        const uint64_t *ow = &active_dem.obs_words[static_cast<size_t>(gm) * static_cast<size_t>(now)];
+        for (int b = 0; b < active_dem.n_obs; ++b) {
+            if ((ow[b >> 6] >> (b & 63)) & 1ULL) m.observables.push_back(b);
+        }
+        if (c0_anchor[ov]) cur_interior_cost += m.likelihood_cost;
+        mechs.push_back(std::move(m));
+    }
+
+    bootloops_tesseract::TesseractCoreConfig tcfg;
+    tcfg.det_beam = pcfg.window_beam;
+    tcfg.pqlimit = pcfg.window_pqlimit;
+    tcfg.num_det_orders = static_cast<size_t>(pcfg.window_orders);
+    tcfg.order_method = use_bfs
+        ? bootloops_tesseract::DetOrderMethod::BFS
+        : bootloops_tesseract::DetOrderMethod::IndexAlternating;
+    tcfg.beam_climbing = true;
+    tcfg.no_revisit_dets = true;
+    tcfg.merge_errors = true;
+    tcfg.sparsify_errors = true;
+    tcfg.sparsify_base_degree = 3;
+    tcfg.sparsify_reactivate_limit = -1;
+
+    try {
+        bootloops_tesseract::TesseractCore tc;
+        tc.init(static_cast<size_t>(nw_c), static_cast<size_t>(active_dem.n_obs), mechs, tcfg);
+        auto res = tc.decode(ws.lit_local_checks, cur_interior_cost + 1e-6);
+        if (res.low_confidence) return false;
+        out_cand_e = c0_anchor;
+        for (int ov : ws.interior_vars) out_cand_e[ov] = 0;
+        for (size_t ei : res.predicted_errors) {
+            size_t idx = tc.error_to_orig[ei];
+            if (idx < ws.interior_vars.size()) {
+                out_cand_e[ws.interior_vars[idx]] ^= 1;
+            }
+        }
+        return true;
+    } catch (const std::bad_alloc &) {
+        return false;
+    }
+}
+
+inline void run_proofreader_stage(
+    const SubProblem &sp,
+    const SparseDem &active_dem,
+    const bootloops_proofreader::ArbiterDem &arb_dem,
+    const std::vector<uint8_t> &target_syn,
+    const SolverOptions &opts,
+    const bootloops_proofreader::ProofreadConfig &pcfg,
+    SolverWorkspace &wb,
+    bool &solved,
+    bootloops_proofreader::ProofreadStats &pstats
+) {
+    ++pstats.shots_seen;
+    bootloops_proofreader::ExactArbiter arbiter(arb_dem);
+    const std::vector<uint8_t> c0_anchor = wb.best_e;
+    const std::vector<float> post0 = wb.best_post;
+    arbiter.reset(target_syn, c0_anchor, solved);
+
+    bootloops_proofreader::ShotFeatures sf;
+    int fired = 0;
+    for (int c = 0; c < sp.n_c; ++c) if (target_syn[c]) ++fired;
+    int c0_wt = 0;
+    for (int v = 0; v < sp.n_v; ++v) if (c0_anchor[v]) ++c0_wt;
+    sf.f[0] = solved ? (wb.last_bp_conv ? 3 : 4) : 8;
+    sf.f[1] = wb.last_bp_conv ? 1 : 0;
+    sf.f[2] = wb.last_bp_conv ? 1 : 0;
+    sf.f[6] = wb.last_max_cl0;
+    sf.f[8] = fired;
+    sf.f[9] = c0_wt;
+    sf.f[10] = arbiter.best_valid() ? (arbiter.best_cost() / 1000) : -1;
+    sf.f[11] = c0_wt - (fired / 3);
+    sf.f[19] = (arbiter.best_valid() && !arbiter.best_obs().empty()) ? static_cast<int64_t>(arbiter.best_obs()[0] & 1ULL) : 0;
+
+    bool do_trig = pcfg.force_all || bootloops_proofreader::unlearned_trigger(sf, pcfg);
+    if (!do_trig) return;
+    ++pstats.triggered;
+
+    // Least reliable variables by |best_post| (for V-pin & window anchoring)
+    std::vector<int> ord_abs(static_cast<size_t>(sp.n_v));
+    std::iota(ord_abs.begin(), ord_abs.end(), 0);
+    int k_top = std::min(std::max(pcfg.vpin_m, 16), sp.n_v);
+    std::partial_sort(ord_abs.begin(), ord_abs.begin() + k_top, ord_abs.end(), [&](int a, int b) {
+        float aa = std::fabs(post0[a]), bb = std::fabs(post0[b]);
+        return (aa != bb) ? (aa < bb) : (a < b);
+    });
+    ord_abs.resize(static_cast<size_t>(k_top));
+
+    SolverWorkspace tmp_wb;
+    auto eval_candidate = [&](const std::vector<uint8_t> &ce, uint64_t &win_cnt) {
+        bootloops_proofreader::EvalResult ev;
+        if (arbiter.consider(ce, pcfg.min_margin, &ev)) {
+            ++win_cnt;
+            ++pstats.accepted;
+        } else if (!ev.valid) {
+            ++pstats.invalid_rejected;
+        }
+    };
+
+    auto try_opin = [&](int64_t margin_override) {
+        ++pstats.opin_runs;
+        int cur_bit = (arbiter.best_valid() && (pcfg.opin_bit >> 6) < arb_dem.now)
+            ? static_cast<int>((arbiter.best_obs()[pcfg.opin_bit >> 6] >> (pcfg.opin_bit & 63)) & 1ULL)
+            : 0;
+        int target_bit = cur_bit ^ 1;
+        auto rs = bootloops_proofreader::build_pinned_system(
+            sp, arb_dem.obs_words, arb_dem.now, target_syn,
+            true, pcfg.opin_bit, target_bit, {}, {});
+        if (!rs.feasible) return;
+        SubProblem psp = subproblem_from_reduced(rs);
+        SolverOptions popts = opts;
+        popts.n_legs = std::min(opts.n_legs, pcfg.opin_legs);
+        popts.early_s2a = true;
+        if (solve_component_telescope(psp, rs.reduced_syn, popts, tmp_wb)) {
+            std::vector<uint8_t> ce(static_cast<size_t>(sp.n_v), 0);
+            for (int ov : rs.forced_in_orig_v) ce[ov] = 1;
+            for (int i = 0; i < psp.n_v; ++i) if (tmp_wb.best_e[i]) ce[rs.free_to_orig_v[i]] = 1;
+            bootloops_proofreader::EvalResult ev;
+            if (arbiter.consider(ce, margin_override, &ev)) {
+                ++pstats.opin_wins;
+                ++pstats.accepted;
+            } else if (!ev.valid) {
+                ++pstats.invalid_rejected;
+            }
+        }
+    };
+
+    auto try_vpins = [&]() {
+        int m = std::min(pcfg.vpin_m, static_cast<int>(ord_abs.size()));
+        for (int i = 0; i < m; ++i) {
+            ++pstats.vpin_runs;
+            int v = ord_abs[static_cast<size_t>(i)];
+            std::vector<int> v1, v0;
+            if (c0_anchor[v]) v0.push_back(v); else v1.push_back(v);
+            auto rs = bootloops_proofreader::build_pinned_system(
+                sp, arb_dem.obs_words, arb_dem.now, target_syn,
+                false, 0, 0, v1, v0);
+            if (!rs.feasible) continue;
+            SubProblem psp = subproblem_from_reduced(rs);
+            SolverOptions popts = opts;
+            popts.n_legs = std::min(opts.n_legs, pcfg.vpin_legs);
+            popts.early_s2a = true;
+            if (solve_component_telescope(psp, rs.reduced_syn, popts, tmp_wb)) {
+                std::vector<uint8_t> ce(static_cast<size_t>(sp.n_v), 0);
+                for (int ov : rs.forced_in_orig_v) ce[ov] = 1;
+                for (int j = 0; j < psp.n_v; ++j) if (tmp_wb.best_e[j]) ce[rs.free_to_orig_v[j]] = 1;
+                eval_candidate(ce, pstats.vpin_wins);
+            }
+        }
+    };
+
+    auto try_window_on = [&](const std::vector<uint8_t> &anchor_e, bool use_bfs) {
+        if (sp.n_c > pcfg.window_max_dets) {
+            ++pstats.window_skipped_guard;
+            return;
+        }
+        ++pstats.window_runs;
+        std::vector<uint8_t> ce;
+        if (run_window_tesseract_proposal(sp, active_dem, target_syn, anchor_e, ord_abs, pcfg, use_bfs, ce)) {
+            eval_candidate(ce, pstats.window_wins);
+        }
+    };
+
+    auto try_bposd = [&]() {
+        ++pstats.variant_runs;
+        SolverOptions bopts = opts;
+        bopts.use_dmem = false;
+        bopts.early_s2a = true;
+        bopts.n_legs = 4;
+        bopts.osd_cs_cand = std::max(opts.osd_cs_cand, 64);
+        if (solve_component_telescope(sp, target_syn, bopts, tmp_wb)) {
+            eval_candidate(tmp_wb.best_e, pstats.variant_wins);
+        }
+    };
+
+    auto try_variants = [&]() {
+        ++pstats.variant_runs;
+        SolverOptions vopts = opts;
+        vopts.early_s2a = false;
+        vopts.dmem_parallel = false;
+        vopts.n_legs = std::max(opts.n_legs, 24);
+        vopts.s_stop = std::max(opts.s_stop, 4);
+        if (solve_component_telescope(sp, target_syn, vopts, tmp_wb)) {
+            eval_candidate(tmp_wb.best_e, pstats.variant_wins);
+        }
+    };
+
+    const auto c0_obs = arbiter.best_obs();
+    const bool c0_was_valid = arbiter.best_valid();
+    const int64_t v3_opin_margin = std::max<int64_t>(
+        pcfg.min_margin,
+        static_cast<int64_t>(bootloops_proofreader::ProofreadConfig::_env_i64("UHR_PROOFREAD_V3_OPIN_MARGIN", 10000000)));
+
+    const std::string &arm = pcfg.arm;
+    if (arm == "V1") {
+        try_opin(pcfg.min_margin);
+    } else if (arm == "V2") {
+        try_vpins();
+    } else if (arm == "VW") {
+        try_window_on(c0_anchor, pcfg.window_bfs);
+    } else if (arm == "VAR") {
+        try_bposd();
+        try_variants();
+    } else if (arm == "V3" || arm == "ALL") {
+        // Best-of-k portfolio: BP-OSD + V-pins + serial DMem-Relay + margin-guarded O-pin,
+        // symmetric horizon-2 window cleanup on any coset-flipping winner, and C2-guaranteed VW(s, c0).
+        try_bposd();
+        try_vpins();
+        try_variants();
+        try_opin(v3_opin_margin);
+        if (arbiter.best_valid() && c0_was_valid && arbiter.best_obs() != c0_obs) {
+            try_window_on(arbiter.best_e(), pcfg.window_bfs);
+        }
+        if (bootloops_proofreader::vw_trigger(sf, pcfg)) {
+            try_window_on(c0_anchor, pcfg.window_bfs);
+        }
+    }
+
+    if (arbiter.best_valid()) {
+        solved = true;
+        wb.best_e = arbiter.best_e();
+    }
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -3645,6 +3955,15 @@ int main(int argc, char **argv) {
             return tot;
         };
 
+        const bootloops_proofreader::ProofreadConfig pr_cfg = bootloops_proofreader::ProofreadConfig::from_env();
+        bootloops_proofreader::ProofreadStats pr_stats;
+        std::vector<bootloops_proofreader::ArbiterDem> pr_arb_dems;
+        if (pr_cfg.enable && !use_mwpm) {
+            pr_arb_dems.reserve(components.size());
+            for (const auto &sp : components) {
+                pr_arb_dems.push_back(make_arbiter_dem_for_sp(sp, *active_dem));
+            }
+        }
         SolverWorkspace wb;
         wb.syn_mask.assign(use_mwpm ? 0 : active_dem->n_dets, 0);
         std::vector<uint8_t> unproj_syn_mask(has_unproj_backup ? filtered.n_dets : 0, 0);
@@ -3728,6 +4047,9 @@ int main(int argc, char **argv) {
                     }
                     if (!sp_any) continue;
                     bool solved = solve_component_telescope(sp, wb.local_syn, opts, wb);
+                    if (pr_cfg.enable && ci < pr_arb_dems.size()) {
+                        run_proofreader_stage(sp, *active_dem, pr_arb_dems[ci], wb.local_syn, opts, pr_cfg, wb, solved, pr_stats);
+                    }
                     if (!wb.last_bp_conv) proj_any_nonconv = true;
                     if (wb.last_s2c_fired) proj_any_s2c = true;
                     if (!solved) proj_any_unsolved = true;
@@ -4040,6 +4362,22 @@ int main(int argc, char **argv) {
                 std::cerr << " hy_ts_p2=" << wb.stat_hy_ts_p2 << " hy_win_p2=" << wb.stat_hy_win_p2;
             }
             std::cerr << "\n";
+        }
+        if (pr_cfg.stats) {
+            std::cerr << "PROOFREAD_STATS shots=" << pr_stats.shots_seen
+                      << " trig=" << pr_stats.triggered
+                      << " acc=" << pr_stats.accepted
+                      << " opin_runs=" << pr_stats.opin_runs
+                      << " opin_wins=" << pr_stats.opin_wins
+                      << " vpin_runs=" << pr_stats.vpin_runs
+                      << " vpin_wins=" << pr_stats.vpin_wins
+                      << " win_runs=" << pr_stats.window_runs
+                      << " win_wins=" << pr_stats.window_wins
+                      << " win_skip=" << pr_stats.window_skipped_guard
+                      << " var_runs=" << pr_stats.variant_runs
+                      << " var_wins=" << pr_stats.variant_wins
+                      << " inv_rej=" << pr_stats.invalid_rejected
+                      << " opin_drop=" << pr_stats.opin_dropped_rows << "\n";
         }
         return 0;
     } catch (const std::exception &ex) {
