@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from importlib import import_module
 
+from ._forward import resolve
 from .hooks import provide
 
 PROVIDERS = {
@@ -27,6 +28,8 @@ MOVED_NAMES = {
 
 
 def moved_name(module: str, name: str):
+    if resolve(f"{module}.{name}"):  # a submodule that moved, reached as an attribute of its old package
+        return import_module(f"{module}.{name}")
     if (module, name) not in MOVED_NAMES:
         raise AttributeError(f"module {module!r} has no attribute {name!r}")
     return getattr(import_module(MOVED_NAMES[module, name]), name)
