@@ -97,6 +97,11 @@ struct SolverOptions {
     int s_stop = 1;
     float alpha_nms = 0.625f;
     float s0_damp = 1.0f;
+    float s1_damp = 0.85f;
+    float gamma0 = 0.10f;
+    float gamma_min = -0.25f;
+    float gamma_max = 0.65f;
+    float dmem_cap = 1000.0f;
     int osd_cs_cand = 64;
     int hard_cl_limit = 64;
     int bnb_max_vars = 20;
@@ -107,6 +112,9 @@ struct SolverOptions {
     bool use_bnb = true;
     bool use_rescue = true;
     bool early_s2a = true;
+    bool s0_early = false;
+    bool use_dmem = false;
+    bool dmem_parallel = true;
     bool stats = false;
     bool hybrid_enable = true;
     bool hybrid_force_all = false;
@@ -114,27 +122,98 @@ struct SolverOptions {
     size_t hybrid_pqlimit = 200000;
     int hybrid_orders = 16;
     int hybrid_sparsify_k = 3;
-    int hybrid_max_comp_dets = 12000;
+    int hybrid_max_comp_dets = 100000;
     double hybrid_quant_scale = 0.0;
+    int hybrid_order_mode = 0; // 0=auto (BFS if comp dets > 12000), 1=index, 2=bfs
+    bool hybrid_log_stage3 = false;
+    // Windowed Tesseract fallback (PX1 X2b; default 0 = disabled, bit-identical to 54438dd)
+    int hybrid_window = 0;
+    int hybrid_window_mode = 0;       // 0=BFS, 1=contiguous-index, 2=dual(BFS then contiguous)
+    int hybrid_window_trigger = 0;    // 0=!bp_conv||s2_used||s2c, 1=all(P5), 2=0||legs>=thresh
+    int hybrid_window_legs_thresh = 20;
+    float hybrid_window_conf_lock = 0.0f;
+    int hybrid_window_beam = 0;
+    int hybrid_window_orders = 0;
+    size_t hybrid_window_pqlimit = 0;
 
     static SolverOptions from_env() {
         SolverOptions o;
+        if (const char *preset = std::getenv("UHR_TELE_PRESET")) {
+            if (std::strcmp(preset, "dmem_relay_v1") == 0) {
+                // Reconciles IBG1 card-local telescope_decoder.cpp (861fb554)
+                o.s0_iters = 80;
+                o.bp_iters = 60;
+                o.n_legs = 1201;
+                o.s_stop = 20;
+                o.alpha_nms = 1.0f;
+                o.s1_damp = 0.85f;
+                o.gamma0 = 0.10f;
+                o.gamma_min = -0.14f;
+                o.gamma_max = 0.76f;
+                o.use_dmem = true;
+                o.dmem_parallel = true;
+                o.early_s2a = true;
+                o.hybrid_enable = false;
+            } else if (std::strcmp(preset, "dmem_relay_serial") == 0) {
+                o.s0_iters = 80;
+                o.bp_iters = 60;
+                o.n_legs = 1201;
+                o.s_stop = 20;
+                o.alpha_nms = 1.0f;
+                o.s1_damp = 0.85f;
+                o.gamma0 = 0.10f;
+                o.gamma_min = -0.14f;
+                o.gamma_max = 0.76f;
+                o.use_dmem = true;
+                o.dmem_parallel = false;
+                o.early_s2a = false;
+                o.hybrid_enable = false;
+            } else if (std::strcmp(preset, "dmem_relay_px1") == 0) {
+                // PX1 frozen tuned preset (A5 + Windowed Tesseract W=4000 dual-mode safety net)
+                // Tuned strictly on seeds 2450000..2479999 (ANALYSIS-season0-bb288-ppmx-closure-2026-12-23)
+                o.s0_iters = 80;
+                o.bp_iters = 60;
+                o.n_legs = 1201;
+                o.s_stop = 40;
+                o.alpha_nms = 1.0f;
+                o.s1_damp = 0.85f;
+                o.gamma0 = 0.10f;
+                o.gamma_min = -0.14f;
+                o.gamma_max = 0.76f;
+                o.use_dmem = true;
+                o.dmem_parallel = false;
+                o.early_s2a = false;
+                o.s0_early = true;
+                o.hybrid_enable = false;
+                o.hybrid_window = 4000;
+                o.hybrid_window_mode = 2;
+                o.hybrid_window_trigger = 0;
+            }
+        }
         o.s0_iters = std::max(1, env_int("UHR_TELE_S0_ITERS", o.s0_iters));
         o.bp_iters = std::max(1, env_int("UHR_TELE_BP_ITERS", o.bp_iters));
         o.n_legs = std::max(1, env_int("UHR_TELE_N_LEGS", o.n_legs));
         o.s_stop = std::max(1, env_int("UHR_TELE_S_STOP", o.s_stop));
         o.alpha_nms = env_float("UHR_TELE_ALPHA", o.alpha_nms);
         o.s0_damp = env_float("UHR_TELE_S0_DAMP", o.s0_damp);
+        o.s1_damp = env_float("UHR_TELE_S1_DAMP", o.s1_damp);
+        o.gamma0 = env_float("UHR_TELE_G0", o.gamma0);
+        o.gamma_min = env_float("UHR_TELE_GMIN", o.gamma_min);
+        o.gamma_max = env_float("UHR_TELE_GMAX", o.gamma_max);
+        o.dmem_cap = env_float("UHR_TELE_CAP", o.dmem_cap);
         o.osd_cs_cand = std::max(0, env_int("UHR_TELE_OSD_CAND", o.osd_cs_cand));
         o.hard_cl_limit = std::max(0, env_int("UHR_TELE_HARD_CL", o.hard_cl_limit));
         o.bnb_max_vars = std::max(0, env_int("UHR_TELE_BNB_MAX", o.bnb_max_vars));
         o.rescue_legs = std::max(0, env_int("UHR_TELE_RESCUE_LEGS", o.rescue_legs));
-        o.use_proj = (env_int("UHR_TELE_NO_PROJ", 0) == 0);
-        o.use_bnb = (env_int("UHR_TELE_NO_BNB", 0) == 0);
-        o.use_rescue = (env_int("UHR_TELE_NO_RESCUE", 0) == 0);
-        o.early_s2a = (env_int("UHR_TELE_NO_EARLY_S2A", 0) == 0);
+        o.use_proj = (env_int("UHR_TELE_NO_PROJ", o.use_proj ? 0 : 1) == 0);
+        o.use_bnb = (env_int("UHR_TELE_NO_BNB", o.use_bnb ? 0 : 1) == 0);
+        o.use_rescue = (env_int("UHR_TELE_NO_RESCUE", o.use_rescue ? 0 : 1) == 0);
+        o.early_s2a = (env_int("UHR_TELE_NO_EARLY_S2A", o.early_s2a ? 0 : 1) == 0);
+        o.s0_early = (env_int("UHR_TELE_S0_EARLY", o.s0_early ? 1 : 0) != 0);
+        o.use_dmem = (env_int("UHR_TELE_DMEM", o.use_dmem ? 1 : 0) != 0);
+        o.dmem_parallel = (env_int("UHR_TELE_PAR", o.dmem_parallel ? 1 : 0) != 0);
         o.stats = (env_int("UHR_TELE_STATS", 0) != 0);
-        o.hybrid_enable = (env_int("UHR_HYBRID_DISABLE", 0) == 0);
+        o.hybrid_enable = (env_int("UHR_HYBRID_DISABLE", o.hybrid_enable ? 0 : 1) == 0);
         o.hybrid_force_all = (env_int("UHR_HYBRID_FORCE_ALL", 0) != 0);
         o.hybrid_beam = std::max(1, env_int("UHR_HYBRID_BEAM", o.hybrid_beam));
         o.hybrid_pqlimit = static_cast<size_t>(std::max(1000, env_int("UHR_HYBRID_PQLIMIT", static_cast<int>(o.hybrid_pqlimit))));
@@ -142,6 +221,22 @@ struct SolverOptions {
         o.hybrid_sparsify_k = std::max(0, env_int("UHR_HYBRID_SPARSIFY_K", o.hybrid_sparsify_k));
         o.hybrid_max_comp_dets = std::max(0, env_int("UHR_HYBRID_MAX_DETS", o.hybrid_max_comp_dets));
         o.hybrid_quant_scale = static_cast<double>(env_float("UHR_HYBRID_QUANT_SCALE", 0.0f));
+        if (const char *om = std::getenv("UHR_HYBRID_ORDER_METHOD")) {
+            std::string s(om);
+            if (s == "index" || s == "INDEX") o.hybrid_order_mode = 1;
+            else if (s == "bfs" || s == "BFS") o.hybrid_order_mode = 2;
+            else o.hybrid_order_mode = 0;
+        }
+        o.hybrid_log_stage3 = (env_int("UHR_HYBRID_LOG_STAGE3", 0) != 0);
+        o.hybrid_window = std::max(0, env_int("UHR_HYBRID_WINDOW", o.hybrid_window));
+        o.hybrid_window_mode = env_int("UHR_HYBRID_WINDOW_MODE", o.hybrid_window_mode);
+        o.hybrid_window_trigger = env_int("UHR_HYBRID_WINDOW_TRIGGER", o.hybrid_window_trigger);
+        o.hybrid_window_legs_thresh = std::max(1, env_int("UHR_HYBRID_WINDOW_LEGS", o.hybrid_window_legs_thresh));
+        o.hybrid_window_conf_lock = env_float("UHR_HYBRID_WINDOW_CONF_LOCK", o.hybrid_window_conf_lock);
+        o.hybrid_window_beam = std::max(0, env_int("UHR_HYBRID_WINDOW_BEAM", o.hybrid_window_beam));
+        o.hybrid_window_orders = std::max(0, env_int("UHR_HYBRID_WINDOW_ORDERS", o.hybrid_window_orders));
+        int wpq = env_int("UHR_HYBRID_WINDOW_PQLIMIT", 0);
+        o.hybrid_window_pqlimit = wpq > 0 ? static_cast<size_t>(wpq) : 0;
         return o;
     }
 };
@@ -1696,9 +1791,12 @@ struct SolverWorkspace {
     int stat_max_cl = 0;
     double stat_t_bp = 0.0, stat_t_s2a = 0.0, stat_t_hard = 0.0;
 
-    // Hybrid 3-stage cascade telemetry
+    // Hybrid 3-stage cascade + Windowed Tesseract telemetry
     bool last_bp_conv = false;
+    bool last_s2_used = false;
     bool last_s2c_fired = false;
+    int last_legs_used = 0;
+    std::vector<int> last_unsat_checks;
     uint64_t stat_hy_unproj = 0;
     uint64_t stat_hy_disagree = 0;
     uint64_t stat_hy_ts = 0;
@@ -1706,8 +1804,13 @@ struct SolverWorkspace {
     uint64_t stat_hy_pruned = 0;
     uint64_t stat_hy_rej = 0;
     uint64_t stat_hy_oom = 0;
+    uint64_t stat_hy_w_calls = 0;
+    uint64_t stat_hy_w_imp = 0;
+    uint64_t stat_hy_w_rej = 0;
+    uint64_t stat_hy_w_pruned = 0;
     double stat_t_unproj = 0.0;
     double stat_t_hybrid = 0.0;
+    double stat_t_hy_win = 0.0;
 };
 
 inline void decode_shot_mwpm(
@@ -2232,7 +2335,10 @@ inline bool solve_component_telescope(
     SolverWorkspace &wb
 ) {
     wb.last_bp_conv = false;
+    wb.last_s2_used = false;
     wb.last_s2c_fired = false;
+    wb.last_legs_used = 0;
+    wb.last_unsat_checks.clear();
     const int nc = sp.n_c;
     const int nv = sp.n_v;
     wb.best_e.assign(nv, 0);
@@ -2368,28 +2474,243 @@ inline bool solve_component_telescope(
         return {leg_valid, best_leg_wt};
     };
 
+    std::vector<float> leg_gammas;
+    std::vector<float> prev_lam;
+    std::vector<float> par_v2c;
+    const float dmem_cap = opts.dmem_cap;
+    if (opts.use_dmem) {
+        leg_gammas.assign(nv, opts.gamma0);
+        prev_lam.assign(nv, 0.0f);
+    }
+    auto run_serial_dmem_leg = [&](int iters, bool track_sum) -> std::pair<bool, int> {
+        std::fill(wb.c2v.begin(), wb.c2v.end(), 0.0f);
+        std::fill(prev_lam.begin(), prev_lam.end(), 0.0f);
+        std::fill(wb.post.begin(), wb.post.end(), 0.0f);
+        bool leg_valid = false;
+        int best_leg_wt = nv + 1;
+        float *rv = wb.row_v2c.data();
+        const float alpha = opts.alpha_nms;
+        for (int it = 0; it < iters; ++it) {
+            for (int v = 0; v < nv; ++v) {
+                const float g = leg_gammas[v];
+                float pv = wb.prev_post[v];
+                if (pv > dmem_cap) pv = dmem_cap;
+                else if (pv < -dmem_cap) pv = -dmem_cap;
+                float lam = (1.0f - g) * sp.llrs[v] + g * pv;
+                if (lam > dmem_cap) lam = dmem_cap;
+                else if (lam < -dmem_cap) lam = -dmem_cap;
+                wb.post[v] += (lam - prev_lam[v]);
+                prev_lam[v] = lam;
+            }
+            for (int c = 0; c < nc; ++c) {
+                const size_t beg = sp.c_ptr[c];
+                const size_t end = sp.c_ptr[c + 1];
+                if (beg == end) continue;
+                const int deg = static_cast<int>(end - beg);
+                int sign_tot = target_syn[c] ? -1 : 1;
+                float min1 = 1e30f, min2 = 1e30f;
+                int arg_min1 = -1;
+                for (int i = 0; i < deg; ++i) {
+                    const size_t cp = beg + static_cast<size_t>(i);
+                    const int v = sp.c_vars[cp];
+                    float msg = wb.post[v] - wb.c2v[cp];
+                    if (msg > dmem_cap) msg = dmem_cap;
+                    else if (msg < -dmem_cap) msg = -dmem_cap;
+                    rv[i] = msg;
+                    if (msg < 0.0f) sign_tot = -sign_tot;
+                    const float am = std::fabs(msg);
+                    if (am < min1) { min2 = min1; min1 = am; arg_min1 = i; }
+                    else if (am < min2) { min2 = am; }
+                }
+                for (int i = 0; i < deg; ++i) {
+                    const size_t cp = beg + static_cast<size_t>(i);
+                    const int v = sp.c_vars[cp];
+                    const int s = (rv[i] < 0.0f) ? -sign_tot : sign_tot;
+                    const float mag = (i == arg_min1) ? min2 : min1;
+                    float raw_c2v = alpha * static_cast<float>(s) * mag;
+                    if (raw_c2v > dmem_cap) raw_c2v = dmem_cap;
+                    else if (raw_c2v < -dmem_cap) raw_c2v = -dmem_cap;
+                    const float old_c = wb.c2v[cp];
+                    wb.post[v] += (raw_c2v - old_c);
+                    wb.c2v[cp] = raw_c2v;
+                }
+            }
+            for (int v = 0; v < nv; ++v) {
+                float pv = wb.post[v];
+                if (pv > dmem_cap) pv = dmem_cap;
+                else if (pv < -dmem_cap) pv = -dmem_cap;
+                wb.prev_post[v] = pv;
+            }
+            if (track_sum && it >= iters / 2) {
+                for (int v = 0; v < nv; ++v) {
+                    float pv = wb.post[v];
+                    if (pv > 24.0f) pv = 24.0f;
+                    else if (pv < -24.0f) pv = -24.0f;
+                    wb.sum_post[v] += pv;
+                }
+                ++post_samples;
+            }
+            double c_cost = 0.0;
+            int unsat = 0, wt = 0;
+            if (eval_syndrome_sparse(wb.post, c_cost, unsat, wt)) {
+                leg_valid = true;
+                if (!best_valid || c_cost < best_cost) {
+                    best_valid = true;
+                    best_cost = c_cost;
+                    commit_active_to_best_e();
+                    wb.best_post = wb.post;
+                }
+                best_leg_wt = std::min(best_leg_wt, wt);
+                break;
+            } else if (!best_valid && unsat < min_unsat) {
+                min_unsat = unsat;
+                wb.best_post = wb.post;
+                commit_active_to_best_e();
+            }
+        }
+        return {leg_valid, best_leg_wt};
+    };
+
+    auto run_parallel_dmem_leg = [&](int iters, bool track_sum) -> std::pair<bool, int> {
+        if (par_v2c.size() < nnz) par_v2c.resize(nnz);
+        std::fill(wb.c2v.begin(), wb.c2v.end(), 0.0f);
+        for (int v = 0; v < nv; ++v) {
+            const float g = leg_gammas[v];
+            float pv = wb.prev_post[v];
+            if (pv > dmem_cap) pv = dmem_cap;
+            else if (pv < -dmem_cap) pv = -dmem_cap;
+            float lam = (1.0f - g) * sp.llrs[v] + g * pv;
+            if (lam > dmem_cap) lam = dmem_cap;
+            else if (lam < -dmem_cap) lam = -dmem_cap;
+            prev_lam[v] = lam;
+        }
+        for (int c = 0; c < nc; ++c) {
+            for (size_t cp = sp.c_ptr[c]; cp < sp.c_ptr[c + 1]; ++cp) {
+                par_v2c[cp] = prev_lam[sp.c_vars[cp]];
+            }
+        }
+        bool leg_valid = false;
+        int best_leg_wt = nv + 1;
+        const float alpha = opts.alpha_nms;
+        for (int it = 0; it < iters; ++it) {
+            for (int c = 0; c < nc; ++c) {
+                const size_t beg = sp.c_ptr[c];
+                const size_t end = sp.c_ptr[c + 1];
+                if (beg == end) continue;
+                int sign_tot = target_syn[c] ? -1 : 1;
+                float min1 = 1e30f, min2 = 1e30f;
+                size_t arg_min1 = beg;
+                for (size_t cp = beg; cp < end; ++cp) {
+                    const float msg = par_v2c[cp];
+                    if (msg < 0.0f) sign_tot = -sign_tot;
+                    const float am = std::fabs(msg);
+                    if (am < min1) { min2 = min1; min1 = am; arg_min1 = cp; }
+                    else if (am < min2) { min2 = am; }
+                }
+                for (size_t cp = beg; cp < end; ++cp) {
+                    const int s = (par_v2c[cp] < 0.0f) ? -sign_tot : sign_tot;
+                    const float mag = (cp == arg_min1) ? min2 : min1;
+                    float raw_c2v = alpha * static_cast<float>(s) * mag;
+                    if (raw_c2v > dmem_cap) raw_c2v = dmem_cap;
+                    else if (raw_c2v < -dmem_cap) raw_c2v = -dmem_cap;
+                    wb.c2v[cp] = raw_c2v;
+                }
+            }
+            for (int v = 0; v < nv; ++v) wb.post[v] = prev_lam[v];
+            for (int c = 0; c < nc; ++c) {
+                for (size_t cp = sp.c_ptr[c]; cp < sp.c_ptr[c + 1]; ++cp) {
+                    wb.post[sp.c_vars[cp]] += wb.c2v[cp];
+                }
+            }
+            for (int v = 0; v < nv; ++v) {
+                float pv = wb.post[v];
+                if (pv > dmem_cap) pv = dmem_cap;
+                else if (pv < -dmem_cap) pv = -dmem_cap;
+                wb.prev_post[v] = pv;
+            }
+            if (track_sum && it >= iters / 2) {
+                for (int v = 0; v < nv; ++v) {
+                    float pv = wb.post[v];
+                    if (pv > 24.0f) pv = 24.0f;
+                    else if (pv < -24.0f) pv = -24.0f;
+                    wb.sum_post[v] += pv;
+                }
+                ++post_samples;
+            }
+            double c_cost = 0.0;
+            int unsat = 0, wt = 0;
+            if (eval_syndrome_sparse(wb.post, c_cost, unsat, wt)) {
+                leg_valid = true;
+                if (!best_valid || c_cost < best_cost) {
+                    best_valid = true;
+                    best_cost = c_cost;
+                    commit_active_to_best_e();
+                    wb.best_post = wb.post;
+                }
+                best_leg_wt = std::min(best_leg_wt, wt);
+                break;
+            } else if (!best_valid && unsat < min_unsat) {
+                min_unsat = unsat;
+                wb.best_post = wb.post;
+                commit_active_to_best_e();
+            }
+            for (int v = 0; v < nv; ++v) {
+                const float g = leg_gammas[v];
+                float lam = (1.0f - g) * sp.llrs[v] + g * wb.prev_post[v];
+                if (lam > dmem_cap) lam = dmem_cap;
+                else if (lam < -dmem_cap) lam = -dmem_cap;
+                wb.post[v] += (lam - prev_lam[v]);
+                prev_lam[v] = lam;
+            }
+            for (int c = 0; c < nc; ++c) {
+                for (size_t cp = sp.c_ptr[c]; cp < sp.c_ptr[c + 1]; ++cp) {
+                    const int v = sp.c_vars[cp];
+                    float msg = wb.post[v] - wb.c2v[cp];
+                    if (msg > dmem_cap) msg = dmem_cap;
+                    else if (msg < -dmem_cap) msg = -dmem_cap;
+                    par_v2c[cp] = msg;
+                }
+            }
+        }
+        return {leg_valid, best_leg_wt};
+    };
+
     int n_valid_legs = 0;
     using Clock = std::chrono::steady_clock;
 
-    // Stage S0: Fast Serial NMS
+    // Stage S0: Fast Serial NMS (default) or DMem-Relay Leg 0 (when use_dmem=true)
     wb.eff_llr = sp.llrs;
+    wb.prev_post = sp.llrs;
     {
         auto t0 = opts.stats ? Clock::now() : Clock::time_point{};
-        auto [s0_valid, s0_wt] = run_serial_nms_leg(std::min(opts.s0_iters, opts.bp_iters), opts.s0_damp);
+        bool s0_valid = false;
+        int s0_wt = nv + 1;
+        if (opts.use_dmem) {
+            std::fill(leg_gammas.begin(), leg_gammas.end(), opts.gamma0);
+            auto res0 = opts.dmem_parallel
+                ? run_parallel_dmem_leg(opts.s0_iters, true)
+                : run_serial_dmem_leg(opts.s0_iters, true);
+            s0_valid = res0.first;
+            s0_wt = res0.second;
+        } else {
+            auto res0 = run_serial_nms_leg(std::min(opts.s0_iters, opts.bp_iters), opts.s0_damp);
+            s0_valid = res0.first;
+            s0_wt = res0.second;
+            wb.prev_post = wb.post;
+        }
         if (opts.stats) wb.stat_t_bp += std::chrono::duration<double>(Clock::now() - t0).count();
         if (s0_valid) {
             ++n_valid_legs;
             ++wb.stat_s0_hits;
             wb.last_bp_conv = true;
         }
-        if (best_valid && (n_valid_legs >= opts.s_stop || s0_wt <= 1)) {
+        if (best_valid && (opts.s0_early || n_valid_legs >= opts.s_stop || s0_wt <= 1)) {
             if (opts.use_bnb && run_s3_cluster_bnb(sp, target_syn, wb.best_post, opts.bnb_max_vars, wb.best_e, best_cost)) {
                 ++wb.stat_s3_improved;
             }
             return true;
         }
     }
-    wb.prev_post = wb.post;
 
     auto ensure_uf_scratch = [&]() {
         wb.perm.resize(nv);
@@ -2625,6 +2946,17 @@ inline bool solve_component_telescope(
             if (max_cl0 <= opts.hard_cl_limit) {
                 ++wb.stat_s2a_fast_exit;
                 ++wb.stat_s2_hits;
+                wb.last_s2_used = true;
+                if (opts.hybrid_window > 0) {
+                    wb.last_unsat_checks.clear();
+                    std::vector<uint8_t> rsyn = target_syn;
+                    for (int v = 0; v < nv; ++v) {
+                        if (wb.best_post[v] < 0.0f) {
+                            for (size_t e = sp.v_ptr[v]; e < sp.v_ptr[v + 1]; ++e) rsyn[sp.v_checks[e]] ^= 1;
+                        }
+                    }
+                    for (int c = 0; c < nc; ++c) if (rsyn[c]) wb.last_unsat_checks.push_back(c);
+                }
                 if (opts.use_bnb && run_s3_cluster_bnb(sp, target_syn, wb.best_post, opts.bnb_max_vars, wb.best_e, best_cost)) {
                     ++wb.stat_s3_improved;
                 }
@@ -2640,19 +2972,37 @@ inline bool solve_component_telescope(
     bool s1_converged = false;
     for (int r = 1; r < legs; ++r) {
         if (s1_converged && n_valid_legs >= opts.s_stop) break;
+        wb.last_legs_used = r;
         const uint64_t leg_mix = opts.seed ^ (static_cast<uint64_t>(r) * 0x9e3779b97f4a7c15ULL);
-        for (int v = 0; v < nv; ++v) {
-            double u = u01_from_u64(splitmix64(leg_mix ^ static_cast<uint64_t>(v + 1)));
-            float g = static_cast<float>(-0.25 + 0.90 * u);
-            float pv = wb.prev_post[v];
-            if (pv > 24.0f) pv = 24.0f;
-            else if (pv < -24.0f) pv = -24.0f;
-            float blended = (1.0f - g) * sp.llrs[v] + g * pv;
-            if (blended > 24.0f) blended = 24.0f;
-            else if (blended < -24.0f) blended = -24.0f;
-            wb.eff_llr[v] = blended;
+        bool leg_valid = false;
+        int leg_wt = nv + 1;
+        if (opts.use_dmem) {
+            for (int v = 0; v < nv; ++v) {
+                double u = u01_from_u64(splitmix64(leg_mix ^ static_cast<uint64_t>(v + 1)));
+                leg_gammas[v] = opts.gamma_min + (opts.gamma_max - opts.gamma_min) * static_cast<float>(u);
+            }
+            auto res1 = opts.dmem_parallel
+                ? run_parallel_dmem_leg(opts.bp_iters, !s1_converged)
+                : run_serial_dmem_leg(opts.bp_iters, !s1_converged);
+            leg_valid = res1.first;
+            leg_wt = res1.second;
+        } else {
+            for (int v = 0; v < nv; ++v) {
+                double u = u01_from_u64(splitmix64(leg_mix ^ static_cast<uint64_t>(v + 1)));
+                float g = opts.gamma_min + (opts.gamma_max - opts.gamma_min) * static_cast<float>(u);
+                float pv = wb.prev_post[v];
+                if (pv > 24.0f) pv = 24.0f;
+                else if (pv < -24.0f) pv = -24.0f;
+                float blended = (1.0f - g) * sp.llrs[v] + g * pv;
+                if (blended > 24.0f) blended = 24.0f;
+                else if (blended < -24.0f) blended = -24.0f;
+                wb.eff_llr[v] = blended;
+            }
+            auto res1 = run_serial_nms_leg(opts.bp_iters, opts.s1_damp);
+            leg_valid = res1.first;
+            leg_wt = res1.second;
+            wb.prev_post = wb.post;
         }
-        auto [leg_valid, leg_wt] = run_serial_nms_leg(opts.bp_iters, 0.85f);
         if (leg_valid) {
             s1_converged = true;
             ++n_valid_legs;
@@ -2661,7 +3011,6 @@ inline bool solve_component_telescope(
                 s1_counted = true;
             }
         }
-        wb.prev_post = wb.post;
         if (s1_converged && (n_valid_legs >= opts.s_stop || leg_wt <= 1)) break;
     }
 
@@ -2670,6 +3019,17 @@ inline bool solve_component_telescope(
         wb.last_bp_conv = true;
     }
     if (!s1_converged) {
+        wb.last_s2_used = true;
+        if (opts.hybrid_window > 0) {
+            wb.last_unsat_checks.clear();
+            std::vector<uint8_t> rsyn = target_syn;
+            for (int v = 0; v < nv; ++v) {
+                if (wb.best_post[v] < 0.0f) {
+                    for (size_t e = sp.v_ptr[v]; e < sp.v_ptr[v + 1]; ++e) rsyn[sp.v_checks[e]] ^= 1;
+                }
+            }
+            for (int c = 0; c < nc; ++c) if (rsyn[c]) wb.last_unsat_checks.push_back(c);
+        }
         if (!s2a_already_tried) {
             try0_ok = run_s2a_uf_lsd(wb.best_post, opts.osd_cs_cand, cand_e, cand_c, max_cl0);
             if (try0_ok) {
@@ -2785,6 +3145,276 @@ inline bool solve_component_telescope(
         }
     }
     return best_valid;
+}
+
+
+// ---------- Windowed Tesseract Local Exact-Cost Fallback (PX1 X2b) ----------
+inline bool run_windowed_tesseract_pass(
+    const SubProblem &sp,
+    const SparseDem &dem,
+    int n_obs,
+    int now,
+    const std::vector<uint8_t> &target_syn,
+    const std::vector<int> &win_checks_in,
+    const std::vector<float> &soft_post,
+    const SolverOptions &opts,
+    std::vector<uint8_t> &best_e,
+    SolverWorkspace &wb
+) {
+    const int nc = sp.n_c;
+    const int nv = sp.n_v;
+    if (win_checks_in.empty() || nc <= 0 || nv <= 0) return false;
+    std::vector<int> win_checks = win_checks_in;
+    std::sort(win_checks.begin(), win_checks.end());
+    win_checks.erase(std::unique(win_checks.begin(), win_checks.end()), win_checks.end());
+    const int nw = static_cast<int>(win_checks.size());
+    if (nw == 0 || nw > opts.hybrid_max_comp_dets) return false;
+
+    std::vector<int> c_to_local(nc, -1);
+    for (int i = 0; i < nw; ++i) c_to_local[win_checks[i]] = i;
+
+    auto var_exact_cost = [&](int v) -> double {
+        double p = std::min(std::max(sp.exact_probs[v], 1e-15), 1.0 - 1e-15);
+        double c = std::log((1.0 - p) / p);
+        if (c < 0.0) c = 0.0;
+        if (opts.hybrid_quant_scale > 0.0) {
+            c = std::round(c * opts.hybrid_quant_scale) / opts.hybrid_quant_scale;
+        }
+        return c;
+    };
+
+    // Partition variables: free iff all incident checks lie in W (and below conf_lock if set)
+    std::vector<uint8_t> is_free(nv, 0);
+    std::vector<int> free_vars;
+    free_vars.reserve(static_cast<size_t>(nw) * 10);
+    double cost_free_old = 0.0;
+    for (int v = 0; v < nv; ++v) {
+        size_t beg = sp.v_ptr[v], end = sp.v_ptr[v + 1];
+        if (beg == end) continue;
+        bool inside = true;
+        for (size_t e = beg; e < end; ++e) {
+            if (c_to_local[sp.v_checks[e]] < 0) { inside = false; break; }
+        }
+        if (!inside) continue;
+        if (opts.hybrid_window_conf_lock > 0.0f &&
+            static_cast<int>(soft_post.size()) == nv &&
+            std::fabs(soft_post[v]) >= opts.hybrid_window_conf_lock) {
+            continue;
+        }
+        is_free[v] = 1;
+        free_vars.push_back(v);
+        if (best_e[v]) cost_free_old += var_exact_cost(v);
+    }
+    if (free_vars.empty() || cost_free_old <= 1e-9) return false;
+
+    // Residual target syndrome on W after applying fixed variables best_e[v] (v not in V_free)
+    std::vector<uint8_t> res_syn(nw, 0);
+    for (int i = 0; i < nw; ++i) res_syn[i] = target_syn[win_checks[i]];
+    for (int v = 0; v < nv; ++v) {
+        if (!is_free[v] && best_e[v]) {
+            for (size_t e = sp.v_ptr[v]; e < sp.v_ptr[v + 1]; ++e) {
+                int lc = c_to_local[sp.v_checks[e]];
+                if (lc >= 0) res_syn[lc] ^= 1;
+            }
+        }
+    }
+    std::vector<int> lit_dets_w;
+    lit_dets_w.reserve(64);
+    for (int i = 0; i < nw; ++i) {
+        if (res_syn[i]) lit_dets_w.push_back(i);
+    }
+
+    // Trivial zero-syndrome case: empty free assignment beats nonzero cost_free_old (removes stabilizer loop)
+    if (lit_dets_w.empty()) {
+        std::vector<uint8_t> cand_e = best_e;
+        for (int v : free_vars) cand_e[v] = 0;
+        // Independent full-component parity verify
+        for (int c = 0; c < nc; ++c) {
+            uint8_t p = target_syn[c];
+            for (size_t vp = sp.c_ptr[c]; vp < sp.c_ptr[c + 1]; ++vp) {
+                if (cand_e[sp.c_vars[vp]]) p ^= 1;
+            }
+            if (p != 0) return false;
+        }
+        best_e.swap(cand_e);
+        ++wb.stat_hy_w_imp;
+        return true;
+    }
+
+    // Build local TesseractCore on (W, V_free)
+    std::vector<bootloops_tesseract::Mechanism> mechs;
+    mechs.reserve(free_vars.size());
+    for (int v : free_vars) {
+        bootloops_tesseract::Mechanism m;
+        m.probability = sp.exact_probs[v];
+        m.orig_index = static_cast<size_t>(v);
+        for (size_t e = sp.v_ptr[v]; e < sp.v_ptr[v + 1]; ++e) {
+            m.detectors.push_back(c_to_local[sp.v_checks[e]]);
+        }
+        int gm = sp.global_mechs[v];
+        const uint64_t *ow = &dem.obs_words[static_cast<size_t>(gm) * now];
+        for (int k = 0; k < n_obs; ++k) {
+            if ((ow[k >> 6] >> (k & 63)) & 1ULL) m.observables.push_back(k);
+        }
+        mechs.push_back(std::move(m));
+    }
+
+    bootloops_tesseract::TesseractCoreConfig tcfg;
+    tcfg.det_beam = (opts.hybrid_window_beam > 0) ? opts.hybrid_window_beam : opts.hybrid_beam;
+    tcfg.beam_climbing = true;
+    tcfg.no_revisit_dets = true;
+    tcfg.merge_errors = true;
+    tcfg.pqlimit = (opts.hybrid_window_pqlimit > 0) ? opts.hybrid_window_pqlimit : opts.hybrid_pqlimit;
+    tcfg.num_det_orders = static_cast<size_t>((opts.hybrid_window_orders > 0) ? opts.hybrid_window_orders : opts.hybrid_orders);
+    tcfg.order_method = bootloops_tesseract::DetOrderMethod::IndexAlternating;
+    tcfg.sparsify_errors = (opts.hybrid_sparsify_k > 0);
+    tcfg.sparsify_base_degree = std::max(1, opts.hybrid_sparsify_k);
+    tcfg.sparsify_reactivate_limit = -1;
+    tcfg.cost_quant_scale = opts.hybrid_quant_scale;
+
+    ++wb.stat_hy_w_calls;
+    try {
+        bootloops_tesseract::TesseractCore tc;
+        tc.init(static_cast<size_t>(nw), static_cast<size_t>(n_obs), mechs, tcfg);
+        auto res = tc.decode(lit_dets_w, cost_free_old);
+        if (res.pruned_by_bound) ++wb.stat_hy_w_pruned;
+        if (res.low_confidence || res.total_cost + 1e-9 >= cost_free_old) {
+            ++wb.stat_hy_w_rej;
+            return false;
+        }
+        std::vector<uint8_t> cand_e = best_e;
+        for (int v : free_vars) cand_e[v] = 0;
+        for (size_t ei : res.predicted_errors) {
+            size_t ov = tc.error_to_orig[ei];
+            if (ov < static_cast<size_t>(nv)) cand_e[ov] ^= 1;
+        }
+        // Independent full-component exact GF(2) parity & strict exact cost check
+        for (int c = 0; c < nc; ++c) {
+            uint8_t p = target_syn[c];
+            for (size_t vp = sp.c_ptr[c]; vp < sp.c_ptr[c + 1]; ++vp) {
+                if (cand_e[sp.c_vars[vp]]) p ^= 1;
+            }
+            if (p != 0) {
+                ++wb.stat_hy_w_rej;
+                return false;
+            }
+        }
+        double old_tot = 0.0, new_tot = 0.0;
+        for (int v = 0; v < nv; ++v) {
+            if (best_e[v]) old_tot += var_exact_cost(v);
+            if (cand_e[v]) new_tot += var_exact_cost(v);
+        }
+        if (new_tot + 1e-9 < old_tot) {
+            best_e.swap(cand_e);
+            ++wb.stat_hy_w_imp;
+            return true;
+        }
+        ++wb.stat_hy_w_rej;
+        return false;
+    } catch (const std::bad_alloc &) {
+        ++wb.stat_hy_oom;
+        ++wb.stat_hy_w_rej;
+        return false;
+    }
+}
+
+inline bool run_windowed_tesseract_stage(
+    const SubProblem &sp,
+    const SparseDem &dem,
+    int n_obs,
+    int now,
+    const std::vector<uint8_t> &target_syn,
+    const SolverOptions &opts,
+    SolverWorkspace &wb
+) {
+    const int nc = sp.n_c;
+    const int nv = sp.n_v;
+    const int cap_w = std::min({opts.hybrid_window, opts.hybrid_max_comp_dets, nc});
+    if (cap_w <= 0) return false;
+
+    auto t0 = opts.stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+
+    // Build deterministic seed checks: unsatisfied BP checks first, else checks touched by
+    // lowest-confidence active variables in best_e, else lit syndrome checks.
+    std::vector<int> seeds = wb.last_unsat_checks;
+    if (seeds.empty()) {
+        std::vector<int> act_v;
+        for (int v = 0; v < nv; ++v) if (wb.best_e[v]) act_v.push_back(v);
+        if (!act_v.empty() && static_cast<int>(wb.best_post.size()) == nv) {
+            std::sort(act_v.begin(), act_v.end(), [&](int a, int b) {
+                float ma = std::fabs(wb.best_post[a]);
+                float mb = std::fabs(wb.best_post[b]);
+                if (ma != mb) return ma < mb;
+                return a < b;
+            });
+            int take = std::min<int>(static_cast<int>(act_v.size()), 16);
+            for (int i = 0; i < take; ++i) {
+                int v = act_v[i];
+                for (size_t e = sp.v_ptr[v]; e < sp.v_ptr[v + 1]; ++e) seeds.push_back(sp.v_checks[e]);
+            }
+        }
+    }
+    if (seeds.empty()) {
+        for (int c = 0; c < nc; ++c) if (target_syn[c]) seeds.push_back(c);
+    }
+    if (seeds.empty()) return false;
+    std::sort(seeds.begin(), seeds.end());
+    seeds.erase(std::unique(seeds.begin(), seeds.end()), seeds.end());
+
+    auto build_bfs_window = [&]() -> std::vector<int> {
+        std::vector<uint8_t> vis(nc, 0);
+        std::vector<int> q;
+        q.reserve(cap_w);
+        for (int c : seeds) {
+            if (!vis[c] && static_cast<int>(q.size()) < cap_w) {
+                vis[c] = 1;
+                q.push_back(c);
+            }
+        }
+        for (size_t head = 0; head < q.size() && static_cast<int>(q.size()) < cap_w; ++head) {
+            int c = q[head];
+            for (size_t vp = sp.c_ptr[c]; vp < sp.c_ptr[c + 1] && static_cast<int>(q.size()) < cap_w; ++vp) {
+                int v = sp.c_vars[vp];
+                for (size_t ep = sp.v_ptr[v]; ep < sp.v_ptr[v + 1] && static_cast<int>(q.size()) < cap_w; ++ep) {
+                    int nb = sp.v_checks[ep];
+                    if (!vis[nb]) {
+                        vis[nb] = 1;
+                        q.push_back(nb);
+                    }
+                }
+            }
+        }
+        return q;
+    };
+
+    auto build_contig_window = [&]() -> std::vector<int> {
+        int med = seeds[seeds.size() / 2];
+        int lo = std::max(0, med - cap_w / 2);
+        int hi = std::min(nc, lo + cap_w);
+        lo = std::max(0, hi - cap_w);
+        std::vector<int> w;
+        w.reserve(hi - lo);
+        for (int c = lo; c < hi; ++c) w.push_back(c);
+        return w;
+    };
+
+    bool improved = false;
+    if (opts.hybrid_window_mode == 0) {
+        improved = run_windowed_tesseract_pass(
+            sp, dem, n_obs, now, target_syn, build_bfs_window(), wb.best_post, opts, wb.best_e, wb);
+    } else if (opts.hybrid_window_mode == 1) {
+        improved = run_windowed_tesseract_pass(
+            sp, dem, n_obs, now, target_syn, build_contig_window(), wb.best_post, opts, wb.best_e, wb);
+    } else {
+        improved = run_windowed_tesseract_pass(
+            sp, dem, n_obs, now, target_syn, build_bfs_window(), wb.best_post, opts, wb.best_e, wb);
+        if (!improved) {
+            improved = run_windowed_tesseract_pass(
+                sp, dem, n_obs, now, target_syn, build_contig_window(), wb.best_post, opts, wb.best_e, wb);
+        }
+    }
+    if (opts.stats) wb.stat_t_hy_win += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    return improved;
 }
 
 // ---------- Stdin Syndrome Parser ----------
@@ -2945,7 +3575,8 @@ int main(int argc, char **argv) {
                 tcfg.merge_errors = true;
                 tcfg.pqlimit = opts.hybrid_pqlimit;
                 tcfg.num_det_orders = static_cast<size_t>(opts.hybrid_orders);
-                tcfg.order_method = bootloops_tesseract::DetOrderMethod::IndexAlternating;
+                bool use_bfs = (opts.hybrid_order_mode == 2) || (opts.hybrid_order_mode == 0 && sp.n_c > 12000);
+                tcfg.order_method = use_bfs ? bootloops_tesseract::DetOrderMethod::BFS : bootloops_tesseract::DetOrderMethod::IndexAlternating;
                 tcfg.sparsify_errors = (opts.hybrid_sparsify_k > 0);
                 tcfg.sparsify_base_degree = std::max(1, opts.hybrid_sparsify_k);
                 tcfg.sparsify_reactivate_limit = -1;
@@ -3056,6 +3687,22 @@ int main(int argc, char **argv) {
                     if (!wb.last_bp_conv) proj_any_nonconv = true;
                     if (wb.last_s2c_fired) proj_any_s2c = true;
                     if (!solved) proj_any_unsolved = true;
+
+                    // Windowed Tesseract local exact-cost polish (PX1 X2b; disabled unless UHR_HYBRID_WINDOW > 0)
+                    if (solved && opts.hybrid_window > 0) {
+                        bool fire_win = false;
+                        if (opts.hybrid_window_trigger == 1 || opts.hybrid_force_all) {
+                            fire_win = true;
+                        } else if (opts.hybrid_window_trigger == 2) {
+                            fire_win = (!wb.last_bp_conv || wb.last_s2_used || wb.last_s2c_fired ||
+                                        wb.last_legs_used >= opts.hybrid_window_legs_thresh);
+                        } else {
+                            fire_win = (!wb.last_bp_conv || wb.last_s2_used || wb.last_s2c_fired);
+                        }
+                        if (fire_win) {
+                            run_windowed_tesseract_stage(sp, *active_dem, n_obs, now, wb.local_syn, opts, wb);
+                        }
+                    }
 
                     // Direct Stage 3 if no unprojected backup (either !use_proj or DEM > max_comp_dets)
                     if (!has_unproj_backup && opts.hybrid_enable && sp.n_c <= opts.hybrid_max_comp_dets &&
@@ -3168,6 +3815,18 @@ int main(int argc, char **argv) {
                                 try {
                                     auto &tc = get_or_init_ts(ci);
                                     auto res = tc.decode(lit_dets, comp_cost[ci]);
+                                    if (opts.hybrid_log_stage3) {
+                                        std::cerr << "HY_S3 shot=" << wb.stat_shots
+                                                  << " ci=" << ci
+                                                  << " n_lit=" << lit_dets.size()
+                                                  << " tel_cost=" << comp_cost[ci]
+                                                  << " ts_cost=" << res.total_cost
+                                                  << " low_conf=" << (res.low_confidence ? 1 : 0)
+                                                  << " pruned=" << (res.pruned_by_bound ? 1 : 0)
+                                                  << " pq_pushed=" << res.pq_pushed_total
+                                                  << " n_ts_err=" << res.predicted_errors.size()
+                                                  << "\n";
+                                    }
                                     if (res.pruned_by_bound) ++wb.stat_hy_pruned;
                                     if (!res.low_confidence && res.total_cost + 1e-9 < comp_cost[ci]) {
                                         ++wb.stat_hy_win;
@@ -3249,6 +3908,13 @@ int main(int argc, char **argv) {
                       << " hy_rej=" << wb.stat_hy_rej << " hy_oom=" << wb.stat_hy_oom << " hy_pruned=" << wb.stat_hy_pruned
                       << " t_up=" << wb.stat_t_unproj
                       << " t_hy=" << wb.stat_t_hybrid
+                      << (opts.hybrid_window > 0
+                          ? (" hy_wc=" + std::to_string(wb.stat_hy_w_calls) +
+                             " hy_wi=" + std::to_string(wb.stat_hy_w_imp) +
+                             " hy_wr=" + std::to_string(wb.stat_hy_w_rej) +
+                             " hy_wp=" + std::to_string(wb.stat_hy_w_pruned) +
+                             " t_hw=" + std::to_string(wb.stat_t_hy_win))
+                          : std::string(""))
                       << " dec_s=" << dec_s
                       << " total_s=" << total_s << "\n";
         }

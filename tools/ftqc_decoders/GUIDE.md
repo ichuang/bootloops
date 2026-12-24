@@ -623,10 +623,39 @@ exact admissible upper-bound pruning `f(n) >= upper_bound`).
    Telescope preserving X/Z Y-error correlations.
 3. **Stage 3 (Exact-cost Tesseract fallback):** On unprojected/projected `S2c` rescue, failure
    to solve, or Stage-1/Stage-2 observable disagreement, lazy-initializes `TesseractCore` on the
-   unprojected component (`<= UHR_HYBRID_MAX_DETS`, default `12000`) with `upper_bound = C_tel`
+   unprojected component (`<= UHR_HYBRID_MAX_DETS`, default `100000`, raised from `12000` in HGP11
+   for 13.7k-62.3k-detector HGP DEMs) with `upper_bound = C_tel`, using `Auto-BFS`
+   (`UHR_HYBRID_ORDER_METHOD=auto`, default: `BFS` when `sp.n_c > 12000`, `IndexAlternating`
+   when `sp.n_c <= 12000`, preserving bit-exact `81b7989` parity on TS1 Card-G).
    and accepts strictly when `ts_cost + 1e-9 < tel_cost`.
 
 Build with `-O2 -ffp-contract=off -std=c++17` (`make -C tools/ftqc_decoders/accel`) for bit-exact
 x86_64/arm64 determinism (`P5`). Controlled via environment variables `UHR_HYBRID_DISABLE`,
 `UHR_HYBRID_BEAM`, `UHR_HYBRID_PQLIMIT`, `UHR_HYBRID_ORDERS`, `UHR_HYBRID_SPARSIFY_K`,
-`UHR_HYBRID_MAX_DETS`, `UHR_HYBRID_QUANT_SCALE`, and `UHR_HYBRID_FORCE_ALL`.
+`UHR_HYBRID_MAX_DETS`, `UHR_HYBRID_ORDER_METHOD`, `UHR_HYBRID_LOG_STAGE3`, `UHR_HYBRID_QUANT_SCALE`, and `UHR_HYBRID_FORCE_ALL`.
+
+
+### DMem-Relay-BP Stage 1 & Windowed Tesseract Fallback (`UHR_TELE_PRESET`, `UHR_HYBRID_WINDOW`)
+
+Added in `ANALYSIS-season0-bb288-ppmx-closure-2026-12-23` (PX1) to reconcile IBG1's card-local
+disordered-memory Relay-BP decoder (`861fb554`) with `accel/hybrid_card_decoder.cpp` and add a
+bounded-window exact-cost Tesseract fallback for large surgery/PPM DEMs (`M > 12,000`):
+
+- **Defaults unchanged:** With all new environment knobs unset (`UHR_TELE_PRESET` unset,
+  `UHR_TELE_DMEM=0`, `UHR_HYBRID_WINDOW=0`), output is bit-identical to `81b79899` across TS1
+  (`G`, `B2`, `IG`) and IBG1 compact BB288 (`MEM`, `PPM_IN`, `PPM_X`, 100k shots each).
+- **`UHR_TELE_PRESET`:**
+  - `dmem_relay_v1`: bit-identical reconciliation of IBG1's card-local `telescope_decoder.cpp` (`861fb554`).
+  - `dmem_relay_serial`: serial DMem-Relay-BP (`PAR=0`, `NO_EARLY_S2A=1`, `S_STOP=20`).
+  - `dmem_relay_px1`: frozen PX1 preset (`PAR=0`, `NO_EARLY_S2A=1`, `S_STOP=40`, `S0_EARLY=1`,
+    plus Windowed Tesseract `UHR_HYBRID_WINDOW=4000`, `MODE=2`, `TRIGGER=0`), also recorded in
+    `relay_bp.py::PX1_DMEM_RELAY_PRESET`. Fixes the `early_s2a` short-circuit bug while running
+    faster than the IBG1 control.
+- **Windowed Tesseract knobs (default off, `UHR_HYBRID_WINDOW=0`):** `UHR_HYBRID_WINDOW`
+  (window detector cap, clamped to `<= UHR_HYBRID_MAX_DETS`), `UHR_HYBRID_WINDOW_MODE`
+  (`0` = BFS around unsatisfied/low-confidence checks, `1` = contiguous index window, `2` = dual),
+  `UHR_HYBRID_WINDOW_TRIGGER` (`0` = non-converged/S2 fallback shots only, `1` = all shots for P5,
+  `2` = `0` or `legs >= UHR_HYBRID_WINDOW_LEGS`), `UHR_HYBRID_WINDOW_CONF_LOCK`,
+  `UHR_HYBRID_WINDOW_BEAM`, `UHR_HYBRID_WINDOW_ORDERS`, `UHR_HYBRID_WINDOW_PQLIMIT`. Accepts a
+  windowed proposal only after an independent full-component GF(2) parity check and strict exact
+  DEM cost decrease (`new_cost + 1e-9 < old_cost`).
