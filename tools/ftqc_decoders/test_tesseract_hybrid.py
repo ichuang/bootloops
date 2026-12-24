@@ -185,6 +185,59 @@ class TestTesseractHybrid(unittest.TestCase):
         self.assertEqual(outs["auto"], outs["index"])
 
 
+    def test_px1_dmem_presets_and_windowed_p5_p6(self) -> None:
+        # P4/Preset smoke: dmem_relay_v1, dmem_relay_serial, dmem_relay_px1 on rep_dem
+        inp = "s:\ns:0\ns:0,1\ns:0,1,2\ns:4\n"
+        for preset in ("dmem_relay_v1", "dmem_relay_serial", "dmem_relay_px1"):
+            env = dict(os.environ)
+            env["UHR_TELE_PRESET"] = preset
+            p = subprocess.run(
+                [str(self.hyb_bin), str(self.rep_dem)],
+                input=inp, capture_output=True, text=True, env=env, check=True,
+            )
+            self.assertEqual(p.stdout.strip().splitlines(), ["0", "1", "0", "1", "0"])
+
+        # P5: Forced windowed Tesseract (UHR_HYBRID_WINDOW > 0, TRIGGER=1) preserves exact-cost solutions
+        env_p5 = dict(os.environ)
+        env_p5["UHR_HYBRID_DISABLE"] = "1"
+        env_p5["UHR_HYBRID_WINDOW"] = "4"
+        env_p5["UHR_HYBRID_WINDOW_MODE"] = "2"
+        env_p5["UHR_HYBRID_WINDOW_TRIGGER"] = "1"
+        env_p5["UHR_TELE_STATS"] = "1"
+        p5 = subprocess.run(
+            [str(self.hyb_bin), str(self.rep_dem)],
+            input=inp, capture_output=True, text=True, env=env_p5, check=True,
+        )
+        self.assertEqual(p5.stdout.strip().splitlines(), ["0", "1", "0", "1", "0"])
+        self.assertIn("hy_wc=", p5.stderr)
+
+        # P6: Planted two-window locality — two disjoint 10-detector blocks, window W=20 fixes both
+        p6_mechs = []
+        for base, obs_bit in [(0, 1), (50, 2)]:
+            for i in range(9):
+                p6_mechs.append(["0.002", [base + i, base + i + 1], 0])
+            p6_mechs.append(["0.002", [base], 0])
+            p6_mechs.append(["0.002", [base + 9], 0])
+            p6_mechs.append(["0.05", [base + 2, base + 3, base + 4], obs_bit])
+        p6_dem = self.tmp_root / "p6_two_window.dem.json"
+        p6_dem.write_text(json.dumps({
+            "format": "sparse-v1",
+            "syndrome_format": "sparse-lines",
+            "num_detectors": 60,
+            "num_observables": 2,
+            "mechanisms": p6_mechs,
+        }), encoding="utf-8")
+        env_p6 = dict(os.environ)
+        env_p6["UHR_HYBRID_DISABLE"] = "1"
+        env_p6["UHR_HYBRID_WINDOW"] = "20"
+        env_p6["UHR_HYBRID_WINDOW_TRIGGER"] = "1"
+        p6 = subprocess.run(
+            [str(self.hyb_bin), str(p6_dem)],
+            input="s:2,3,4,52,53,54\n", capture_output=True, text=True, env=env_p6, check=True,
+        )
+        self.assertEqual(p6.stdout.strip(), "3")
+
+
 def _make_p9_oracle_dem(path: Path) -> None:
     """Rich 6-detector DEM exercising merge_errors, non-uniform probability > weight preference,
     and min-heap vs max-heap PQ ordering (kills all 8 single-defect mutations)."""
@@ -395,6 +448,108 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
                     rp = subprocess.run([str(mprobe)], capture_output=True, text=True, timeout=15)
                     if rp.returncode != 0:
                         killed, reason = True, "opt_probe_failed"
+            results.append({"mutation": name, "killed": killed, "reason": reason})
+
+        # PX1 X2u P9 mutations on new DMem-Relay and Windowed Tesseract hooks in hybrid_card_decoder.cpp
+        orig_hyb = (ACCEL_DIR / "hybrid_card_decoder.cpp").read_text(encoding="utf-8")
+        hyb_mutations = [
+            (
+                "M12_hyb_invert_window_cost_accept",
+                "if (new_tot + 1e-9 < old_tot) {",
+                "if (new_tot > old_tot + 1e-9) {",
+            ),
+            (
+                "M13_hyb_corrupt_window_free_var_clear",
+                "std::vector<uint8_t> cand_e = best_e;\n        for (int v : free_vars) cand_e[v] = 0;\n        for (size_t ei : res.predicted_errors)",
+                "std::vector<uint8_t> cand_e = best_e;\n        /* mutated: forgot to clear free_vars */\n        for (size_t ei : res.predicted_errors)",
+            ),
+            (
+                "M14_hyb_corrupt_dmem_px1_preset_s2a",
+                "o.early_s2a = false;\n                o.s0_early = true;\n                o.hybrid_enable = false;\n                o.hybrid_window = 4000;",
+                "o.early_s2a = true;\n                o.s0_early = true;\n                o.hybrid_enable = false;\n                o.hybrid_window = 4000;",
+            ),
+            (
+                "M15_hyb_break_dmem_serial_llr_sign",
+                "float lam = (1.0f - g) * sp.llrs[v] + g * pv;\n                if (lam > dmem_cap) lam = dmem_cap;",
+                "float lam = -sp.llrs[v];\n                if (lam > dmem_cap) lam = dmem_cap;",
+            ),
+        ]
+        # Build a small 1-component DEM where BP/LSD fails to find cheaper hyperedge [0,1,2] vs [0,1]+[2]
+        # so Windowed Tesseract actually improves cost (kills M9), and DMem-Relay solves [0,1,2] (kills M12).
+        hyb_dem = work / "hyb_p9.dem.json"
+        hyb_dem.write_text(json.dumps({
+            "format": "sparse-v1",
+            "syndrome_format": "sparse-lines",
+            "num_detectors": 6,
+            "num_observables": 1,
+            "mechanisms": [
+                ["0.002", [0], 0],
+                ["0.002", [0, 1], 0],
+                ["0.002", [1, 2], 0],
+                ["0.002", [2, 3], 0],
+                ["0.002", [3, 4], 0],
+                ["0.002", [4, 5], 0],
+                ["0.002", [5], 0],
+                ["0.05", [0, 1, 2], 1],
+                ["0.005", [1, 2, 3], 0],
+                ["0.005", [2, 3, 4], 0],
+            ],
+        }), encoding="utf-8")
+
+        for name, target, repl in hyb_mutations:
+            assert target in orig_hyb, f"Target not found for {name}"
+            mdir = work / name
+            mdir.mkdir()
+            (mdir / "tesseract_core.hpp").write_text(orig_hpp, encoding="utf-8")
+            (mdir / "hybrid_card_decoder.cpp").write_text(orig_hyb.replace(target, repl, 1), encoding="utf-8")
+            mbin = mdir / "hyb"
+            cp = subprocess.run(
+                ["g++", "-O2", "-ffp-contract=off", "-std=c++17", f"-I{mdir}", str(mdir / "hybrid_card_decoder.cpp"), "-o", str(mbin)],
+                capture_output=True, text=True,
+            )
+            if cp.returncode != 0:
+                results.append({"mutation": name, "killed": True, "reason": "compile_fail"})
+                continue
+            killed = False
+            reason = "SURVIVED"
+            if name == "M14_hyb_corrupt_dmem_px1_preset_s2a":
+                # Verify preset source/behavior: M14 re-introduces early_s2a=true on dmem_relay_px1;
+                # run on hyb_dem with UHR_TELE_S0_ITERS=1 UHR_TELE_PRESET=dmem_relay_px1 UHR_TELE_STATS=1
+                # and assert s2a_fast == 0 (never short-circuits S1).
+                env_m = dict(os.environ)
+                env_m["UHR_TELE_PRESET"] = "dmem_relay_px1"
+                env_m["UHR_TELE_S0_ITERS"] = "1"
+                env_m["UHR_TELE_STATS"] = "1"
+                rm = subprocess.run([str(mbin), str(hyb_dem)], input="s:0,1,2\ns:0,3,5\n", capture_output=True, text=True, env=env_m, timeout=15)
+                if rm.returncode != 0 or "s2a_fast=0" not in rm.stderr:
+                    killed, reason = True, "early_s2a_shortcircuit_caught"
+            elif name == "M15_hyb_break_dmem_serial_llr_sign":
+                # Test DMem-Relay serial LLR sign on p9_dem (requires exact LLR preference for low-cost obs=1)
+                env_m = dict(os.environ)
+                env_m["UHR_TELE_PRESET"] = "dmem_relay_px1"
+                env_m["UHR_HYBRID_WINDOW"] = "0"
+                env_m["UHR_TELE_N_LEGS"] = "1"
+                env_m["UHR_TELE_NO_BNB"] = "1"
+                env_m["UHR_TELE_NO_RESCUE"] = "1"
+                env_m["UHR_TELE_STATS"] = "1"
+                rm = subprocess.run([str(mbin), str(p9_dem)], input="s:0,1\ns:2,3,4\n", capture_output=True, text=True, env=env_m, timeout=15)
+                if rm.returncode != 0 or "s0=2" not in rm.stderr or rm.stdout.strip().splitlines() != ["1", "1"]:
+                    killed, reason = True, "dmem_llr_sign_break_caught"
+            elif name in ("M12_hyb_invert_window_cost_accept", "M13_hyb_corrupt_window_free_var_clear"):
+                # Force suboptimal initial assignment via S0_ITERS=1, N_LEGS=1, NO_BNB=1, NO_RESCUE=1 on p9_dem
+                # and verify Windowed Tesseract improves cost (hy_wi >= 1) and returns obs=1 on s:0,1 & s:2,3,4
+                env_m = dict(os.environ)
+                env_m["UHR_TELE_S0_ITERS"] = "1"
+                env_m["UHR_TELE_N_LEGS"] = "1"
+                env_m["UHR_TELE_NO_BNB"] = "1"
+                env_m["UHR_TELE_NO_RESCUE"] = "1"
+                env_m["UHR_HYBRID_DISABLE"] = "1"
+                env_m["UHR_HYBRID_WINDOW"] = "6"
+                env_m["UHR_HYBRID_WINDOW_TRIGGER"] = "1"
+                env_m["UHR_TELE_STATS"] = "1"
+                rm = subprocess.run([str(mbin), str(p9_dem)], input="s:0,1\ns:2,3,4\n", capture_output=True, text=True, env=env_m, timeout=15)
+                if rm.returncode != 0 or rm.stdout.strip().splitlines() != ["1", "1"] or "hy_wi=0" in rm.stderr:
+                    killed, reason = True, f"{name}_caught"
             results.append({"mutation": name, "killed": killed, "reason": reason})
     finally:
         shutil.rmtree(work, ignore_errors=True)

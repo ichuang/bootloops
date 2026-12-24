@@ -668,3 +668,37 @@ def decode_relay_bp(
         soft_weight=problem.soft_weight_of(e_fail),
         stats=st_fail,
     )
+
+
+# Frozen PX1 DMem-Relay-BP + Windowed Tesseract card-decoder preset
+# Tuned strictly on seeds 2450000..2479999 in ANALYSIS-season0-bb288-ppmx-closure-2026-12-23
+# (zero tuning on certified failures or holdout seeds 2480000..2539999).
+PX1_DMEM_RELAY_PRESET: dict[str, Any] = {
+    "preset_name": "dmem_relay_px1",
+    "env_var": "UHR_TELE_PRESET",
+    "campaign": "ANALYSIS-season0-bb288-ppmx-closure-2026-12-23",
+    "hybrid_card_decoder_cpp_sha256": "1aa2d86fb55976e0422611e80d64109cd68fadd36609f01375fbd8d4ba2839c4",
+    "tesseract_core_hpp_sha256": "fc4f3a3b400bec40bb021f4a419c394e3b9f3624635e10442e501f694b8a7c7a",
+    "pre_rebase_gate_x_hybrid_sha256": "4fa41b10d0685d93e3cd583baa0365eff703b10e646f3d5d19d1637ab64e8c04",
+    "tuning_seeds": "2450000..2479999",
+    "tuning_dem_card": "bb_288_12_18_lpu_compact_free_measured (ppm_x_z, ppm_x_x)",
+    "params": {
+        "s0_iters": 80,
+        "bp_iters": 60,
+        "n_legs": 1201,
+        "s_stop": 40,
+        "alpha_nms_str": "1.0",
+        "s1_damp_str": "0.85",
+        "gamma0_str": "0.10",
+        "gamma_min_str": "-0.14",
+        "gamma_max_str": "0.76",
+        "use_dmem": True,
+        "dmem_parallel": False,
+        "early_s2a": False,
+        "s0_early": True,
+        "hybrid_enable": False,
+        "hybrid_window": 4000,
+        "hybrid_window_mode": 2,
+        "hybrid_window_trigger": 0,
+    },
+}
