@@ -37,7 +37,12 @@ ROUND = 6  # ticks of a patch round: reset, four CNOT ticks, measure
 
 
 def supp(mask: int) -> list[int]:
-    return [i for i in range(mask.bit_length()) if mask >> i & 1]
+    out = []
+    while mask:
+        low = mask & -mask
+        out.append(low.bit_length() - 1)
+        mask ^= low
+    return out
 
 
 def mask_of(qs: Iterable[int]) -> int:
@@ -120,6 +125,7 @@ class Params:
     early_readout: bool = True  # read block qubits as soon as they are free
     singles: bool = True  # one block qubit per boundary check where the edge is long enough
     seed: int = 0
+    gate: int = 0  # > 0: an extra Z-check round after T, then this many idle ticks before the patches start
 
     @property
     def rounds(self) -> int:
@@ -325,11 +331,16 @@ def build_delivery(spec: BlockSpec, params: Params) -> Delivery:
     # --- patches. The first block contact (slot 1 of the first merge round) is right after T. The Z checks
     # must touch a representative qubit after that contact: an X error in between flips every ZZ outcome.
     merge_start = t_tick
+    if p.gate:
+        if not spec.post_z or p.pre_rounds:
+            raise SourceCircuitError("a gated start needs Z checks after T and no earlier patch rounds")
+        z_round(spec.post_z, t_tick + 1, "zgate", {}, p.window)
+        merge_start = max(tl.ops) + p.gate + 1
     parts = [split_rep(r, p.d, p.singles) for r in spec.reps]
     if spec.post_z:
         first_contact = {part[0]: {0} for pp in parts for part in pp if part}
         second = {part[1]: {0, 1, 2} for pp in parts for part in pp if len(part) > 1}
-        z_round(spec.post_z, t_tick + 1, "zpost", {**first_contact, **second}, p.window)
+        z_round(spec.post_z, merge_start + 1, "zpost", {**first_contact, **second}, p.window)
     s0 = merge_start - ROUND * p.pre_rounds
     shift = max(0, -s0)
     d, R = p.d, p.rounds
@@ -468,7 +479,8 @@ def build_delivery(spec: BlockSpec, params: Params) -> Delivery:
     m_end = merge_start + ROUND * p.merge_rounds
     stage = []
     for t in range(nticks):
-        stage.append("encode" if t <= depth else "check" if t < t_tick else "T" if t == t_tick else "merge" if t < m_end
+        stage.append("encode" if t <= depth else "check" if t < t_tick else "T" if t == t_tick else
+                     "gate" if t < merge_start else "merge" if t < m_end
                      else "wait" if t < m_end + ROUND * p.wait else "latency")
     return Delivery(circ, spec, p, [kd for _, _, kd in dets], [max(rec_tick[m] for m in ms) for ms, _, _ in dets],
                     live["block"], live["patch"], nticks, t_tick, merge_start, stage, names)
