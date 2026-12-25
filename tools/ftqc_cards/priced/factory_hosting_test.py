@@ -365,6 +365,201 @@ class TestFactoryHosting(unittest.TestCase):
         self.assertEqual(Decimal(fh.sci_str(Fraction(1, 1), 8)), Decimal("1"))
         self.assertEqual(fh.sci_str(Fraction(1, 10 ** 5), 6), "1.00000e-5")
 
+    def test_mc1_p3_clean_and_all_five_mutants(self) -> None:
+        """MC1 Controls P3a–P3e: clean twin passes; all 5 deliberate corruptions fail loudly."""
+        # Clean injection row (pilot) passes validate_injection_row(require_certified=False)
+        pilot_row = {
+            "status_label": "PILOT_NOT_CERTIFIED",
+            "source_status": "PILOT_NOT_CERTIFIED",
+            "p_acc_lo": "0.824902",
+            "error_upper": "0.0186",
+            "r_inj": 8,
+            "duration_ticks": 61,
+            "footprint_qubits": 110,
+        }
+        vr = fh.validate_injection_row(pilot_row, require_certified=False)
+        self.assertEqual(vr["status_label"], "PILOT_NOT_CERTIFIED")
+        self.assertEqual(vr["r_inj"], 8)
+        # Clean certified row passes require_certified=True
+        cert_row = {
+            "status_label": "CERTIFIED",
+            "verified_receipt_sha256": "a" * 64,
+            "p_acc_lo": "0.83548",
+            "error_upper": "0.01401",
+            "r_inj": 8,
+            "duration_ticks": 12,
+            "footprint_qubits": 721,
+        }
+        vc = fh.validate_injection_row(cert_row, require_certified=True)
+        self.assertEqual(vc["status_label"], "CERTIFIED")
+
+        # P3e mutant: pilot row labelled CERTIFIED -> refused loudly!
+        m_p3e = dict(pilot_row, status_label="CERTIFIED")
+        with self.assertRaisesRegex(ValueError, "Pilot row cannot be labelled CERTIFIED"):
+            fh.validate_injection_row(m_p3e)
+        m_p3e_no_sha = {**pilot_row, "source_status": None, "status_label": "CERTIFIED"}
+        with self.assertRaisesRegex(ValueError, "verified_receipt_sha256"):
+            fh.validate_injection_row(m_p3e_no_sha)
+        with self.assertRaisesRegex(ValueError, "Certified injection row required"):
+            fh.validate_injection_row(pilot_row, require_certified=True)
+
+        # P3c clean & mutant: injection attempts / capacity / exhaustion undercounted
+        p_acc = Fraction(8249, 10000)
+        att_ok = fh.validate_injection_attempts(
+            15, 8, p_acc, available_attempts=120, dur_ticks=1466, d_inj=61, k_inj_channels=5
+        )
+        self.assertEqual(att_ok["required_attempts"], 120)
+        self.assertGreater(att_ok["inj_exhaustion_total"], Fraction(0, 1))
+        with self.assertRaisesRegex(ValueError, "Injection attempts undercounted"):
+            fh.validate_injection_attempts(15, 8, p_acc, available_attempts=119)
+        with self.assertRaisesRegex(ValueError, "Injection window capacity undercounted"):
+            fh.validate_injection_attempts(15, 8, p_acc, dur_ticks=1466, d_inj=61, k_inj_channels=4)
+        with self.assertRaisesRegex(ValueError, "Injection exhaustion undercounted"):
+            fh.validate_injection_attempts(15, 8, p_acc, declared_exhaustion=Fraction(0, 1))
+
+        # P3b clean & mutant: whole-block rule forbids half-block amortization for m_F >= 2
+        self.assertEqual(fh.effective_factory_footprint(639, 2, whole_block_only=True, amortize_m_f=False), 639)
+        self.assertEqual(fh.effective_factory_footprint(639, 2, whole_block_only=False, amortize_m_f=True), 320)
+        with self.assertRaisesRegex(ValueError, "Whole-block rule forbids amortizing"):
+            fh.effective_factory_footprint(639, 2, whole_block_only=True, amortize_m_f=True)
+
+        # P3d clean & mutant: causal T supply before Stage-2 consumption
+        caus_ok = fh.validate_chain_causality(
+            [1000, 1000, 2000, 2000], [1000, 2000], m_f_stage1=4, n_in_per_stage2=8
+        )
+        self.assertEqual(caus_ok["total_produced"], 16)
+        self.assertEqual(caus_ok["total_consumed"], 16)
+        self.assertEqual(caus_ok["wasted_outputs"], 0)
+        with self.assertRaisesRegex(ValueError, "Causal T-state deficit"):
+            fh.validate_chain_causality([1000, 1500], [1000], m_f_stage1=4, n_in_per_stage2=8)
+
+        # P3a clean & mutant: delivery fee dropped on cross-block link
+        def eval_ccz(e: Fraction):
+            # 8T -> CCZ exact leading model for unit test: p_acc = 1 - 8*e, eps = 28*e^2
+            return (Fraction(1, 1) - 8 * e, 28 * e * e)
+
+        clean_deliv = {
+            "route_family": "A_co_hosted",
+            "mode": "bb288_ppmx_1hop",
+            "status_label": "CERTIFIED_BB288_PPMX_DELIVERY",
+            "requires_cross_block_link": True,
+            "routing_qubits_per_T": 159,
+            "duration_ticks_per_T": 216,
+            "error_per_T": "0.0000171737",
+        }
+        s1_spec = {
+            "w_peak_phys": 686,
+            "t_run_phys": 2000,
+            "m_F": 2,
+            "p_acc_total": "0.90",
+            "eps_out": "0.0001",
+        }
+        r_ok = fh.price_delivery_into_stage2(
+            stage2_w_peak_phys=639,
+            stage2_t_run_phys=777,
+            stage2_blocks_used=1,
+            stage2_m_f=1,
+            stage2_n_in_t=8,
+            stage2_delta_clif=Fraction(2, 10 ** 5),
+            host_fp_mem=576,
+            host_d_mem=162,
+            host_e_mem=Fraction(1, 10 ** 6),
+            eps_t_src=Fraction(1, 10 ** 4),
+            delivery_spec=clean_deliv,
+            stage2_eval_fn=eval_ccz,
+            stage1_spec=s1_spec,
+            whole_block_only=True,
+        )
+        self.assertTrue(r_ok["feasible_p_acc"])
+        self.assertEqual(r_ok["deliv_ticks_total"], 8 * 216)
+        self.assertEqual(r_ok["w_peak_phys"], 576 + 159)
+        self.assertGreater(r_ok["deliv_mem_windows"], 0)
+        self.assertEqual(r_ok["stage1_batches_per_stage2"], 4)
+        self.assertEqual(r_ok["stage1_wasted_t_per_stage2"], 0)
+        self.assertIsNotNone(r_ok["chain_qt_per_out_discrete"])
+
+        # Drop delivery error -> P3a must fire loudly!
+        m_p3a_err = dict(clean_deliv, error_per_T="0")
+        with self.assertRaisesRegex(ValueError, "Cross-block delivery fee dropped"):
+            fh.price_delivery_into_stage2(
+                stage2_w_peak_phys=639, stage2_t_run_phys=777, stage2_blocks_used=1,
+                stage2_m_f=1, stage2_n_in_t=8, stage2_delta_clif=Fraction(2, 10 ** 5),
+                host_fp_mem=576, host_d_mem=162, host_e_mem=Fraction(1, 10 ** 6),
+                eps_t_src=Fraction(1, 10 ** 4), delivery_spec=m_p3a_err, stage2_eval_fn=eval_ccz,
+            )
+        # Drop delivery ticks -> P3a must fire loudly!
+        m_p3a_t = dict(clean_deliv, duration_ticks_per_T=0)
+        with self.assertRaisesRegex(ValueError, "Cross-block delivery fee dropped"):
+            fh.price_delivery_into_stage2(
+                stage2_w_peak_phys=639, stage2_t_run_phys=777, stage2_blocks_used=1,
+                stage2_m_f=1, stage2_n_in_t=8, stage2_delta_clif=Fraction(2, 10 ** 5),
+                host_fp_mem=576, host_d_mem=162, host_e_mem=Fraction(1, 10 ** 6),
+                eps_t_src=Fraction(1, 10 ** 4), delivery_spec=m_p3a_t, stage2_eval_fn=eval_ccz,
+            )
+
+    def test_mc1_chain_composition_and_breakeven_solvers(self) -> None:
+        """Exact forward checks for two-level first stage, inj-error bisection, and delivery frontier."""
+        # 1. Exact inj-error bisection on RM15 polynomial (35*p^3 = 1e-4 => p ~ 0.01419)
+        def eval_rm15(p: Fraction):
+            u = Fraction(1, 1) - 2 * p
+            p_acc = (Fraction(1, 1) + 15 * (u ** 8)) * Fraction(1, 16)
+            eps = (Fraction(1, 1) - fh._frac_div(u ** 15 + 15 * (u ** 7), Fraction(1, 1) + 15 * (u ** 8))) * Fraction(1, 2)
+            qt = fh._frac_div(Fraction(1_500_000, 1), p_acc)
+            return True, eps, qt
+
+        target_e = Fraction(1, 10 ** 4)
+        sol = fh.solve_breakeven_inj_error(
+            eval_rm15, target_eps=target_e, surface_qt_per_state=Fraction(2_000_000, 1)
+        )
+        e_st = sol["eps_inj_strict"]
+        self.assertIsNotNone(e_st)
+        assert e_st is not None
+        _, eo_at, _ = eval_rm15(e_st)
+        _, eo_above, _ = eval_rm15(e_st + Fraction(1, 10 ** 9))
+        self.assertLessEqual(eo_at, target_e)
+        self.assertGreater(eo_above, target_e)
+        self.assertIsNotNone(sol["eps_inj_volume_tie"])
+
+        # 2. Two-level composition check
+        l0 = {"w_peak_phys": 686, "t_run_phys": 1500, "m_F": 2, "p_acc_total": "0.80", "eps_out": "0.005"}
+        deliv = {
+            "route_family": "A_co_hosted", "mode": "bb288_ppmx_1hop",
+            "status_label": "CERTIFIED", "requires_cross_block_link": True,
+            "routing_qubits_per_T": 159, "duration_ticks_per_T": 216, "error_per_T": "0.0000171737",
+        }
+        def eval_rm15_pe(p: Fraction):
+            u = Fraction(1, 1) - 2 * p
+            p_acc = (Fraction(1, 1) + 15 * (u ** 8)) * Fraction(1, 16)
+            eps = (Fraction(1, 1) - fh._frac_div(u ** 15 + 15 * (u ** 7), Fraction(1, 1) + 15 * (u ** 8))) * Fraction(1, 2)
+            return p_acc, eps
+
+        c2 = fh.compose_two_level_first_stage(
+            l0_spec=l0, l1_w_peak_phys=639, l1_t_run_phys=2000, l1_blocks_used=1,
+            l1_m_f=1, l1_n_in_t=15, l1_delta_clif=Fraction(3, 10 ** 5),
+            host_fp_mem=576, host_d_mem=162, host_e_mem=Fraction(1, 10 ** 6),
+            delivery_spec=deliv, l1_eval_fn=eval_rm15_pe,
+        )
+        self.assertTrue(c2["feasible_p_acc"])
+        self.assertEqual(c2["stage1_batches_per_stage2"], 8)
+        self.assertEqual(c2["stage1_wasted_t_per_stage2"], 1)
+        self.assertEqual(c2["chain_serial_warmup_ticks"], 8 * 1500 + c2["t_run_phys"])
+
+        # 3. Delivery frontier exact forward check
+        def eval_ccz(e: Fraction):
+            return (Fraction(1, 1) - 8 * e, 28 * e * e)
+
+        front = fh.solve_breakeven_delivery_frontier(
+            stage2_w_peak_phys=639, stage2_t_run_phys=777, stage2_blocks_used=1,
+            stage2_m_f=1, stage2_n_in_t=8, stage2_delta_clif=Fraction(2, 10 ** 5),
+            host_fp_mem=576, host_d_mem=162, host_e_mem=Fraction(1, 10 ** 6),
+            eps_t_src=Fraction(1189, 10 ** 7), stage2_eval_fn=eval_ccz,
+            surface_stage2_qt_per_out=Fraction(2_650_000, 1), target_eps=Fraction(1189, 10 ** 7),
+            ref_rt_q=343, ref_d_deliv=269, ref_e_deliv=Fraction(1145, 10 ** 7),
+        )
+        self.assertIsNotNone(front["max_duration_ticks_per_T"])
+        self.assertIsNotNone(front["max_error_per_T_at_zero_ovh"])
+        self.assertGreater(front["max_duration_ticks_per_T"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

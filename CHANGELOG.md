@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (feat/magic-chain, 2026-12-25)
+
+### Added
+- `tools/ftqc_cards/priced/factory_hosting.py`: zero-float, zero-`ast.Div` magic-chain composition and delivery pricing (`price_delivery_into_stage2`, `compose_two_level_first_stage`), exact rational break-even solvers (`solve_breakeven_inj_error`, `solve_breakeven_delivery_frontier`), and strict MC1 P3 provenance/retry/whole-block/causality guards (`validate_injection_row`, `validate_injection_attempts`, `effective_factory_footprint`, `validate_chain_causality`).
+- `tools/ftqc_cards/priced/factory_hosting_test.py`: added MC1 P3a–P3e clean + deliberate-corruption tests, two-level composition, and exact break-even forward checks; updated `tools/ftqc_cards/priced/GUIDE.md`.
+
 ## Unreleased (feat/season0-HGP11-trigger-v3, 2026-12-24)
 
 ### Changed
