@@ -225,7 +225,7 @@ class SmallCases(unittest.TestCase):
                               ((0b0011, 0b0110), (0b1111,), "odd triple overlap")):
             with self.assertRaisesRegex(tb.BlockRefusal, words):
                 tb._check_generalized_triorthogonal(tb.TBlock("bad", 4, g1, g0))
-        with self.assertRaisesRegex(tb.BlockRefusal, "zero"):
+        with self.assertRaisesRegex(tb.BlockRefusal, "out of range or non-integer row"):
             tb.TBlock("zero", 4, (0,), (0b1111,))
         with self.assertRaisesRegex(tb.BlockRefusal, "repeated wire"):
             tb.block_from_columns("twice", 1, 1, [[0, 0], [1]])

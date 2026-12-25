@@ -265,7 +265,8 @@ class Accounting(unittest.TestCase):
         self.assertEqual((got["peak_qubits"], got["ticks"], got["cnots"], got["qubit_ticks"]), (19, 15, 41, 285))
         self.assertEqual(got["live_qubit_ticks"], sum(v[-1] - v[0] + 1 for v in life.values()))
         one = SourceCircuit(18, (Tick((("R", 16),)), Tick((("R", 17),))), (), ())
-        self.assertEqual(te.cost(one, d, "deliver")["peak_qubits"], 16)  # two lives of one tick each
+        got = te.cost(one, d, "deliver")  # two lives of one tick each, on one qubit
+        self.assertEqual((got["peak_qubits"], got["ancilla_lives"], got["qubit_ticks"]), (16, 2, 32))
 
     def test_location_classes(self):
         d = te.load_design("15_1_3")
