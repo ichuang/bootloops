@@ -136,6 +136,14 @@
    "schemas": {},
    "guide": "tools/ftqc_experimental/GUIDE.md"
   },
+    "ftqc_lp_extractor": {
+    "layer": 3,
+    "status": "core",
+    "purpose": "ZZJX canonical lifted-product extractors, Fiedler-boosted seed surgery gadgets, bridged/parallel pairs, and cycle-ordered interleaved Def. C.5 Stim circuit compiler.",
+    "use_when": "Measuring arbitrary canonical logical Pauli products on symmetric canonical LP codes (Toy, T1, T2, T3, T4) with exact soundness certificates and free-contract Stim circuits.",
+    "schemas": {},
+    "guide": "tools/ftqc_lp_extractor/GUIDE.md"
+  },
   "ftqc_extractors": {
    "layer": 3,
    "status": "core",

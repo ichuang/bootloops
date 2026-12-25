@@ -138,6 +138,7 @@ Do not edit it by hand.
 | `ftqc_faults/` | Computes what faults do inside a scheduled Clifford circuit, and whether two circuits are equivalent under faults. ([guide](ftqc_faults/GUIDE.md)) | selftest |
 | `ftqc_gadgets/` | Fault properties of Clifford gadgets, surgery instruments, staged gates and transfers acting on unknown encoded inputs, for a small number of faults. ([guide](ftqc_gadgets/GUIDE.md)) | selftest |
 | `ftqc_lang/` | A restricted language for writing program entries, compiled into algorithm-cert inputs for ftqc_compose. ([guide](ftqc_lang/GUIDE.md)) | selftest |
+| `ftqc_lp_extractor/` | ZZJX canonical lifted-product extractors, Fiedler-boosted seed surgery gadgets, bridged/parallel pairs, and cycle-ordered interleaved Def. C.5 Stim circuit compiler. ([guide](ftqc_lp_extractor/GUIDE.md)) | selftest |
 | `ftqc_lppm/factories/` | Exact compiler and auditor for L-PPM magic-state factories ([guide](ftqc_lppm/factories/GUIDE.md)) | selftest |
 | `ftqc_lppm/msd/` | Symmetry-certified qLDPC and algebraic distillation protocols ([guide](ftqc_lppm/msd/GUIDE.md)) | selftest |
 | `ftqc_lppm/peak/` | Peak-qubit and volume optimizer for L-PPM schedules ([guide](ftqc_lppm/peak/GUIDE.md)) | selftest |
