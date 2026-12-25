@@ -120,7 +120,6 @@ class Params:
     early_readout: bool = True  # read block qubits as soon as they are free
     singles: bool = True  # one block qubit per boundary check where the edge is long enough
     seed: int = 0
-    block_x_rounds: tuple[int, ...] = ()  # reserved: must be empty
 
     @property
     def rounds(self) -> int:
@@ -245,7 +244,7 @@ def build_delivery(spec: BlockSpec, params: Params) -> Delivery:
     """The full noisy circuit of the protocol, ended by one noiseless round of all patch checks."""
     spec.validate()
     p, n, k = params, spec.n, len(spec.lx)
-    if p.d < 3 or p.d % 2 == 0 or p.merge_rounds < 1 or p.block_x_rounds or min(p.pre_rounds, p.wait, p.latency) < 0:
+    if p.d < 3 or p.d % 2 == 0 or p.merge_rounds < 1 or min(p.pre_rounds, p.wait, p.latency) < 0:
         raise SourceCircuitError("bad parameters")
     tl = _TL()
     for q in range(n):
@@ -388,8 +387,6 @@ def build_delivery(spec: BlockSpec, params: Params) -> Delivery:
         for typ, a, b, _ in checks:
             final[(i, a, b)] = f"i{i}_{a}_{b}"
     name_of = lambda i, a, b, r: f"p{i}_{a}_{b}_{r}" if r < R else final[(i, a, b)]
-    if after + 0 > R:
-        raise SourceCircuitError("no round after the merge")
     if after == R:  # the ideal round is the first after the merge
         discs_final = lambda names: [nm if int(nm.rsplit("_", 1)[1]) < R else "i" + nm[1:].rsplit("_", 1)[0] for nm in names]
     else:
@@ -799,7 +796,12 @@ class DeliveryEngine:
         return np.flatnonzero(ok & (raw[:, :n].any(axis=1) | ~det[:, list(self.soft)].any(axis=1)))
 
     def score(self, raw: np.ndarray, gaps: bool = True) -> dict[str, Any]:
-        """Exact acceptance weight and conditional infidelity of label rows (rigid bits zero)."""
+        """Exact acceptance weight and conditional infidelity of label rows (rigid bits zero).
+
+        err is the infidelity of all outputs together; per[:, i] is the error of output i alone (the
+        twirled Z-error rate when outputs are entangled). gap columns: Z graphs of patches 0..k-1, then X graphs,
+        so output i is kept when gap[:, i] and gap[:, k + i] both pass. s_acc and s_err are the S-for-T stand-in and
+        are meaningful only for blocks whose outputs are separate T states."""
         n, nd, k = self.tab.n, self.tab.nd, self.tab.k
         m = len(raw)
         A, det, obs = raw[:, :n], raw[:, n:n + nd], raw[:, n + nd:]
@@ -818,6 +820,7 @@ class DeliveryEngine:
         # T outputs: an undetected X or Y has infidelity 1/2 and Z has 1 (k = 1). Every row with an A part, and
         # every Zbar flip when k > 1, goes through the exact evaluator.
         err = np.where(e2.any(axis=1), 0.5, f2.any(axis=1).astype(float))
+        per = np.where(e2 > 0, 0.5, f2.astype(float))
         for s in np.flatnonzero(coherent | (e2.any(axis=1) if k > 1 else False)):
             lab = sum(1 << int(j) for j in np.flatnonzero(raw[s]))
             mz = sum(int(v) << i for i, v in enumerate(dz[s]))
@@ -825,6 +828,7 @@ class DeliveryEngine:
             r = self.comp.evaluate_label(lab, decoder=lambda fl: (mz, mx))
             acc[s] = float(r.acceptance)
             err[s] = float(r.infidelity) if r.acceptance else 0.0
+            per[s] = [float(x) for x in r.per_output] if r.acceptance else 0.0
         # stand-in: S on the same qubits. X before the layer leaves an extra Z; the output is a Y eigenstate.
         Ai = A.astype(np.int64)
         s_ok = np.ones(m, dtype=bool)
@@ -832,7 +836,7 @@ class DeliveryEngine:
             s_ok &= ((det[:, j] + Ai @ h) % 2) == 0
         fs = (f2 + (Ai @ self.lx.T)) % 2
         s_err = (e2 ^ fs.astype(np.uint8)).any(axis=1)
-        out.update(acc=acc, err=err, s_acc=s_ok, s_err=s_err & s_ok, e=e2, f=f2, coherent=coherent)
+        out.update(acc=acc, err=err, per=per, s_acc=s_ok, s_err=s_err & s_ok, e=e2, f=f2, coherent=coherent)
         return out
 
     def run(self, shots: int, seed: int) -> dict[str, Any]:

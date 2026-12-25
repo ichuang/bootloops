@@ -222,7 +222,14 @@ class Circuits(unittest.TestCase):
         self.assertEqual([c.logical_expectation(1 << i, 0) for i in (0, 1)], [half, half])
         self.assertEqual(silent_singles(dl), 0)
         eng = td.DeliveryEngine(two, td.Params(3, wait=1, latency=1))
-        self.assertEqual(eng.run(2000, 1)["gap"].shape[1], 4)
+        r = eng.run(4000, 1)
+        self.assertEqual((r["gap"].shape[1], r["per"].shape[1]), (4, 2))
+        bad = np.zeros((4, eng.width), dtype=bool)  # logical flips planted on one patch, then on both
+        w = eng.tab.n + eng.tab.nd
+        bad[0, w] = bad[1, w + 3] = bad[2, w] = bad[2, w + 1] = True
+        q = eng.score(bad)
+        self.assertEqual(q["per"].tolist(), [[0.5, 0], [0, 1], [0.5, 0.5], [0, 0]])
+        self.assertEqual(q["err"].tolist(), [0.5, 1, 0.75, 0])
 
 
 class CrossChecks(unittest.TestCase):
