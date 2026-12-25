@@ -308,6 +308,7 @@ def compile_merged_surgery_stim(
     mem_z_layers: Optional[List[List[Tuple[str, int, int]]]] = None,
     full_basis_cache: Optional[Tuple[List[int], List[int], List[str]]] = None,
     compact_schedule: bool = True,
+    mem_round_ticks_override: Optional[List[List[Tuple[str, Sequence[int]]]]] = None,
 ) -> CompiledSurgeryCircuit:
     """Compile a 3-zone competition-contract `.stim` circuit executing ZZJX Def. C.5."""
     import stim
@@ -350,7 +351,9 @@ def compile_merged_surgery_stim(
     mem_x_grp = [(x_anc_off + i, code.hx[i], 0) for i in range(n_x)]
     mem_z_grp = [(z_anc_off + j, 0, code.hz[j]) for j in range(n_z)]
     mem_round_ticks, _ = _emit_check_round_ticks([], groups=[mem_x_grp, mem_z_grp])
-    if mem_x_layers is not None or mem_z_layers is not None:
+    if mem_round_ticks_override is not None:
+        mem_round_ticks = list(mem_round_ticks_override)
+    elif mem_x_layers is not None or mem_z_layers is not None:
         assert mem_x_layers is not None and mem_z_layers is not None
         mem_round_ticks = [
             [("RX", [x_anc_off + i for i in range(n_x)] + [z_anc_off + j for j in range(n_z)])]
