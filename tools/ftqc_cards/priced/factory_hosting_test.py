@@ -543,8 +543,13 @@ class TestFactoryHosting(unittest.TestCase):
         self.assertEqual(c2["stage1_batches_per_stage2"], 8)
         self.assertEqual(c2["stage1_wasted_t_per_stage2"], 1)
         self.assertEqual(c2["chain_serial_warmup_ticks"], 8 * 1500 + c2["t_run_phys"])
+        # Exact delivery error and idle MEM window accounting checks (kills M11 & M12)
+        self.assertEqual(c2["eps_t_delivered"], Fraction(5, 1000) + Fraction(Decimal("0.0000171737")))
+        exp_mem_w = fh._ceil_div(15 * 216, 162)
+        self.assertEqual(c2["deliv_mem_windows"], exp_mem_w)
+        self.assertEqual(c2["delta_clif_total"], Fraction(3, 10 ** 5) + Fraction(exp_mem_w, 10 ** 6))
 
-        # 3. Delivery frontier exact forward check
+        # 3. Delivery frontier exact forward check (kills M15)
         def eval_ccz(e: Fraction):
             return (Fraction(1, 1) - 8 * e, 28 * e * e)
 
@@ -556,9 +561,60 @@ class TestFactoryHosting(unittest.TestCase):
             surface_stage2_qt_per_out=Fraction(2_650_000, 1), target_eps=Fraction(1189, 10 ** 7),
             ref_rt_q=343, ref_d_deliv=269, ref_e_deliv=Fraction(1145, 10 ** 7),
         )
-        self.assertIsNotNone(front["max_duration_ticks_per_T"])
+        d_max = front["max_duration_ticks_per_T"]
+        self.assertIsNotNone(d_max)
         self.assertIsNotNone(front["max_error_per_T_at_zero_ovh"])
-        self.assertGreater(front["max_duration_ticks_per_T"], 0)
+        assert d_max is not None
+        self.assertGreater(d_max, 50)
+        self.assertLess(d_max, 250)
+        # Verify d_max passes and d_max + 1 fails strictly!
+        for d_probe, expect_ok in ((d_max, True), (d_max + 1, False)):
+            r_probe = fh.price_delivery_into_stage2(
+                stage2_w_peak_phys=639, stage2_t_run_phys=777, stage2_blocks_used=1,
+                stage2_m_f=1, stage2_n_in_t=8, stage2_delta_clif=Fraction(2, 10 ** 5),
+                host_fp_mem=576, host_d_mem=162, host_e_mem=Fraction(1, 10 ** 6),
+                eps_t_src=Fraction(1189, 10 ** 7),
+                delivery_spec={
+                    "route_family": "B", "mode": "probe", "status_label": "HYPOTHETICAL_BOX",
+                    "requires_cross_block_link": True, "routing_qubits_per_T": 343,
+                    "duration_ticks_per_T": d_probe, "error_per_T": Fraction(1145, 10 ** 7),
+                },
+                stage2_eval_fn=eval_ccz, src_patch_qubits=721, allow_zero_fee_probe=True,
+            )
+            ok = bool(r_probe["feasible_p_acc"] and r_probe["eps_out"] <= Fraction(1189, 10 ** 7)
+                      and r_probe["qt_per_state"] <= Fraction(2_650_000, 1))
+            self.assertEqual(ok, expect_ok)
+
+        # 4. Zero-length busy interval (t_inj = 0) must not split an idle MEM gap (kills M16)
+        fac_zero_inj = {
+            "id": "z_inj_test",
+            "inputs": [{"source": "RAW_T", "count": 2, "state_type": "T", "width": 1}],
+            "outputs": {"m_F": 1, "states": [{"state_type": "T", "qubits": ["q0"]}]},
+            "error_model": {"method": "test"},
+            "schedule": {
+                "T_run": 3,
+                "W_peak": 3,
+                "cycles": [
+                    {"t": 1, "alloc": [{"op": "INIT", "q": "q0"}], "ppms": [], "meas": []},
+                    {"t": 2, "alloc": [{"op": "RAW_T", "q": "q1"}], "ppms": [{"pauli": {"q0": "Z"}, "out": "m0"}], "meas": []},
+                    {"t": 3, "alloc": [{"op": "RAW_T", "q": "q2"}], "ppms": [{"pauli": {"q0": "Z", "q1": "Z"}, "out": "m1"}], "meas": [{"q": "q1"}, {"q": "q2"}]},
+                ],
+            },
+        }
+        hg_z = fh.extract_factory_hypergraph(fac_zero_inj)
+        # q0 on block 0, q1/q2 on block 1: block 1 is idle [0, 9+146=155) before PPM_X at cycle 3!
+        # With t_inj=0, RAW_T on block 1 at t=9 must NOT split [0, 155) into [0, 9)+[9, 155) (which would charge 2 MEM instead of 1!)
+        res_z = fh.compile_and_price_hosted_factory(
+            hg_z, {"q0": 0, "q1": 1, "q2": 1}, k=12,
+            fp_mem=576, d_mem=162, d_io=9, d_ppm_in=146, d_ppm_x=198,
+            e_mem=Fraction(1, 10 ** 6), e_io=Fraction(4, 10 ** 6),
+            e_ppm_in=Fraction(2, 10 ** 6), e_ppm_x=Fraction(9, 10 ** 6),
+            concurrency_c=1, max_blocks_m=2, extra_q_per_c=63, routing_tile_q=159,
+            inj_box={"footprint_qubits": 0, "duration_ticks": 0, "p_acc_lo": "1", "r_inj": 1, "delta_stored": "0"},
+        )
+        # Block 0 busy: [0,9), [9,155), [155,353), idle [353,362) -> 1 MEM;
+        # Block 1 idle [0,155) -> 1 MEM (NOT 2!), busy [155,353), [353,362) -> total 2 MEM!
+        self.assertEqual(res_z["counts"]["MEM"], 2)
 
 
 if __name__ == "__main__":
