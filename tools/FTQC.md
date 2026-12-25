@@ -36,6 +36,7 @@ something else, what its output means, and what to check before you believe it.
 | check that a gadget with its decoder is fault tolerant for every encoded input | `ftqc_gadgets` | [guide](ftqc_gadgets/GUIDE.md) |
 | check a logical measurement, lattice surgery or an extractor attached to a memory | `ftqc_extractors` | [guide](ftqc_extractors/GUIDE.md) |
 | design a measurement gadget inside a bivariate bicycle code block, such as the gross code | `ftqc_extractors` (`inblock`) | [guide](ftqc_extractors/GUIDE.md) |
+| construct ZZJX canonical lifted-product extractors over `R_l` with Lemma D.7 soundness and Theorem 20 rewiring | `ftqc_lp_extractor` | [README](ftqc_lp_extractor/README.md) |
 | get a non-Clifford gate on a high-rate block by code symmetry, injection or transversal CCZ | `ftqc_uhr_gadgets` | [guide](ftqc_uhr_gadgets/GUIDE.md) |
 | **Magic states** | | |
 | find the output error, acceptance rate and size of a distillation or cultivation protocol | `ftqc_magic` | [guide](ftqc_magic/GUIDE.md) |
