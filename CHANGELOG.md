@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (feat/factory-hosting, 2026-12-24)
+
+### Added
+- `tools/ftqc_cards/priced/factory_hosting.py`: zero-float, zero-`ast.Div` L-PPM factory hypergraph validator, independent heuristic and exact HiGHS MILP block packers under exact per-cycle `<= k` capacity, host-neutral Season 0 / counterfactual multi-block compiler and pricer (with ancilla-bridge decomposition), and O(1) exact rational break-even `e_ppm*` solver (FH1).
+- `tools/ftqc_cards/priced/factory_hosting_test.py`: AST zero-float/zero-Div, P2 BE1 D1, P3 corruption mutants, planted 2-cluster exact MILP, break-even forward-identity, and P9 invariant guard tests; wired into `tools/ftqc_cards/priced/selftest.py` and documented in `tools/ftqc_cards/priced/GUIDE.md` (`12/12` P9 mutants killed).
+
 ## Unreleased (feat/season0-proofreader-bb288-ppmx-2026-12-23)
 
 ### Added

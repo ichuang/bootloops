@@ -194,6 +194,13 @@ automatically inside `selftest.py`).
 - **What its output means:** `FastTimelineModel.evaluate_fast(cap)` returns exact integers `D_ticks`, `Q_peak_present`, `V_phys_present`, `Q_peak_timeline`, `V_phys_timeline`, `peak_factory_qubits`, `peak_concurrent_copies`, `eps_total`, and boolean `feasible` (`eps_total <= target_eps`). A `feasible == False` output means the stretched idle MEM gaps exceeded the board error budget; escalate to a higher-distance registry card.
 - **Acceptance test:** Run `PYTHONPATH=tools python3 -m unittest tools/ftqc_cards/priced/timeline_relifter_test.py` (included in `selftest.py`), and always validate materialized winners through unmodified `verify.py`.
 
+### High-Rate Factory Hosting & Packing (`factory_hosting.py`)
+
+- **Job:** Zero-float, zero-`ast.Div` (`int`, `Fraction`, `Decimal`) L-PPM factory hypergraph validator (`extract_factory_hypergraph`), dual-route block packer (`pack_heuristic` + exact HiGHS `pack_exact_milp` under per-cycle `<= k` capacity with interval-coloring slot reuse), host-neutral compiler/pricer (`compile_and_price_hosted_factory`), and O(1) closed-form break-even per-PPM error solver (`solve_breakeven_ppm_error`).
+- **When to reach for it:** Pricing magic-state factories hosted on multi-qubit high-rate blocks (`k > 1`, e.g. BB288 or PP576) against matched surface twins, or sweeping counterfactual parallel/multi-block measurement primitives. Use `factory_card_builder.py` for zero-MC certified factory cards and `whatif_cards.py` for card overlays on existing entries.
+- **What its output means:** Returns exact integer `w_peak_phys`, `t_run_phys`, primitive `counts`, `ancilla_blocks_added`, `n_decomposed_ppms`, and rational `(p_acc_total, eps_out, qt_per_state)`. Counterfactual F4 rows must be labelled `NON_SEASON_0`. Refusals (`ValueError`) fire loudly on protocol digest mismatches, extra qubits, overlapping same-cycle PPMs, capacity violations, and illegal direct `> m`-block pricing.
+- **Acceptance test:** `PYTHONPATH=tools python3 -m unittest ftqc_cards.priced.factory_hosting_test` (included in `selftest.py`), plus `P1` 122/122 surface parity against `verifier/factory_costs.py` and `P9` 12/12 single-defect mutation audit.
+
 ## Modules
 
 - `surface_card_builder.py`: circuits and cards for rotated surface-code patches, and interfaces between two patches.
@@ -205,6 +212,7 @@ automatically inside `selftest.py`).
 - `uhr_hybrid_compiler.py`: programs that store idle qubits on a high-rate block, and matching surface-only controls.
 - `timeline_relifter.py`: reschedules a lifted program to use fewer standing factories.
 - `whatif_cards.py`: prices a program again with chosen card numbers changed.
+- `factory_hosting.py`: packs L-PPM factory schedules onto multi-qubit high-rate blocks (heuristic + exact MILP), compiles Season 0 legal and counterfactual multi-block schedules, and solves exact rational break-even per-PPM error.
 - `miniature_builders.py`: eight small benchmark programs.
 - `reference_decoders/mwpm_decoder.cpp`: C++ matching decoder shipped with surface cards.
 - `reference_decoders/run_mwpm.py`: compiles and starts that decoder.

@@ -483,6 +483,11 @@ def main(competition: Path | None = None) -> int:
     _tres = unittest.TextTestRunner(verbosity=1).run(_tsuite)
     assert _tres.wasSuccessful(), f"timeline_relifter_test failed: {_tres.failures} {_tres.errors}"
     print("PASS timeline_relifter_test (P0-P2, P7 zero-float, explicit instances)")
+    from ftqc_cards.priced import factory_hosting_test as _fht
+    _fhsuite = unittest.defaultTestLoader.loadTestsFromModule(_fht)
+    _fhres = unittest.TextTestRunner(verbosity=1).run(_fhsuite)
+    assert _fhres.wasSuccessful(), f"factory_hosting_test failed: {_fhres.failures} {_fhres.errors}"
+    print("PASS factory_hosting_test (P1-P3, P9 guards, zero-Div/zero-float, exact MILP)")
 
     print("ftqc_priced_cards selftest: ALL PASS")
     return 0
