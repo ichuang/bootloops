@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased (feat/transversal-source, 2026-12-25)
+
+### Added
+- `tools/ftqc_magic/transversal_block.py`: exact screen of a CSS block under a transversal T layer with ideal checks (logical action, twisted checks, distances, minimal check weights, acceptance and error per output for Z and depolarizing noise).
+- `tools/ftqc_magic/transversal_source.py`: exact acceptance and output error of any configuration of Pauli faults in a circuit with one T tick, plus a code-level form for encoded magic states. Limits: one T tick, Pauli noise only, no record-conditioned Clifford gates. The theorem behind it is graded PROVISIONAL. `transversal_source_examples.py` holds small circuits.
+- `tools/ftqc_magic/transversal_encoders.py` and `transversal_encoders_data.json`: encoders, Z-check schedules and stored designs for five codes, with exact sums over all single faults and pairs.
+- `tools/ftqc_magic/transversal_delivery.py`, `transversal_multi.py`: surgery of one or several outputs into rotated patches, matching with an open complementary gap, two-stage sampling, per-output keeping and a gated patch start. Rates are Monte Carlo estimates, not certified bounds.
+- Batteries `ftqc_magic/transversal` and `ftqc_magic/transversal_delivery`; section "Physical transversal-T sources" in `tools/ftqc_magic/GUIDE.md`; entries in `catalog.json`, `FTQC.md` and `README.md`.
+
+### Changed
+- `tools/ftqc_magic/selftest.py`: the no-float check of leg `L0` skips the three sampling modules and the transversal-T tests, and refuses any other module that imports a sampling module.
+- The four example receipts of `ftqc_magic` are reissued because they bind the hash of the package sources. Only `source_sha256` changed.
+
 ## Unreleased (feat/magic-chain, 2026-12-25)
 
 ### Added

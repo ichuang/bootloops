@@ -18,6 +18,9 @@ receipt that can be replayed.
   feed one stage into the next.
 - It replays physical preparations and readouts of the published SOFT
   cultivation circuits.
+- It evaluates noisy circuits with one transversal layer of physical T gates, up to
+  delivery into surface-code patches (Python only, no receipt; see
+  [below](#physical-transversal-t-sources)).
 
 Each output carries a correlation mode, which says whether a consumer may treat
 several outputs as independent.
@@ -89,18 +92,29 @@ made the receipt. For a check that does not, `cultivate --external` compares wit
 Stim, and `recycle --lrat` produces a no-go proof with CaDiCaL that is checked by
 `ftqc_codes.lrat`. Both need the external tool.
 
+The transversal-T modules have two batteries of their own, about 20 s and 30 s:
+
+```sh
+python3 run_selftests.py ftqc_magic/transversal ftqc_magic/transversal_delivery
+```
+
+Both need NumPy. Tests that need Stim and PyMatching skip by name without them.
+
 ## Usage
 
 KIND: package (Python standard library for the default tier; no
-floating-point literals; optional `cadical` for live LRAT proofs and `stim`
-for cross-checks; NumPy for the `soft-d3` and `soft-surface` kinds). Exact arithmetic: `rings.py` (Z[√2], Q(√2), Z[ω₈],
+floating-point literals, except in the three sampling modules
+`transversal_encoders.py`, `transversal_delivery.py` and `transversal_multi.py`,
+which no receipt code imports; optional `cadical` for live LRAT proofs and `stim`
+for cross-checks; NumPy for the `soft-d3` and `soft-surface` kinds and for the
+transversal-T modules; Stim and PyMatching for delivery sampling). Exact arithmetic: `rings.py` (Z[√2], Q(√2), Z[ω₈],
 polynomials over Q), `ir.py` (phase-polynomial targets). Factories:
 `matrix.py` (binary and PPR), `galois.py` (GF(2^s) trace codes), `limits.py`
 (non-triorthogonal codes, lower bounds), `recycle.py` and `search.py`
 (check-qubit recycling), `catalog.py`. Cultivation and escape: `cultivate.py`,
 `caliper.py`. qLDPC factories: `qldpc_factory.py`. Composition:
 `pipeline.py`, `delivery.py`, `action_program.py`, `insitu.py`, `staged.py`,
-`bridges/`. `certify.py`, `cli.py`, `selftest.py`, `examples/`. Battery
+`bridges/`. Physical transversal-T sources: `transversal_*.py`. `certify.py`, `cli.py`, `selftest.py`, `examples/`. Battery
 class: selftest.
 
 ### PURPOSE
@@ -162,7 +176,8 @@ lists its premises.
 ### NOT-FOR
 
 - Circuit-level noise inside distillation Cliffords: the model treats them as
-  ideal.
+  ideal. For one block with one physical T layer, use the modules under
+  [Physical transversal-T sources](#physical-transversal-t-sources).
 - Threshold-scale sampling of memories or escape stages: use
   `ftqc_decoders` with Stim or sinter and supply the resulting rate.
 - Logical arithmetic cleanup: use `ftqc_uncompute`, fed by the pricing record
@@ -225,7 +240,9 @@ refuses. Use `python3 -m ftqc_magic verify SPEC RECEIPT` for
 11 legs in about 5 s without CaDiCaL or Stim, then 8 unit tests, of which 2 skip
 without NumPy.
 
-- `L0` no floats or complex numbers; replay of the banked example receipts.
+- `L0` no floats or complex numbers outside the three sampling modules and the
+  transversal-T tests, no import of a sampling module by any other module, and
+  replay of the banked example receipts.
 - `L1` exact rings, outward rounding, Clifford-orbit matching of targets.
 - `L2` landmark binary and PPR factories, borrowed-identity transforms,
   parity lift, puncturing, GF(2^s) trace binarization, 3-twirl.
@@ -240,6 +257,10 @@ without NumPy.
 - `L8` block triorthogonal codes.
 - `N1–N6` the hazards below are refused; `M1–M4` four code mutations are
   caught.
+
+The batteries `ftqc_magic/transversal` and `ftqc_magic/transversal_delivery` run the
+unit tests of the transversal-T modules: known answers, dense and sparse
+state-vector comparison, a comparison with Stim's error model, and planted defects.
 
 ### FOOTGUNS
 
@@ -343,6 +364,91 @@ accounting (with explicit `CULTIVATION-ESCAPE-GAP` and `BATCH-CORRELATION-MISMAT
 enforcement without modifying `ftqc_magic` SHA-pinned receipts), see
 [`ftqc_compose/inblock_factory.py`](../ftqc_compose/GUIDE.md#in-block-qldpc--5-block-ccz-magic-accounting-inblock_factorypy).
 
+### Physical transversal-T sources
+
+These modules treat a code block that holds |+⟩ on its outputs, gets one tick of
+physical T or T† on every qubit, and hands its outputs to other wires or patches.
+Clifford gates, idles, resets and measurements are noisy, so a result here is a
+statement about a circuit and not about the ideal-Clifford model above. They are
+Python only: no `check` kind, no receipt and no schema.
+
+| Module | Question it answers | Main calls | Exact? |
+|---|---|---|---|
+| `transversal_block.py` | Does a T layer act on this code as T or CCZ, and what is the error with noiseless checks? | `TBlock`, `logical_action`, `z_distance`, `min_max_x_checks`, `min_max_z_checks`, `z_only_screen`, `depolarizing_screen`, `evaluate_screen` | yes, integers and fractions |
+| `transversal_source.py` | What does one configuration of Pauli faults do to a circuit with one T tick? | `SourceCircuit`, `fault_locations`, `compile_source`, `CompiledSource.evaluate`, `evaluate_fault_configuration`, `EncodedPhaseBlock` | yes, dyadic fractions |
+| `transversal_encoders.py` | What does the block stage cost, and which fault pairs defeat it? | `load_design`, `build_circuit`, `enumerate_faults`, `sample_triples`, `monte_carlo`, `merged_code`, `to_block_spec` | all single faults and pairs; the rest is sampled |
+| `transversal_delivery.py` | What is the error after surgery into rotated patches? | `BlockSpec`, `Params`, `build_delivery`, `fault_table`, `DeliveryEngine`, `rm15_spec` | each sampled shot is scored exactly; the rate is an estimate |
+| `transversal_multi.py` | The same for blocks with several outputs, kept one by one | `low_degree_checks`, `MultiEngine`, `side_rejection` | as above |
+| `transversal_source_examples.py` | Small circuits to copy from | `Builder`, `css_source`, `cube_delivery`, `standard_cases` | not fault tolerant by design |
+
+**Known answers.** With ideal checks, [[15,1,3]] has block error 3.5105 × 10⁻⁸ for
+Z noise at p = 10⁻³ (35p³ to leading order) and 1.3002 × 10⁻⁹ for depolarizing noise:
+
+```sh
+export PYTHONPATH="$PWD/tools"
+python3 - <<'EOF'
+from fractions import Fraction
+from ftqc_magic import transversal_block as tb
+b = tb.punctured_rm_15_1_3()
+act = tb.logical_action(b)
+r = tb.evaluate_screen(b, tb.z_only_screen(b), tb.depolarizing_screen(b, act), Fraction(1, 1000))
+print(act["pure_T"], *(float(r[c]["block_error"]) for c in ("z_only", "depolarizing")))
+
+from ftqc_magic.transversal_encoders import build_circuit, enumerate_faults, load_design
+d = load_design("15_1_3", "cover")
+s = enumerate_faults(build_circuit(d, "deliver"), d.code)
+print(s.any_err[1], s.rates(1e-3)["acceptance"], s.rates(1e-3)["any_output_error"])
+EOF
+```
+
+The second line is `0 0.89948... 3.4534...e-05`: no single fault is malignant, and the
+rest is the sum over all pairs. In the `deliver` end the patch is one noiseless wire.
+
+**How to use the evaluator.** Pull every fault to the T tick, then combine labels by
+XOR and evaluate once.
+
+1. Never combine two single-fault results. X before T and X after T on one qubit give
+   acceptance 1/2 together, and 0 each alone.
+2. Average `acceptance` and `acceptance * infidelity` over faults, count rejected
+   configurations as 0, then divide. Do not average `infidelity`.
+3. Multiply by `ideal_acceptance` if a detector is `projective`
+   (`evaluate_fault_configuration` does this).
+4. With recorded, not post-selected, detectors pass a decoder.
+5. Call `logical_expectation` to confirm which state the fault-free circuit makes. The
+   error is measured against that state, whatever it is.
+6. `proxy_label` is the rule "drop T and flip Z at random". It is a comparison only: it
+   can understate an error rate.
+
+**Delivery.** Output i is kept when columns i and k + i of `gap` in
+`DeliveryEngine.run` both pass the chosen threshold. `per[:, i]` is the error of
+output i, `err` that of all outputs together. In `MultiEngine.score`, `gap[:, g]` is
+already the smallest gap of output group g.
+
+**Limits.**
+
+- One T tick. A circuit with T gates in two ticks is refused; for cultivation use
+  `EncodedPhaseBlock` (code level, all checks post-selected) or `cultivate.py`.
+- Pauli noise only. Coherent over-rotation of T is not covered.
+- No Clifford gate conditioned on a record, such as the S fix of T by teleportation.
+  Pauli frames conditioned on records are allowed.
+- The comparison with a dense state vector covers circuits of at most 17 qubits.
+  Larger circuits rest on the proof, on hypotheses checked at compile time, on
+  normalization checks and on sparse simulators in the tests.
+- **The theorem behind `transversal_source` is graded PROVISIONAL.** One proof was
+  checked by a second party with separate code; no second proof was attempted. The
+  first form of the claim, which evaluated faults after T apart from those before, was
+  refuted.
+- Delivery rates come from Monte Carlo with a matching decoder in floating point. They are
+  estimates, not certified bounds, and not input for closed-box `algorithm-cert`.
+- Delivery scoring uses one noiseless round of patch checks at the end. Decoding time
+  is not priced, and patches do not grow.
+- The pair sum is not the whole error. At p = 10⁻³ and distance 19, sampling gave 3.4
+  times the pair term for [[15,1,3]] and about 10 times for [[63,11,3]].
+- Outputs of one block are correlated. Do not feed two of them to a consumer that
+  needs independent inputs.
+- The stored designs in `transversal_encoders_data.json` come from random search and
+  are not proved optimal.
+
 ### CREDIT
 
 Implemented from the published equations and circuit specifications. Third-party
@@ -370,7 +476,9 @@ A. Chan, A. Strikis, Z. Sun and Z. Cai [CSSC26]; open-boundary Caliper mid-circu
 postselection follows A. Mehta, V. Menon, H. Zhou, M. D. Lukin and J. P. Bonilla Ataides
 [MMZLA26]; and single-shot 3D tricycle $\to$ 4D quadcycle qLDPC `CCZ` factories and AOD
 shuttle budgets follow V. Menon, A. Mehta, H. Zhou, M. D. Lukin and J. P. Bonilla Ataides
-[MMZLA26q]. Bracketed keys resolve in `REFERENCES.md` at the repository root.
+[MMZLA26q]. In the transversal-T modules, the lifted cube codes follow arXiv:2612.37575, the
+surgery route follows arXiv:2606.16199 and one encoder is Fig. 5 of arXiv:2410.07327.
+Bracketed keys resolve in `REFERENCES.md` at the repository root.
 
 ### License
 
@@ -515,4 +623,10 @@ At the adder rate p=1/10000 the installed bank includes a fresh closed distance-
 - `soft_point.py`: reconstructs the distance-five reference readout from banked modular data.
 - `soft_reference.py`: error enclosures for the SOFT reference readout at a chosen rate.
 - `staged.py`: prepares an encoded T state by applying a replayed staged gate to a fresh logical plus state.
+- `transversal_block.py`: exact screen of a CSS block under a transversal T layer with ideal checks. Needs NumPy.
+- `transversal_delivery.py`: surgery of block outputs into rotated patches, fault labels, matching gap and sampling. Needs NumPy, Stim and PyMatching.
+- `transversal_encoders.py`: encoders, Z-check schedules, stored designs and exact pair sums of the block stage. Needs NumPy.
+- `transversal_multi.py`: two-stage sampling and per-output keeping for blocks with several outputs. Needs NumPy, Stim and PyMatching.
+- `transversal_source.py`: exact result of a Pauli fault configuration in a circuit with one T tick.
+- `transversal_source_examples.py`: small circuits for `transversal_source.py`.
 - `tricycle_css.py`: the tricycle CSS code with X and Z swapped, which carries a transversal CCZ

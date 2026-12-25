@@ -1,6 +1,8 @@
 """ftqc_magic: certified magic-state distillation factories, cultivation, and pipelines.
 
-100% Python standard library, MIT-licensed, zero floating-point literals or float()/complex() calls.
+MIT-licensed. Every module that writes a receipt has zero floating-point literals and float()/complex() calls.
+The modules imported here need only the Python standard library. The `transversal_*` modules are imported by name;
+most need NumPy, and the three that sample or enumerate circuit faults use floats (see GUIDE.md).
 """
 
 from .block_triorthogonal import (
