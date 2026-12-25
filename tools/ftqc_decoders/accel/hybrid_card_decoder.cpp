@@ -146,6 +146,8 @@ struct SolverOptions {
     int hybrid_p2_beam_hi = 22;
     size_t hybrid_p2_pqlimit_hi = 700000;
     int hybrid_p2_orders_hi = 16;
+    // Trigger v3 locked default: escalate max_cl >= 55 on n_c > hybrid_mcl_max_dets (40k)
+    int hybrid_mcl_escalate_hi = 55;
     // Windowed Tesseract fallback (PX1 X2b; default 0 = disabled, bit-identical to 54438dd)
     int hybrid_window = 0;
     int hybrid_window_mode = 0;       // 0=BFS, 1=contiguous-index, 2=dual(BFS then contiguous)
@@ -266,6 +268,7 @@ struct SolverOptions {
         o.hybrid_p2_beam_hi = std::max(0, env_int("UHR_HYBRID_P2_BEAM_HI", o.hybrid_p2_beam_hi));
         o.hybrid_p2_pqlimit_hi = static_cast<size_t>(std::max(0, env_int("UHR_HYBRID_P2_PQLIMIT_HI", static_cast<int>(o.hybrid_p2_pqlimit_hi))));
         o.hybrid_p2_orders_hi = std::max(0, env_int("UHR_HYBRID_P2_ORDERS_HI", o.hybrid_p2_orders_hi));
+        o.hybrid_mcl_escalate_hi = std::max(0, env_int("UHR_HYBRID_MCL_ESCALATE_HI", o.hybrid_mcl_escalate_hi));
         o.hybrid_window = std::max(0, env_int("UHR_HYBRID_WINDOW", o.hybrid_window));
         o.hybrid_window_mode = env_int("UHR_HYBRID_WINDOW_MODE", o.hybrid_window_mode);
         o.hybrid_window_trigger = env_int("UHR_HYBRID_WINDOW_TRIGGER", o.hybrid_window_trigger);
@@ -4160,9 +4163,11 @@ int main(int argc, char **argv) {
                         comp_solved[ci] = usolved ? 1 : 0;
                         int comp_mcl = opts.hybrid_mcl_unproj_only ? wb.last_max_cl : std::max(proj_max_cl, wb.last_max_cl);
                         bool mcl_gate = (!opts.hybrid_mcl_only_nonconv || proj_any_nonconv);
+                        int eff_mcl_thresh = (usp.n_c <= opts.hybrid_mcl_max_dets)
+                                                 ? opts.hybrid_mcl_escalate
+                                                 : opts.hybrid_mcl_escalate_hi;
                         if (wb.last_s2c_fired || !usolved ||
-                            (large_dem && usp.n_c <= opts.hybrid_mcl_max_dets && mcl_gate &&
-                             opts.hybrid_mcl_escalate > 0 && comp_mcl >= opts.hybrid_mcl_escalate)) {
+                            (large_dem && mcl_gate && eff_mcl_thresh > 0 && comp_mcl >= eff_mcl_thresh)) {
                             comp_nonconv[ci] = 1;
                             unproj_any_hard = true;
                         }

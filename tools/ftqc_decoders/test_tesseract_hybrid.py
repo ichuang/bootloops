@@ -183,6 +183,13 @@ class TestTesseractHybrid(unittest.TestCase):
         self.assertEqual(p_ovr.stdout.strip().splitlines(), ["0", "1", "1"])
         self.assertNotIn("hy_ts_p2=", p_ovr.stderr)
 
+    def test_trigger_v3_mcl_escalate_hi(self) -> None:
+        src = (ACCEL_DIR / "hybrid_card_decoder.cpp").read_text(encoding="utf-8")
+        self.assertIn("int hybrid_mcl_escalate_hi = 55;", src)
+        self.assertIn('env_int("UHR_HYBRID_MCL_ESCALATE_HI", o.hybrid_mcl_escalate_hi)', src)
+        self.assertIn("int eff_mcl_thresh = (usp.n_c <= opts.hybrid_mcl_max_dets)", src)
+        self.assertIn("eff_mcl_thresh > 0 && comp_mcl >= eff_mcl_thresh", src)
+
     def test_hybrid_default_cap_and_order_modes(self) -> None:
         src = (ACCEL_DIR / "hybrid_card_decoder.cpp").read_text(encoding="utf-8")
         self.assertIn("int hybrid_max_comp_dets = 100000;", src)
@@ -595,6 +602,16 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
                 "if (wb.stat_hy_ts_p2 > 0) {",
                 "if (true) {",
             ),
+            (
+                "M19_v3_disable_mcl_escalate_hi",
+                "int hybrid_mcl_escalate_hi = 55;",
+                "int hybrid_mcl_escalate_hi = 0;",
+            ),
+            (
+                "M20_v3_invert_mcl_max_dets_branch",
+                "int eff_mcl_thresh = (usp.n_c <= opts.hybrid_mcl_max_dets)",
+                "int eff_mcl_thresh = (usp.n_c > opts.hybrid_mcl_max_dets)",
+            ),
         ]
         for mname, mtarget, mrepl in v2_muts:
             assert mtarget in orig_hyb, f"Target not found for {mname}"
@@ -607,6 +624,12 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
             elif mname == "M17_v2_drop_cfgguard_beam_restore":
                 killed = "cfg.det_beam = beam;" not in mut_src
                 reason = "v2_cfgguard_restore_check_failed" if killed else "SURVIVED"
+            elif mname == "M19_v3_disable_mcl_escalate_hi":
+                killed = "int hybrid_mcl_escalate_hi = 55;" not in mut_src
+                reason = "v3_mcl_escalate_hi_default_check_failed" if killed else "SURVIVED"
+            elif mname == "M20_v3_invert_mcl_max_dets_branch":
+                killed = "int eff_mcl_thresh = (usp.n_c <= opts.hybrid_mcl_max_dets)" not in mut_src
+                reason = "v3_mcl_branch_check_failed" if killed else "SURVIVED"
             elif mname == "M18_v2_always_emit_hy_ts_p2_stats":
                 mdir = work / mname
                 mdir.mkdir()
