@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased (feat/season0-HGP11-trigger-v3, 2026-12-24)
+
+### Changed
+- `tools/ftqc_decoders/accel/hybrid_card_decoder.cpp`:
+  - **Trigger v3 (`_th3`):** added `hybrid_mcl_escalate_hi = 55` (`UHR_HYBRID_MCL_ESCALATE_HI`) for components with `n_c > hybrid_mcl_max_dets` (`40,000`), fixing `XX_r16` `s00242:13` (`max_cl = 61`) while leaving `n_c <= 40,000` unchanged.
+  - Verified Gate H2-v3 PASS (`b8077106`): `20/20` P9 mutants killed, `10/10` P0/P4, `241/241` P5 x86-64/arm64 `0` diffs, and exact 3-cluster Cannon/ORCD/Perlmutter SHA-256 parity on `_th3_330k`.
+- `tools/ftqc_decoders/test_tesseract_hybrid.py`: added `test_trigger_v3_mcl_escalate_hi` and P9 mutants `M19-M20` (`20/20` total).
+
 ## Unreleased (feat/factory-hosting, 2026-12-24)
 
 ### Added
