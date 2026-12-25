@@ -357,9 +357,12 @@ class TestFactoryHosting(unittest.TestCase):
             ),
             fh.VERDICT_WIN_NEEDS_PRIMITIVE,
         )
-        # 5. Zero-float assertion catches floats
+        # 5. Zero-float assertion catches floats & sci_str handles exponent 0 cleanly
         with self.assertRaises(TypeError):
             fh.assert_no_floats({"bad": 1.25})
+        self.assertEqual(fh.sci_str(Fraction(1, 1), 8), "1.0000000e+0")
+        self.assertEqual(Decimal(fh.sci_str(Fraction(1, 1), 8)), Decimal("1"))
+        self.assertEqual(fh.sci_str(Fraction(1, 10 ** 5), 6), "1.00000e-5")
 
 
 if __name__ == "__main__":

@@ -81,7 +81,8 @@ def sci_str(x: Fraction, sig: int = 8, rounding=ROUND_CEILING) -> str:
     d = _frac_to_dec(x, sig, rounding)
     if d == 0:
         return "0"
-    return format(d, f".{sig - 1}e").replace("e-0", "e-").replace("e+0", "e+")
+    s = format(d, f".{sig - 1}e")
+    return re.sub(r"e([+-])0+(\d)", r"e\1\2", s)
 
 
 def assert_no_floats(obj: Any, path: str = "root") -> None:
