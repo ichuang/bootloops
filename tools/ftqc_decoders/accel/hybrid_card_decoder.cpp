@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <numeric>
@@ -3654,7 +3655,11 @@ inline void run_proofreader_stage(
     const bootloops_proofreader::ProofreadConfig &pcfg,
     SolverWorkspace &wb,
     bool &solved,
-    bootloops_proofreader::ProofreadStats &pstats
+    bootloops_proofreader::ProofreadStats &pstats,
+    std::ofstream *cost_log = nullptr,
+    uint64_t shot_idx = 0,
+    size_t comp_idx = 0,
+    bool use_proj = false
 ) {
     ++pstats.shots_seen;
     bootloops_proofreader::ExactArbiter arbiter(arb_dem);
@@ -3792,6 +3797,7 @@ inline void run_proofreader_stage(
 
     const auto c0_obs = arbiter.best_obs();
     const bool c0_was_valid = arbiter.best_valid();
+    const int64_t c0_cost = arbiter.best_cost();
     const int64_t v3_opin_margin = std::max<int64_t>(
         pcfg.min_margin,
         static_cast<int64_t>(bootloops_proofreader::ProofreadConfig::_env_i64("UHR_PROOFREAD_V3_OPIN_MARGIN", 10000000)));
@@ -3803,6 +3809,8 @@ inline void run_proofreader_stage(
         try_vpins();
     } else if (arm == "VW") {
         try_window_on(c0_anchor, pcfg.window_bfs);
+    } else if (arm == "BPOSD") {
+        try_bposd();
     } else if (arm == "VAR") {
         try_bposd();
         try_variants();
@@ -3822,6 +3830,33 @@ inline void run_proofreader_stage(
     }
 
     if (arbiter.best_valid()) {
+        if (cost_log && cost_log->is_open() && c0_was_valid && arbiter.best_cost() < c0_cost) {
+            (*cost_log) << "{\"shot\":" << shot_idx
+                        << ",\"comp\":" << comp_idx
+                        << ",\"use_proj\":" << (use_proj ? "true" : "false")
+                        << ",\"c0_cost\":" << c0_cost
+                        << ",\"acc_cost\":" << arbiter.best_cost()
+                        << ",\"c0_gm\":[";
+            bool first = true;
+            for (int v = 0; v < sp.n_v; ++v) {
+                if (c0_anchor[v]) {
+                    if (!first) (*cost_log) << ",";
+                    first = false;
+                    (*cost_log) << sp.global_mechs[v];
+                }
+            }
+            (*cost_log) << "],\"acc_gm\":[";
+            first = true;
+            const auto &ae = arbiter.best_e();
+            for (int v = 0; v < sp.n_v; ++v) {
+                if (ae[v]) {
+                    if (!first) (*cost_log) << ",";
+                    first = false;
+                    (*cost_log) << sp.global_mechs[v];
+                }
+            }
+            (*cost_log) << "]}\n";
+        }
         solved = true;
         wb.best_e = arbiter.best_e();
     }
@@ -3968,6 +4003,12 @@ int main(int argc, char **argv) {
 
         const bootloops_proofreader::ProofreadConfig pr_cfg = bootloops_proofreader::ProofreadConfig::from_env();
         bootloops_proofreader::ProofreadStats pr_stats;
+        std::ofstream pr_cost_log;
+        if (pr_cfg.enable) {
+            if (const char *clp = std::getenv("UHR_PROOFREAD_COST_LOG")) {
+                if (*clp) pr_cost_log.open(clp, std::ios::out | std::ios::trunc);
+            }
+        }
         std::vector<bootloops_proofreader::ArbiterDem> pr_arb_dems;
         if (pr_cfg.enable && !use_mwpm) {
             pr_arb_dems.reserve(components.size());
@@ -4059,7 +4100,7 @@ int main(int argc, char **argv) {
                     if (!sp_any) continue;
                     bool solved = solve_component_telescope(sp, wb.local_syn, opts, wb);
                     if (pr_cfg.enable && ci < pr_arb_dems.size()) {
-                        run_proofreader_stage(sp, *active_dem, pr_arb_dems[ci], wb.local_syn, opts, pr_cfg, wb, solved, pr_stats);
+                        run_proofreader_stage(sp, *active_dem, pr_arb_dems[ci], wb.local_syn, opts, pr_cfg, wb, solved, pr_stats, pr_cost_log.is_open() ? &pr_cost_log : nullptr, wb.stat_shots > 0 ? wb.stat_shots - 1 : 0, ci, use_proj);
                     }
                     if (!wb.last_bp_conv) proj_any_nonconv = true;
                     if (wb.last_s2c_fired) proj_any_s2c = true;
