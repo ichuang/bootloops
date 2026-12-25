@@ -15,6 +15,7 @@ import numpy as np
 from . import transversal_delivery as td
 from .rings import QSqrt2
 from .test_support_statevector import simulate
+from .transversal_multi import cube_spec
 from .transversal_source import SourceCircuit, SourceCircuitError, Tick, compile_source, fault_locations, op_qubits
 
 
@@ -397,6 +398,65 @@ class Planted(unittest.TestCase):
         live = [x + y for x, y in zip(eng.full.live_block, eng.full.live_patch)]
         self.assertLess(b, total)  # stops 10 ticks after the tick of the detector
         self.assertEqual(b, sum(live[:int(eng.post_tick[first]) + 11]))
+
+
+class Interface(unittest.TestCase):
+    def test_refused_inputs(self):
+        s = td.rm15_spec()
+        for bad, words in ((replace(s, post_z=(0b11,)), "not a stabilizer"), (replace(s, verify_x=(1,)), "does not stabilize")):
+            with self.assertRaisesRegex(SourceCircuitError, words):
+                bad.validate()
+        cube = cube_spec()
+        z = next(z for z in cube.hz if (cube.reps[1] ^ z) & cube.reps[0])
+        with self.assertRaisesRegex(SourceCircuitError, "overlap"):
+            replace(cube, reps=(cube.reps[0], cube.reps[1] ^ z, cube.reps[2])).validate()
+        with self.assertRaisesRegex(SourceCircuitError, "bad parameters"):
+            td.build_delivery(s, td.Params(4))
+
+    def test_rounds_readout_and_peak(self):
+        self.assertEqual(td.Params(3, pre_rounds=1, merge_rounds=3, wait=2, latency=2).rounds, 8)
+        early, late = (td.build_delivery(td.rm15_spec(), td.Params(3, wait=1, early_readout=e)) for e in (True, False))
+        self.assertLess(sum(early.live_block), sum(late.live_block))
+        self.assertEqual(early.peak_qubits, max(a + b for a, b in zip(early.live_block, early.live_patch)))
+        self.assertGreater(early.peak_qubits, max(early.live_block))
+
+    def test_software_z_flips_the_output(self):
+        s = td.rm15_spec()
+        c = compile_source(td.build_delivery(replace(s, zfix=s.reps[0]), td.Params(3, wait=0, latency=0)).circuit)
+        self.assertEqual(c.logical_expectation(1, 0), QSqrt2(Fr(0), Fr(-1, 2)))
+
+    def test_fault_units_share_the_rate(self):
+        for l in fault_locations(small_delivery().circuit):
+            self.assertEqual(td.fault_unit(l.kind) * len(l.faults), td.UNIT)
+
+
+@needs_matching
+class Pairs(unittest.TestCase):
+    """The pair enumeration against direct scoring of XOR labels."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.eng = td.DeliveryEngine(td.rm15_spec(pre_z=False), td.Params(3, wait=1, latency=0))
+        cls.jobs = td.pair_jobs(cls.eng)
+
+    def test_buckets(self):
+        n, full = self.eng.tab.n, {frozenset(p) for p in self.jobs["full"]}
+        coherent = [l for l in self.jobs["weights"] if l & (1 << n) - 1 and not l & self.eng.comp.rigid_mask]
+        self.assertTrue(coherent)
+        for a in coherent:
+            for b in self.jobs["plain"]:
+                self.assertIn(frozenset((a, b)), full)
+
+    def test_screen_finds_the_matching_failures(self):
+        eng, plain = self.eng, self.jobs["plain"]
+        for typ in "ZX":
+            red = td.reduced_labels(eng, plain, typ, 0)
+            rows = range(0, len(red), 7)
+            bad = set(td.screen_edges(eng, plain, typ, 0, rows))
+            pairs = [(u, v) for u in rows for v in range(u, len(red))]
+            wrong = eng.score(eng.label_rows([red[u] ^ red[v] for u, v in pairs]), gaps=False)["err"] > 0
+            self.assertEqual({p for p, w in zip(pairs, wrong) if w}, bad)
+            self.assertTrue(bad)
 
 
 if __name__ == "__main__":

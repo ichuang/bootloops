@@ -5,6 +5,7 @@ Run: python -m unittest ftqc_magic.test_transversal_source   (about 10 s; needs 
 
 import random
 import unittest
+from collections import Counter
 from dataclasses import replace
 from fractions import Fraction as Fr
 from itertools import product
@@ -12,10 +13,11 @@ from itertools import product
 from . import cultivate as cu
 from .rings import QSqrt2
 from .test_support_statevector import simulate
+from .transversal_delivery import fault_table
 from .transversal_source import (Detector, EncodedPhaseBlock, IncompleteSectorError, NondeterministicDetectorError,
                                  Output, SourceCircuit, SourceCircuitError, Tick, compile_source,
                                  evaluate_fault_configuration, fault_locations, z4_gauss_sum)
-from .transversal_source_examples import css_source, cube_code, rm15_code, standard_cases
+from .transversal_source_examples import Builder, _check, css_source, cube_code, rm15_code, standard_cases
 
 CASES = standard_cases()
 FACE = [v for v in range(8) if v & 1]
@@ -317,6 +319,67 @@ class Refusals(unittest.TestCase):
         self.assertEqual(sum(len(l.qubits) for l in locs), want)
         self.assertEqual(sum(l.kind == "D2" for l in locs), busy_total)
         self.assertTrue(all(len(l.faults) == {"D1": 3, "IDLE": 3, "D2": 15, "RESET": 1, "MEAS": 1}[l.kind] for l in locs))
+
+
+class Interface(unittest.TestCase):
+    """Rules of the circuit container that the oracle cases do not reach."""
+
+    def test_y_output(self):
+        t = (Tick((("RX", 0),)), Tick((("T", 0),)))
+        c = compile_source(SourceCircuit(1, t, (), (Output(((0, "Y"),), ((0, "Z"),)),)))
+        self.assertEqual(c.logical_expectation(1, 0), QSqrt2(Fr(0), Fr(1, 2)))  # <Y> of T|+>
+
+    def test_refused_circuits(self):
+        z = Output(((0, "X"),), ((0, "Z"),))
+        prep = Tick((("RX", 0), ("RX", 1)))
+        for r in (-1, 1):  # only record 0 exists
+            t = (prep, Tick((("M", 1),)), Tick((("CX_REC", r, 0),)), Tick((("T", 0),)))
+            with self.assertRaisesRegex(SourceCircuitError, "not yet measured"):
+                compile_source(SourceCircuit(2, t, (), (z,)))
+        t = (prep, Tick((("T", 0), ("T", 1))))
+        with self.assertRaisesRegex(SourceCircuitError, "Pauli relations"):
+            compile_source(SourceCircuit(2, t, (), (Output(((0, "X"),), ((1, "Z"),)),)))
+        t += (Tick((("MX", 1),)),)
+        with self.assertRaisesRegex(SourceCircuitError, "pre-T"):
+            compile_source(SourceCircuit(2, t, (Detector((0,), projective=True),), (z,)))
+
+    def test_sector_cap(self):
+        c = CASES["cube832_r1_sector"][0]
+        cc, (a, _) = compile_source(replace(c, detectors=tuple(replace(d, postselect=False) for d in c.detectors))), t_positions(c)
+        lab = cc.label([xs(a, [0])])
+        self.assertGreater(len(cc.evaluate_label(lab).sectors), 1)
+        with self.assertRaisesRegex(SourceCircuitError, "exceed the cap"):
+            cc.evaluate_label(lab, decoder=lambda flips: (0, 0), max_sectors=1)
+
+    def test_labels_of_both_modules_agree_on_every_gate(self):
+        t = (Tick((("RX", 0), ("RX", 1), ("RX", 2))), Tick((("CZ", 0, 1), ("S", 2))), Tick((("CX", 1, 2), ("H", 0))),
+             Tick((("H", 0),)), Tick((("T", 0), ("T", 1), ("TDG", 2))), Tick((("SDG", 0), ("H", 1))),
+             Tick((("CZ", 0, 2),)), Tick((("H", 1), ("S", 2))), Tick((("CZ", 1, 2), ("S", 0))))
+        c = SourceCircuit(3, t, (), tuple(Output(((q, "X"),), ((q, "Z"),)) for q in range(3)))
+        cc, tab = compile_source(c), fault_table(c)
+        self.assertEqual(Counter(tab.labels), Counter(cc.fault_label(f) for l in fault_locations(c) for f in l.faults))
+
+
+class Examples(unittest.TestCase):
+    def test_rounds_flags_and_ideal_round(self):
+        for rounds in (1, 2):
+            c = css_source(cube_code(), rounds)[0]
+            self.assertEqual(len(c.detectors), 5 * (rounds + 1))
+            self.assertFalse(c.ticks[-1].noisy)
+        b = Builder()
+        _check(b, "X", 0b1111, 4, "x", flag=5)
+        cx = [o[2] for ops, _ in b.ticks for o in ops if o[0] == "CX"]
+        self.assertEqual(cx, [0, 5, 1, 2, 5, 3])  # the flag brackets all but the first and last contact
+
+    def test_feed_forward_waits_for_its_record(self):
+        c, rec, seen = CASES["cube832_r1_feedforward"][0], [], 0
+        for i, t in enumerate(c.ticks):
+            for o in t.ops:
+                if o[0] in ("CX_REC", "CZ_REC"):
+                    self.assertLess(rec[o[1]], i)
+                    seen += 1
+            rec += [i for o in t.ops if o[0] in ("M", "MX")]
+        self.assertGreater(seen, 0)
 
 
 if __name__ == "__main__":

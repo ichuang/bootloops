@@ -3,6 +3,7 @@
 from fractions import Fraction
 import random
 import unittest
+from unittest import mock
 
 from . import catalog
 from . import transversal_block as tb
@@ -194,6 +195,91 @@ class LinearAlgebra(unittest.TestCase):
             got = set(tb.words_up_to(sub, n, n)) if sub else set()
             self.assertEqual(got, want)
         self.assertIsNone(tb.solve([(3, 1), (3, 0)]))
+
+
+class SmallCases(unittest.TestCase):
+    """Small blocks made so that one rule at a time decides."""
+
+    def test_phase_polynomial_on_random_blocks(self):
+        rng = random.Random(5)
+        for _ in range(60):
+            n, m = rng.randint(3, 9), rng.randint(2, 3)
+            rows = []
+            while len(rows) < m:
+                v = rng.getrandbits(n)
+                if tb.rank(rows + [v]) > len(rows):
+                    rows.append(v)
+            powers = [rng.choice((1, 3, 5, 7)) for _ in range(n)]
+            pp = tb.phase_polynomial(tb.TBlock("random", n, tuple(rows), ()), powers)
+            for x in range(1 << m):
+                on = lambda *t: all(x >> i & 1 for i in t)
+                word = 0
+                for i in range(m):
+                    word ^= rows[i] * (x >> i & 1)
+                want = sum(w for c, w in enumerate(powers) if word >> c & 1)
+                got = sum(a for i, a in enumerate(pp["lin"]) if on(i)) + sum(q for t, q in pp["quad"].items() if on(*t))
+                self.assertEqual((got + 4 * sum(on(*t) for t in pp["cubic"]) - want) % 8, 0)
+
+    def test_refusals_name_the_rule(self):
+        for g1, g0, words in (((), (0b111,), "odd weight"), ((0b0001,), (0b0011,), "odd overlap"),
+                              ((0b0011, 0b0110), (0b1111,), "odd triple overlap")):
+            with self.assertRaisesRegex(tb.BlockRefusal, words):
+                tb._check_generalized_triorthogonal(tb.TBlock("bad", 4, g1, g0))
+        with self.assertRaisesRegex(tb.BlockRefusal, "zero"):
+            tb.TBlock("zero", 4, (0,), (0b1111,))
+        with self.assertRaisesRegex(tb.BlockRefusal, "repeated wire"):
+            tb.block_from_columns("twice", 1, 1, [[0, 0], [1]])
+        with self.assertRaises(tb.BlockRefusal):
+            tb.depolarizing_screen(tb.cube_8_3_2(), {"untwisted_checks": False, "CCZ_triples": [(0, 1, 2)]})
+
+    def test_powers_cancel_linear_and_output_terms(self):
+        four = tb.TBlock("four", 4, (), (0b1111,))
+        self.assertEqual(sum(tb.untwisting_powers(four)) % 8, 0)
+        pair = tb.TBlock("pair", 3, (0b011, 0b111), ())
+        self.assertEqual(tb.phase_polynomial(pair, tb.untwisting_powers(pair, clean_outputs=True))["quad"], {})
+        self.assertNotEqual(tb.phase_polynomial(pair, tb.untwisting_powers(pair))["quad"], {})
+
+    def test_reported_gate(self):
+        cs = tb.logical_action(tb.TBlock("cs", 5, (0b00111, 0b11001), ()))
+        self.assertEqual((cs["T_wires"], cs["CS_pairs"], cs["pure_T"]), ([0, 1], [(0, 1)], False))
+        act = tb.logical_action(tb.punctured_rm_15_1_3())
+        self.assertEqual((act["n_T"], act["n_Tdag"]), (15, 0))
+
+    def test_word_by_word_route(self):
+        b = tb.punctured_rm_15_1_3()
+        act = tb.logical_action(b)
+        cols = [sum((row >> c & 1) << i for i, row in enumerate(b.rows)) for c in range(b.n)]
+        self.assertEqual(tb._verify_action_python(b, act, range(32), cols)["mismatches"], 0)
+        with self.assertRaises(tb.BlockRefusal):
+            tb._verify_action_python(b, {**act, "powers": [3] + act["powers"][1:]}, range(32), cols)
+        self.assertFalse(tb.verify_check_stabilizes(b, [1] * 15, 1, 0, [0]))  # X alone on a T state is not Hermitian
+
+    def test_shards_partition_the_span(self):
+        b = tb.punctured_rm_15_1_3()
+        full = tb.weight_enumerator(b.rows, 15)
+        with mock.patch.object(tb, "_CHUNK_BITS", 2):
+            parts = [tb.weight_enumerator(b.rows, 15, (i, 3)) for i in range(3)]
+        self.assertEqual([sum(v) for v in zip(*parts)], full)
+
+    def test_rates_are_conditional_and_ordered(self):
+        q = lambda a, b: Fraction(a, b)
+        self.assertEqual(tb._rates(q(1, 2), q(1, 4), [q(3, 8)]),
+                         {"acceptance": q(1, 2), "block_error": q(1, 2), "output_errors": [q(1, 4)]})
+        for acc, good, out in ((q(1, 2), q(3, 4), []), (q(1, 2), q(1, 4), [q(1, 8)])):
+            with self.assertRaises(AssertionError):
+                tb._rates(acc, good, out)
+
+    def test_distances_skip_stabilizers(self):
+        b = tb.punctured_rm_15_1_3()  # a copy of qubit 0 adds a Z stabilizer of weight 2
+        two = [tuple(r | (r & 1) << 15 for r in rows) for rows in (b.g1, b.g0)]
+        got = tb.z_distance(tb.TBlock("copied", 16, *two))
+        self.assertEqual((got["dZ"], sum(two[0][0] >> c & 1 for c in got["witness"]) % 2), (3, 1))
+        self.assertEqual(tb.x_distance_from_enumerators([1, 0, 3, 0, 5], [1, 0, 3, 0, 1]), 4)
+
+    def test_check_stats(self):
+        got = tb.check_stats([0b0011, 0b1110], 4)
+        self.assertEqual((got["count"], got["max_weight"], got["max_qubit_degree"]), (2, 3, 2))
+        self.assertEqual((got["weight_distribution"], got["qubit_degree_distribution"]), ({"2": 1, "3": 1}, {"1": 3, "2": 1}))
 
 
 if __name__ == "__main__":

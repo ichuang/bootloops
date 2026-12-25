@@ -251,6 +251,8 @@ class Gate(unittest.TestCase):
         pk = e.peak_cost()
         self.assertLess(pk["before"] + pk["after"], pk["full"])
         self.assertEqual(pk["full"], e.full.peak_qubits * e.full.ticks)
+        live, m = [x + y for x, y in zip(e.full.live_block, e.full.live_patch)], e.full.merge_start
+        self.assertEqual((pk["before"], pk["after"]), (max(live[:m]) * m, max(live[m:]) * (len(live) - m)))
 
     def test_ungated_patches_always_start(self):
         e = tm.MultiEngine(block28(), PAR, small_d=5)

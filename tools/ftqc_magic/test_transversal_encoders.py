@@ -11,7 +11,8 @@ from itertools import combinations
 
 from . import transversal_encoders as te
 from .test_support_sparse import simulate
-from .transversal_source import NondeterministicDetectorError, SourceCircuitError, compile_source
+from .transversal_source import (NondeterministicDetectorError, SourceCircuit, SourceCircuitError, Tick, compile_source,
+                                 fault_locations)
 
 ALL = [(c, v) for c, vs in te.available().items() for v in vs]
 MAIN = [c for c in te.available()]
@@ -236,6 +237,66 @@ class Encoders(unittest.TestCase):
         got, err = te.sample_triples(c, d.code, 6000, 8)["acc3"]
         self.assertLess(abs(got - float(want)), 5 * err)
         self.assertLess(err, 0.1 * float(want))
+
+
+class Accounting(unittest.TestCase):
+    def test_rates_of_a_binomial(self):
+        s = te.FaultSums(2, [1, 2, 1], [0, 2, 1], [[0], [2], [1]])  # every fault accepted and wrong
+        r = s.rates(0.3)
+        self.assertAlmostEqual(r["acceptance"], 1, 12)
+        self.assertAlmostEqual(r["any_output_error"], 1 - 0.7 ** 2, 12)
+
+    def test_joint_error_is_inclusion_exclusion(self):
+        d = te.load_design("28_2_3")
+        s = te.enumerate_faults(te.build_circuit(d, "deliver"), d.code)
+        self.assertGreater(s.joint[0][1], 0)
+        self.assertEqual(s.joint[0][1], sum(s.group[2]) - s.any_err[2])
+
+    def test_cost(self):
+        d = te.load_design("15_1_3")
+        c = te.build_circuit(d, "deliver")
+        noisy, life = [t for t in c.ticks if t.noisy], {}
+        for i, t in enumerate(noisy):
+            for o in t.ops:
+                for q in o[1:]:
+                    if q != 15:  # the patch wire
+                        life.setdefault(q, []).append(i)
+        got = te.cost(c, d, "deliver")
+        self.assertEqual((got["peak_qubits"], got["ticks"], got["cnots"], got["qubit_ticks"]), (19, 15, 41, 285))
+        self.assertEqual(got["live_qubit_ticks"], sum(v[-1] - v[0] + 1 for v in life.values()))
+        one = SourceCircuit(18, (Tick((("R", 16),)), Tick((("R", 17),))), (), ())
+        self.assertEqual(te.cost(one, d, "deliver")["peak_qubits"], 16)  # two lives of one tick each
+
+    def test_location_classes(self):
+        d = te.load_design("15_1_3")
+        c = te.build_circuit(d, "deliver")
+        f = te.classify(c, 15)
+        got = {(l.qubits[0] < 15, f(l.kind, l.tick, l.faults[0])) for l in fault_locations(c) if l.kind == "MEAS"}
+        self.assertEqual(got, {(True, "readout"), (False, "post_check")})
+
+    def test_first_contact_comes_first(self):
+        for seed in range(5):
+            d = te.schedule_post(te.load_design("28_2_3", "full"), random.Random(seed))
+            k, seen = d.code.k, {}
+            orders = [*d.zz[:k], *(x.order for x in d.post)]
+            self.assertFalse(any(x.flag for x in d.post))
+            for j, s in d.post_seq:
+                if j < len(orders):
+                    seen.setdefault(orders[j][s], j)
+            for i, r in enumerate(d.reps):
+                self.assertEqual({seen[q] for q in te.supp(r)}, {i})
+
+    def test_x_verification_is_a_detector(self):
+        d = te.load_design("15_1_3")
+        v = replace(d, verify_x=(tuple(te.supp(d.code.hx[0])),))
+        c = te.build_circuit(v, "xz")
+        self.assertIn("v0", [x.name for x in c.detectors])
+        self.assertEqual(compile_source(c).evaluate([]).infidelity, 0)
+
+    def test_software_z_reaches_the_delivery_module(self):
+        d = te.load_design("15_1_3")
+        s = te.to_block_spec(replace(d, code=replace(d.code, zfix=d.reps[0])))
+        self.assertEqual(s.zfix, d.reps[0])
 
 
 if __name__ == "__main__":
