@@ -307,6 +307,7 @@ def compile_merged_surgery_stim(
     mem_x_layers: Optional[List[List[Tuple[str, int, int]]]] = None,
     mem_z_layers: Optional[List[List[Tuple[str, int, int]]]] = None,
     full_basis_cache: Optional[Tuple[List[int], List[int], List[str]]] = None,
+    compact_schedule: bool = True,
 ) -> CompiledSurgeryCircuit:
     """Compile a 3-zone competition-contract `.stim` circuit executing ZZJX Def. C.5."""
     import stim
@@ -372,7 +373,20 @@ def compile_merged_surgery_stim(
     q2_grp = [(z_anc_off + j, xm, zm) for j, (xm, zm) in enumerate(mg.z_checks_q2)]
     v_grp = [(v_anc_off + v, xm, zm) for v, (xm, zm) in enumerate(mg.vertex_checks_v)]
     c_grp = [(c_anc_off + c, xm, zm) for c, (xm, zm) in enumerate(mg.cycle_checks_c)]
-    merge_round_ticks, n_y_per_round = _emit_check_round_ticks([], groups=[q0_grp, q2_grp, v_grp, c_grp])
+    q0c_pure_x = all(zm == 0 for _a, _xm, zm in q0_grp) and all(zm == 0 for _a, _xm, zm in c_grp)
+    q2v_pure_z = all(xm == 0 for _a, xm, _zm in q2_grp) and all(xm == 0 for _a, xm, _zm in v_grp)
+    if compact_schedule and q0c_pure_x and q2v_pure_z:
+        # CSS Z-only: Q0+C (pure X, CX) and Q2+V (pure Z, CZ) -> 2 phases instead of 4.
+        merge_groups = [q0_grp + c_grp, q2_grp + v_grp]
+        merge_meas_order = [("x", n_x), ("c", n_c), ("z", n_z), ("v", n_v)]
+    elif compact_schedule and q0c_pure_x:
+        # CSS X-only and non-CSS (mixed/Y): Q0+C (pure X, CX), Q2, V -> 3 phases instead of 4.
+        merge_groups = [q0_grp + c_grp, q2_grp, v_grp]
+        merge_meas_order = [("x", n_x), ("c", n_c), ("z", n_z), ("v", n_v)]
+    else:
+        merge_groups = [q0_grp, q2_grp, v_grp, c_grp]
+        merge_meas_order = [("x", n_x), ("z", n_z), ("v", n_v), ("c", n_c)]
+    merge_round_ticks, n_y_per_round = _emit_check_round_ticks([], groups=merge_groups)
 
     m = 0
 
@@ -402,11 +416,17 @@ def compile_merged_surgery_stim(
     m_c_hist: List[List[int]] = []
     for _ in range(r_merge):
         inst_ticks.extend(merge_round_ticks)
-        m_x_hist.append(list(range(m, m + n_x)))
-        m_z_hist.append(list(range(m + n_x, m + n_x + n_z)))
-        m_v_hist.append(list(range(m + n_x + n_z, m + n_x + n_z + n_v)))
-        m_c_hist.append(list(range(m + n_x + n_z + n_v, m + n_x + n_z + n_v + n_c)))
-        m += n_x + n_z + n_v + n_c
+        for kind, cnt in merge_meas_order:
+            rng = list(range(m, m + cnt))
+            if kind == "x":
+                m_x_hist.append(rng)
+            elif kind == "z":
+                m_z_hist.append(rng)
+            elif kind == "v":
+                m_v_hist.append(rng)
+            else:
+                m_c_hist.append(rng)
+            m += cnt
 
     inst_ticks.append([("MX", edge_qs)])
     m_E = list(range(m, m + n_e))

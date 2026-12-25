@@ -1,8 +1,19 @@
 """ZZJX Definition IV.9 / Definition D.8 LP column-canonical extractor builder."""
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
+
+_BEST_D0_R_CACHE: Optional[Dict[str, dict]] = None
+
+def _load_best_d0_R() -> Dict[str, dict]:
+    global _BEST_D0_R_CACHE
+    if _BEST_D0_R_CACHE is None:
+        p = Path(__file__).resolve().parent / "data" / "best_d0_R.json"
+        _BEST_D0_R_CACHE = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    return _BEST_D0_R_CACHE
 
 from ftqc_codes import gf2
 from .canonical_lp import CanonicalLPCode
@@ -396,6 +407,7 @@ def build_column_extractor(
     boost_rows_R: Sequence[Sequence[int]] = (),
     explicit_d0_R: Optional[Sequence[Sequence[int]]] = None,
     add_bridged: bool = False,
+    use_best_d0_R: bool = True,
 ) -> ColumnExtractor:
     """Build ZZJX column-canonical extractor (optionally appending bridged edges E_b)."""
     d1_base, row_edge_orbits, row_monomials, boost_orbits = build_cyclic_pair_d1(
@@ -409,7 +421,18 @@ def build_column_extractor(
     if explicit_d0_R is not None:
         d0_R = [list(r) for r in explicit_d0_R]
     else:
-        d0_R = solve_r_linear_cycle_basis(d1_full, row_edge_orbits, code.l)
+        d0_R = None
+        if use_best_d0_R and not boost_rows_R:
+            entry = _load_best_d0_R().get(code.name)
+            cand = entry.get("d0_R") if isinstance(entry, dict) else None
+            if cand and len(cand[0]) == n_e:
+                c_prod = chain_mul(cand, d1_full, code.l)
+                if all(x == 0 for r in c_prod for x in r):
+                    expected_cr_chk = n_e * code.l - gf2.rank(binarize_matrix(d1_full, code.l))
+                    if gf2.rank(binarize_matrix(cand, code.l)) == expected_cr_chk:
+                        d0_R = [list(r) for r in cand]
+        if d0_R is None:
+            d0_R = solve_r_linear_cycle_basis(d1_full, row_edge_orbits, code.l)
 
     prod = chain_mul(d0_R, d1_full, code.l)
     prod_zero = all(x == 0 for r in prod for x in r)
