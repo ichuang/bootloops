@@ -250,7 +250,11 @@
     "ftqc-magic-delivery-1": "no verifier",
     "ftqc-magic-ppr-1": "no verifier"
    },
-   "guide": "tools/ftqc_magic/GUIDE.md"
+   "guide": "tools/ftqc_magic/GUIDE.md",
+   "parts": {
+    "transversal": "Code screen, exact fault evaluator and encoders for blocks with one physical T layer ([guide](ftqc_magic/GUIDE.md#physical-transversal-t-sources))",
+    "transversal_delivery": "Surgery of transversal-T blocks into surface patches, exact per shot and sampled"
+   }
   },
   "ftqc_non_css": {
    "layer": 3,

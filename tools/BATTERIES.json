@@ -308,5 +308,13 @@
   "ftqc_lp_extractor": {
     "cmd": "PYTHONPATH=tools python3 -m pytest tools/ftqc_lp_extractor/tests -q -p no:cacheprovider",
     "cwd": "root"
+  },
+  "ftqc_magic/transversal": {
+    "cmd": "python3 -m unittest ftqc_magic.test_transversal_block ftqc_magic.test_transversal_source ftqc_magic.test_transversal_encoders",
+    "cwd": "root"
+  },
+  "ftqc_magic/transversal_delivery": {
+    "cmd": "python3 -m unittest ftqc_magic.test_transversal_delivery ftqc_magic.test_transversal_multi",
+    "cwd": "root"
   }
 }

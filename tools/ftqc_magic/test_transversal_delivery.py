@@ -3,6 +3,7 @@
 Run: python -m unittest ftqc_magic.test_transversal_delivery   (about 1 min; needs NumPy, Stim, PyMatching)
 """
 
+import importlib.util
 import random
 import unittest
 from collections import Counter, defaultdict
@@ -182,6 +183,9 @@ def silent_singles(dl):
     return out
 
 
+needs_matching = unittest.skipUnless(all(map(importlib.util.find_spec, ("stim", "pymatching"))), "needs Stim and PyMatching")
+
+
 class Circuits(unittest.TestCase):
     def test_encoders_and_published_figure(self):
         for enc, gates, depth in (("doubling", 24, 4), ("fig5", 25, 11)):
@@ -209,6 +213,7 @@ class Circuits(unittest.TestCase):
         for d in (3, 5):
             self.assertEqual(silent_singles(td.build_delivery(td.rm15_spec(), td.Params(d, wait=1, latency=0))), 0)
 
+    @needs_matching
     def test_two_outputs_on_two_blocks(self):
         s = td.rm15_spec()
         up = lambda ms: tuple(m << 15 for m in ms)
@@ -240,6 +245,7 @@ class CrossChecks(unittest.TestCase):
         self.assertEqual(Counter(tab.labels), Counter(c.fault_label(f) for l in locs for f in l.faults))
         self.assertEqual(Counter(tab.kinds), Counter(l.kind for l in locs))
 
+    @needs_matching
     def test_standin_rates_equal_stim(self):
         for par in (td.Params(3), td.Params(5, pre_rounds=1, wait=1)):
             dl = td.build_delivery(td.rm15_spec(), par)
@@ -266,6 +272,7 @@ class CrossChecks(unittest.TestCase):
                                        float(o["joint_classes"][x]), 9)
 
 
+@needs_matching
 class Engine(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -378,6 +385,7 @@ class Planted(unittest.TestCase):
         self.assertEqual([per[t] for t in range(dl.ticks)], [a + b for a, b in zip(dl.live_block, dl.live_patch)])
         self.assertGreater(min(dl.live_patch[dl.merge_start:]), 0)  # a zero-tick delivery cannot pass
 
+    @needs_matching
     def test_abort_cost(self):
         eng = td.DeliveryEngine(td.rm15_spec(), td.Params(3, wait=1, latency=2))
         det = np.zeros((2, eng.tab.nd), dtype=bool)

@@ -3,6 +3,7 @@
 Run: python -m unittest ftqc_magic.test_transversal_multi   (about 1 min; needs NumPy, Stim, PyMatching)
 """
 
+import importlib.util
 import random
 import unittest
 from collections import Counter
@@ -22,6 +23,9 @@ PAR = td.Params(5, wait=2, latency=2)
 
 def block28():
     return to_block_spec(load_design("28_2_3", "cover"))
+
+
+needs_matching = unittest.skipUnless(all(map(importlib.util.find_spec, ("stim", "pymatching"))), "needs Stim and PyMatching")
 
 
 class Checks(unittest.TestCase):
@@ -44,6 +48,7 @@ class Checks(unittest.TestCase):
             self.assertFalse(any((x & h).bit_count() & 1 for x in words[:200] for h in s.hx + s.lx))
 
 
+@needs_matching
 class TwoStage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -126,6 +131,7 @@ class TwoStage(unittest.TestCase):
         self.assertTrue((r["wrong"][2000:] == [True, False]).all())
 
 
+@needs_matching
 class Transfer(unittest.TestCase):
     def test_small_patch_evaluator_equals_the_full_one(self):
         """Random labels (block errors, soft bits, output flips) at patch distances 5 and 9."""
@@ -168,6 +174,7 @@ class Transfer(unittest.TestCase):
         self.assertGreater(len(got[0]), 500)
 
 
+@needs_matching
 class Entangled(unittest.TestCase):
     def test_ccz_group_errors(self):
         d = load_design("64_6_4_gprw", "cover")
@@ -213,6 +220,7 @@ class Entangled(unittest.TestCase):
                     self.assertAlmostEqual(v, float(r.class_probability(sum(b << i for i, b in enumerate(cl)))), 9)
 
 
+@needs_matching
 class Gate(unittest.TestCase):
     def test_patches_wait_for_the_decision_and_idles_are_noisy(self):
         s = block28()
@@ -250,6 +258,7 @@ class Gate(unittest.TestCase):
         self.assertTrue(e.started(cost).all())
 
 
+@needs_matching
 class LocalSeam(unittest.TestCase):
     def test_only_its_own_output_is_dropped(self):
         s = block28()
@@ -276,6 +285,7 @@ class LocalSeam(unittest.TestCase):
         self.assertEqual(set(got), {"z", "m", "hx"})
 
 
+@needs_matching
 class Planted(unittest.TestCase):
     def test_wrong_T_is_refused(self):
         s = block28()

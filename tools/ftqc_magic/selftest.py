@@ -104,13 +104,23 @@ def _cadical_available() -> bool:
     return shutil.which("cadical") is not None
 
 
+# Monte Carlo and matching use floats. No other module may import these, so no receipt depends on them.
+SAMPLING_MODULES = {"transversal_encoders.py", "transversal_delivery.py", "transversal_multi.py"}
+
+
 def leg_l0_purity_and_pinned_receipts() -> str:
     py_files = sorted(p for p in PKG_DIR.rglob("*.py") if "__pycache__" not in p.parts)
     if not py_files:
         raise AssertionError("No Python files discovered in ftqc_magic")
     for path in py_files:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        if path.name in SAMPLING_MODULES or path.name.startswith(("test_support_", "test_transversal_")):
+            continue
         for node in ast.walk(tree):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                named = [getattr(node, "module", None) or ""] + [a.name for a in node.names]
+                if any(f"{m.rsplit('.', 1)[-1]}.py" in SAMPLING_MODULES for m in named):
+                    raise AssertionError(f"{path.name}:{node.lineno} imports a sampling module")
             if isinstance(node, ast.Constant) and isinstance(node.value, (float, complex)):
                 raise AssertionError(f"Forbidden float/complex literal in {path.name}:{getattr(node, 'lineno', 0)}")
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("float", "complex"):
