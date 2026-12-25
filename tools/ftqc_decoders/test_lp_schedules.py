@@ -359,5 +359,24 @@ class TestLPSchedulesAndPhase2Controls(unittest.TestCase):
             self.assertNotEqual(cg.canonical(), cb.canonical(), cid)
 
 
+    def test_exact_symmetric_pp_sat_pp576(self) -> None:
+        """Verify exact zero-symmetry-breaking SAT search finds verified depth-8 PP576 schedule."""
+        import os
+        import pathlib
+        import shutil
+        from ftqc_decoders import interleaved_schedules
+
+        cbin = shutil.which("cadical") or str(pathlib.Path.home() / ".local/bin/cadical")
+        if not os.access(cbin, os.X_OK):
+            self.skipTest("cadical not installed")
+        res = interleaved_schedules.search_exact_symmetric_pp_schedules(
+            "PP576", depth_cnots=8, max_solutions=1, cadical_bin=cbin, verify=True
+        )
+        self.assertEqual(res["status"], "SAT")
+        self.assertEqual(res["symmetry_breaking"], "NONE")
+        self.assertEqual(res["n_solutions"], 1)
+        self.assertEqual(res["solutions"][0]["depth_cnots"], 8)
+        self.assertEqual(res["solutions"][0]["circuit_ticks_per_round"], 10)
+
 if __name__ == "__main__":
     unittest.main()
