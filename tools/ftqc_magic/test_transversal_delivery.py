@@ -192,6 +192,10 @@ class Circuits(unittest.TestCase):
             replace(s, layers=s.layers[:-1] + (s.layers[-1][:-1],)).validate()
         with self.assertRaises(SourceCircuitError):
             replace(s, reps=(0b1011,)).validate()
+        with self.assertRaises(SourceCircuitError):  # a Z stabilizer is not a logical
+            replace(s, reps=(s.hz[0],)).validate()
+        with self.assertRaises(SourceCircuitError):  # right rank, wrong state
+            replace(s, verify_x=(), layers=s.layers[:-1] + (s.layers[-1][:-1],)).validate()
 
     def test_fault_free_output_is_T_state(self):
         for d in (3, 5, 7):
@@ -255,6 +259,69 @@ class CrossChecks(unittest.TestCase):
                                        float(o["joint_classes"][x]), 9)
 
 
+class Engine(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.eng = td.DeliveryEngine(td.rm15_spec(), td.Params(5, wait=2, latency=2))
+
+    def test_scores_equal_the_evaluator_shot_by_shot(self):
+        """Rejection, acceptance and infidelity of sampled shots, recomputed one by one."""
+        eng, comp = self.eng, compile_source(self.eng.full.circuit)
+        raw = td.stim_sampler(eng.dem, 3).sample(4000)[0]
+        rng = np.random.default_rng(1)
+        extra = raw[rng.integers(0, len(raw), 300)].copy()  # plant logical flips and soft flips
+        w = eng.tab.n + eng.tab.nd
+        extra[:100, w] ^= True
+        extra[100:200, w + 1] ^= True
+        extra[200:, eng.tab.n + list(eng.soft)[0]] ^= True
+        raw = np.concatenate([extra, raw[:700]])
+        self.assertFalse(set(eng.survivors(raw)) >= set(range(len(raw))))
+        keep = np.flatnonzero(~raw[:, [eng.tab.n + j for j in eng.rigid]].any(axis=1))
+        got = eng.score(raw[keep])
+        dz, dx = eng.matcher.decode(raw[:, eng.tab.n:w])
+        pos = {s: i for i, s in enumerate(keep)}
+        seen = Counter()
+        for s in range(len(raw)):
+            lab = sum(1 << int(j) for j in np.flatnonzero(raw[s]))
+            r = comp.evaluate_label(lab, decoder=lambda fl: (int(dz[s, 0]), int(dx[s, 0])))
+            if s in pos:
+                self.assertEqual(got["acc"][pos[s]], float(r.acceptance))
+                if r.acceptance:
+                    self.assertEqual(got["err"][pos[s]], float(r.infidelity))
+                    seen[float(r.infidelity)] += 1
+            else:
+                self.assertEqual(r.acceptance, 0)
+        self.assertGreater(min(seen[0.0], seen[0.5], seen[1.0]), 5)
+        alive = set(eng.survivors(raw))
+        self.assertTrue(all(s in alive for s, i in pos.items() if got["acc"][i] > 0))
+
+    def test_gap_ignores_data_after_the_decision(self):
+        eng = self.eng
+        raw = td.stim_sampler(eng.dem, 4).sample(300)[0]
+        a = eng.score(raw)["gap"]
+        late = [eng.tab.n + j for j, kd in enumerate(eng.full.det_kind) if kd[0] != "post" and kd[4] >= eng.vis.params.rounds]
+        raw[:, late] ^= np.random.default_rng(2).random((300, len(late))) < 0.5
+        self.assertTrue(np.array_equal(a, eng.score(raw)["gap"]))
+        self.assertGreater(a.max() - a.min(), 5)
+        vis = np.random.default_rng(3).random((50, len(eng.vis.det_kind))) < 0.02
+        flip = vis.copy()
+        hid = [j for j, kd in enumerate(eng.vis.det_kind) if kd[0] != "post" and kd[4] == eng.vis.params.rounds]
+        flip[:, hid] ^= True
+        self.assertTrue(np.array_equal(eng.vis_matcher.gap(vis.astype(np.uint8)), eng.vis_matcher.gap(flip.astype(np.uint8))))
+
+    def test_merged_rates_and_quiet_single_faults(self):
+        eng = self.eng
+        exact = {}
+        for lab, li in zip(eng.tab.labels, eng.tab.loc):
+            exact[lab] = exact.get(lab, 1.0) * (1 - 2 * td.independent_rates(eng.tab.kinds[li], 1e-3))
+        for lab, q in eng.rates.items():
+            self.assertAlmostEqual(q, (1 - exact[lab]) / 2, 14)
+        labs = sorted(eng.rates)  # no single fault is an accepted error, before any gap cut
+        raw = eng.label_rows(labs)
+        r = eng.score(raw[eng.survivors(raw)])
+        self.assertEqual(float((r["acc"] * r["err"]).sum()), 0.0)
+
+
 class Planted(unittest.TestCase):
     def test_wrong_T_is_refused(self):
         s = td.rm15_spec()
@@ -312,8 +379,9 @@ class Planted(unittest.TestCase):
         a, b = eng.abort_cost(det)
         total = sum(eng.full.live_block) + sum(eng.full.live_patch)
         self.assertEqual(a, total)
-        self.assertLess(b, total)
-        self.assertGreater(b, 0)
+        live = [x + y for x, y in zip(eng.full.live_block, eng.full.live_patch)]
+        self.assertLess(b, total)  # stops 10 ticks after the tick of the detector
+        self.assertEqual(b, sum(live[:int(eng.post_tick[first]) + 11]))
 
 
 if __name__ == "__main__":

@@ -729,13 +729,20 @@ class PatchMatcher:
 # ------------------------------------------------------------------------------------ sampling
 
 
+def stim_sampler(dem: Any, seed: int) -> Any:
+    return dem.compile_sampler(seed=seed)
+
+
 class DeliveryEngine:
     """Samples Pauli fault configurations of a delivery circuit and scores each one exactly.
 
     Per shot kept by the block post-selection it returns the acceptance weight and joint error of the
     exact T evaluator, the same for the S-for-T stand-in, the open gap and the closed gap."""
 
-    def __init__(self, spec: BlockSpec, params: Params, p: float = 1e-3, evaluator: bool = True) -> None:
+    def __init__(self, spec: BlockSpec, params: Params, p: float = 1e-3, evaluator: bool = True,
+                 noisy: Any = None) -> None:
+        """noisy(location index, fault table, delivery) -> bool restricts the sampled noise to a subset of
+        locations (error budgets). The decoder and the gap keep the full noise model."""
         import stim
         self.full = build_delivery(spec, params)
         self.tab = fault_table(self.full.circuit)
@@ -752,7 +759,12 @@ class DeliveryEngine:
         self.vis_cols = [(j, where[kd]) for j, kd in enumerate(self.vis.det_kind)
                          if kd[0] != "post" and (kd[4] < last or not params.latency)]
         dem = stim.DetectorErrorModel()
-        for lab, q in self.rates.items():
+        rates = self.rates
+        if noisy is not None:
+            pick = [i for i, li in enumerate(self.tab.loc) if noisy(li, self.tab, self.full)]
+            rates = merged_rates(replace(self.tab, labels=[self.tab.labels[i] for i in pick],
+                                         loc=[self.tab.loc[i] for i in pick]), p)
+        for lab, q in rates.items():
             dem.append("error", q, [stim.target_relative_detector_id(b) for b in supp(lab)])
         self.width = self.tab.n + self.tab.nd + 2 * self.tab.k
         dem.append("detector", [], [stim.target_relative_detector_id(self.width - 1)])
@@ -825,7 +837,7 @@ class DeliveryEngine:
 
     def run(self, shots: int, seed: int) -> dict[str, Any]:
         n, nd = self.tab.n, self.tab.nd
-        raw = self.dem.compile_sampler(seed=seed).sample(shots)[0]
+        raw = stim_sampler(self.dem, seed).sample(shots)[0]
         cost = self.abort_cost(raw[:, n:n + nd])
         keep = self.survivors(raw)
         return {"shots": shots, "keep": keep, "cost": cost, **self.score(raw[keep])}
