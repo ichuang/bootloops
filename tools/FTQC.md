@@ -239,6 +239,7 @@ arithmetic competitions.
 | 2 | [`ftqc_decoders`](ftqc_decoders/GUIDE.md) | core | Decoders in exact arithmetic, with certificates of what they correct and upper bounds on logical error rates. | You need the radius a decoder really corrects, a fault set it gets wrong, or a logical error bound for a CSS memory. For codes that are not CSS use ftqc_non_css. |
 | 3 | [`ftqc_extractors`](ftqc_extractors/GUIDE.md) | core | Logical measurements, surgery, logical T and injection on encoded memory, with static, phenomenological or circuit distance and a witness on failure. | A logical measurement, surgery schedule, T protocol or injection source on a high-rate block must be shown to work and to tolerate faults. |
 | 3 | [`ftqc_gadgets`](ftqc_gadgets/GUIDE.md) | core | Fault properties of Clifford gadgets, surgery instruments, staged gates and transfers acting on unknown encoded inputs, for a small number of faults. | A proof relies on a gate or error-correction property of a concrete circuit, or one gadget replaces another under noise. |
+| 3 | [`ftqc_lp_extractor`](ftqc_lp_extractor/GUIDE.md) | core | ZZJX canonical lifted-product extractors, Fiedler-boosted seed surgery gadgets, bridged/parallel pairs, and cycle-ordered interleaved Def. C.5 Stim circuit compiler. | Measuring arbitrary canonical logical Pauli products on symmetric canonical LP codes (Toy, T1, T2, T3, T4) with exact soundness certificates and free-contract Stim circuits. |
 | 3 | [`ftqc_magic`](ftqc_magic/GUIDE.md) | core | Exact distance, acceptance, output error and active-qubit count of magic-state factories, cultivation checks and pipelines. | A resource estimate depends on a factory or cultivation schedule, or on whether its outputs are independent. |
 | 3 | [`ftqc_non_css`](ftqc_non_css/GUIDE.md) | companion | Distance proofs and logical failure bounds for codes that are not CSS and for long codes of rate near one half. | The code is not CSS, or cluster_cert in ftqc_decoders gives nothing useful at your error rate. |
 | 3 | [`ftqc_uhr_gadgets`](ftqc_uhr_gadgets/GUIDE.md) | companion | Interleaved schedules, code symmetries, girth bounds and CCZ factories for ultra-high-rate CSS blocks. | A non-Clifford gate or a shorter syndrome schedule is needed on an ultra-high-rate block and its window error rates are already certified. |
@@ -302,10 +303,10 @@ This runs them all:
 ```sh
 python3 run_selftests.py --timeout 900 ftqc ftqc_codes ftqc_distance ftqc_faults \
     ftqc_decoders ftqc_extractors ftqc_extractors/inblock ftqc_extractors/inblock/genecs \
-    ftqc_extractors/lpu ftqc_gadgets ftqc_magic ftqc_non_css ftqc_uhr_gadgets ftqc_uncompute \
-    ftqc_cards/hgp ftqc_cards/priced ftqc_cards/uhr ftqc_lppm/factories ftqc_lppm/msd \
-    ftqc_lppm/peak ftqc_lppm/reference ftqc_aft ftqc_borrowed_id ftqc_compose ftqc_lang \
-    ftqc_experimental
+    ftqc_extractors/lpu ftqc_gadgets ftqc_lp_extractor ftqc_magic ftqc_non_css \
+    ftqc_uhr_gadgets ftqc_uncompute ftqc_cards/hgp ftqc_cards/priced ftqc_cards/uhr \
+    ftqc_lppm/factories ftqc_lppm/msd ftqc_lppm/peak ftqc_lppm/reference ftqc_aft \
+    ftqc_borrowed_id ftqc_compose ftqc_lang ftqc_experimental
 ```
 
 <!-- catalog:batteries:end -->
