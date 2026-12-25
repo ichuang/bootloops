@@ -1461,6 +1461,8 @@ def compile_and_price_hosted_factory(
         ivs = sorted(block_busy_intervals[b])
         merged: List[Tuple[int, int]] = []
         for s0, e0 in ivs:
+            if e0 <= s0:
+                continue
             if merged and s0 <= merged[-1][1]:
                 if e0 > merged[-1][1]:
                     merged[-1] = (merged[-1][0], e0)
@@ -1620,3 +1622,580 @@ def classify_verdict(
     if f4_best_breakeven_err is None or f4_best_breakeven_err < ERROR_REACH_FLOOR:
         return VERDICT_ERROR_OUT_OF_REACH
     return VERDICT_WIN_NEEDS_PRIMITIVE
+
+
+# ---------------------------------------------------------------------------
+# Magic-chain composition, delivery pricing, and provenance/causality guards
+# ---------------------------------------------------------------------------
+
+ALLOWED_INJ_STATUSES = (
+    "CERTIFIED",
+    "CERTIFIED_SURFACE_CONTROL",
+    "PILOT_NOT_CERTIFIED",
+    "REFERENCE_HYPOTHETICAL_BOX",
+)
+
+
+def _to_frac(val: Any, name: str) -> Fraction:
+    """Convert int, Fraction, Decimal, or numeric string to exact Fraction (rejecting floats/bools)."""
+    if isinstance(val, bool) or isinstance(val, float):
+        raise TypeError(f"{name}: IEEE-754 float/bool forbidden ({val!r})")
+    if isinstance(val, Fraction):
+        return val
+    if isinstance(val, int):
+        return Fraction(val, 1)
+    if isinstance(val, Decimal):
+        return Fraction(val)
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            raise ValueError(f"{name}: empty numeric string")
+        return Fraction(Decimal(s))
+    raise TypeError(f"{name}: expected exact int/Fraction/Decimal/str, got {type(val).__name__}")
+
+
+def validate_injection_row(
+    inj_row: Dict[str, Any],
+    *,
+    require_certified: bool = False,
+) -> Dict[str, Any]:
+    """Validate an injection row's provenance label and exact numerical fields.
+
+    Refuses loudly (`ValueError`) if:
+      - `status_label` is missing or unknown;
+      - a pilot/unverified row is labelled `CERTIFIED` without `verified_receipt_sha256`
+        or while `source_status == "PILOT_NOT_CERTIFIED"` (Control P3e);
+      - `require_certified=True` and the row is not certified;
+      - `p_acc_lo` not in `(0, 1]`, `error_upper` not in `[0, 1]`, `r_inj < 1`,
+        `duration_ticks < 0`, or `footprint_qubits < 0`.
+    """
+    status = str(inj_row.get("status_label", ""))
+    if status not in ALLOWED_INJ_STATUSES:
+        raise ValueError(f"Unknown injection status_label={status!r}")
+    src_status = inj_row.get("source_status")
+    if status == "CERTIFIED":
+        if src_status == "PILOT_NOT_CERTIFIED":
+            raise ValueError("Pilot row cannot be labelled CERTIFIED")
+        rec_sha = str(inj_row.get("verified_receipt_sha256", "")).strip()
+        if len(rec_sha) != 64:
+            raise ValueError(
+                "Injection row labelled CERTIFIED requires a 64-hex verified_receipt_sha256"
+            )
+    if require_certified and status not in ("CERTIFIED", "CERTIFIED_SURFACE_CONTROL"):
+        raise ValueError(f"Certified injection row required, got status_label={status!r}")
+
+    p_acc = _to_frac(inj_row.get("p_acc_lo"), "inj_row.p_acc_lo")
+    eps_u = _to_frac(inj_row.get("error_upper"), "inj_row.error_upper")
+    if p_acc <= 0 or p_acc > 1:
+        raise ValueError(f"inj_row.p_acc_lo must be in (0, 1], got {p_acc}")
+    if eps_u < 0 or eps_u > 1:
+        raise ValueError(f"inj_row.error_upper must be in [0, 1], got {eps_u}")
+
+    r_inj = int(inj_row.get("r_inj", 0))
+    if r_inj < 1:
+        raise ValueError(f"inj_row.r_inj must be >= 1, got {r_inj}")
+    dur = int(inj_row.get("duration_ticks", -1))
+    fp = int(inj_row.get("footprint_qubits", -1))
+    if dur < 0 or fp < 0:
+        raise ValueError(f"inj_row duration_ticks ({dur}) and footprint_qubits ({fp}) must be >= 0")
+
+    return {
+        "status_label": status,
+        "p_acc_lo": p_acc,
+        "error_upper": eps_u,
+        "r_inj": r_inj,
+        "duration_ticks": dur,
+        "footprint_qubits": fp,
+    }
+
+
+def validate_injection_attempts(
+    n_raw_t: int,
+    r_inj: int,
+    p_acc_lo: Fraction,
+    *,
+    available_attempts: Optional[int] = None,
+    dur_ticks: Optional[int] = None,
+    d_inj: Optional[int] = None,
+    k_inj_channels: int = 1,
+    declared_exhaustion: Optional[Fraction] = None,
+) -> Dict[str, Any]:
+    """Verify injection retry capacity and exhaustion probability against `p_acc_lo` (Control P3c).
+
+    Raises `ValueError` if retries are undercounted against `n_raw_t * r_inj`, if
+    `k_inj_channels * (dur_ticks // d_inj) < n_raw_t * r_inj`, or if `declared_exhaustion`
+    under-reports `n_raw_t * (1 - p_acc_lo) ** r_inj`.
+    """
+    if n_raw_t < 0:
+        raise ValueError(f"n_raw_t must be >= 0, got {n_raw_t}")
+    if r_inj < 1:
+        raise ValueError(f"r_inj must be >= 1, got {r_inj}")
+    if k_inj_channels < 1:
+        raise ValueError(f"k_inj_channels must be >= 1, got {k_inj_channels}")
+    p_acc = _to_frac(p_acc_lo, "p_acc_lo")
+    if p_acc <= 0 or p_acc > 1:
+        raise ValueError(f"p_acc_lo must be in (0, 1], got {p_acc}")
+
+    req_attempts = n_raw_t * r_inj
+    if available_attempts is not None and int(available_attempts) < req_attempts:
+        raise ValueError(
+            f"Injection attempts undercounted: available={available_attempts} < required={req_attempts} "
+            f"(n_raw_t={n_raw_t}, r_inj={r_inj})"
+        )
+    if dur_ticks is not None and d_inj is not None and n_raw_t > 0:
+        if d_inj <= 0:
+            raise ValueError(f"d_inj must be > 0 when checking duration capacity, got {d_inj}")
+        cap = k_inj_channels * (int(dur_ticks) // int(d_inj))
+        if cap < req_attempts:
+            raise ValueError(
+                f"Injection window capacity undercounted: k_inj*(dur//d_inj)={cap} < required={req_attempts}"
+            )
+    p_rej = Fraction(1, 1) - p_acc
+    p_exh_one = p_rej ** r_inj if (p_rej > 0 and n_raw_t > 0) else Fraction(0, 1)
+    exh_total = n_raw_t * p_exh_one
+    if declared_exhaustion is not None:
+        decl = _to_frac(declared_exhaustion, "declared_exhaustion")
+        if decl < exh_total:
+            raise ValueError(
+                f"Injection exhaustion undercounted: declared={decl} < required={exh_total}"
+            )
+    return {
+        "required_attempts": req_attempts,
+        "p_exh_per_t": p_exh_one,
+        "inj_exhaustion_total": exh_total,
+    }
+
+
+def effective_factory_footprint(
+    w_peak_phys: int,
+    m_f: int,
+    *,
+    whole_block_only: bool = True,
+    amortize_m_f: bool = False,
+) -> int:
+    """Return effective physical footprint under whole-block or amortized convention (Control P3b).
+
+    Under strict `whole_block_only=True`, a factory with `m_F >= 2` occupies its full
+    `w_peak_phys` block footprint; attempting to amortize by `1 / m_F` raises `ValueError`.
+    """
+    if w_peak_phys <= 0 or m_f < 1:
+        raise ValueError(f"Invalid footprint/outputs: w_peak_phys={w_peak_phys}, m_f={m_f}")
+    if whole_block_only and amortize_m_f and m_f > 1:
+        raise ValueError(
+            f"Whole-block rule forbids amortizing m_F={m_f} factory footprint ({w_peak_phys}q)"
+        )
+    if amortize_m_f:
+        return _ceil_div(w_peak_phys, m_f)
+    return w_peak_phys
+
+
+def validate_chain_causality(
+    stage1_done_ticks: Sequence[int],
+    stage2_start_ticks: Sequence[int],
+    *,
+    m_f_stage1: int,
+    n_in_per_stage2: int,
+) -> Dict[str, int]:
+    """Check causal supply-before-consumption between Stage 1 and Stage 2 batches (Control P3d).
+
+    Raises `ValueError` loudly at the first tick where cumulative T states consumed by
+    Stage 2 exceeds cumulative T states produced by Stage 1 up to and including that tick.
+    """
+    if m_f_stage1 < 1 or n_in_per_stage2 < 1:
+        raise ValueError(f"Invalid batch arities: m_f_stage1={m_f_stage1}, n_in_per_stage2={n_in_per_stage2}")
+    events: List[Tuple[int, int, int]] = []
+    # Productions (kind=0) processed before consumptions (kind=1) at the same tick
+    for t_done in stage1_done_ticks:
+        events.append((int(t_done), 0, m_f_stage1))
+    for t_start in stage2_start_ticks:
+        events.append((int(t_start), 1, -n_in_per_stage2))
+    events.sort()
+
+    stock = 0
+    peak_buffer = 0
+    for tick, _kind, delta in events:
+        stock += delta
+        if stock < 0:
+            raise ValueError(
+                f"Causal T-state deficit at tick {tick}: balance={stock} "
+                f"(Stage 2 consumed more T than Stage 1 produced)"
+            )
+        if stock > peak_buffer:
+            peak_buffer = stock
+
+    total_produced = len(stage1_done_ticks) * m_f_stage1
+    total_consumed = len(stage2_start_ticks) * n_in_per_stage2
+    return {
+        "total_produced": total_produced,
+        "total_consumed": total_consumed,
+        "wasted_outputs": total_produced - total_consumed,
+        "peak_buffered_states": peak_buffer,
+    }
+
+
+def price_delivery_into_stage2(
+    *,
+    stage2_w_peak_phys: int,
+    stage2_t_run_phys: int,
+    stage2_blocks_used: int,
+    stage2_m_f: int,
+    stage2_n_in_t: int,
+    stage2_delta_clif: Fraction,
+    host_fp_mem: int,
+    host_d_mem: int,
+    host_e_mem: Fraction,
+    eps_t_src: Fraction,
+    delivery_spec: Dict[str, Any],
+    stage2_eval_fn: Any,
+    max_in_per_block: Optional[int] = None,
+    n_parallel_links: int = 1,
+    src_patch_qubits: int = 0,
+    stage1_spec: Optional[Dict[str, Any]] = None,
+    whole_block_only: bool = True,
+    amortize_stage1_m_f: bool = False,
+    allow_zero_fee_probe: bool = False,
+    error_formula: str = "claim03r_inline",
+) -> Dict[str, Any]:
+    """Price T-state delivery into a hosted Stage-2 factory across Routes A, B, and C.
+
+    Single unified code path for:
+      - Route A (co-hosted BB288 -> BB288 same-block or certified `PPM_X`);
+      - Route B (surface 15-to-1 -> BB288 via rebound link or parametric box);
+      - Route C (FH1 free-delivery reference).
+
+    Enforces Control P3a (refuses dropped delivery fee on cross-block links unless
+    `allow_zero_fee_probe=True`) and Control P3b (whole-block footprint check on Stage 1).
+    """
+    req_link = bool(delivery_spec.get("requires_cross_block_link", False))
+    rt_q = int(delivery_spec.get("routing_qubits_per_T", 0))
+    d_deliv = int(delivery_spec.get("duration_ticks_per_T", 0))
+    e_deliv = _to_frac(delivery_spec.get("error_per_T", "0"), "delivery_spec.error_per_T")
+
+    if rt_q < 0 or d_deliv < 0 or e_deliv < 0 or e_deliv > 1:
+        raise ValueError(f"Invalid delivery fee parameters: rt={rt_q}, d={d_deliv}, e={e_deliv}")
+    if req_link and not allow_zero_fee_probe:
+        if rt_q <= 0 or d_deliv <= 0 or e_deliv <= 0:
+            raise ValueError(
+                f"Cross-block delivery fee dropped on route {delivery_spec.get('mode')!r}: "
+                f"rt={rt_q}, d={d_deliv}, e={e_deliv}"
+            )
+    if n_parallel_links < 1:
+        raise ValueError(f"n_parallel_links must be >= 1, got {n_parallel_links}")
+
+    eff_max_in = (
+        int(max_in_per_block)
+        if max_in_per_block is not None
+        else _ceil_div(stage2_n_in_t, max(1, n_parallel_links))
+    )
+    deliv_ticks_total = eff_max_in * d_deliv if (stage2_n_in_t > 0 and d_deliv > 0) else 0
+    deliv_extra_q = (n_parallel_links * (rt_q + int(src_patch_qubits))) if deliv_ticks_total > 0 else 0
+    w_s2_with_deliv = max(stage2_w_peak_phys, stage2_blocks_used * host_fp_mem + deliv_extra_q)
+    t_s2_with_deliv = stage2_t_run_phys + deliv_ticks_total
+
+    # Idle MEM windows on Stage-2 blocks while waiting for T-state delivery
+    deliv_mem_windows = (
+        stage2_blocks_used * _ceil_div(deliv_ticks_total, host_d_mem)
+        if deliv_ticks_total > 0
+        else 0
+    )
+    delta_clif_total = stage2_delta_clif + Fraction(deliv_mem_windows, 1) * host_e_mem
+
+    eps_t_eff = min(Fraction(1, 1), _to_frac(eps_t_src, "eps_t_src") + e_deliv)
+    p_acc_d2, eps_d2 = stage2_eval_fn(eps_t_eff)
+    p_acc_d2 = _to_frac(p_acc_d2, "p_acc_d2")
+    eps_d2 = _to_frac(eps_d2, "eps_d2")
+
+    s2_err = _apply_error_model(
+        w_s2_with_deliv,
+        t_s2_with_deliv,
+        stage2_m_f,
+        p_acc_d2,
+        eps_d2,
+        delta_clif_total,
+        error_formula,
+    )
+
+    out: Dict[str, Any] = {
+        "route_family": str(delivery_spec.get("route_family", "")),
+        "mode": str(delivery_spec.get("mode", "")),
+        "status_label": str(delivery_spec.get("status_label", "")),
+        "eps_t_delivered": eps_t_eff,
+        "deliv_ticks_total": deliv_ticks_total,
+        "deliv_extra_q": deliv_extra_q,
+        "deliv_mem_windows": deliv_mem_windows,
+        "w_peak_phys": w_s2_with_deliv,
+        "t_run_phys": t_s2_with_deliv,
+        "raw_volume_qt": w_s2_with_deliv * t_s2_with_deliv,
+        "delta_clif_total": delta_clif_total,
+        "p_acc_distill": p_acc_d2,
+        "eps_distill": eps_d2,
+        **s2_err,
+    }
+
+    if stage1_spec is not None:
+        s1_w = effective_factory_footprint(
+            int(stage1_spec["w_peak_phys"]),
+            int(stage1_spec["m_F"]),
+            whole_block_only=whole_block_only,
+            amortize_m_f=amortize_stage1_m_f,
+        )
+        s1_t = int(stage1_spec["t_run_phys"])
+        s1_mf = int(stage1_spec["m_F"])
+        s1_p_acc = _to_frac(stage1_spec["p_acc_total"], "stage1_spec.p_acc_total")
+        if s1_p_acc <= 0 or not s2_err["feasible_p_acc"]:
+            out["chain_qt_per_out_steady"] = None
+            out["chain_qt_per_out_discrete"] = None
+            out["stage1_batches_per_stage2"] = _ceil_div(stage2_n_in_t, s1_mf)
+            out["stage1_wasted_t_per_stage2"] = out["stage1_batches_per_stage2"] * s1_mf - stage2_n_in_t
+        else:
+            p_tot_s2 = s2_err["p_acc_total"]
+            # Steady-state exact qt per T from Stage 1 (using full s1_w * s1_t / (s1_mf * s1_p_acc))
+            s1_qt_per_t = _frac_div(Fraction(s1_w * s1_t, 1), Fraction(s1_mf, 1) * s1_p_acc)
+            # Steady-state chain volume per Stage-2 output state (amortized across continuous batches)
+            s1_part_steady = _frac_div(Fraction(stage2_n_in_t, 1) * s1_qt_per_t, Fraction(stage2_m_f, 1) * p_tot_s2)
+            out["chain_qt_per_out_steady"] = s1_part_steady + s2_err["qt_per_state"]
+            # Discrete whole-batch chain volume (unused Stage-1 outputs per Stage-2 batch wasted!)
+            n_s1_batches = _ceil_div(stage2_n_in_t, s1_mf)
+            s1_part_disc = _frac_div(
+                Fraction(n_s1_batches * s1_w * s1_t, 1),
+                Fraction(stage2_m_f, 1) * s1_p_acc * p_tot_s2,
+            )
+            out["stage1_batches_per_stage2"] = n_s1_batches
+            out["stage1_wasted_t_per_stage2"] = n_s1_batches * s1_mf - stage2_n_in_t
+            out["chain_qt_per_out_discrete"] = s1_part_disc + s2_err["qt_per_state"]
+    return out
+
+
+def compose_two_level_first_stage(
+    *,
+    l0_spec: Dict[str, Any],
+    l1_w_peak_phys: int,
+    l1_t_run_phys: int,
+    l1_blocks_used: int,
+    l1_m_f: int,
+    l1_n_in_t: int,
+    l1_delta_clif: Fraction,
+    host_fp_mem: int,
+    host_d_mem: int,
+    host_e_mem: Fraction,
+    delivery_spec: Dict[str, Any],
+    l1_eval_fn: Any,
+    max_in_per_block: Optional[int] = None,
+    n_parallel_links: int = 1,
+    whole_block_only: bool = True,
+    error_formula: str = "claim03r_inline",
+) -> Dict[str, Any]:
+    """Compose a two-level hosted first-stage T chain (L0 RAW_T->T feeding L1 T->T) with priced delivery."""
+    eps_l0 = _to_frac(l0_spec["eps_out"], "l0_spec.eps_out")
+    res = price_delivery_into_stage2(
+        stage2_w_peak_phys=l1_w_peak_phys,
+        stage2_t_run_phys=l1_t_run_phys,
+        stage2_blocks_used=l1_blocks_used,
+        stage2_m_f=l1_m_f,
+        stage2_n_in_t=l1_n_in_t,
+        stage2_delta_clif=l1_delta_clif,
+        host_fp_mem=host_fp_mem,
+        host_d_mem=host_d_mem,
+        host_e_mem=host_e_mem,
+        eps_t_src=eps_l0,
+        delivery_spec=delivery_spec,
+        stage2_eval_fn=l1_eval_fn,
+        max_in_per_block=max_in_per_block,
+        n_parallel_links=n_parallel_links,
+        src_patch_qubits=0,
+        stage1_spec=l0_spec,
+        whole_block_only=whole_block_only,
+        amortize_stage1_m_f=False,
+        error_formula=error_formula,
+    )
+    l0_w = int(l0_spec["w_peak_phys"])
+    l0_t = int(l0_spec["t_run_phys"])
+    n_l0_b = int(res["stage1_batches_per_stage2"])
+    # Serialized single-copy warmup duration for a complete L0 -> L1 cycle
+    res["chain_serial_warmup_ticks"] = n_l0_b * l0_t + int(res["t_run_phys"])
+    res["chain_combined_footprint_qubits"] = l0_w + int(res["w_peak_phys"])
+    return res
+
+
+def solve_breakeven_inj_error(
+    eval_at_eps_fn: Any,
+    *,
+    target_eps: Fraction,
+    surface_qt_per_state: Optional[Fraction] = None,
+    lo: Fraction = Fraction(0, 1),
+    hi: Fraction = Fraction(1, 5),
+    n_iter: int = 60,
+) -> Dict[str, Optional[Fraction]]:
+    """Exact rational bisection solving for max `eps_inj` meeting target error and surface volume tie.
+
+    `eval_at_eps_fn(eps_inj: Fraction)` must return `(feasible: bool, eps_out: Fraction, qt_per_state: Optional[Fraction])`
+    monotonically non-decreasing in `eps_inj`. Uses zero floats and zero `ast.Div`.
+    """
+    half = Fraction(1, 2)
+
+    def bisect_max(pred: Any) -> Optional[Fraction]:
+        if not pred(lo):
+            return None
+        if pred(hi):
+            return hi
+        a, b = lo, hi
+        for _ in range(n_iter):
+            mid = (a + b) * half
+            if pred(mid):
+                a = mid
+            else:
+                b = mid
+        return a
+
+    def ok_err(e: Fraction) -> bool:
+        feas, eo, _qt = eval_at_eps_fn(e)
+        return bool(feas and eo <= target_eps)
+
+    e_strict = bisect_max(ok_err)
+
+    e_tie: Optional[Fraction] = None
+    if surface_qt_per_state is not None:
+        def ok_vol(e: Fraction) -> bool:
+            feas, _eo, qt = eval_at_eps_fn(e)
+            return bool(feas and qt is not None and qt <= surface_qt_per_state)
+
+        e_tie = bisect_max(ok_vol)
+
+    return {
+        "eps_inj_strict": e_strict,
+        "eps_inj_volume_tie": e_tie,
+    }
+
+
+def solve_breakeven_delivery_frontier(
+    *,
+    stage2_w_peak_phys: int,
+    stage2_t_run_phys: int,
+    stage2_blocks_used: int,
+    stage2_m_f: int,
+    stage2_n_in_t: int,
+    stage2_delta_clif: Fraction,
+    host_fp_mem: int,
+    host_d_mem: int,
+    host_e_mem: Fraction,
+    eps_t_src: Fraction,
+    stage2_eval_fn: Any,
+    surface_stage2_qt_per_out: Fraction,
+    target_eps: Fraction,
+    ref_rt_q: int,
+    ref_d_deliv: int,
+    ref_e_deliv: Fraction,
+    n_parallel_links: int = 1,
+    src_patch_qubits: int = 721,
+    error_formula: str = "claim03r_inline",
+) -> Dict[str, Any]:
+    """Solve exact break-even delivery parameters `(q_rt_max, d_deliv_max, e_deliv_max)` per T state.
+
+    Each axis holds the other two at their reference values (`ref_rt_q`, `ref_d_deliv`, `ref_e_deliv`)
+    and finds the exact maximum where Stage 2 + Delivery still satisfies BOTH:
+      - `eps_out <= target_eps`, and
+      - `qt_per_state <= surface_stage2_qt_per_out`.
+    """
+    half = Fraction(1, 2)
+
+    def eval_pt(rt_q: int, d_deliv: int, e_deliv: Fraction) -> bool:
+        dspec = {
+            "route_family": "B_frontier_probe",
+            "mode": "parametric_probe",
+            "status_label": "HYPOTHETICAL_BOX",
+            "requires_cross_block_link": True,
+            "routing_qubits_per_T": rt_q,
+            "duration_ticks_per_T": d_deliv,
+            "error_per_T": e_deliv,
+        }
+        res = price_delivery_into_stage2(
+            stage2_w_peak_phys=stage2_w_peak_phys,
+            stage2_t_run_phys=stage2_t_run_phys,
+            stage2_blocks_used=stage2_blocks_used,
+            stage2_m_f=stage2_m_f,
+            stage2_n_in_t=stage2_n_in_t,
+            stage2_delta_clif=stage2_delta_clif,
+            host_fp_mem=host_fp_mem,
+            host_d_mem=host_d_mem,
+            host_e_mem=host_e_mem,
+            eps_t_src=eps_t_src,
+            delivery_spec=dspec,
+            stage2_eval_fn=stage2_eval_fn,
+            n_parallel_links=n_parallel_links,
+            src_patch_qubits=src_patch_qubits,
+            allow_zero_fee_probe=True,
+            error_formula=error_formula,
+        )
+        return bool(
+            res["feasible_p_acc"]
+            and res["eps_out"] <= target_eps
+            and res["qt_per_state"] is not None
+            and res["qt_per_state"] <= surface_stage2_qt_per_out
+        )
+
+    # 1. Max delivery ticks per T at (ref_rt_q, ref_e_deliv) — integer binary search
+    d_max: Optional[int] = None
+    if eval_pt(ref_rt_q, 0, ref_e_deliv):
+        lo_i, hi_i = 0, 1
+        while hi_i < 200000 and eval_pt(ref_rt_q, hi_i, ref_e_deliv):
+            lo_i = hi_i
+            hi_i *= 2
+        while lo_i + 1 < hi_i:
+            mid = (lo_i + hi_i) // 2
+            if eval_pt(ref_rt_q, mid, ref_e_deliv):
+                lo_i = mid
+            else:
+                hi_i = mid
+        d_max = lo_i
+
+    # 2. Max delivery routing qubits per T at (ref_d_deliv, ref_e_deliv) — integer binary search
+    q_max: Optional[int] = None
+    if eval_pt(0, ref_d_deliv, ref_e_deliv):
+        lo_i, hi_i = 0, 1
+        while hi_i < 500000 and eval_pt(hi_i, ref_d_deliv, ref_e_deliv):
+            lo_i = hi_i
+            hi_i *= 2
+        while lo_i + 1 < hi_i:
+            mid = (lo_i + hi_i) // 2
+            if eval_pt(mid, ref_d_deliv, ref_e_deliv):
+                lo_i = mid
+            else:
+                hi_i = mid
+        q_max = lo_i
+
+    # 3. Max delivery error per T at (ref_rt_q, ref_d_deliv) — exact rational bisection
+    e_max: Optional[Fraction] = None
+    if eval_pt(ref_rt_q, ref_d_deliv, Fraction(0, 1)):
+        a_f, b_f = Fraction(0, 1), Fraction(1, 5)
+        if eval_pt(ref_rt_q, ref_d_deliv, b_f):
+            e_max = b_f
+        else:
+            for _ in range(56):
+                mid = (a_f + b_f) * half
+                if eval_pt(ref_rt_q, ref_d_deliv, mid):
+                    a_f = mid
+                else:
+                    b_f = mid
+            e_max = a_f
+
+    # Also compute pure error ceiling at zero ticks/qubits (ideal link error limit)
+    e_max_zero_ovh: Optional[Fraction] = None
+    if eval_pt(0, 0, Fraction(0, 1)):
+        a_f, b_f = Fraction(0, 1), Fraction(1, 5)
+        if eval_pt(0, 0, b_f):
+            e_max_zero_ovh = b_f
+        else:
+            for _ in range(56):
+                mid = (a_f + b_f) * half
+                if eval_pt(0, 0, mid):
+                    a_f = mid
+                else:
+                    b_f = mid
+            e_max_zero_ovh = a_f
+
+    return {
+        "max_duration_ticks_per_T": d_max,
+        "max_routing_qubits_per_T": q_max,
+        "max_error_per_T_at_ref_qt": e_max,
+        "max_error_per_T_at_zero_ovh": e_max_zero_ovh,
+    }
