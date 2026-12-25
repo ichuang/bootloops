@@ -348,7 +348,7 @@ private:
 struct ProofreadConfig {
     bool enable = false;           // Default OFF (Gate U: defaults bit-identical!)
     bool force_all = false;        // Force Proofreader on every non-empty shot (P5/P5b)
-    std::string arm = "V1";        // V0, V1, V2, VW, V3, ALL
+    std::string arm = "V1";        // V0, V1, V2, VW, V3, BPOSD, ARB_TEL, ALL
     int max_proposals = 4;         // k <= 4 proposals per triggered shot
     int horizon = 1;               // 1..3 accepted rounds (VW always anchored on c0!)
     int vpin_m = 4;                // number of V-pin candidates for V2
@@ -365,6 +365,10 @@ struct ProofreadConfig {
     bool trig_s2a_only = true;     // trigger only on S2a_early / non-S0-S1 or large cl
     int64_t min_margin = 0;        // optional integer cost margin (0 = strict <)
     bool stats = false;            // emit PROOFREAD_STATS summary to stderr
+    bool withhold_tel = false;     // P15a: withhold Telescope proposal in ARB_TEL
+    std::string plant_corr_path;   // P15b/c: optional planted proposal mech-list file
+    std::string dump_tel_corr_path;// A0: optional Telescope proposal mech-list dump
+    std::string dump_base_corr_path;// A0: optional pr_bposd incumbent mech-list dump
 
     static int _env_i(const char *k, int defv) {
         const char *v = std::getenv(k);
@@ -398,6 +402,10 @@ struct ProofreadConfig {
         c.trig_s2a_only = (_env_i("UHR_PROOFREAD_TRIG_S2A_ONLY", 1) != 0);
         c.min_margin = std::max<int64_t>(0, _env_i64("UHR_PROOFREAD_MARGIN", 0));
         c.stats = (_env_i("UHR_PROOFREAD_STATS", 0) != 0);
+        c.withhold_tel = (_env_i("UHR_PROOFREAD_WITHHOLD_TEL", 0) != 0);
+        if (const char *p = std::getenv("UHR_PROOFREAD_PLANT_CORR")) { if (*p) c.plant_corr_path = p; }
+        if (const char *p = std::getenv("UHR_PROOFREAD_DUMP_TEL_CORR")) { if (*p) c.dump_tel_corr_path = p; }
+        if (const char *p = std::getenv("UHR_PROOFREAD_DUMP_BASE_CORR")) { if (*p) c.dump_base_corr_path = p; }
         return c;
     }
 };
@@ -417,6 +425,11 @@ struct ProofreadStats {
     uint64_t variant_wins = 0;
     uint64_t invalid_rejected = 0;
     uint64_t opin_dropped_rows = 0; // P4b / C3 Guard O-1: MUST stay 0
+    uint64_t tel_arb_runs = 0;
+    uint64_t tel_arb_wins = 0;
+    uint64_t plant_runs = 0;
+    uint64_t plant_wins = 0;
+    uint64_t plant_rejected_heavy = 0;
 };
 
 // ---------- C3: Exact O-pin and V-pin Subproblem Reductions ----------

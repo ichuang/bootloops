@@ -38,6 +38,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <iostream>
 #include <limits>
 #include <numeric>
@@ -116,6 +117,7 @@ struct SolverOptions {
     bool s0_early = false;
     bool use_dmem = false;
     bool dmem_parallel = true;
+    bool tel_exact_compat = false;
     bool stats = false;
     bool hybrid_enable = true;
     bool hybrid_force_all = false;
@@ -234,6 +236,7 @@ struct SolverOptions {
         o.s0_early = (env_int("UHR_TELE_S0_EARLY", o.s0_early ? 1 : 0) != 0);
         o.use_dmem = (env_int("UHR_TELE_DMEM", o.use_dmem ? 1 : 0) != 0);
         o.dmem_parallel = (env_int("UHR_TELE_PAR", o.dmem_parallel ? 1 : 0) != 0);
+        o.tel_exact_compat = (env_int("UHR_TEL_EXACT_COMPAT", 0) != 0);
         o.stats = (env_int("UHR_TELE_STATS", 0) != 0);
         o.hybrid_enable = (env_int("UHR_HYBRID_DISABLE", o.hybrid_enable ? 0 : 1) == 0);
         o.hybrid_force_all = (env_int("UHR_HYBRID_FORCE_ALL", 0) != 0);
@@ -3050,7 +3053,9 @@ inline bool solve_component_telescope(
         } else {
             for (int v = 0; v < nv; ++v) {
                 double u = u01_from_u64(splitmix64(leg_mix ^ static_cast<uint64_t>(v + 1)));
-                float g = opts.gamma_min + (opts.gamma_max - opts.gamma_min) * static_cast<float>(u);
+                float g = opts.tel_exact_compat
+                    ? static_cast<float>(-0.25 + 0.90 * u)
+                    : (opts.gamma_min + (opts.gamma_max - opts.gamma_min) * static_cast<float>(u));
                 float pv = wb.prev_post[v];
                 if (pv > 24.0f) pv = 24.0f;
                 else if (pv < -24.0f) pv = -24.0f;
@@ -3654,7 +3659,15 @@ inline void run_proofreader_stage(
     const bootloops_proofreader::ProofreadConfig &pcfg,
     SolverWorkspace &wb,
     bool &solved,
-    bootloops_proofreader::ProofreadStats &pstats
+    bootloops_proofreader::ProofreadStats &pstats,
+    std::ofstream *cost_log = nullptr,
+    uint64_t shot_idx = 0,
+    size_t comp_idx = 0,
+    bool use_proj = false,
+    bool has_plant = false,
+    const std::vector<int> *plant_gm = nullptr,
+    std::vector<int> *out_tel_gm = nullptr,
+    std::vector<int> *out_base_gm = nullptr
 ) {
     ++pstats.shots_seen;
     bootloops_proofreader::ExactArbiter arbiter(arb_dem);
@@ -3678,8 +3691,9 @@ inline void run_proofreader_stage(
     sf.f[19] = (arbiter.best_valid() && !arbiter.best_obs().empty()) ? static_cast<int64_t>(arbiter.best_obs()[0] & 1ULL) : 0;
 
     bool do_trig = pcfg.force_all || bootloops_proofreader::unlearned_trigger(sf, pcfg);
-    if (!do_trig) return;
-    ++pstats.triggered;
+    const bool is_arb_tel = (pcfg.arm == "ARB_TEL");
+    if (!do_trig && !is_arb_tel && !has_plant) return;
+    if (do_trig) ++pstats.triggered;
 
     // Least reliable variables by |best_post| (for V-pin & window anchoring)
     std::vector<int> ord_abs(static_cast<size_t>(sp.n_v));
@@ -3790,34 +3804,147 @@ inline void run_proofreader_stage(
         }
     };
 
+    auto write_cost_row = [&](const char *stage_name, int64_t prev_cost, const std::vector<uint8_t> &prev_e, int64_t new_cost, const std::vector<uint8_t> &new_e) {
+        if (!cost_log || !cost_log->is_open()) return;
+        (*cost_log) << "{\"shot\":" << shot_idx
+                    << ",\"comp\":" << comp_idx
+                    << ",\"stage\":\"" << stage_name << "\""
+                    << ",\"use_proj\":" << (use_proj ? "true" : "false")
+                    << ",\"c0_cost\":" << prev_cost
+                    << ",\"acc_cost\":" << new_cost
+                    << ",\"c0_gm\":[";
+        bool first = true;
+        for (int v = 0; v < sp.n_v; ++v) {
+            if (prev_e[v]) {
+                if (!first) (*cost_log) << ",";
+                first = false;
+                (*cost_log) << sp.global_mechs[v];
+            }
+        }
+        (*cost_log) << "],\"acc_gm\":[";
+        first = true;
+        for (int v = 0; v < sp.n_v; ++v) {
+            if (new_e[v]) {
+                if (!first) (*cost_log) << ",";
+                first = false;
+                (*cost_log) << sp.global_mechs[v];
+            }
+        }
+        (*cost_log) << "]}\n";
+    };
+
     const auto c0_obs = arbiter.best_obs();
     const bool c0_was_valid = arbiter.best_valid();
+    const int64_t c0_cost = arbiter.best_cost();
     const int64_t v3_opin_margin = std::max<int64_t>(
         pcfg.min_margin,
         static_cast<int64_t>(bootloops_proofreader::ProofreadConfig::_env_i64("UHR_PROOFREAD_V3_OPIN_MARGIN", 10000000)));
 
     const std::string &arm = pcfg.arm;
-    if (arm == "V1") {
-        try_opin(pcfg.min_margin);
-    } else if (arm == "V2") {
-        try_vpins();
-    } else if (arm == "VW") {
-        try_window_on(c0_anchor, pcfg.window_bfs);
-    } else if (arm == "VAR") {
-        try_bposd();
-        try_variants();
-    } else if (arm == "V3" || arm == "ALL") {
-        // Best-of-k portfolio: BP-OSD + V-pins + serial DMem-Relay + margin-guarded O-pin,
-        // symmetric horizon-2 window cleanup on any coset-flipping winner, and C2-guaranteed VW(s, c0).
-        try_bposd();
-        try_vpins();
-        try_variants();
-        try_opin(v3_opin_margin);
-        if (arbiter.best_valid() && c0_was_valid && arbiter.best_obs() != c0_obs) {
-            try_window_on(arbiter.best_e(), pcfg.window_bfs);
+    if (arm == "ARB_TEL") {
+        if (do_trig) {
+            try_bposd();
+            if (arbiter.best_valid() && c0_was_valid && arbiter.best_cost() < c0_cost) {
+                write_cost_row("bposd", c0_cost, c0_anchor, arbiter.best_cost(), arbiter.best_e());
+            }
         }
-        if (bootloops_proofreader::vw_trigger(sf, pcfg)) {
+        const bool pr_anchor_valid = arbiter.best_valid();
+        const int64_t pr_anchor_cost = arbiter.best_cost();
+        const std::vector<uint8_t> pr_anchor_e = arbiter.best_e();
+        if (out_base_gm && pr_anchor_valid) {
+            for (int v = 0; v < sp.n_v; ++v) if (pr_anchor_e[v]) out_base_gm->push_back(sp.global_mechs[v]);
+        }
+        if (!pcfg.withhold_tel) {
+            ++pstats.tel_arb_runs;
+            SolverOptions tel_opts;
+            tel_opts.seed = opts.seed;
+            tel_opts.hybrid_enable = false;
+            tel_opts.hybrid_window = 0;
+            tel_opts.stats = false;
+            tel_opts.tel_exact_compat = true;
+            bool tel_ok = solve_component_telescope(sp, target_syn, tel_opts, tmp_wb);
+            if (tel_ok) {
+                if (out_tel_gm) {
+                    for (int v = 0; v < sp.n_v; ++v) if (tmp_wb.best_e[v]) out_tel_gm->push_back(sp.global_mechs[v]);
+                }
+                bootloops_proofreader::EvalResult ev;
+                if (arbiter.consider(tmp_wb.best_e, 0, &ev)) {
+                    ++pstats.tel_arb_wins;
+                    ++pstats.accepted;
+                    if (pr_anchor_valid && arbiter.best_cost() < pr_anchor_cost) {
+                        write_cost_row("arb_tel", pr_anchor_cost, pr_anchor_e, arbiter.best_cost(), arbiter.best_e());
+                    }
+                } else if (!ev.valid) {
+                    ++pstats.invalid_rejected;
+                    std::cerr << "PROOFREAD_INVALID_PROPOSAL shot=" << shot_idx
+                              << " comp=" << comp_idx << " stage=arb_tel reason=parity_violation\n";
+                }
+            }
+        }
+    } else if (do_trig) {
+        if (arm == "V1") {
+            try_opin(pcfg.min_margin);
+        } else if (arm == "V2") {
+            try_vpins();
+        } else if (arm == "VW") {
             try_window_on(c0_anchor, pcfg.window_bfs);
+        } else if (arm == "BPOSD") {
+            try_bposd();
+        } else if (arm == "VAR") {
+            try_bposd();
+            try_variants();
+        } else if (arm == "V3" || arm == "ALL") {
+            // Best-of-k portfolio: BP-OSD + V-pins + serial DMem-Relay + margin-guarded O-pin,
+            // symmetric horizon-2 window cleanup on any coset-flipping winner, and C2-guaranteed VW(s, c0).
+            try_bposd();
+            try_vpins();
+            try_variants();
+            try_opin(v3_opin_margin);
+            if (arbiter.best_valid() && c0_was_valid && arbiter.best_obs() != c0_obs) {
+                try_window_on(arbiter.best_e(), pcfg.window_bfs);
+            }
+            if (bootloops_proofreader::vw_trigger(sf, pcfg)) {
+                try_window_on(c0_anchor, pcfg.window_bfs);
+            }
+        }
+        if (arbiter.best_valid() && c0_was_valid && arbiter.best_cost() < c0_cost) {
+            write_cost_row(arm.c_str(), c0_cost, c0_anchor, arbiter.best_cost(), arbiter.best_e());
+        }
+    }
+
+    if (has_plant && plant_gm && comp_idx == 0) {
+        ++pstats.plant_runs;
+        const bool prev_v = arbiter.best_valid();
+        const int64_t prev_c = arbiter.best_cost();
+        const std::vector<uint8_t> prev_e = arbiter.best_e();
+        std::vector<uint8_t> pe(static_cast<size_t>(sp.n_v), 0);
+        bool all_mapped = true;
+        for (int gm : *plant_gm) {
+            bool found = false;
+            for (int v = 0; v < sp.n_v; ++v) {
+                if (sp.global_mechs[v] == gm) { pe[v] ^= 1; found = true; break; }
+            }
+            if (!found) { all_mapped = false; break; }
+        }
+        if (!all_mapped) {
+            ++pstats.invalid_rejected;
+            std::cerr << "PROOFREAD_INVALID_PROPOSAL shot=" << shot_idx
+                      << " comp=" << comp_idx << " stage=plant reason=unmapped_mech\n";
+        } else {
+            bootloops_proofreader::EvalResult ev;
+            if (arbiter.consider(pe, pcfg.min_margin, &ev)) {
+                ++pstats.plant_wins;
+                ++pstats.accepted;
+                if (prev_v && arbiter.best_cost() < prev_c) {
+                    write_cost_row("plant", prev_c, prev_e, arbiter.best_cost(), arbiter.best_e());
+                }
+            } else if (!ev.valid) {
+                ++pstats.invalid_rejected;
+                std::cerr << "PROOFREAD_INVALID_PROPOSAL shot=" << shot_idx
+                          << " comp=" << comp_idx << " stage=plant reason=parity_violation\n";
+            } else {
+                ++pstats.plant_rejected_heavy;
+            }
         }
     }
 
@@ -3968,6 +4095,35 @@ int main(int argc, char **argv) {
 
         const bootloops_proofreader::ProofreadConfig pr_cfg = bootloops_proofreader::ProofreadConfig::from_env();
         bootloops_proofreader::ProofreadStats pr_stats;
+        std::ofstream pr_cost_log;
+        std::ofstream dump_corr_log;
+        std::ofstream dump_tel_log;
+        std::ofstream dump_base_log;
+        std::ifstream plant_in;
+        if (const char *dcp = std::getenv("UHR_DUMP_CORR_PATH")) {
+            if (*dcp) dump_corr_log.open(dcp, std::ios::out | std::ios::trunc);
+        }
+        if (pr_cfg.enable) {
+            if (const char *clp = std::getenv("UHR_PROOFREAD_COST_LOG")) {
+                if (*clp) pr_cost_log.open(clp, std::ios::out | std::ios::trunc);
+            }
+            if (!pr_cfg.dump_tel_corr_path.empty()) dump_tel_log.open(pr_cfg.dump_tel_corr_path, std::ios::out | std::ios::trunc);
+            if (!pr_cfg.dump_base_corr_path.empty()) dump_base_log.open(pr_cfg.dump_base_corr_path, std::ios::out | std::ios::trunc);
+            if (!pr_cfg.plant_corr_path.empty()) {
+                plant_in.open(pr_cfg.plant_corr_path);
+                if (!plant_in.is_open()) throw std::runtime_error("Cannot open UHR_PROOFREAD_PLANT_CORR");
+            }
+        }
+        auto write_gm_line = [](std::ofstream &os, std::vector<int> &gms) {
+            if (!os.is_open()) return;
+            if (gms.empty()) { os << "0\n"; return; }
+            std::sort(gms.begin(), gms.end());
+            for (size_t i = 0; i < gms.size(); ++i) {
+                if (i) os << ',';
+                os << gms[i];
+            }
+            os << '\n';
+        };
         std::vector<bootloops_proofreader::ArbiterDem> pr_arb_dems;
         if (pr_cfg.enable && !use_mwpm) {
             pr_arb_dems.reserve(components.size());
@@ -3992,9 +4148,34 @@ int main(int argc, char **argv) {
             }
             if (line.empty()) continue;
             ++wb.stat_shots;
+            bool shot_has_plant = false;
+            std::vector<int> shot_plant_gm;
+            if (plant_in.is_open()) {
+                std::string pline;
+                if (std::getline(plant_in, pline)) {
+                    while (!pline.empty() && (pline.back() == '\r' || pline.back() == ' ')) pline.pop_back();
+                    if (!pline.empty() && pline != "skip") {
+                        shot_has_plant = true;
+                        if (pline != "0" && pline != "-") {
+                            size_t pos = 0;
+                            while (pos < pline.size()) {
+                                size_t comma = pline.find(',', pos);
+                                std::string tok = (comma == std::string::npos) ? pline.substr(pos) : pline.substr(pos, comma - pos);
+                                if (!tok.empty()) shot_plant_gm.push_back(std::atoi(tok.c_str()));
+                                if (comma == std::string::npos) break;
+                                pos = comma + 1;
+                            }
+                        }
+                    }
+                }
+            }
+            std::vector<int> shot_final_gm, shot_tel_gm, shot_base_gm;
             parse_syndrome_line(line, n_det, syn_dets);
             if (syn_dets.empty()) {
                 ++wb.stat_empty;
+                if (dump_corr_log.is_open()) dump_corr_log << "0\n";
+                if (dump_tel_log.is_open()) dump_tel_log << "0\n";
+                if (dump_base_log.is_open()) dump_base_log << "0\n";
                 std::cout << "0\n";
                 continue;
             }
@@ -4003,6 +4184,9 @@ int main(int argc, char **argv) {
             int hit = raw_ms.find_mech(syn_dets.data(), syn_dets.size(), h64);
             if (hit >= 0) {
                 ++wb.stat_w1_hits;
+                if (dump_corr_log.is_open()) dump_corr_log << hit << '\n';
+                if (dump_tel_log.is_open()) dump_tel_log << hit << '\n';
+                if (dump_base_log.is_open()) dump_base_log << hit << '\n';
                 const uint64_t *ow = &raw_ms.obs_words[static_cast<size_t>(hit) * now];
                 std::cout << format_hex_obs(ow, now) << '\n';
                 continue;
@@ -4059,7 +4243,14 @@ int main(int argc, char **argv) {
                     if (!sp_any) continue;
                     bool solved = solve_component_telescope(sp, wb.local_syn, opts, wb);
                     if (pr_cfg.enable && ci < pr_arb_dems.size()) {
-                        run_proofreader_stage(sp, *active_dem, pr_arb_dems[ci], wb.local_syn, opts, pr_cfg, wb, solved, pr_stats);
+                        run_proofreader_stage(
+                            sp, *active_dem, pr_arb_dems[ci], wb.local_syn, opts, pr_cfg, wb, solved, pr_stats,
+                            pr_cost_log.is_open() ? &pr_cost_log : nullptr,
+                            wb.stat_shots > 0 ? wb.stat_shots - 1 : 0,
+                            ci, use_proj,
+                            shot_has_plant, shot_has_plant ? &shot_plant_gm : nullptr,
+                            dump_tel_log.is_open() ? &shot_tel_gm : nullptr,
+                            dump_base_log.is_open() ? &shot_base_gm : nullptr);
                     }
                     if (!wb.last_bp_conv) proj_any_nonconv = true;
                     if (wb.last_s2c_fired) proj_any_s2c = true;
@@ -4117,6 +4308,7 @@ int main(int argc, char **argv) {
                         for (int v = 0; v < sp.n_v; ++v) {
                             if (wb.best_e[v]) {
                                 int gm = sp.global_mechs[v];
+                                if (dump_corr_log.is_open()) shot_final_gm.push_back(gm);
                                 const uint64_t *ow = &active_dem->obs_words[static_cast<size_t>(gm) * now];
                                 for (int w = 0; w < now; ++w) obs_out[w] ^= ow[w];
                             }
@@ -4330,6 +4522,9 @@ int main(int argc, char **argv) {
                     }
                 }
             }
+            if (dump_corr_log.is_open()) write_gm_line(dump_corr_log, shot_final_gm);
+            if (dump_tel_log.is_open()) write_gm_line(dump_tel_log, shot_tel_gm);
+            if (dump_base_log.is_open()) write_gm_line(dump_base_log, shot_base_gm);
             mask_obs_words(obs_out.data(), n_obs, now);
             std::cout << format_hex_obs(obs_out.data(), now) << '\n';
         }
@@ -4390,7 +4585,12 @@ int main(int argc, char **argv) {
                       << " var_runs=" << pr_stats.variant_runs
                       << " var_wins=" << pr_stats.variant_wins
                       << " inv_rej=" << pr_stats.invalid_rejected
-                      << " opin_drop=" << pr_stats.opin_dropped_rows << "\n";
+                      << " opin_drop=" << pr_stats.opin_dropped_rows
+                      << " tel_arb_runs=" << pr_stats.tel_arb_runs
+                      << " tel_arb_wins=" << pr_stats.tel_arb_wins
+                      << " plant_runs=" << pr_stats.plant_runs
+                      << " plant_wins=" << pr_stats.plant_wins
+                      << " plant_rej_heavy=" << pr_stats.plant_rejected_heavy << "\n";
         }
         return 0;
     } catch (const std::exception &ex) {

@@ -446,3 +446,37 @@ def audit_training_seeds_no_holdout(
     """Control P6 seed audit: verify zero holdout seeds appear in any training dataset."""
     bad = [s for s in seed_records if holdout_lo <= int(s) <= holdout_hi]
     return (len(bad) == 0), bad
+
+
+ARB_TEL_ARM = "ARB_TEL"
+BPOSD_ARM = "BPOSD"
+
+
+def arbiter_env(
+    *,
+    arm: str = ARB_TEL_ARM,
+    cost_log: str = "",
+    withhold_tel: bool = False,
+    plant_corr: str = "",
+    trig_min_cl: int = 32,
+    trig_s2a_only: bool = True,
+    stats: bool = True,
+) -> Dict[str, str]:
+    """Return zero-float environment overrides for Proofreader BPOSD/ARB_TEL arms."""
+    if arm not in (ARB_TEL_ARM, BPOSD_ARM):
+        raise ValueError(f"Unsupported arbiter arm: {arm!r}")
+    env: Dict[str, str] = {
+        "UHR_PROOFREAD_ENABLE": "1",
+        "UHR_PROOFREAD_ARM": arm,
+        "UHR_PROOFREAD_STATS": "1" if stats else "0",
+        "UHR_PROOFREAD_TRIG_S2A_ONLY": "1" if trig_s2a_only else "0",
+        "UHR_PROOFREAD_TRIG_MIN_CL": str(int(trig_min_cl)),
+        "UHR_HYBRID_WINDOW": "0",
+    }
+    if cost_log:
+        env["UHR_PROOFREAD_COST_LOG"] = cost_log
+    if withhold_tel:
+        env["UHR_PROOFREAD_WITHHOLD_TEL"] = "1"
+    if plant_corr:
+        env["UHR_PROOFREAD_PLANT_CORR"] = plant_corr
+    return env
