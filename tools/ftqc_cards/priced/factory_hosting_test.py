@@ -5,6 +5,7 @@ import ast
 import copy
 import sys
 import unittest
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
