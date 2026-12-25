@@ -371,7 +371,7 @@ class ProxyResult:
     acceptance: Fraction
     error_any_pauli: Fraction | None  # given acceptance; any Xbar or Zbar flip is an error
     error_z_only: Fraction | None  # given acceptance; blind to Zbar flips (e)
-    radical_dim: int  # exact joint <= 2^radical_dim * proxy joint when e = 0
+    radical_dim: int  # exact joint <= 2^radical_dim * proxy joint in sectors without Zbar flips
 
 
 # ------------------------------------------------------------------------------- compiler
@@ -406,6 +406,8 @@ class CompiledSource:
         """Label of one Pauli fault. Labels of a configuration are the XOR of its faults' labels.
         A fault on a qubit that is not between reset and measurement has no effect (label 0)."""
         pos, paulis = fault
+        if type(pos) is not int or not 0 <= pos <= self._cut["num_ops"]:
+            raise SourceCircuitError(f"bad fault position {pos!r}")
         lab = 0
         for q, p in paulis:
             if p not in ("X", "Y", "Z") or not 0 <= q < self.circuit.num_qubits:
@@ -607,9 +609,13 @@ class CompiledSource:
             return ProxyResult(Fraction(0), None, None, rho)
         part, basis = sol
         acc = _pow2(len(basis) - A.bit_count())
-        good = _solve(eqs + [(c["ox_x"][i] & A, f >> i & 1) for i in range(self.k)], A)
-        ok = Fraction(0) if good is None else _pow2(len(good[1]) - len(basis))
-        return ProxyResult(acc, Fraction(1) if e else 1 - ok, 1 - ok, rho)
+        no_f = [(c["ox_x"][i] & A, f >> i & 1) for i in range(self.k)]
+        no_e = [(c["oz_x"][i] & A, e >> i & 1) for i in range(self.k)]  # Z^w can flip a Zbar with X on D
+
+        def error(conditions):
+            good = _solve(eqs + conditions, A)
+            return Fraction(1) if good is None else 1 - _pow2(len(good[1]) - len(basis))
+        return ProxyResult(acc, error(no_f + no_e), error(no_f), rho)
 
     # ---- fault-free expectations
     def ideal_expectation(self, pauli: tuple[int, int, int]) -> tuple[int, int] | None:
@@ -885,7 +891,7 @@ def compile_source(circuit: SourceCircuit) -> CompiledSource:
             colz[w] |= 1 << idx
     a_z = [sum((g[0] >> w & 1) << i for i, g in enumerate(gens)) for w in dqubits]
     c.update(
-        dqubits=dqubits, dindex=dindex, tdg=tdg, tpos=tpos, cutpos=cut, gens=gens, group=group,
+        dqubits=dqubits, dindex=dindex, tdg=tdg, tpos=tpos, cutpos=cut, num_ops=len(ops), gens=gens, group=group,
         life_spans={q: [(l, tuple(s)) for l, s in v] for q, v in spans.items()}, pre_images=pre,
         post_images=post, colx=colx, colz=colz, a_z=a_z, zmask=zmask, post=post_mask, ox=ox, oz=oz, ox_x=[on_d(p[0]) for p in ox], oz_x=[on_d(p[0]) for p in oz], projective=[],
     )
@@ -989,14 +995,19 @@ class EncodedPhaseBlock:
         sp = _Span()
         full = full and all(sp.add(v, 0) for v in self.hz + self.lz)
         ok = (full and len(self.lz) == len(self.sigma) == k and len(self.hx) + len(self.hz) == self.n - k
-              and not self.t & self.tdg and all(s in (-1, 0, 1) for s in self.sigma)
+              and not self.t & self.tdg and self._fits(*self.hx, *self.hz, *self.lx, *self.lz, self.t, self.tdg) and all(s in (-1, 0, 1) for s in self.sigma)
               and not any(_par(a & b) for a in self.hx for b in self.hz + self.lz)
               and all(_par(a & b) == 0 for a in self.lx for b in self.hz)
               and all(_par(a & b) == (i == j) for i, a in enumerate(self.lx) for j, b in enumerate(self.lz)))
         if not ok:
             raise SourceCircuitError("not a CSS code with independent checks and dual logical pairs")
 
+    def _fits(self, *masks: int) -> bool:
+        return all(0 <= m < 1 << self.n for m in masks)
+
     def evaluate(self, p: tuple[int, int], r: tuple[int, int] = (0, 0)) -> FaultResult:
+        if not self._fits(*p, *r):
+            raise SourceCircuitError("fault acts outside the block")
         x, z = p[0] ^ r[0], p[1] ^ r[1]
         n, k = self.n, len(self.lx)
         none = FaultResult(Fraction(0), None, None)

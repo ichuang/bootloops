@@ -65,8 +65,10 @@ class Known(unittest.TestCase):
         self.assertEqual((p.error_any_pauli, p.error_z_only), (1, 0))
 
     def test_proxy_is_the_average_over_z_patterns(self):
-        for name in ("cube832_r1_sector", "cube832_delivery", "rm15_r1"):
-            c = CASES[name][0]
+        c = CASES["cube832_r1_sector"][0]  # an output Zbar times the X check: Z patterns flip it
+        z = tuple((q, "Y" if q < 2 else "X") for q in range(8))
+        mixed = replace(c, outputs=(replace(c.outputs[0], z=z),) + c.outputs[1:])
+        for c in (mixed, *(CASES[x][0] for x in ("cube832_r1_sector", "cube832_delivery", "rm15_r1"))):
             cc = compile_source(c)
             rng = random.Random(4)
             fl = [f for l in fault_locations(c) for f in l.faults]
@@ -277,10 +279,14 @@ class Refusals(unittest.TestCase):
             compile_source(replace(c, detectors=(Detector((-1,)),)))
         with self.assertRaises(SourceCircuitError):
             compile_source(c).label([(3, ((99, "X"),))])
+        for pos in (-3, 99999, 3.5):
+            with self.assertRaises(SourceCircuitError):
+                compile_source(c).label([(pos, ((0, "X"),))])
         q = cube_code()
         good = (8, tuple(q["hx"]), tuple(q["hz"][:4]), tuple(q["lx"]), tuple(q["lz"]), 0b10010110, 0b01101001, (1, 0, -1))
-        EncodedPhaseBlock(*good)
-        for i, v in ((4, good[4][::-1]), (1, ()), (6, 1 << 1), (7, (1,))):
+        with self.assertRaises(SourceCircuitError):
+            EncodedPhaseBlock(*good).evaluate((1 << 8, 0))
+        for i, v in ((4, good[4][::-1]), (1, ()), (6, 1 << 1), (6, 1 << 9), (7, (1,))):
             with self.assertRaises(SourceCircuitError):
                 EncodedPhaseBlock(*good[:i], v, *good[i + 1:])
 
