@@ -185,6 +185,339 @@ def _emit_check_round_ticks(
         tot_y += ny
     return all_ticks, tot_y
 
+
+
+def _order_simple_cycle_edges(
+    c_edge_mask: int,
+    edge_to_verts: Sequence[Tuple[int, int]],
+) -> List[int]:
+    """Return edges of a cycle check in cyclic walk order if it forms a single simple cycle.
+
+    In cyclic order, every X hook error on the cycle ancilla propagates to a contiguous arc
+    of edges, which (mod the cycle stabilizer) has vertex-syndrome weight exactly 2 instead of
+    4 or 6. Falls back to sorted edge indices if not a single simple cycle.
+    """
+    edges = _bits(c_edge_mask)
+    w = len(edges)
+    if w < 3:
+        return edges
+    adj: Dict[int, List[Tuple[int, int]]] = {}
+    for e in edges:
+        if e >= len(edge_to_verts) or len(edge_to_verts[e]) != 2:
+            return edges
+        u, v = edge_to_verts[e]
+        adj.setdefault(u, []).append((v, e))
+        adj.setdefault(v, []).append((u, e))
+    if not all(len(nbs) == 2 for nbs in adj.values()) or len(adj) != w:
+        return edges
+    start_v = min(adj.keys())
+    ordered: List[int] = []
+    used_edges: set[int] = set()
+    cur = start_v
+    while len(ordered) < w:
+        picked = None
+        for nxt, e in adj[cur]:
+            if e not in used_edges:
+                picked = (nxt, e)
+                break
+        if picked is None:
+            return edges
+        nxt, e = picked
+        used_edges.add(e)
+        ordered.append(e)
+        cur = nxt
+    if cur != start_v or len(ordered) != w:
+        return edges
+    return ordered
+
+
+def _build_interleaved_merged_round_ticks(
+    code: CanonicalLPCode,
+    mg: MergedGadget,
+    mem_layers: Sequence[Sequence[Tuple[str, int, int]]],
+    *,
+    x_anc_off: int,
+    z_anc_off: int,
+    v_anc_off: int,
+    c_anc_off: int,
+) -> Tuple[List[List[Tuple[str, Sequence[int]]]], Dict[int, int], int]:
+    """Interleave Q0/Q2/C/V onto a Step M memory schedule with cyclic C ordering and JIT R/M.
+
+    Preserves exact commutation parity on all (X-edge, V-edge), (Q0-data, V-data),
+    (Q2-data, V-data), and (Q0-data, Q2-data) overlaps, and returns
+    (ticks, meas_order_map, n_y_couplings_per_round) where meas_order_map[anc_qubit] is the
+    0-based measurement offset inside one merged round.
+    """
+    n = code.n
+    n_e = mg.n_edge
+    n_x = len(code.hx)
+    n_z = len(code.hz)
+    n_v = len(mg.vertex_checks_v)
+    n_c = len(mg.cycle_checks_c)
+    data_mask = (1 << n) - 1
+    edge_off = n
+
+    assert all(zm == 0 for _xm, zm in mg.x_checks_q0), "Q0 must be pure-X for interleaved compiler"
+    assert all(zm == 0 for _xm, zm in mg.cycle_checks_c), "C must be pure-X for interleaved compiler"
+    assert all((xm & data_mask) == 0 for xm, _zm in mg.z_checks_q2), "Q2 data part must be pure-Z"
+    assert all((xm & data_mask) == 0 for xm, _zm in mg.cycle_checks_c), "C must act only on edges"
+
+    q2_has_edge_x = any((xm >> n) != 0 for xm, _zm in mg.z_checks_q2)
+    v_pure_z = all(vx == 0 for vx, _vz in mg.vertex_checks_v)
+
+    # Map edge -> incident vertices for cyclic ordering of C checks.
+    e2v_lists: List[List[int]] = [[] for _ in range(n_e)]
+    for v, (vx, vz) in enumerate(mg.vertex_checks_v):
+        em = (vx | vz) >> n
+        for e in _bits(em):
+            e2v_lists[e].append(v)
+    edge_to_verts: List[Tuple[int, ...]] = [tuple(vs) for vs in e2v_lists]
+
+    busy: Dict[int, set[int]] = {}
+    gate_ops: Dict[int, List[Tuple[str, Tuple[int, ...]]]] = {}
+    anc_first: Dict[int, int] = {}
+    anc_last: Dict[int, int] = {}
+
+    def add_gate(t: int, op: str, qargs: Tuple[int, ...]) -> None:
+        b = busy.setdefault(t, set())
+        for q in qargs:
+            assert q not in b, f"Qubit conflict at tick {t} for {op}{qargs}"
+            b.add(q)
+        gate_ops.setdefault(t, []).append((op, qargs))
+
+    def touch_anc(a: int, t: int) -> None:
+        if a not in anc_first or t < anc_first[a]:
+            anc_first[a] = t
+        if a not in anc_last or t > anc_last[a]:
+            anc_last[a] = t
+
+    def first_free_pair(q1: int, q2: int, t_min: int) -> int:
+        t = t_min
+        while True:
+            b = busy.get(t)
+            if b is None or (q1 not in b and q2 not in b):
+                return t
+            t += 1
+
+    # (a) Place Q0_data and Q2_data at exact Step M memory layers t = 0 .. T_mem - 1.
+    d_x_last = [-1] * n
+    d_z_last = [-1] * n
+    seen_hx = [0] * n_x
+    seen_hz = [0] * n_z
+    for t, lay in enumerate(mem_layers):
+        for _op, c, tgt in lay:
+            c_i, t_i = int(c), int(tgt)
+            if c_i >= n and c_i < n + n_x and t_i < n:
+                xi = c_i - n
+                anc = x_anc_off + xi
+                add_gate(t, "CX", (anc, t_i))
+                touch_anc(anc, t)
+                if t > d_x_last[t_i]:
+                    d_x_last[t_i] = t
+                seen_hx[xi] ^= 1 << t_i
+            elif c_i < n and t_i >= n + n_x and t_i < n + n_x + n_z:
+                zi = t_i - (n + n_x)
+                anc = z_anc_off + zi
+                if not q2_has_edge_x:
+                    add_gate(t, "CX", (c_i, anc))
+                else:
+                    add_gate(t, "CZ", (anc, c_i))
+                touch_anc(anc, t)
+                if t > d_z_last[c_i]:
+                    d_z_last[c_i] = t
+                seen_hz[zi] ^= 1 << c_i
+            else:
+                raise ValueError(f"Unexpected gate in mem_layers at t={t}: {(_op, c_i, t_i)}")
+    assert seen_hx == [xm & data_mask for xm, _zm in mg.x_checks_q0], "mem_layers X mismatch with Q0 data!"
+    assert seen_hz == [zm & data_mask for _xm, zm in mg.z_checks_q2], "mem_layers Z mismatch with Q2 data!"
+
+    max_edge_x_tick = -1
+
+    # (b) Place Q0_edge and Q2_edge (CX(anc, edge_off + e)).
+    for i, (xm, _zm) in enumerate(mg.x_checks_q0):
+        em = xm >> n
+        if em:
+            anc = x_anc_off + i
+            for e in _bits(em):
+                eq = edge_off + e
+                t = first_free_pair(anc, eq, 0)
+                add_gate(t, "CX", (anc, eq))
+                touch_anc(anc, t)
+                if t > max_edge_x_tick:
+                    max_edge_x_tick = t
+    for j, (xm, _zm) in enumerate(mg.z_checks_q2):
+        em = xm >> n
+        if em:
+            anc = z_anc_off + j
+            for e in _bits(em):
+                eq = edge_off + e
+                t = first_free_pair(anc, eq, 0)
+                add_gate(t, "CX", (anc, eq))
+                touch_anc(anc, t)
+                if t > max_edge_x_tick:
+                    max_edge_x_tick = t
+
+    # (c) Place cycle-ordered C checks (CX(c_anc, edge_off + e)), descending weight.
+    c_items = sorted(range(n_c), key=lambda ci: (-(mg.cycle_checks_c[ci][0] >> n).bit_count(), ci))
+    for ci in c_items:
+        cm = mg.cycle_checks_c[ci][0] >> n
+        anc = c_anc_off + ci
+        base_seq = _order_simple_cycle_edges(cm, edge_to_verts)
+        w = len(base_seq)
+        if w == 0:
+            continue
+        best_key: Optional[Tuple[int, int]] = None
+        best_assign: Optional[List[Tuple[int, int]]] = None
+        # Evaluate all 2w cyclic rotations and directions to minimize (t_last, active_span).
+        for direction in (base_seq, list(reversed(base_seq))):
+            for rot in range(w):
+                seq = direction[rot:] + direction[:rot]
+                assign: List[Tuple[int, int]] = []
+                t_prev = -1
+                for e in seq:
+                    eq = edge_off + e
+                    t = t_prev + 1
+                    while True:
+                        b = busy.get(t)
+                        if b is None or (eq not in b and anc not in b):
+                            break
+                        t += 1
+                    assign.append((t, eq))
+                    t_prev = t
+                key = (assign[-1][0], assign[-1][0] - assign[0][0])
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best_assign = assign
+        assert best_assign is not None
+        for t, eq in best_assign:
+            add_gate(t, "CX", (anc, eq))
+            touch_anc(anc, t)
+            if t > max_edge_x_tick:
+                max_edge_x_tick = t
+
+    # (d) Start V_edge strictly after every edge X-gate (Q0_edge, Q2_edge, C).
+    t_v_start = max_edge_x_tick + 1
+
+    # (e) Place V_edge at t >= t_v_start (greedy edge-coloring with descending degree).
+    v_edge_pairs: List[Tuple[int, int]] = []
+    for v, (vx, vz) in enumerate(mg.vertex_checks_v):
+        anc = v_anc_off + v
+        em = (vx | vz) >> n
+        for e in _bits(em):
+            v_edge_pairs.append((anc, edge_off + e))
+    # Sort edges touching higher-degree vertices first for tight packing.
+    deg_ve: Dict[int, int] = {}
+    for a, eq in v_edge_pairs:
+        deg_ve[a] = deg_ve.get(a, 0) + 1
+        deg_ve[eq] = deg_ve.get(eq, 0) + 1
+    v_edge_pairs.sort(key=lambda pr: (-(deg_ve[pr[0]] + deg_ve[pr[1]]), pr[0], pr[1]))
+    for anc, eq in v_edge_pairs:
+        t = first_free_pair(anc, eq, t_v_start)
+        if v_pure_z:
+            add_gate(t, "CX", (eq, anc))
+        else:
+            add_gate(t, "CZ", (anc, eq))
+        touch_anc(anc, t)
+
+    # (f) Place V_data strictly after conflicting Q0_data / Q2_data (and respecting V-V data overlaps).
+    n_y_couplings = 0
+    v_data_last: Dict[int, int] = {}
+    for v, (vx, vz) in enumerate(mg.vertex_checks_v):
+        anc = v_anc_off + v
+        dx = vx & data_mask
+        dz = vz & data_mask
+        # Pure-Z data qubits
+        for q in _bits(dz & ~dx):
+            t_min = max(d_x_last[q] + 1, v_data_last.get(q, -1) + 1, 0)
+            t = first_free_pair(anc, q, t_min)
+            if v_pure_z:
+                add_gate(t, "CX", (q, anc))
+            else:
+                add_gate(t, "CZ", (anc, q))
+            touch_anc(anc, t)
+            v_data_last[q] = max(v_data_last.get(q, -1), t)
+        # Pure-X data qubits
+        for q in _bits(dx & ~dz):
+            t_min = max(d_z_last[q] + 1, v_data_last.get(q, -1) + 1, 0)
+            t = first_free_pair(anc, q, t_min)
+            add_gate(t, "CX", (anc, q))
+            touch_anc(anc, t)
+            v_data_last[q] = max(v_data_last.get(q, -1), t)
+        # Y data qubits: S_DAG(q) at t, CX(anc, q) at t+1, S(q) at t+2
+        for q in _bits(dx & dz):
+            t_min = max(d_x_last[q] + 1, d_z_last[q] + 1, v_data_last.get(q, -1) + 1, 0)
+            t = t_min
+            while True:
+                ok_q = all((q not in busy.get(tt, set())) for tt in (t, t + 1, t + 2))
+                ok_a = anc not in busy.get(t + 1, set())
+                if ok_q and ok_a:
+                    break
+                t += 1
+            add_gate(t, "S_DAG", (q,))
+            add_gate(t + 1, "CX", (anc, q))
+            add_gate(t + 2, "S", (q,))
+            touch_anc(anc, t + 1)
+            v_data_last[q] = max(v_data_last.get(q, -1), t + 2)
+            n_y_couplings += 1
+
+    # (g) Shift body ticks by +1 (1 .. T_2q) and insert JIT resets & immediate measurements.
+    t_2q = max(gate_ops.keys()) + 1 if gate_ops else 0
+    total_ticks = t_2q + 2
+    tick_buckets: List[Dict[str, List[int]]] = [{} for _ in range(total_ticks)]
+    for t, ops in gate_ops.items():
+        tb = tick_buckets[t + 1]
+        for op, qargs in ops:
+            tb.setdefault(op, []).extend(qargs)
+
+    all_anc_specs: List[Tuple[int, str, str]] = []
+    for i in range(n_x):
+        all_anc_specs.append((x_anc_off + i, "RX", "MX"))
+    for j in range(n_z):
+        if q2_has_edge_x:
+            all_anc_specs.append((z_anc_off + j, "RX", "MX"))
+        else:
+            all_anc_specs.append((z_anc_off + j, "R", "M"))
+    for v in range(n_v):
+        if v_pure_z:
+            all_anc_specs.append((v_anc_off + v, "R", "M"))
+        else:
+            all_anc_specs.append((v_anc_off + v, "RX", "MX"))
+    for c in range(n_c):
+        all_anc_specs.append((c_anc_off + c, "RX", "MX"))
+
+    for a, r_op, m_op in all_anc_specs:
+        if a in anc_first:
+            tf = anc_first[a] + 1
+            tl = anc_last[a] + 1
+            tr = tf - 1
+            tm = tl + 1
+        else:
+            tr, tm = 0, 1
+        assert a not in busy.get(tr - 1, set()) if tr >= 1 else True
+        assert a not in busy.get(tm - 1, set()) if 1 <= tm <= t_2q else True
+        tick_buckets[tr].setdefault(r_op, []).append(a)
+        tick_buckets[tm].setdefault(m_op, []).append(a)
+
+    op_order = ("RX", "R", "S_DAG", "CX", "CZ", "S", "MX", "M")
+    ticks: List[List[Tuple[str, Sequence[int]]]] = []
+    meas_order_map: Dict[int, int] = {}
+    m_off = 0
+    for tb in tick_buckets:
+        t_ops: List[Tuple[str, Sequence[int]]] = []
+        for op in op_order:
+            if op in tb:
+                qs = tb[op]
+                if op in ("M", "MX"):
+                    for q in qs:
+                        meas_order_map[q] = m_off
+                        m_off += 1
+                t_ops.append((op, qs))
+        if t_ops:
+            ticks.append(t_ops)
+    assert m_off == n_x + n_z + n_v + n_c, f"Meas count mismatch: {m_off} != {n_x+n_z+n_v+n_c}"
+    return ticks, meas_order_map, n_y_couplings
+
+
 def build_full_logical_basis(code: CanonicalLPCode) -> Tuple[List[int], List[int], List[str]]:
     """Return full k-pair CSS logical basis (x_bars, z_bars, labels) starting with kc canonical slots."""
     n = code.n
@@ -309,6 +642,7 @@ def compile_merged_surgery_stim(
     full_basis_cache: Optional[Tuple[List[int], List[int], List[str]]] = None,
     compact_schedule: bool = True,
     mem_round_ticks_override: Optional[List[List[Tuple[str, Sequence[int]]]]] = None,
+    mem_layers_for_interleave: Optional[Sequence[Sequence[Tuple[str, int, int]]]] = None,
 ) -> CompiledSurgeryCircuit:
     """Compile a 3-zone competition-contract `.stim` circuit executing ZZJX Def. C.5."""
     import stim
@@ -389,7 +723,19 @@ def compile_merged_surgery_stim(
     else:
         merge_groups = [q0_grp, q2_grp, v_grp, c_grp]
         merge_meas_order = [("x", n_x), ("z", n_z), ("v", n_v), ("c", n_c)]
-    merge_round_ticks, n_y_per_round = _emit_check_round_ticks([], groups=merge_groups)
+    interleave_meas_map: Optional[Dict[int, int]] = None
+    if mem_layers_for_interleave is not None:
+        merge_round_ticks, interleave_meas_map, n_y_per_round = _build_interleaved_merged_round_ticks(
+            code,
+            mg,
+            mem_layers_for_interleave,
+            x_anc_off=x_anc_off,
+            z_anc_off=z_anc_off,
+            v_anc_off=v_anc_off,
+            c_anc_off=c_anc_off,
+        )
+    else:
+        merge_round_ticks, n_y_per_round = _emit_check_round_ticks([], groups=merge_groups)
 
     m = 0
 
@@ -419,17 +765,24 @@ def compile_merged_surgery_stim(
     m_c_hist: List[List[int]] = []
     for _ in range(r_merge):
         inst_ticks.extend(merge_round_ticks)
-        for kind, cnt in merge_meas_order:
-            rng = list(range(m, m + cnt))
-            if kind == "x":
-                m_x_hist.append(rng)
-            elif kind == "z":
-                m_z_hist.append(rng)
-            elif kind == "v":
-                m_v_hist.append(rng)
-            else:
-                m_c_hist.append(rng)
-            m += cnt
+        if interleave_meas_map is not None:
+            m_x_hist.append([m + interleave_meas_map[x_anc_off + i] for i in range(n_x)])
+            m_z_hist.append([m + interleave_meas_map[z_anc_off + j] for j in range(n_z)])
+            m_v_hist.append([m + interleave_meas_map[v_anc_off + v] for v in range(n_v)])
+            m_c_hist.append([m + interleave_meas_map[c_anc_off + c] for c in range(n_c)])
+            m += n_x + n_z + n_v + n_c
+        else:
+            for kind, cnt in merge_meas_order:
+                rng = list(range(m, m + cnt))
+                if kind == "x":
+                    m_x_hist.append(rng)
+                elif kind == "z":
+                    m_z_hist.append(rng)
+                elif kind == "v":
+                    m_v_hist.append(rng)
+                else:
+                    m_c_hist.append(rng)
+                m += cnt
 
     inst_ticks.append([("MX", edge_qs)])
     m_E = list(range(m, m + n_e))
