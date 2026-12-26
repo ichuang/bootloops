@@ -50,6 +50,7 @@ CARD_SCHEMA = "uhr-ftqc-card-v1"
 INTERFACE_SCHEMA = "uhr-ftqc-interface-v1"
 PARTIES = ("A", "B")
 FREE_CONTRACT_ID = "free"
+SUPPORTED_FREE_CONTRACTS = ("free", "free_i10")
 SD_I10_CONTRACT_ID = "free/sd-i10/p=1e-3/latency=10"
 CONTRACT_IDLE_RATIOS: dict[str, Fraction] = {
     FREE_CONTRACT_ID: Fraction(1, 1),
@@ -2097,7 +2098,7 @@ def export_uhr_surface_interface_card(
     allow_placeholder_decoder: bool = False,
 ) -> dict[str, Any]:
     """Export a strict competition v2 interface card (`zz_z`, `zz_x`, `zz_x_wit`)."""
-    if contract != FREE_CONTRACT_ID:
+    if contract not in SUPPORTED_FREE_CONTRACTS:
         raise ValueError(f"Only contract={FREE_CONTRACT_ID!r} is supported by competition_export")
     if evidence_tier not in ("measured", "anchored"):
         raise ValueError(f"Unsupported evidence_tier={evidence_tier!r}")
@@ -2614,7 +2615,7 @@ def export_uhr_surface_multislot_interface_card(
     and identical `duration_ticks` (via trailing idle ticks inside INSTANCE_START..END),
     satisfying verify_card.py L403-405 exact-equality checks across all slots.
     """
-    if contract != FREE_CONTRACT_ID:
+    if contract not in SUPPORTED_FREE_CONTRACTS:
         raise ValueError(f"Only contract={FREE_CONTRACT_ID!r} is supported by competition_export")
     if evidence_tier not in ("measured", "anchored"):
         raise ValueError(f"Unsupported evidence_tier={evidence_tier!r}")

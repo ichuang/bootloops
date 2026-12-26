@@ -140,3 +140,7 @@ ticks), satisfying `verify_card.py` cross-context equality checks.
 - **Named schedules (T1):** `get_named_uhr_schedule("PP576", "l8_s09")` returns a verified copy of `l10_k00`, `l8_s09`, or `l8_s02`. Pass `schedule_name=` to `export_uhr_component_card` to rebuild PP3 circuits by name. Output: dict with `tick_plan`, `depth_cnots`, `ticks_per_round`, `d_window`. Believe it when: all four `l8_s09` `stim_sha256` and `dem_sha256` match PP3 `a1_winner_gate_s2.json`.
 - **Configurable idle noise (T2):** `ContractSpec(idle_ratio=Fraction(1, 10))` and `apply_contract_noise_to_stim(..., idle_ratio=...)` scale `DEPOLARIZE1` idle errors independently of gate/SPAM errors (`1` = `free`, `1/10` = `sd-i10`, `0` = zero-idle diagnostic). `write_sparse_v1_dem_json` merges DEM mechanisms with `Decimal` arithmetic. Believe it when: `idle_ratio=1` matches `free` digests bit-for-bit (P20) and `idle_ratio=1/10` matches an independent Stim builder mechanism-by-mechanism (P19).
 - **Export check (T7):** `assert_circuit_export_p17` rejects nonlocal final detectors and redundant observables (`ValueError` on failure), with P17a/P17b negative controls built in. Believe it when: clean passes and both synthetic corruptions raise/fail.
+
+## Shared `sd_i10` Noise Profiles (2026-12-26)
+- Shared profile definitions live in `tools/ftqc_cards/noise_profiles.py` (`sd_i10`, `contract_v2`, `paper_2606_03507`, `idle_zero`) and are re-exported by `hgp_circuit_profiles.py`.
+- `competition_export.py` accepts `contract in ("free", "free_i10")` via `SUPPORTED_FREE_CONTRACTS`.
