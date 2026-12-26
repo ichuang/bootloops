@@ -142,11 +142,11 @@ def odd_parity(priors):
     return (1 - product) / 2
 
 
-def transfer_priors(priors, groups, posteriors):
+def transfer_priors(priors, groups, posteriors, *, quantize=True):
     """Apply S1 helper beliefs to disjoint groups of mechanism indices.
 
     None posterior means absent projection; ungrouped indices retain their prior.
-    Output is quantized to 2**-48, including unchanged priors.
+    Set quantize=False when parity regrouping precedes rounding.
     """
     priors = tuple(map(_prob, priors))
     groups, posteriors = tuple(groups), tuple(posteriors)
@@ -168,4 +168,6 @@ def transfer_priors(priors, groups, posteriors):
         for i in group:
             other = odd_parity(priors[k] for k in group if k != i)
             out[i] = priors[i] * (q * (1-other) / p_odd + (1-q) * other / (1-p_odd))
+    if not quantize:
+        return tuple(out)
     return tuple(Fraction(_round_fraction(p * PROB_SCALE), PROB_SCALE) for p in out)
