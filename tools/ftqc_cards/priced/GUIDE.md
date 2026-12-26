@@ -222,3 +222,6 @@ automatically inside `selftest.py`).
 - **What it does:** `reprice_census_with_overrides` and `evaluate_gadget_budget_grid` re-price an FH1 census list with host card overrides, selectable surface baseline cards (using that distance's actual `INJ` footprint when `"INJ"` is present in `baseline_override`), and `(footprint, duration)` break-even grids.
 - **When to reach for it:** Sweeping gadget budgets or comparing against alternative surface baseline distances (`d=11..19`). Zero IEEE-754 floats, zero `ast.Div`.
 - **Believe it when:** With empty overrides it reproduces FH1's 122/122 verdicts (`0` mismatches, P14), and `MEM` times 100 flips verdicts loudly.
+
+## `free_i10` Gross Card Export (2026-12-26)
+- `gross_card_builder.export_gross_card(..., contract="free_i10")` loads the `free/sd-i10` contract and tags the exported card with `contract="free_i10"`.

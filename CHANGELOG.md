@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased (feat/sd-i10-contract, 2026-12-26)
+
+### Added
+- `tools/ftqc_cards/noise_profiles.py`: shared zero-float named noise profiles (`paper_2606_03507`, `contract_v2`, `sd_i10`, `idle_zero`) and contract mapping (`CONTRACT_TO_PROFILE`, `contract_name_to_profile`, `profile_p_and_idle`).
+- `tools/ftqc_cards/uhr/tests/test_sd_i10_profiles.py`: unit tests covering shared profiles, zero-float/zero-div AST invariants, `ContractSpec.idle_ratio`, and `free_i10` exporters.
+
+### Changed
+- `tools/ftqc_cards/uhr/hgp_circuit_profiles.py`: re-exports shared profile table from `ftqc_cards.noise_profiles`.
+- `tools/ftqc_cards/priced/gross_card_builder.py`: added `contract` parameter (`"free"` or `"free_i10"`) to `export_gross_card`.
+- `tools/ftqc_cards/uhr/competition_export.py`: enabled `"free_i10"` alongside `"free"` in `SUPPORTED_FREE_CONTRACTS`.
+
 ## Unreleased (feat/inblock-t-source, 2026-12-26)
 
 ### Added
