@@ -314,7 +314,11 @@
     "cwd": "root"
   },
   "ftqc_magic/transversal_delivery": {
-    "cmd": "python3 -m unittest ftqc_magic.test_transversal_delivery ftqc_magic.test_transversal_multi ftqc_magic.test_transversal_handoff",
+    "cmd": "python3 -m unittest ftqc_magic.test_transversal_delivery ftqc_magic.test_transversal_multi",
+    "cwd": "root"
+  },
+  "ftqc_magic/transversal_merge": {
+    "cmd": "python3 -m unittest ftqc_magic.test_transversal_handoff ftqc_magic.test_transversal_joint ftqc_magic.test_support_merge_gap",
     "cwd": "root"
   }
 }

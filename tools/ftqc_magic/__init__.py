@@ -2,7 +2,7 @@
 
 MIT-licensed. Every module that writes a receipt has zero floating-point literals and float()/complex() calls.
 The modules imported here need only the Python standard library. The `transversal_*` modules are imported by name;
-most need NumPy, and the three that sample or enumerate circuit faults use floats (see GUIDE.md).
+most need NumPy, and those that sample or enumerate circuit faults use floats, as does `merge_gap` (see GUIDE.md).
 """
 
 from .block_triorthogonal import (

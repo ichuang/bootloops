@@ -40,7 +40,7 @@ something else, what its output means, and what to check before you believe it.
 | get a non-Clifford gate on a high-rate block by code symmetry, injection or transversal CCZ | `ftqc_uhr_gadgets` | [guide](ftqc_uhr_gadgets/GUIDE.md) |
 | **Magic states** | | |
 | find the output error, acceptance rate and size of a distillation or cultivation protocol | `ftqc_magic` | [guide](ftqc_magic/GUIDE.md) |
-| find the error of a code block with one noisy layer of physical T gates, up to delivery into surface patches | `ftqc_magic` (`transversal_*`) | [guide](ftqc_magic/GUIDE.md#physical-transversal-t-sources) |
+| find the error of a code block with one noisy layer of physical T gates, up to delivery into surface patches and the merge that consumes a patch | `ftqc_magic` (`transversal_*`) | [guide](ftqc_magic/GUIDE.md#physical-transversal-t-sources) |
 | check a factory that borrows idle qubits or reuses a catalyst state | `ftqc_borrowed_id` | [guide](ftqc_borrowed_id/GUIDE.md) |
 | search for a factory, or compile one to a schedule of logical Pauli product measurements (L-PPM) | `ftqc_lppm` | [guide](ftqc_lppm/GUIDE.md) |
 | reduce the peak qubits or volume of an L-PPM schedule, or build a literature reference circuit for one | `ftqc_lppm` | [guide](ftqc_lppm/GUIDE.md) |
@@ -306,10 +306,10 @@ This runs them all:
 python3 run_selftests.py --timeout 900 ftqc ftqc_codes ftqc_distance ftqc_faults \
     ftqc_decoders ftqc_extractors ftqc_extractors/inblock ftqc_extractors/inblock/genecs \
     ftqc_extractors/lpu ftqc_gadgets ftqc_lp_extractor ftqc_magic ftqc_magic/transversal \
-    ftqc_magic/transversal_delivery ftqc_non_css ftqc_uhr_gadgets ftqc_uncompute \
-    ftqc_cards/hgp ftqc_cards/priced ftqc_cards/uhr ftqc_lppm/factories ftqc_lppm/msd \
-    ftqc_lppm/peak ftqc_lppm/reference ftqc_aft ftqc_borrowed_id ftqc_compose ftqc_lang \
-    ftqc_experimental
+    ftqc_magic/transversal_delivery ftqc_magic/transversal_merge ftqc_non_css ftqc_uhr_gadgets \
+    ftqc_uncompute ftqc_cards/hgp ftqc_cards/priced ftqc_cards/uhr ftqc_lppm/factories \
+    ftqc_lppm/msd ftqc_lppm/peak ftqc_lppm/reference ftqc_aft ftqc_borrowed_id ftqc_compose \
+    ftqc_lang ftqc_experimental
 ```
 
 <!-- catalog:batteries:end -->
