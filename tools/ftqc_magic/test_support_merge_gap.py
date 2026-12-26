@@ -140,8 +140,11 @@ class MergeGap(unittest.TestCase):
         rng = np.random.default_rng(3)
         mixed = [(float(rng.uniform(0.002, 0.05)), tuple(sorted(int(x) for x in rng.choice(8, int(rng.integers(1, 5)), replace=False))), int(rng.integers(4)))
                  for _ in range(24)]
-        for mech, k, step in ((TOY, 5, 1), (mixed, 8, 7)):
-            d = MergeDecoder(mech, range(k), range(4))
+        # noisy loops: the same block part is found again with a cheaper seam part
+        loops = [(float(rng.uniform(0.01, 0.3)), (i,), int(i == 0)) for i in (0, 3)] + [(0.02, (1, 4), 0), (0.03, (2, 4), 1)] + [
+            (float(rng.uniform(0.01, 0.3)), e, 0) for e in itertools.combinations(range(4), 2)]
+        for mech, k, step in ((TOY, 5, 1), (mixed, 8, 7), (loops, 5, 1)):
+            d = MergeDecoder(mech, range(k), range(4), dedupe=False)
             S = np.array([[b >> i & 1 for i in range(k)] for b in range(0, 1 << k, step)], dtype=bool)
             for s, got in zip(S, d.relay(S, 12, 6)):
                 self.assertEqual(got, reference_relay(d, set(np.flatnonzero(s).tolist()), 12, 6))
@@ -221,6 +224,14 @@ class MergeGap(unittest.TestCase):
         self.assertEqual(d.odd_loops, 1)
         v = d.det.index((0, 1)) if int(d.obs[d.det.index((0, 1))]) else d.det.index((0, 1)) + 1
         self.assertFalse(d.free[v])
+
+    def test_the_least_likely_edge_of_an_odd_loop_is_handed_back(self):
+        prob = lambda llr: float(1 / (1 + np.exp(llr)))                 # noqa: E731
+        for heavy in ((0, 1), (1, 2), (0, 2)):                          # weights 3, 3, 5: the tree is not the one of shortest paths
+            loop = [(prob(5 if e == heavy else 3), e, int(e == (0, 1))) for e in ((0, 1), (1, 2), (0, 2))]
+            d = MergeDecoder(loop + [(0.01, (0,), 0), (0.01, (3,), 0)], range(4), range(4), dedupe=False)
+            self.assertEqual([d.det[v] for v in np.flatnonzero(~d.free)], [heavy])
+            self.assertEqual((d.odd_loops, d.n_comp), (1, 2))
 
     def test_window_hides_detectors(self):
         d = MergeDecoder(TOY, range(5), range(4), window=[0, 1, 2, 3])

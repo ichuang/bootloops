@@ -5,11 +5,13 @@ Run: python -m unittest ftqc_magic.test_transversal_joint   (needs NumPy, Stim, 
 
 import unittest
 from dataclasses import replace
+from unittest import mock
 
 import numpy as np
 
 from . import transversal_delivery as td
 from . import transversal_handoff as th
+from . import transversal_joint as tj
 from .test_transversal_delivery import needs_matching
 from .transversal_joint import SourcePort, port_columns, realize
 from .transversal_source import SourceCircuitError, compile_source
@@ -78,6 +80,8 @@ class Composition(unittest.TestCase):
         self.assertEqual({P.kinds[j][4] for j in P.closing}, {P.R})
         self.assertEqual({P.kinds[j][4] for j in P.visible}, set(range(P.R)))
         self.assertEqual(len(P.visible) + len(P.closing) + len(P.eng.post), P.nd)
+        self.assertEqual(P.stage1_ends, max(P.eng.full.det_tick[j] for j in P.eng.post))
+        self.assertLess(min(P.eng.full.det_tick[j] for j in P.eng.post), P.stage1_ends)
         rows = np.random.default_rng(1).random((5, P.eng.width)) < 0.3
         out = P.detectors(rows, cols, 700)
         for j, c in cols.items():
@@ -152,6 +156,19 @@ class Scores(unittest.TestCase):
         self.assertEqual((c.block_kept, c.kept, len(c.rows)), (b.block_kept, int((gap >= cut).sum()), int((gap >= cut).sum())))
         self.assertTrue(np.array_equal(c.rows, b.rows[gap >= cut]) and np.array_equal(c.gap, gap[gap >= cut]))
 
+    def test_acceptance_is_drawn_afresh_for_each_seed(self):
+        """Numbered rows with acceptance 1/2: which ones are kept depends on the seed, and on nothing else."""
+        P, m = self.port, 400
+        raw = np.zeros((m, P.eng.width), bool)
+        raw[:, :9] = np.arange(m)[:, None] >> np.arange(9) & 1
+        fake = mock.Mock()
+        fake.sample.side_effect = lambda shots: (raw,)
+        with mock.patch.object(tj, "stim_sampler", return_value=fake), mock.patch.object(P, "acceptance", lambda rows: np.full(len(rows), 0.5)):
+            kept = [(P.sample(m, s).rows[:, :9] @ (1 << np.arange(9))).tolist() for s in (1, 1, 2, 3)]
+        self.assertEqual(kept[0], kept[1])
+        for a, b in ((0, 2), (0, 3), (2, 3)):
+            self.assertTrue(60 < len(set(kept[a]) & set(kept[b])) < 140)
+
     def test_realize_uses_the_flips_of_the_whole_route(self):
         P = self.port
         b = P.sample(20000, 8)
@@ -202,6 +219,8 @@ class Scores(unittest.TestCase):
                 want[tuple(sorted(1000 - (b - n) for b in on if b < n + nd)), (n + nd in on) * 4 + (n + nd + 1 in on) * 2] = q
         self.assertEqual({(d, o): q for q, d, o in P.mechanisms(cols, 2, 1)}, want)
         self.assertEqual({o for _, o in want}, {0, 2, 4, 6})
+        with mock.patch.object(P.eng, "rates", {1 << (n + nd): 0.1, 1 << (n + min(P.eng.post)): 0.2}):    # a flip that no detector sees is reported
+            self.assertEqual((P.mechanisms(cols, 2, 1), P.mechanisms(cols, None, 1)), ([(0.1, (), 4)], []))
 
 
 if __name__ == "__main__":

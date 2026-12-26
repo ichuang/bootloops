@@ -53,6 +53,8 @@ class Circuits(unittest.TestCase):
             self.assertEqual(dl.ticks, cut + on.rounds * (6 + on.pad) + (on.kind == "merge"))
             self.assertEqual([t.noisy for t in dl.circuit.ticks], [True] * dl.ticks + [False] * 6)
             self.assertTrue(len(dl.stage) == len(dl.live_patch) == dl.ticks)
+            for t in range(cut, cut + on.rounds * (6 + on.pad)):           # six ticks of the round, then the padding
+                self.assertEqual(bool(dl.circuit.ticks[t].ops), (t - cut) % (6 + on.pad) < 6)
 
     def test_noise_locations_match_the_charged_qubits(self):
         for on in STAGES:
@@ -163,8 +165,8 @@ class Engine(unittest.TestCase):
         for lab, q in whole.items():
             a, b = part["pre"].get(lab, 0.0), part["post"].get(lab, 0.0)
             self.assertAlmostEqual(a + b - 2 * a * b, q, 12)
-        late = {tab.labels[x] for x, li in enumerate(tab.loc) if tab.ticks[li] >= eng.cut} - {0}
-        self.assertEqual(set(part["post"]), late)
+        late = [x for x, li in enumerate(tab.loc) if tab.ticks[li] >= eng.cut]
+        self.assertEqual(part["post"], td.merged_rates(replace(tab, labels=[tab.labels[x] for x in late], loc=[tab.loc[x] for x in late]), p))
         self.assertFalse(any(th.location_side(li, tab, eng.full) == "receiver" for li in tab.loc))
 
     def test_the_decision_is_that_of_the_source_alone(self):
@@ -227,6 +229,8 @@ class Engine(unittest.TestCase):
         r = eng.run(3000, 5)["parts"]
         self.assertTrue(np.array_equal(r["joint"]["err"], r["pre"]["err"]))
         self.assertFalse(r["post"]["err"].any())
+        eng = th.HandoffEngine(RM, par, on, noisy=lambda li, tab, dl: tab.ticks[li] >= cut)
+        self.assertEqual([sum(i.type == "error" for i in eng.dems[x]) > 0 for x in ("pre", "post")], [False, True])
 
 
 class Oracle(unittest.TestCase):
