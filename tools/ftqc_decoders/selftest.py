@@ -1018,6 +1018,17 @@ def leg_l15_def003_006_008_regression() -> str:
     return "DEF-003, DEF-006, and DEF-008 regressions pass"
 
 
+def leg_frontier() -> str:
+    from fractions import Fraction
+    from ftqc_decoders.frontier_decode import Decoder
+    d = Decoder([(1, 1, Fraction(1, 4)), (1, 0, Fraction(1, 8))], 1, 1)
+    assert d.decode(1, "fr_exact")["totals"] == {"1": "7/32", "0": "3/32"}
+    result = d.decode(1, "fr_guided_single")
+    assert result["label"] == 1 and result["settled"]
+    assert result["margin"] == [[1, -3], [1, -3]]
+    return "exact and guided class sums"
+
+
 def run_all(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--quick" in args:
@@ -1043,6 +1054,7 @@ def run_all(argv: list[str] | None = None) -> int:
         ("N1_N6_sabotage_controls", leg_n1_n6_sabotage_controls),
         ("M1_M4_mutant_kills", leg_m1_m4_mutant_kills),
         ("L14_bernoulli_5rate_peierls", leg_l14_bernoulli_5rate_peierls),
+        ("L16_frontier", leg_frontier),
         ("L15_def003_006_008_regression", leg_l15_def003_006_008_regression),
     ]
 

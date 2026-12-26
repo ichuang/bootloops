@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased (Guided Frontier)
+
+- Added the experimental `ftqc_decoders frontier` command, rational reference,
+  integer pruning scores, optional FLINT enclosures and native BP and
+  transfer kernels. Retained-mass certificates apply to the chosen model.
+  The command does not produce a certified price card.
+
 ## Unreleased (feat/pp576-inblock-measurement-w2, 2026-12-27)
 
 ### Added

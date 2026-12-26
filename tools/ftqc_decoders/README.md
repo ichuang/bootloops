@@ -18,9 +18,9 @@ audits the output of external decoders such as Tesseract. Results are
 `python3 -m ftqc_decoders frontier INPUT.json` decodes the integer syndrome of
 an explicit column model. Priors must be quoted exact strings such as `"1/100"`.
 The optional native backends can be built with `make -C tools/ftqc_decoders/accel
-frontier_exact frontier_bp`; `frontier_arb` additionally requires FLINT 3 via
+frontier_exact frontier_bp`; each of `frontier_transfer` and `frontier_arb` additionally requires FLINT 3 via
 `pkg-config`. Run the Frontier battery with `make -C tools/ftqc_decoders/accel
-frontier-test`; native parity tests require the corresponding `GFI_BINARY` and
+frontier-test`; native parity tests require the corresponding `GFI_BINARY`, `GFI_TRANSFER` and
 `GFI_BP` environment variables. This experimental decoder has no certified price card.
 See [GUIDE.md](GUIDE.md#experimental-frontier-cli).
 
@@ -54,6 +54,7 @@ python3 -m ftqc_decoders decode \
 |---|---|---|
 | `bp_osd` (`NMS` & exact-$\mathbb{Q}$ Sum-Product + `OSD-0`/`OSD-CS`) | `bp_osd.py` | [Panteleev & Kalachev 2021](https://arxiv.org/abs/1904.02703) · [Roffe et al. 2020](https://arxiv.org/abs/2005.07016) |
 | `bp_lsd` (Localized Statistics Decoding, on-the-fly cluster `GF(2)`) | `bp_osd.py` | [Hillmann et al. 2025](https://arxiv.org/abs/2406.18655) |
+| `fr_exact`, `fr_plain`, `fr_guided_single`, `fr_guided` (class sums) | `frontier_decode.py` | [Frontier](https://arxiv.org/abs/2606.20513) and [Guided Frontier](https://arxiv.org/abs/2612.15295) |
 | `relay_bp` (Disordered-memory message passing without `OSD`) | `relay_bp.py` | [Müller et al. 2025](https://arxiv.org/abs/2506.01779) · [Bravyi et al. 2024](https://arxiv.org/abs/2308.07915) |
 | `union_find` & `belief_find` (Half-edge peeling + hypergraph `GF(2)`) | `union_find.py` | [Delfosse & Nickerson 2021](https://arxiv.org/abs/1709.06218) · [Delfosse, Londe & Beverland 2022](https://arxiv.org/abs/2103.08049) |
 | `mwpm` (Disjoint-lineage Blossom with LP strong-duality check) | `mwpm.py` | [Dennis et al. 2002](https://arxiv.org/abs/quant-ph/0110143) · Edmonds (1965) |

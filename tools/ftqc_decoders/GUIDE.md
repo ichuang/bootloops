@@ -8,7 +8,7 @@ From the repository root, set `PYTHONPATH=tools` and run
 `python3 -m ftqc_decoders frontier INPUT.json [--arm fr_plain] [--precision BITS]`.
 For example, the input may be
 `{"columns": [[1, 1, "1/4"], [1, 0, "1/8"]], "detector_count": 1, "observable_count": 1, "syndrome": 1}`.
-Supply masks and counts as integers and exact priors as strings. Optional `--binary` and `--bp-binary` select native executables.
+Supply masks and counts as integers and exact priors as strings. Optional `--binary`, `--bp-binary` and `--transfer-binary` select native executables.
 Use `fr_exact` for an unpruned rational sweep on small inputs. The `fr_plain`
 arm scores residual checks separately. The `fr_guided_single` arm uses BP
 messages from outside each block. The `fr_guided` arm also uses a helper
@@ -18,7 +18,22 @@ model. Pruning can remove the true winner. A settled interval only resolves
 the retained ranking. A BP exit carries no class-mass certificate. Arb
 escalation requires python-flint or a FLINT-enabled native binary. Native
 sum-product BP requires FLINT as well. `make -C tools/ftqc_decoders/accel frontier-test` discovers the
-Frontier battery; native test coverage requires `GFI_BINARY` and `GFI_BP`.
+Frontier battery; native test coverage requires `GFI_BINARY`, `GFI_BP`,
+`GFI_TRANSFER` and python-flint linked to the same FLINT version.
+
+The initial sweep keeps at most 8192 states within 13 natural-log units
+of the best score. An empty result in both directions triggers a wider
+window of 22 and doubles the cap after truncation. The score uses
+integer log units of 2^-16. A key consists of the residual syndrome
+and accumulated logical label. Both directions combine by maximum
+for each label. A tie between lower bounds goes to the smaller label.
+Our choices for unresolved details include a deterministic block
+partition of at most four checks, ascending parent traversal and
+63-bit outward endpoints. Intervals for a model conditioned using BP
+refer only to that model. Consult `settled` before interpreting a
+prediction. The Python Arb backend changes the FLINT precision context,
+so use independent processes for parallel decoding.
+
 
 ## What it does
 

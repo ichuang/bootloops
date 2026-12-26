@@ -29,6 +29,7 @@ something else, what its output means, and what to check before you believe it.
 | show that two circuits respond to faults in the same way | `ftqc_faults` | [guide](ftqc_faults/GUIDE.md) |
 | bound the fault distance of a large Stim circuit (10,000 or more detectors) with external solvers | `ftqc_distance` | [guide](ftqc_distance/GUIDE.md) |
 | **Decoders and error rates** | | |
+| sum logical-class weights or bound retained mass with Frontier | `ftqc_decoders frontier` | [guide](ftqc_decoders/GUIDE.md#experimental-frontier-cli) |
 | know how many errors a given decoder always corrects, or find a pattern that breaks it | `ftqc_decoders` | [guide](ftqc_decoders/GUIDE.md) |
 | bound the logical error rate of a surface-code or qLDPC memory, for any number of faults | `ftqc_decoders` | [guide](ftqc_decoders/GUIDE.md) |
 | certify transversal gates that are decoded together across blocks, with few rounds per gate | `ftqc_aft` | [guide](ftqc_aft/GUIDE.md) |

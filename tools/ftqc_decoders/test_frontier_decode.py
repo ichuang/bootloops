@@ -46,6 +46,11 @@ class Pipeline(unittest.TestCase):
     def test_audit_preserves_fixed_and_offset(self):
         import os
         from .frontier_decode import Decoder
+        if not os.getenv("GFI_BINARY"):
+            try:
+                import flint
+            except ImportError:
+                self.skipTest("requires python-flint or a native Arb binary")
         decoder = Decoder([(1, 1, F(3, 4))], 1, 1, binary=os.getenv("GFI_BINARY"))
         plain = decoder.decode(1)
         audited = decoder.decode(1, audit=True, retain=True)
