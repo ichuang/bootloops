@@ -2,6 +2,8 @@
 // round-to-nearest-even 2^-48 quantization. No BP or sector inference.
 #include <flint/fmpq.h>
 #include <flint/fmpz.h>
+#include <flint/arb.h>
+#include <flint/arf.h>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -109,6 +111,117 @@ static std::string quantized(const Q& p) {
     flint_free(str);
     return result;
 }
+// The ball computation is only an accelerator: any unresolved deterministic
+// parity or rounding boundary causes the entire request to use exact rationals.
+struct B {
+    arb_t v;
+    B() { arb_init(v); }
+    B(const B& x) { arb_init(v); arb_set(v, x.v); }
+    B& operator=(const B& x) { if (this != &x) arb_set(v, x.v); return *this; }
+    ~B() { arb_clear(v); }
+};
+struct Source { Q q; std::vector<size_t> group; };
+static constexpr slong ball_prec = 128;
+static B ball(const Q& q) { B r; arb_set_fmpq(r.v, q.v, ball_prec); return r; }
+static B bfactor(const B& p) {
+    B r;
+    arb_mul_2exp_si(r.v, p.v, 1);
+    arb_neg(r.v, r.v);
+    arb_add_ui(r.v, r.v, 1, ball_prec);
+    return r;
+}
+static B bodd(const B& product) {
+    B r;
+    arb_neg(r.v, product.v);
+    arb_add_ui(r.v, r.v, 1, ball_prec);
+    arb_mul_2exp_si(r.v, r.v, -1);
+    return r;
+}
+static bool ball_quantized(const B& p, std::string& result) {
+    B shifted;
+    arb_mul_2exp_si(shifted.v, p.v, 48);
+    B half;
+    arb_one(half.v);
+    arb_mul_2exp_si(half.v, half.v, -1);
+    arb_add(shifted.v, shifted.v, half.v, ball_prec);
+    arf_t lo, hi;
+    arf_init(lo); arf_init(hi);
+    arb_get_interval_arf(lo, hi, shifted.v, ball_prec);
+    Z a, b;
+    bool finite = arf_is_finite(lo) && arf_is_finite(hi);
+    if (finite) {
+        arf_get_fmpz(a.v, lo, ARF_RND_FLOOR);
+        arf_get_fmpz(b.v, hi, ARF_RND_FLOOR);
+    }
+    // An integer lower bound could itself be an exact half-way value.
+    bool certain = finite && !arf_is_int(lo) && fmpz_equal(a.v, b.v);
+    arf_clear(lo); arf_clear(hi);
+    if (!certain) return false;
+    char* str = fmpz_get_str(nullptr, 10, a.v);
+    if (!str) throw std::runtime_error("allocation failure");
+    result = str;
+    flint_free(str);
+    return true;
+}
+static bool fast_request(const std::vector<Q>& priors,
+                         const std::vector<Source>& sources,
+                         const std::vector<std::vector<size_t>>& targets,
+                         std::vector<std::string>& result) {
+    std::vector<B> p;
+    p.reserve(priors.size());
+    for (const Q& q : priors) p.push_back(ball(q));
+    std::vector<B> updated = p;
+    for (const Source& source : sources) {
+        const auto& group = source.group;
+        // Prefix and suffix products avoid division by 1-2p, including zero.
+        std::vector<B> prefix(group.size() + 1);
+        arb_one(prefix[0].v);
+        for (size_t k = 0; k < group.size(); ++k) {
+            B f = bfactor(p[group[k]]);
+            arb_mul(prefix[k + 1].v, prefix[k].v, f.v, ball_prec);
+        }
+        B odd = bodd(prefix.back());
+        B even;
+        arb_neg(even.v, odd.v);
+        arb_add_ui(even.v, even.v, 1, ball_prec);
+        if (arb_contains_zero(odd.v) || arb_contains_zero(even.v)) return false;
+        B q = ball(source.q), qeven;
+        arb_neg(qeven.v, q.v);
+        arb_add_ui(qeven.v, qeven.v, 1, ball_prec);
+        B suffix;
+        arb_one(suffix.v);
+        for (size_t k = group.size(); k-- > 0;) {
+            B rest, other, other_even, a, b, sum;
+            arb_mul(rest.v, prefix[k].v, suffix.v, ball_prec);
+            other = bodd(rest);
+            arb_neg(other_even.v, other.v);
+            arb_add_ui(other_even.v, other_even.v, 1, ball_prec);
+            arb_mul(a.v, q.v, other_even.v, ball_prec);
+            arb_div(a.v, a.v, odd.v, ball_prec);
+            arb_mul(b.v, qeven.v, other.v, ball_prec);
+            arb_div(b.v, b.v, even.v, ball_prec);
+            arb_add(sum.v, a.v, b.v, ball_prec);
+            arb_mul(updated[group[k]].v, p[group[k]].v, sum.v, ball_prec);
+            B f = bfactor(p[group[k]]);
+            arb_mul(suffix.v, suffix.v, f.v, ball_prec);
+        }
+    }
+    result.clear();
+    result.reserve(targets.size());
+    for (const auto& group : targets) {
+        B product;
+        arb_one(product.v);
+        for (size_t i : group) {
+            B f = bfactor(updated[i]);
+            arb_mul(product.v, product.v, f.v, ball_prec);
+        }
+        B odd = bodd(product);
+        std::string value;
+        if (!ball_quantized(odd, value)) return false;
+        result.push_back(value);
+    }
+    return true;
+}
 int main() {
     try {
         constexpr size_t max_columns = size_t(1) << 20;
@@ -119,18 +232,28 @@ int main() {
             std::vector<Q> priors;
             priors.reserve(n);
             for (size_t i = 0; i < n; ++i) priors.push_back(read_probability());
-            std::vector<Q> updated = priors;
             std::vector<bool> seen_source(n, false), seen_target(n, false);
+            std::vector<Source> sources;
+            sources.reserve(ns);
             for (size_t g = 0; g < ns; ++g) {
-                Q q = read_probability();
-                auto group = read_group(n, seen_source);
-                transfer(priors, updated, group, q);
+                Source source;
+                source.q = read_probability();
+                source.group = read_group(n, seen_source);
+                sources.push_back(source);
             }
+            std::vector<std::vector<size_t>> targets;
+            targets.reserve(nt);
+            for (size_t g = 0; g < nt; ++g)
+                targets.push_back(read_group(n, seen_target));
             std::vector<std::string> result;
-            result.reserve(nt);
-            for (size_t g = 0; g < nt; ++g) {
-                auto group = read_group(n, seen_target);
-                result.push_back(quantized(parity(updated, group)));
+            if (!fast_request(priors, sources, targets, result)) {
+                std::vector<Q> updated = priors;
+                for (const Source& source : sources)
+                    transfer(priors, updated, source.group, source.q);
+                result.clear();
+                result.reserve(nt);
+                for (const auto& group : targets)
+                    result.push_back(quantized(parity(updated, group)));
             }
             for (size_t g = 0; g < nt; ++g) {
                 if (g) std::cout << ' ';
