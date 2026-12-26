@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (feat/pp576-symmetric-schedule-search, 2026-12-25)
+
+### Added
+- `tools/ftqc_decoders/interleaved_schedules.py`: `search_exact_symmetric_pp_schedules` — exact zero-symmetry-breaking SAT search (via external `cadical`) for `Z_P`-equivariant interleaved CPM-PP schedules with BootLoops pullback verification and hook audit (PP3 Gate C PASS, `l8_s09` depth 8 / 10 ticks/round, `5.60x` lower `p=1e-3` failure rate than `l10_k00`; `S_BLOCK` in Gate S2). Note: `ARB_TEL` (`c904a95`) is held on branch `feat/pp576-arbiter-schedule-ppm` and NOT merged here because Gate PR2 `ok_time_2x` was `False` (`2.484x`/`2.679x` sequential).
+- `tools/ftqc_decoders/test_lp_schedules.py`: `test_exact_symmetric_pp_sat_pp576` covering `MISSING-SOLVER` and `INVALID-SCHEDULE` refusals, `max_solutions=2` distinctness, `circuit_ticks_per_round == 10`, zero-float output, and `verify=True` pullback check.
+
 ## Unreleased (feat/transversal-source, 2026-12-25)
 
 ### Added

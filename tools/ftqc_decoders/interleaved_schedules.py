@@ -525,3 +525,200 @@ def search_interleaved_pp_schedules(
         )
     )
     return solutions[:max_solutions]
+
+
+def search_exact_symmetric_pp_schedules(
+    code_spec: Any,
+    *,
+    depth_cnots: int,
+    max_solutions: int = 1,
+    cadical_bin: str = "cadical",
+    timeout_sec: int = 120,
+    verify: bool = True,
+) -> dict[str, Any]:
+    """Exact SAT search for Z_P-equivariant interleaved CPM-PP schedules at fixed `depth_cnots`.
+
+    Uses zero symmetry breaking because layer permutations do NOT preserve the Heisenberg
+    commutation ordering predicate `t_Z(j, b) < t_X(i, b)`. Requires an external `cadical`
+    binary on PATH (or passed via `cadical_bin`). Returns BootLoops-verified schedules
+    with zero IEEE-754 floats.
+    """
+    import os
+    import pathlib
+    import shutil
+    import subprocess
+    import tempfile
+    from ftqc_decoders import lp_schedules
+    from ftqc_decoders.cluster_cert import RefusalError
+    from ftqc_codes.uhr_css import load_uhr_css_code
+
+    resolved_bin = shutil.which(cadical_bin) if "/" not in cadical_bin else cadical_bin
+    if not resolved_bin or not os.access(resolved_bin, os.X_OK):
+        raise RefusalError("MISSING-SOLVER", f"Executable cadical binary not found: {cadical_bin!r}")
+
+    code = load_uhr_css_code(code_spec) if isinstance(code_spec, str) else code_spec
+    lift_p, num_l, ex, ez, jx, jz = _extract_cpm_meta(code)
+    t_cnt = int(depth_cnots)
+    if t_cnt < max(num_l, jx + jz):
+        raise RefusalError("INVALID-SCHEDULE", f"depth_cnots={t_cnt} below degree lower bound {max(num_l, jx + jz)}")
+
+    groups: list[tuple[int, int, int, list[int]]] = []
+    for i in range(jx):
+        for j in range(jz):
+            by_d: dict[int, list[int]] = {}
+            for b in range(num_l):
+                d = (ez[j][b] - ex[i][b]) % lift_p
+                by_d.setdefault(d, []).append(b)
+            for d, bs in sorted(by_d.items()):
+                if len(bs) % 2 != 0:
+                    raise RefusalError("INVALID-SCHEDULE", f"Odd residue multiplicity for ({i},{j}) d={d}")
+                groups.append((i, j, d, bs))
+
+    n_vars = 0
+
+    def new_var() -> int:
+        nonlocal n_vars
+        n_vars += 1
+        return n_vars
+
+    x_var = [[[new_var() for _t in range(t_cnt)] for _b in range(num_l)] for _i in range(jx)]
+    z_var = [[[new_var() for _t in range(t_cnt)] for _b in range(num_l)] for _j in range(jz)]
+    lt_var = [[[new_var() for _b in range(num_l)] for _j in range(jz)] for _i in range(jx)]
+    clauses: list[list[int]] = []
+
+    def add_amo(vs: list[int]) -> None:
+        for a in range(len(vs)):
+            for b in range(a + 1, len(vs)):
+                clauses.append([-vs[a], -vs[b]])
+
+    for i in range(jx):
+        for b in range(num_l):
+            vs = [x_var[i][b][t] for t in range(t_cnt)]
+            clauses.append(vs)
+            add_amo(vs)
+    for j in range(jz):
+        for b in range(num_l):
+            vs = [z_var[j][b][t] for t in range(t_cnt)]
+            clauses.append(vs)
+            add_amo(vs)
+    for i in range(jx):
+        for t in range(t_cnt):
+            add_amo([x_var[i][b][t] for b in range(num_l)])
+    for j in range(jz):
+        for t in range(t_cnt):
+            add_amo([z_var[j][b][t] for b in range(num_l)])
+    for b in range(num_l):
+        for t in range(t_cnt):
+            add_amo([x_var[i][b][t] for i in range(jx)] + [z_var[j][b][t] for j in range(jz)])
+    for i in range(jx):
+        for j in range(jz):
+            for b in range(num_l):
+                lv = lt_var[i][j][b]
+                for tz in range(t_cnt):
+                    zv = z_var[j][b][tz]
+                    for tx in range(t_cnt):
+                        if tz < tx:
+                            clauses.append([-zv, -x_var[i][b][tx], lv])
+                        elif tx < tz:
+                            clauses.append([-zv, -x_var[i][b][tx], -lv])
+    for _i, _j, _d, bs in groups:
+        vs = [lt_var[_i][_j][b] for b in bs]
+        if len(vs) == 2:
+            a, b = vs
+            clauses.append([-a, b])
+            clauses.append([a, -b])
+        else:
+            cur = vs[0]
+            for nxt in vs[1:-1]:
+                aux = new_var()
+                clauses.append([-cur, -nxt, -aux])
+                clauses.append([-cur, nxt, aux])
+                clauses.append([cur, -nxt, aux])
+                clauses.append([cur, nxt, -aux])
+                cur = aux
+            last = vs[-1]
+            clauses.append([-cur, last])
+            clauses.append([cur, -last])
+
+    n = int(code.n)
+    x_anc0 = n
+    z_anc0 = n + len(code.hx)
+    total_q = n + len(code.hx) + len(code.hz)
+    extra_blocks: list[list[int]] = []
+    solutions: list[dict[str, Any]] = []
+    status = "UNSAT"
+
+    with tempfile.TemporaryDirectory(prefix="pp_sat_") as td:
+        cnf_path = pathlib.Path(os.path.join(td, "inst.cnf"))
+        for _idx in range(max(1, int(max_solutions))):
+            tot = len(clauses) + len(extra_blocks)
+            with cnf_path.open("w", encoding="utf-8") as fh:
+                fh.write(f"p cnf {n_vars} {tot}\n")
+                for cl in clauses:
+                    fh.write(" ".join(str(x) for x in cl) + " 0\n")
+                for cl in extra_blocks:
+                    fh.write(" ".join(str(x) for x in cl) + " 0\n")
+            proc = subprocess.run(
+                [resolved_bin, str(cnf_path)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=int(timeout_sec),
+            )
+            st_line = ""
+            vals = [False] * (n_vars + 1)
+            for ln in proc.stdout.splitlines():
+                if ln.startswith("s "):
+                    st_line = ln[2:].strip()
+                elif ln.startswith("v "):
+                    for tok in ln[2:].split():
+                        lit = int(tok)
+                        if lit != 0 and abs(lit) <= n_vars:
+                            vals[abs(lit)] = lit > 0
+            if st_line == "UNSATISFIABLE":
+                status = "SAT" if solutions else "UNSAT"
+                break
+            if st_line != "SATISFIABLE":
+                raise RefusalError("SOLVER-FAILED", f"Unexpected cadical status: {st_line!r}")
+            status = "SAT"
+            ticks: list[list[tuple[str, int, int]]] = [[] for _ in range(t_cnt)]
+            block_cl: list[int] = []
+            for i in range(jx):
+                for b in range(num_l):
+                    for t in range(t_cnt):
+                        if vals[x_var[i][b][t]]:
+                            ticks[t].append(("X", i, b))
+                            block_cl.append(-x_var[i][b][t])
+            for j in range(jz):
+                for b in range(num_l):
+                    for t in range(t_cnt):
+                        if vals[z_var[j][b][t]]:
+                            ticks[t].append(("Z", j, b))
+                            block_cl.append(-z_var[j][b][t])
+            clean = _canonicalize_tick_plan([t for t in ticks if t], jx, jz, num_l)
+            rl = _plan_to_round_layers(clean, lift_p, ex, ez, x_anc0, z_anc0)
+            if verify:
+                lp_schedules.verify_round_pullback(rl, code, x_anc0, z_anc0, total_q)
+            ha = lp_schedules.audit_single_round_hooks(rl, code, x_anc0, z_anc0)
+            solutions.append({
+                "code": code.name,
+                "depth_cnots": len(clean),
+                "circuit_ticks_per_round": len(clean) + 2,
+                "max_reduced_hook_weight": max(ha["max_reduced_x_hook_weight"], ha["max_reduced_z_hook_weight"]),
+                "max_raw_hook_weight": max(ha["max_raw_x_hook_weight"], ha["max_raw_z_hook_weight"]),
+                "hook_audit": ha,
+                "tick_plan": clean,
+            })
+            extra_blocks.append(block_cl)
+
+    return {
+        "schema": "ftqc_exact_symmetric_pp_sat-1",
+        "code": code.name,
+        "depth_cnots": t_cnt,
+        "symmetry_breaking": "NONE",
+        "n_vars": n_vars,
+        "n_clauses": len(clauses),
+        "status": status,
+        "n_solutions": len(solutions),
+        "solutions": solutions,
+    }
