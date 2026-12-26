@@ -125,6 +125,48 @@ def _make_three_block_factory() -> dict:
 
 
 class TestFactoryHosting(unittest.TestCase):
+    def test_reserve_retries(self):
+        graph = fh.extract_factory_hypergraph(_make_planted_two_cluster_factory())
+        assignment = {f"{b}{i}":j for j,b in enumerate("ab") for i in range(12)}
+        args = dict(k=12, fp_mem=576, d_mem=162, d_io=9, d_ppm_in=146, d_ppm_x=198,
+                    e_mem=Fraction(0), e_io=Fraction(0), e_ppm_in=Fraction(0), e_ppm_x=Fraction(0),
+                    concurrency_c=1, max_blocks_m=2, extra_q_per_c=0, routing_tile_q=0,
+                    inj_box=dict(footprint_qubits=50,duration_ticks=12,r_inj=3,p_acc_lo="0.99"))
+        def run(**opts):
+            return fh.compile_and_price_hosted_factory(graph, assignment, **args, **opts)
+        base = run()
+        serial = run(reserve_retries=True)
+        pair = run(reserve_retries=True, ports_per_block=2)
+        uneven = run(reserve_retries=True, ports_per_block=5)
+        self.assertEqual(serial["t_run_phys"] - base["t_run_phys"],288)
+        self.assertEqual(serial["t_run_phys"] - pair["t_run_phys"],216)
+        self.assertEqual(serial["t_run_phys"] - uneven["t_run_phys"],324)
+        self.assertEqual(pair["w_peak_phys"],1352)
+        self.assertEqual(pair["delta_clif"],Fraction(24,1000000))
+        for opts in [dict(ports_per_block=2),dict(ports_per_block=0),dict(reserve_retries=True,is_surface_k1_control=True)]:
+            with self.assertRaises(ValueError):
+                run(**opts)
+
+    def test_factory_box(self):
+        kw = dict(ceiling_qt=Fraction(1000), target_error=Fraction(1,10), qubits=10,
+                  ticks=80, outputs=1, p_distill=Fraction(9,10), eps_distill=Fraction(1,100),
+                  other_error=Fraction(1,100), measurements=2, raw_inputs=2, retries=2,
+                  injection_acceptance=Fraction(9,10))
+        b = fh.required_factory_box(**kw)
+        self.assertEqual(b["max_measurement_error"], Fraction(51,2000))
+        self.assertEqual(b["max_ticks_at_zero_measurement_error"],87)
+        self.assertEqual(b["min_acceptance"],Fraction(4,5))
+        self.assertEqual(b["exhaustion"],Fraction(1,50))
+        self.assertEqual(b["margin_time"],Fraction(7,100))
+        self.assertTrue(b["feasible_at_zero_measurement_error"])
+        self.assertFalse(fh.required_factory_box(**dict(kw,ticks=88))["feasible_at_zero_measurement_error"])
+        self.assertFalse(fh.required_factory_box(**dict(kw,retries=1))["feasible_at_zero_measurement_error"])
+        self.assertIsNone(fh.required_factory_box(**dict(kw,measurements=0))["max_measurement_error"])
+        for k in ("qubits","outputs","injection_acceptance","ceiling_qt","measurements"):
+            with self.assertRaises(ValueError):
+                fh.required_factory_box(**dict(kw, **{k:-1}))
+
+
     def test_ast_zero_div_and_zero_float_literals(self) -> None:
         src = Path(fh.__file__).read_text(encoding="utf-8")
         tree = ast.parse(src)
