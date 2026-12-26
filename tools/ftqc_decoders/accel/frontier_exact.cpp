@@ -250,17 +250,25 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
             if (!guided) estimate = nearest(4 * estimate, 5);
             ranked.push_back({-(log_units(child.second.mass.lower) + estimate), it});
         }
-        std::sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
+        // Select by total rank but keep the state map in ascending key order.
+        // Erasing other nodes preserves all iterators to survivors, and avoids
+        // a full sort plus a second allocation for every retained key.
+        auto better = [](const Ranked& a, const Ranked& b) {
             return a.negscore != b.negscore ? a.negscore < b.negscore : a.item->first < b.item->first;
-        });
-        cpp_int cutoff = 0;
-        if (!ranked.empty()) cutoff = ranked[0].negscore + cpp_int(window) * 65536;
-        if (ranked.size() > cap && ranked[cap].negscore <= cutoff) truncated = true;
-        states.clear();
-        for (std::size_t i = 0; i < ranked.size() && i < cap && ranked[i].negscore <= cutoff; ++i) {
-            auto it = ranked[i].item;
-            states.emplace(it->first, std::move(it->second));
+        };
+        if (!ranked.empty()) {
+            const cpp_int cutoff = std::min_element(ranked.begin(), ranked.end(), better)->negscore
+                                  + cpp_int(window) * 65536;
+            auto end = std::partition(ranked.begin(), ranked.end(),
+                                      [&](const Ranked& a) { return a.negscore <= cutoff; });
+            if (static_cast<size_t>(end - ranked.begin()) > cap) {
+                truncated = true;
+                std::nth_element(ranked.begin(), ranked.begin() + cap, end, better);
+                end = ranked.begin() + cap;
+            }
+            for (auto it = end; it != ranked.end(); ++it) children.erase(it->item);
         }
+        states.swap(children);
         peak = std::max(peak, static_cast<std::uint64_t>(states.size()));
         total += states.size(); ++processed;
     }
