@@ -66,9 +66,11 @@ def _local_syndrome(sector, syndrome):
 
 
 def _aggregate(sector, mechanism_priors, *, quantize=False):
-    values = tuple(odd_parity(mechanism_priors[i] for i in group)
-                   for group in sector['groups'])
-    return tuple(map(_quantize, values)) if quantize else values
+    if quantize:
+        return tuple(_quantize(odd_parity(mechanism_priors[i] for i in group))
+                     for group in sector['groups'])
+    return tuple(odd_parity(mechanism_priors[i] for i in group)
+                 for group in sector['groups'])
 
 
 def _run(sector, priors, syndrome, iterations, algorithm, engine):
