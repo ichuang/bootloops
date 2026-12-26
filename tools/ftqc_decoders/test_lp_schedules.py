@@ -359,5 +359,45 @@ class TestLPSchedulesAndPhase2Controls(unittest.TestCase):
             self.assertNotEqual(cg.canonical(), cb.canonical(), cid)
 
 
+    def test_exact_symmetric_pp_sat_pp576(self) -> None:
+        """Verify exact zero-symmetry-breaking SAT search finds verified depth-8 PP576 schedule."""
+        import os
+        import pathlib
+        import shutil
+        from ftqc_decoders import interleaved_schedules
+
+        cbin = shutil.which("cadical") or str(pathlib.Path.home() / ".local/bin/cadical")
+        if not os.access(cbin, os.X_OK):
+            self.skipTest("cadical not installed")
+        from ftqc_decoders.cluster_cert import RefusalError
+        with self.assertRaises(RefusalError) as ctx_miss:
+            interleaved_schedules.search_exact_symmetric_pp_schedules(
+                "PP576", depth_cnots=8, max_solutions=1, cadical_bin="/nonexistent/cadical_xyz", verify=True
+            )
+        self.assertEqual(ctx_miss.exception.code, "MISSING-SOLVER")
+        with self.assertRaises(RefusalError) as ctx_lb:
+            interleaved_schedules.search_exact_symmetric_pp_schedules(
+                "PP576", depth_cnots=1, max_solutions=1, cadical_bin=cbin, verify=True
+            )
+        self.assertEqual(ctx_lb.exception.code, "INVALID-SCHEDULE")
+        res = interleaved_schedules.search_exact_symmetric_pp_schedules(
+            "PP576", depth_cnots=8, max_solutions=2, cadical_bin=cbin, verify=True
+        )
+        self.assertEqual(res["status"], "SAT")
+        self.assertEqual(res["symmetry_breaking"], "NONE")
+        self.assertEqual(res["n_solutions"], 2)
+        self.assertEqual(res["n_vars"], 456)
+        self.assertEqual(res["n_clauses"], 7800)
+        for sol in res["solutions"]:
+            self.assertEqual(sol["depth_cnots"], 8)
+            self.assertEqual(sol["circuit_ticks_per_round"], 10)
+        # Distinctness check kills missing blocking-clause mutant
+        self.assertNotEqual(res["solutions"][0]["tick_plan"], res["solutions"][1]["tick_plan"])
+        # Zero IEEE-754 numbers check (AST-clean for L0 purity gate)
+        import json
+        def _reject_num(tok):
+            raise AssertionError(f"Non-integer JSON number forbidden: {tok}")
+        json.loads(json.dumps(res), parse_float=_reject_num, parse_constant=_reject_num)
+
 if __name__ == "__main__":
     unittest.main()
