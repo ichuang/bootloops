@@ -136,9 +136,58 @@ def main(argv: list[str] | None = None) -> int:
     p_pr.add_argument("--vectors", type=Path, default=None, help="Test vectors JSON for --eval-model")
     p_pr.add_argument("-o", "--output", type=Path, default=None)
 
+    p_frontier = sub.add_parser("frontier", help="Experimental Frontier class decoding")
+    p_frontier.add_argument("input", type=Path, help="JSON columns, detector_count, observable_count and syndrome")
+    p_frontier.add_argument("--arm", default="fr_plain", help="Frontier decoding arm")
+    p_frontier.add_argument("--precision", type=int, default=None, help="Optional Arb precision in bits")
+    p_frontier.add_argument("--binary", type=Path, default=None, help="Optional Frontier executable")
+    p_frontier.add_argument("--bp-binary", type=Path, default=None, help="Optional BP executable")
+    p_frontier.add_argument("-o", "--output", type=Path, default=None)
+
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "frontier":
+            from fractions import Fraction
+            def reject_float(token: str) -> None:
+                raise RefusalError("FLOAT-INPUT-REFUSED", f"Float literal {token} forbidden; quote exact priors")
+
+            raw = json.loads(args.input.read_text(encoding="utf-8"),
+                             parse_float=reject_float, parse_constant=reject_float)
+            if not isinstance(raw, dict) or not isinstance(raw.get("columns"), list):
+                raise ValueError("input must be an object with a columns array")
+            columns = []
+            for column in raw["columns"]:
+                if (not isinstance(column, list) or len(column) != 3
+                        or type(column[0]) is not int or type(column[1]) is not int
+                        or not isinstance(column[2], str)):
+                    raise ValueError("each column must be [detector mask, logical mask, exact prior string]")
+                columns.append((column[0], column[1], Fraction(column[2])))
+            for key in ("detector_count", "observable_count", "syndrome"):
+                if type(raw.get(key)) is not int:
+                    raise ValueError(f"{key} must be an integer")
+            try:
+                from .frontier_decode import Decoder
+                decoder = Decoder(columns, raw["detector_count"], raw["observable_count"],
+                                  binary=str(args.binary) if args.binary else None,
+                                  bp_binary=str(args.bp_binary) if args.bp_binary else None)
+                result = decoder.decode(raw["syndrome"], arm=args.arm, precision=args.precision)
+            except (ImportError, OSError) as exc:
+                raise RefusalError("FRONTIER-BACKEND-UNAVAILABLE", str(exc)) from exc
+
+            def check_zero_float(value: Any) -> None:
+                if type(value) not in (str, bool, int, dict, list, tuple, type(None)):
+                    raise ValueError("Frontier output contains a float")
+                if isinstance(value, dict):
+                    for item in value.values():
+                        check_zero_float(item)
+                elif isinstance(value, (list, tuple)):
+                    for item in value:
+                        check_zero_float(item)
+            check_zero_float(result)
+            _emit_json(result, args.output)
+            return 0
+
         if args.command == "proofread":
             import subprocess
             from . import proofreader as pr_mod
