@@ -2,6 +2,24 @@
 
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
 
+## Experimental Frontier CLI
+
+From the repository root, set `PYTHONPATH=tools` and run
+`python3 -m ftqc_decoders frontier INPUT.json [--arm fr_plain] [--precision BITS]`.
+For example, the input may be
+`{"columns": [[1, 1, "1/4"], [1, 0, "1/8"]], "detector_count": 1, "observable_count": 1, "syndrome": 1}`.
+Supply masks and counts as integers and exact priors as strings. Optional `--binary` and `--bp-binary` select native executables.
+Use `fr_exact` for an unpruned rational sweep on small inputs. The `fr_plain`
+arm scores residual checks separately. The `fr_guided_single` arm uses BP
+messages from outside each block. The `fr_guided` arm also uses a helper
+sector and can exit on a confident BP decision. It requires a verified split.
+A sweep encloses the joint mass of the retained paths under the indicated
+model. Pruning can remove the true winner. A settled interval only resolves
+the retained ranking. A BP exit carries no class-mass certificate. Arb
+escalation requires python-flint or a FLINT-enabled native binary. Native
+sum-product BP requires FLINT as well. `make -C tools/ftqc_decoders/accel frontier-test` discovers the
+Frontier battery; native test coverage requires `GFI_BINARY` and `GFI_BP`.
+
 ## What it does
 
 `ftqc_decoders` measures what a decoder really corrects. A decoder that runs in polynomial time can fail on
@@ -835,7 +853,7 @@ Test modules and `__init__.py` files are not listed.
 | `proofreader` | `proofreader.py` (Python zero-float), `accel/proofreader.hpp` (C++17 zero-float), `accel/proofreader_cli.cpp` (C++17) | exact int64 | `sparse-v1` DEM + shots + cands | verified-proposal stage (default OFF) | presets: `off`, `bposd_default`, `relay_osd_fallback`, `arb_tel`, `v3_portfolio`, `wex_paper_d`, `sf_stage1`, `g2_learned` | PV1, PP1–PP3, PV2 |
 | `external:*` | `adapters/external_decoders.py`, `adapters/sinter_bridge.py` | external | `.dem` | external adapter | Tesseract, PyMatching, ldpc, Chromobius | baseline |
 | `orbit_cluster_enum` | `accel/orbit_cluster_enum.cpp` (C++17) | exact int (zero-float) | orbit spec | accelerator | cluster bounds | PP4 |
-| Not included | Guided Frontier, neural decoders (e.g. Hu et al., Bilgin et al. NNs) | — | — | external literature | studied in PV2 `READING_NOTES/` only; not shipped | — |
+| Not included | Neural decoders (e.g. Hu et al., Bilgin et al. NNs) | — | — | external literature | studied in PV2 `READING_NOTES/` only; not shipped | — |
 
 **Two Relay-BP Implementations:** `relay_bp.py` / `accel/relay_bp_exact.cpp` use exact integer fixed-point arithmetic (zero IEEE-754 floats), while `accel/hybrid_card_decoder.cpp` uses `float`/`double` message passing. Do not conflate them; PV2 measures both head-to-head (`relay` vs `relay_exact`).
 

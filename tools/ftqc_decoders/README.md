@@ -13,6 +13,17 @@ circuits, `cluster_cert` for qLDPC codes under a provably local decoder), and
 audits the output of external decoders such as Tesseract. Results are
 `ftqc_decoders-receipt-1` receipts.
 
+## Experimental Frontier decoder
+
+`python3 -m ftqc_decoders frontier INPUT.json` decodes the integer syndrome of
+an explicit column model. Priors must be quoted exact strings such as `"1/100"`.
+The optional native backends can be built with `make -C tools/ftqc_decoders/accel
+frontier_exact frontier_bp`; `frontier_arb` additionally requires FLINT 3 via
+`pkg-config`. Run the Frontier battery with `make -C tools/ftqc_decoders/accel
+frontier-test`; native parity tests require the corresponding `GFI_BINARY` and
+`GFI_BP` environment variables. This experimental decoder has no certified price card.
+See [GUIDE.md](GUIDE.md#experimental-frontier-cli).
+
 ## Quickstart
 
 From the BootLoops repository root:
@@ -74,4 +85,4 @@ Two distinct Relay-BP implementations live in `ftqc_decoders`:
 1. **Exact-integer Relay-BP** (`relay_bp.py` and `accel/relay_bp_exact.cpp`, bit-exact parity, zero IEEE-754 floats; supports Proofreader Host #2 via `--proofread-arm`).
 2. **Double/float card-decoder Relay-BP** (inside `accel/hybrid_card_decoder.cpp` stages S0–S3, supporting presets `dmem_relay_v1`, `dmem_relay_serial`, `dmem_relay_px1`, and Proofreader Host #1).
 
-External/campaign decoders studied in literature or separate repos (e.g., Guided Frontier) are **not included** in this package. See [GUIDE.md](GUIDE.md) for the complete decoder map, cascade diagram, all Proofreader arms, presets, and environment variables.
+Other external/campaign decoders studied in literature or separate repos are not included in this package. See [GUIDE.md](GUIDE.md) for the complete decoder map, cascade diagram, all Proofreader arms, presets, and environment variables.
