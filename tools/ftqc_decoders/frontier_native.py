@@ -1,7 +1,7 @@
 """Wire format for the integer Frontier sweep accelerator."""
 from dataclasses import dataclass
 import subprocess
-from .frontier import _schedule
+from .frontier import _schedule, _bits
 from .frontier_numeric import Mass
 
 
@@ -14,6 +14,21 @@ class RawBall:
         return dict(midpoint=list(self.midpoint), radius=list(self.radius))
 
 
+@dataclass(frozen=True)
+class Guides:
+    columns: tuple
+    order: tuple
+    updates: tuple
+    guided: int = 2
+
+
+def guide_tables(columns, order, blocks, guide):
+    by_row = {r: b for b in blocks for r in _bits(b)}
+    entries = tuple({b: guide(j, b) for b in sorted({by_row[r] for r in _bits(columns[j][0])})}
+                    for j in order)
+    return Guides(tuple(columns), tuple(order), entries)
+
+
 def encode(columns, syndrome, order, tables, *, cap=8192, window=13, precision=None):
     _schedule(columns, syndrome, order)
     if tables.order != tuple(order) or tables.columns != tuple(columns):
@@ -23,6 +38,9 @@ def encode(columns, syndrome, order, tables, *, cap=8192, window=13, precision=N
         h, label, p = columns[j]
         pieces.extend((h, label, p.numerator, p.denominator, len(update)))
         for mask, tab in sorted(update.items()):
+            if isinstance(tables, Guides):
+                pieces.extend((mask, tab.numerator, tab.denominator))
+                continue
             pieces.extend((mask, len(tab)))
             for pattern, score in sorted(tab.items()):
                 pieces.extend((pattern, score))
