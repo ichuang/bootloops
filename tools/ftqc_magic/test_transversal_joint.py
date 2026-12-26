@@ -4,6 +4,7 @@ Run: python -m unittest ftqc_magic.test_transversal_joint   (needs NumPy, Stim, 
 """
 
 import unittest
+from dataclasses import replace
 
 import numpy as np
 
@@ -62,6 +63,27 @@ class Composition(unittest.TestCase):
         closing = sum(1 << (self.port.n + cols[j]) for j in self.port.closing)
         self.assertTrue(any(l & closing for l, li in zip(full.labels, full.loc) if full.ticks[li] < cut))
 
+    def test_refused(self):
+        for spec, par, word in ((replace(RM, lx=RM.lx * 2), PAR, "one output only"), (RM, replace(PAR, latency=0), "latency")):
+            with self.assertRaisesRegex(SourceCircuitError, word):
+                SourcePort(spec, par)
+
+    def test_columns_and_detectors(self):
+        """Visible detectors get new columns in order; a closing one lands on the comparison of its own check."""
+        P = self.port
+        asked = []
+        cols = port_columns(P, lambda t, a, b: asked.append((t, a, b)) or 500 + len(asked), 100)
+        self.assertEqual([cols[j] for j in P.visible], list(range(100, 100 + len(P.visible))))
+        self.assertEqual(asked, [(P.kinds[j][0], P.kinds[j][2], P.kinds[j][3]) for j in P.closing])
+        self.assertEqual({P.kinds[j][4] for j in P.closing}, {P.R})
+        self.assertEqual({P.kinds[j][4] for j in P.visible}, set(range(P.R)))
+        self.assertEqual(len(P.visible) + len(P.closing) + len(P.eng.post), P.nd)
+        rows = np.random.default_rng(1).random((5, P.eng.width)) < 0.3
+        out = P.detectors(rows, cols, 700)
+        for j, c in cols.items():
+            self.assertTrue(np.array_equal(out[:, c], rows[:, P.n + j]))
+        self.assertEqual(out.sum(), sum(rows[:, P.n + j].sum() for j in cols))
+
     def test_columns_must_be_distinct(self):
         with self.assertRaises(SourceCircuitError):
             port_columns(self.port, lambda t, a, b: 0, 100)
@@ -93,6 +115,53 @@ class Scores(unittest.TestCase):
             e, f = (bool(v[i]) for v in P.flips(rows))
             self.assertEqual((acc[i], P.residual(rows[i], e, f)), (float(r.acceptance), float(r.infidelity)))
 
+    def test_soft_detectors_reject(self):
+        P = self.port
+        rows = np.zeros((2, P.eng.width), bool)
+        rows[1, P.n + min(P.eng.soft)] = True
+        self.assertEqual(P.acceptance(rows).tolist(), [1.0, 0.0])
+
+    def test_label_that_is_never_accepted_is_refused(self):
+        P, n = self.port, self.port.n
+        rows = P.eng.label_rows([l for l in set(P.eng.tab.labels) if l & (1 << n) - 1])
+        rows = rows[P.acceptance(rows) == 0]
+        self.assertGreater(len(rows), 0)
+        with self.assertRaisesRegex(SourceCircuitError, "never accepted"):
+            P.residual(rows[0], 0, 0)
+
+    def test_sampling_step_by_step(self):
+        """The batch is the draw with the block rule, the acceptance weight and the threshold applied in turn."""
+        P, m, seed = SourcePort(RM, PAR, 8e-3), 120000, 5             # noisy enough to have many weights between 0 and 1
+        e, n, nd = P.eng, P.n, P.nd
+        raw = td.stim_sampler(e.dem, seed).sample(m)[0]
+        rows = raw[e.survivors(raw)]
+        w = P.acceptance(rows)
+        self.assertTrue(((w > 0) & (w < 1)).sum() > 20)
+        b = P.sample(m, seed)
+        self.assertEqual((b.attempts, b.cost), (m, int(e.abort_cost(raw[:, n:n + nd]).sum())))
+        self.assertEqual((b.kept, len(b.rows), len(b.gap)), (b.block_kept,) * 3)
+        sure, drawn = {r.tobytes() for r in rows[w == 1]}, {r.tobytes() for r in b.rows}
+        self.assertTrue(sure <= drawn and not {r.tobytes() for r in rows[w == 0]} & drawn)
+        part = rows[(w > 0) & (w < 1)]
+        kept = len(b.rows) - int((w == 1).sum())
+        self.assertLess(abs(kept - w[(w > 0) & (w < 1)].sum()), 4 * len(part) ** 0.5 / 2)
+        gap = e.score(b.rows)["gap"].min(axis=1)
+        self.assertTrue(np.array_equal(b.gap, gap))
+        cut = float(np.quantile(gap, 0.4))                             # a value that occurs: the threshold keeps equality
+        c = P.sample(m, seed, cut)
+        self.assertEqual((c.block_kept, c.kept, len(c.rows)), (b.block_kept, int((gap >= cut).sum()), int((gap >= cut).sum())))
+        self.assertTrue(np.array_equal(c.rows, b.rows[gap >= cut]) and np.array_equal(c.gap, gap[gap >= cut]))
+
+    def test_realize_uses_the_flips_of_the_whole_route(self):
+        P = self.port
+        b = P.sample(20000, 8)
+        rng = np.random.default_rng(2)
+        e, f = rng.random((2, len(b.rows))) < 0.5
+        half, full = realize(P, b.rows, e, f)
+        for i in range(len(b.rows)):
+            q = P.residual(b.rows[i], bool(e[i]), bool(f[i]))
+            self.assertEqual((bool(half[i]), bool(full[i])), (q == 0.5, q == 1.0))
+
     def test_handing_over_the_class_only_is_wrong(self):
         """S2's witness: X on a logical Z before and after T, then a logical X, leaves the ideal state; the flips alone say it is wrong."""
         P = self.port
@@ -122,6 +191,17 @@ class Scores(unittest.TestCase):
         self.assertTrue(m and all(set(d) <= set(cols) for _, d, _ in m))
         self.assertLess(len(m), len(P.eng.rates))
         self.assertTrue(all(not o for _, _, o in P.mechanisms(cols, None, None)))
+        # against the fault table: every mechanism without a T part and without a post-selected detector, bit by bit
+        n, nd = P.n, P.nd
+        post = {n + j for j in P.eng.post}
+        cols = {j: 1000 - j for j in cols}
+        want = {}
+        for lab, q in P.eng.rates.items():
+            on = {b for b in range(lab.bit_length()) if lab >> b & 1}
+            if min(on) >= n and not on & post:
+                want[tuple(sorted(1000 - (b - n) for b in on if b < n + nd)), (n + nd in on) * 4 + (n + nd + 1 in on) * 2] = q
+        self.assertEqual({(d, o): q for q, d, o in P.mechanisms(cols, 2, 1)}, want)
+        self.assertEqual({o for _, o in want}, {0, 2, 4, 6})
 
 
 if __name__ == "__main__":

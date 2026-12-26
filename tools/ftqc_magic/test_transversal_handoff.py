@@ -55,11 +55,74 @@ class Circuits(unittest.TestCase):
             self.assertTrue(len(dl.stage) == len(dl.live_patch) == dl.ticks)
 
     def test_noise_locations_match_the_charged_qubits(self):
+        for on in STAGES:
+            dl, cut = th.build_handoff(RM, td.Params(3, wait=1, latency=1), on)
+            tab, per = td.fault_table(dl.circuit), Counter()
+            for li, (t, qs) in enumerate(zip(tab.ticks, tab.qubits)):
+                per[t] += sum(dl.qubit_names[q][0] not in ("rp", "rs") for q in qs)
+            self.assertEqual([per[t] for t in range(dl.ticks)], [a + b for a, b in zip(dl.live_block, dl.live_patch)])
+            self.assertEqual(sum(dl.live_block[cut:]), 0)
+            self.assertEqual(set(dl.stage[cut:]), {"onward"})
+            self.assertNotIn("onward", dl.stage[:cut])
+
+    def test_a_detector_is_known_at_its_last_record(self):
+        for on in STAGES:
+            dl, _ = th.build_handoff(RM, td.Params(3, wait=1, latency=1), on)
+            when = [(t, tick.noisy) for t, tick in enumerate(dl.circuit.ticks) for o in tick.ops if o[0] in ("M", "MX")]
+            end = max(t for t, noisy in when if noisy)                  # the ideal round counts as the last noisy readout
+            when = [t if noisy else end for t, noisy in when]
+            self.assertEqual(dl.det_tick, [max(when[r] for r in d.records) for d in dl.circuit.detectors])
+
+    def test_hook_errors_lie_across_the_logical_operators(self):
+        """The last two contacts of an X check share a row and those of a Z check a column, in both patches."""
+        d = 5
+        dl, cut = th.build_handoff(RM, td.Params(d, wait=1, latency=2), th.Onward("merge", 1, 0))
+        row = lambda key: d - 1 - key[2] // d if key[0] == "p" else d + key[1] // d
+        contacts = {}
+        for t in range(cut, cut + 6):
+            for o in dl.circuit.ticks[t].ops:
+                if o[0] == "CX":
+                    a, b = dl.qubit_names[o[1]], dl.qubit_names[o[2]]
+                    typ, anc, dat = ("X", a, b) if a[0] in ("s", "seam", "rs") else ("Z", b, a)
+                    contacts.setdefault((typ, anc), []).append((row(dat), dat[-1] % d))
+        full = [(typ, c) for (typ, _), c in contacts.items() if len(c) == 4]
+        self.assertEqual(len(full), (2 * d - 1) * (d - 1))
+        for typ, c in full:
+            axis = 0 if typ == "X" else 1
+            self.assertEqual(c[2][axis], c[3][axis], (typ, c))
+
+    @needs_matching
+    def test_the_onward_stage_has_the_full_distance(self):
+        """Fewest onward faults that flip an output unseen: d with d rounds, and 2 when the seam is read twice only."""
+        for on, want in ((th.Onward("merge", 5, 0), {"Z": 5, "X": 5}), (th.Onward("merge", 2, 0), {"Z": 2, "X": 5}), (th.Onward("memory", 2, 0), {"Z": 5, "X": 5})):
+            dl, cut = th.build_handoff(RM, td.Params(5, wait=1, latency=2), on)
+            tab = td.fault_table(dl.circuit)
+            pick = [x for x, li in enumerate(tab.loc) if tab.ticks[li] >= cut and th.location_side(li, tab, dl) != "receiver"]
+            tab = replace(tab, labels=[tab.labels[x] for x in pick], loc=[tab.loc[x] for x in pick], paulis=[tab.paulis[x] for x in pick])
+            got = {}
+            for (typ, _), g in td.PatchMatcher(dl, td.merged_rates(tab, 1e-3), tab).graphs.items():
+                near, reach, steps = {}, {"flip"}, 0
+                for ds, fl in g["edges"]:
+                    a, b = ds if len(ds) == 2 else (ds[0], "flip" if fl else "edge")
+                    near.setdefault(a, set()).add(b)
+                    near.setdefault(b, set()).add(a)
+                while "edge" not in reach:
+                    reach, steps = reach | {v for u in reach for v in near.get(u, ())}, steps + 1
+                got[typ] = steps
+            self.assertEqual(got, want, on)
+
+    def test_sides_of_the_locations(self):
         dl, cut = th.build_handoff(RM, td.Params(3, wait=1, latency=1), STAGES[1])
-        tab, per = td.fault_table(dl.circuit), Counter()
-        for li, (t, qs) in enumerate(zip(tab.ticks, tab.qubits)):
-            per[t] += sum(dl.qubit_names[q][0] not in ("rp", "rs") for q in qs)
-        self.assertEqual([per[t] for t in range(dl.ticks)], [a + b for a, b in zip(dl.live_block, dl.live_patch)])
+        tab, seen = td.fault_table(dl.circuit), Counter()
+        for li, qs in enumerate(tab.qubits):
+            names = [dl.qubit_names[q][0] for q in qs]
+            side = th.location_side(li, tab, dl)
+            seen[side] += 1
+            if all(x in ("rp", "rs") for x in names):
+                self.assertEqual(side, "receiver")
+            else:
+                self.assertEqual(side, "block" if any(x not in ("p", "s", "seam", "rp", "rs") for x in names) else "patch")
+        self.assertEqual(len(seen), 3)
 
     @needs_matching
     def test_standin_rates_equal_stim(self):
@@ -71,9 +134,12 @@ class Circuits(unittest.TestCase):
 
     def test_refused(self):
         for par, on in ((td.Params(3), th.Onward("other")), (td.Params(3), th.Onward("merge", 0)),
-                        (td.Params(3, wait=0, latency=0), th.Onward("merge", 2))):
+                        (td.Params(3), th.Onward("memory", 2, -1)), (td.Params(3, wait=0, latency=0), th.Onward("merge", 2))):
             with self.assertRaises(SourceCircuitError):
                 th.build_handoff(RM, par, on)
+        two = replace(RM, lx=RM.lx * 2)
+        with self.assertRaisesRegex(SourceCircuitError, "one output only"):
+            th.build_handoff(two, td.Params(3), th.Onward())
 
 
 @needs_matching
@@ -81,6 +147,51 @@ class Engine(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.eng = th.HandoffEngine(RM, td.Params(5, wait=2, latency=2), th.Onward("merge", 3, 6))
+
+    def test_needs_a_latency_round(self):
+        with self.assertRaisesRegex(SourceCircuitError, "latency"):
+            th.HandoffEngine(RM, td.Params(3, wait=1, latency=0), th.Onward("merge", 2))
+
+    def test_the_two_error_models_compose_to_the_whole_one(self):
+        eng, p = th.HandoffEngine(RM, td.Params(3, wait=1, latency=1), th.Onward("merge", 2, 0), p=3e-3), 3e-3
+        tab, part = eng.tab, {}
+        for name, dem in eng.dems.items():
+            part[name] = {sum(1 << t.val for t in i.targets_copy()): i.args_copy()[0] for i in dem if i.type == "error"}
+        whole = td.merged_rates(tab, p)
+        self.assertEqual(eng.rates, whole)
+        self.assertEqual(set(part["pre"]) | set(part["post"]), set(whole))
+        for lab, q in whole.items():
+            a, b = part["pre"].get(lab, 0.0), part["post"].get(lab, 0.0)
+            self.assertAlmostEqual(a + b - 2 * a * b, q, 12)
+        late = {tab.labels[x] for x, li in enumerate(tab.loc) if tab.ticks[li] >= eng.cut} - {0}
+        self.assertEqual(set(part["post"]), late)
+        self.assertFalse(any(th.location_side(li, tab, eng.full) == "receiver" for li in tab.loc))
+
+    def test_the_decision_is_that_of_the_source_alone(self):
+        """Decision graph, visible detectors and cost are those of the delivery engine without an onward stage."""
+        par, p = td.Params(3, wait=1, latency=1), 3e-3
+        eng, base = th.HandoffEngine(RM, par, th.Onward("merge", 2, 3), p=p), td.DeliveryEngine(RM, par, p)
+        for key, g in base.vis_matcher.graphs.items():
+            self.assertEqual(eng.vis_matcher.graphs[key]["edges"], g["edges"])
+        self.assertEqual([eng.vis.det_kind[a] for a, _ in eng.vis_cols], [base.vis.det_kind[a] for a, _ in base.vis_cols])
+        self.assertTrue(all(eng.vis.det_kind[a] == eng.full.det_kind[b] for a, b in eng.vis_cols))
+        self.assertEqual(eng.cum[:eng.cut + 1].tolist(), base.cum[:eng.cut + 1].tolist())
+        self.assertEqual(eng.cum[-1], eng.cum[eng.cut])
+        self.assertEqual([eng.full.det_kind[j] for j in eng.rigid], [base.full.det_kind[j] for j in base.rigid])
+
+    def test_run_scores_the_three_sets_of_faults(self):
+        """run() against its parts: independent draws before and after the cut, one shot kept or dropped as a whole."""
+        eng, m = self.eng, 3000
+        r = eng.run(m, 21)
+        n, nd = eng.tab.n, eng.tab.nd
+        a = td.stim_sampler(eng.dems["pre"], 42).sample(m)[0]
+        b = td.stim_sampler(eng.dems["post"], 43).sample(m)[0]
+        self.assertTrue(np.array_equal(r["keep"], eng.survivors(a)))
+        self.assertEqual((len(r["cost"]), r["cost"].tolist()), (m, eng.abort_cost(a[:, n:n + nd]).tolist()))
+        for name, rows in (("joint", a ^ b), ("pre", a), ("post", b)):
+            want = eng.score(rows[r["keep"]])
+            for key in ("e", "f", "err"):
+                self.assertTrue(np.array_equal(r["parts"][name][key], want[key]), (name, key))
 
     def test_decision_ignores_the_next_stage(self):
         eng = self.eng
