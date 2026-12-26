@@ -10,7 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
-#include <map>
+#include <unordered_map>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -56,8 +56,22 @@ struct Ball {
 // rounding is accepted only when both endpoints round to the same integer.
 // Cache is owned by one run; no state is shared between threads. Once full,
 // unseen values are computed directly. Precision is part of the cache key.
-using TanhCache = std::map<std::pair<slong, int32_t>, std::unique_ptr<Ball>>;
-inline std::vector<int32_t> sp_all(const std::vector<int32_t>& vals, TanhCache& cache) {
+using TanhCache = std::unordered_map<uint64_t, std::unique_ptr<Ball>>;
+// Only reuse an answer when the complete Arb enclosure is identical. This
+// preserves the precision escalation and the endpoint-rounding decision.
+struct SpWorkspace {
+    struct Rounded { Ball input; slong precision = 0; int32_t value = 0; };
+    static constexpr size_t rounded_capacity = 64;
+    std::unique_ptr<Rounded[]> rounded{new Rounded[rounded_capacity]};
+    size_t rounded_size = 0, rounded_next = 0, capacity = 0;
+    std::unique_ptr<Ball[]> factors, prefix, suffix;
+    void reserve(size_t n) {
+        if (n <= capacity) return;
+        factors.reset(new Ball[n]); prefix.reset(new Ball[n+1]); suffix.reset(new Ball[n+1]);
+        capacity = n;
+    }
+};
+inline std::vector<int32_t> sp_all(const std::vector<int32_t>& vals, TanhCache& cache, SpWorkspace& work) {
     const size_t n = vals.size();
     std::vector<int32_t> result(n, 0);
     std::vector<uint8_t> done(n, 0);
@@ -65,14 +79,16 @@ inline std::vector<int32_t> sp_all(const std::vector<int32_t>& vals, TanhCache& 
     // 2*atanh(tanh(|x|/2)) = |x| exactly.
     if (n == 2) { result[0] = std::abs(vals[1]); result[1] = std::abs(vals[0]); return result; }
     size_t remaining = n;
+    work.reserve(n);
+    auto& factors = work.factors; auto& prefix = work.prefix; auto& suffix = work.suffix;
+    // Reuse endpoint temporaries across all edges and precision attempts.
+    arf_t lo, hi; arf_init(lo); arf_init(hi);
+    fmpz_t a, b; fmpz_init(a); fmpz_init(b);
     for (slong prec = 64; prec <= 4096 && remaining; prec *= 2) {
-        std::unique_ptr<Ball[]> factors(new Ball[n]);
-        std::unique_ptr<Ball[]> prefix(new Ball[n+1]);
-        std::unique_ptr<Ball[]> suffix(new Ball[n+1]);
         Ball x, prod, one, y; arb_one(one.v); arb_one(prefix[0].v); arb_one(suffix[n].v);
         for (size_t i = 0; i < n; ++i) {
             const int32_t magnitude = std::abs(vals[i]);
-            const auto key = std::make_pair(prec, magnitude);
+            const uint64_t key = (uint64_t(prec) << 32) | uint32_t(magnitude);
             auto found = cache.find(key);
             if (found != cache.end()) {
                 arb_set(factors[i].v, found->second->v);
@@ -91,18 +107,28 @@ inline std::vector<int32_t> sp_all(const std::vector<int32_t>& vals, TanhCache& 
         for (size_t i = 0; i < n; ++i) if (!done[i]) {
             arb_mul(prod.v, prefix[i].v, suffix[i+1].v, prec);
             if (!arb_lt(prod.v, one.v)) continue;
+            bool cached = false;
+            for (size_t k = 0; k < work.rounded_size; ++k) {
+                if (work.rounded[k].precision == prec && arb_equal(prod.v, work.rounded[k].input.v)) {
+                    result[i] = work.rounded[k].value;
+                    done[i] = 1; --remaining; cached = true; break;
+                }
+            }
+            if (cached) continue;
             arb_atanh(y.v, prod.v, prec); arb_mul_2exp_si(y.v, y.v, 17);
-            arf_t lo, hi; arf_init(lo); arf_init(hi);
             arb_get_interval_arf(lo, hi, y.v, prec);
-            fmpz_t a, b; fmpz_init(a); fmpz_init(b);
             arf_get_fmpz(a, lo, ARF_RND_NEAR); arf_get_fmpz(b, hi, ARF_RND_NEAR);
             if (fmpz_equal(a,b)) {
                 result[i] = fmpz_cmp_si(a, limit) >= 0 ? limit : static_cast<int32_t>(fmpz_get_si(a));
                 done[i] = 1; --remaining;
+                auto& entry = work.rounded[work.rounded_next];
+                arb_set(entry.input.v, prod.v); entry.precision = prec; entry.value = result[i];
+                work.rounded_next = (work.rounded_next + 1) % SpWorkspace::rounded_capacity;
+                work.rounded_size = std::min(work.rounded_size + 1, SpWorkspace::rounded_capacity);
             }
-            fmpz_clear(a); fmpz_clear(b); arf_clear(lo); arf_clear(hi);
         }
     }
+    fmpz_clear(a); fmpz_clear(b); arf_clear(lo); arf_clear(hi);
     if (remaining) throw std::runtime_error("SP rounding unresolved at 4096 bits");
     return result;
 }
@@ -140,16 +166,19 @@ inline Result run(const std::vector<std::vector<uint32_t>>& columns,
     }
 #ifdef GFI_ARB
     detail::TanhCache tanh_cache;
+    tanh_cache.reserve(4096);
+    detail::SpWorkspace sp_work;
 #endif
+    auto variable = out.messages;
+    auto next = out.messages;
+    std::vector<int32_t> vals;
     for (size_t iter = 0; iter < iterations; ++iter) {
-        auto variable = out.messages;
         for (size_t j = 0; j < columns.size(); ++j) {
             int64_t sum = priors[j]; for (auto v : out.messages[j]) sum += v;
             for (size_t k = 0; k < columns[j].size(); ++k) variable[j][k] = clip(sum - out.messages[j][k]);
         }
-        auto next = out.messages;
         for (size_t r = 0; r < rows.size(); ++r) {
-            const auto& edges = rows[r]; std::vector<int32_t> vals; vals.reserve(edges.size());
+            const auto& edges = rows[r]; vals.clear(); vals.reserve(edges.size());
             int negatives = syndrome[r], min1 = limit+1, min2 = limit+1; size_t minindex = 0;
             for (size_t i = 0; i < edges.size(); ++i) {
                 auto e = edges[i]; int32_t v = variable[e.col][e.slot]; vals.push_back(v); negatives += v < 0;
@@ -157,7 +186,7 @@ inline Result run(const std::vector<std::vector<uint32_t>>& columns,
             }
 #ifdef GFI_ARB
             std::vector<int32_t> sp_values;
-            if (algorithm == Algorithm::sp && !edges.empty()) sp_values = detail::sp_all(vals, tanh_cache);
+            if (algorithm == Algorithm::sp && !edges.empty()) sp_values = detail::sp_all(vals, tanh_cache, sp_work);
 #endif
             for (size_t i = 0; i < edges.size(); ++i) {
                 int mag;
@@ -174,7 +203,7 @@ inline Result run(const std::vector<std::vector<uint32_t>>& columns,
                 next[e.col][e.slot] = damp(raw, out.messages[e.col][e.slot], damping_num, damping_den);
             }
         }
-        out.messages = std::move(next);
+        out.messages.swap(next);
     }
     out.posterior.resize(columns.size()); out.decisions.resize(columns.size());
     std::vector<uint8_t> observed(syndrome.size(), 0); bool confident = true;
