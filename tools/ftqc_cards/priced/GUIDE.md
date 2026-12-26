@@ -196,6 +196,28 @@ automatically inside `selftest.py`).
 
 ### High-Rate Factory Hosting & Packing (`factory_hosting.py`)
 
+For a measured high-rate block, `compile_and_price_hosted_factory`
+can reserve the complete retry budget. Pass `reserve_retries=True`
+and `ports_per_block=N`. A block that receives five inputs through
+two ports in three attempts per input needs three waves of three
+attempts each. A port stays occupied for the full retry budget.
+Charge incremental qubits for each active port. The caller must
+check the layout and confirm that the ports can run concurrently.
+The default remains a single port with one attempt in the timing
+calculation. Surface controls require their own capacity check.
+
+Use `required_factory_box` on a fixed candidate schedule to find the
+largest common measurement error allowed by both the cost ceiling
+and the error target. Use exact `Fraction` values for probabilities
+and the qubit-tick ceiling. Include memory, transport and all other
+fixed faults in `other_error`. The function adds the raw injection
+exhaustion bound. A negative margin means the proposed schedule
+misses even with perfect measurements. With zero measurements no
+per-call limit is defined. For multiple outputs, justify the joint
+error bound and downstream uses separately. A feasible box does
+not establish that a circuit attains it.
+
+
 - **Job:** Zero-float, zero-`ast.Div` (`int`, `Fraction`, `Decimal`) L-PPM factory hypergraph validator (`extract_factory_hypergraph`), dual-route block packer (`pack_heuristic` + exact HiGHS `pack_exact_milp` under per-cycle `<= k` capacity with interval-coloring slot reuse), host-neutral compiler/pricer (`compile_and_price_hosted_factory`), O(1) closed-form break-even per-PPM error solver (`solve_breakeven_ppm_error`), and multi-stage magic-chain / delivery pricing (`price_delivery_into_stage2`, `compose_two_level_first_stage`, `solve_breakeven_inj_error`, `solve_breakeven_delivery_frontier`, plus provenance/retry/whole-block/causality guards `validate_injection_row`, `validate_injection_attempts`, `effective_factory_footprint`, `validate_chain_causality`).
 - **When to reach for it:** Pricing single-stage or two-stage magic-state chains hosted on multi-qubit high-rate blocks (`k > 1`, e.g. BB288 or PP576) with explicit injection and inter-stage delivery fees against matched surface twins, or sweeping counterfactual parallel/multi-block measurement primitives. Use `factory_card_builder.py` for zero-MC certified factory cards and `whatif_cards.py` for card overlays on existing entries.
 - **What its output means:** Returns exact integer `w_peak_phys`, `t_run_phys`, primitive `counts`, `ancilla_blocks_added`, `n_decomposed_ppms`, delivery overhead (`deliv_ticks_total`, `deliv_extra_q`, `deliv_mem_windows`), and rational `(p_acc_total, eps_out, qt_per_state, chain_qt_per_out_steady, chain_qt_per_out_discrete)`. Counterfactual F4 rows must be labelled `NON_SEASON_0`; pilot injection rows must be labelled `PILOT_NOT_CERTIFIED`. Refusals (`ValueError`) fire loudly on protocol digest mismatches, extra qubits, overlapping same-cycle PPMs, capacity violations, illegal direct `> m`-block pricing, dropped cross-block delivery fees, half-block amortization under whole-block mode, undercounted injection attempts, causal T-state deficits, and mislabelled pilot rows.
