@@ -44,6 +44,91 @@ INTERLEAVED_UHR_SCHEDULES: dict[str, list[list[tuple[str, int, int]]]] = {
 }
 
 
+NAMED_UHR_SCHEDULES: dict[str, dict[str, dict[str, Any]]] = {
+    "PP576": {
+        "l10_k00": {
+            "depth_cnots": 10,
+            "ticks_per_round": 12,
+            "d_window": 18,
+            "source": 'PP1_gd11_s1_k00',
+            "tick_plan": [
+                [('X', 1, 6), ('X', 2, 1), ('Z', 0, 0), ('Z', 1, 5), ('Z', 2, 2)],
+                [('X', 1, 1), ('Z', 0, 7), ('Z', 1, 4)],
+                [('X', 0, 2), ('X', 1, 7), ('X', 2, 0), ('Z', 1, 3)],
+                [('X', 0, 3), ('X', 1, 5), ('X', 2, 7), ('Z', 0, 4), ('Z', 1, 1), ('Z', 2, 0)],
+                [('X', 0, 0), ('X', 2, 5), ('Z', 0, 3), ('Z', 1, 6), ('Z', 2, 7)],
+                [('X', 0, 4), ('X', 1, 3), ('Z', 0, 1), ('Z', 1, 0), ('Z', 2, 5)],
+                [('X', 0, 5), ('X', 1, 2), ('X', 2, 3), ('Z', 2, 6)],
+                [('X', 0, 6), ('X', 2, 4), ('Z', 0, 2), ('Z', 1, 7), ('Z', 2, 1)],
+                [('X', 0, 7), ('X', 1, 4), ('X', 2, 2), ('Z', 0, 6), ('Z', 2, 3)],
+                [('X', 0, 1), ('X', 1, 0), ('X', 2, 6), ('Z', 0, 5), ('Z', 1, 2), ('Z', 2, 4)],
+            ],
+        },
+        "l8_s09": {
+            "depth_cnots": 8,
+            "ticks_per_round": 10,
+            "d_window": 22,
+            "source": 'b0_cadical_T8_sol9',
+            "tick_plan": [
+                [('X', 0, 5), ('X', 1, 1), ('X', 2, 3), ('Z', 0, 6), ('Z', 1, 2), ('Z', 2, 4)],
+                [('X', 0, 6), ('X', 1, 4), ('X', 2, 2), ('Z', 0, 1), ('Z', 1, 5), ('Z', 2, 7)],
+                [('X', 0, 1), ('X', 1, 0), ('X', 2, 7), ('Z', 0, 4), ('Z', 1, 6), ('Z', 2, 3)],
+                [('X', 0, 3), ('X', 1, 2), ('X', 2, 6), ('Z', 0, 5), ('Z', 1, 1), ('Z', 2, 0)],
+                [('X', 0, 4), ('X', 1, 7), ('X', 2, 0), ('Z', 0, 2), ('Z', 1, 3), ('Z', 2, 6)],
+                [('X', 0, 2), ('X', 1, 5), ('X', 2, 4), ('Z', 0, 7), ('Z', 1, 0), ('Z', 2, 1)],
+                [('X', 0, 7), ('X', 1, 3), ('X', 2, 5), ('Z', 0, 0), ('Z', 1, 4), ('Z', 2, 2)],
+                [('X', 0, 0), ('X', 1, 6), ('X', 2, 1), ('Z', 0, 3), ('Z', 1, 7), ('Z', 2, 5)],
+            ],
+        },
+        "l8_s02": {
+            "depth_cnots": 8,
+            "ticks_per_round": 10,
+            "d_window": 22,
+            "source": 'b0_cadical_T8_sol2',
+            "tick_plan": [
+                [('X', 0, 2), ('X', 1, 1), ('X', 2, 7), ('Z', 0, 0), ('Z', 1, 6), ('Z', 2, 4)],
+                [('X', 0, 6), ('X', 1, 4), ('X', 2, 3), ('Z', 0, 1), ('Z', 1, 5), ('Z', 2, 7)],
+                [('X', 0, 5), ('X', 1, 0), ('X', 2, 4), ('Z', 0, 7), ('Z', 1, 2), ('Z', 2, 6)],
+                [('X', 0, 7), ('X', 1, 2), ('X', 2, 6), ('Z', 0, 5), ('Z', 1, 1), ('Z', 2, 3)],
+                [('X', 0, 3), ('X', 1, 7), ('X', 2, 5), ('Z', 0, 2), ('Z', 1, 4), ('Z', 2, 0)],
+                [('X', 0, 1), ('X', 1, 5), ('X', 2, 0), ('Z', 0, 6), ('Z', 1, 3), ('Z', 2, 2)],
+                [('X', 0, 0), ('X', 1, 3), ('X', 2, 1), ('Z', 0, 4), ('Z', 1, 7), ('Z', 2, 5)],
+                [('X', 0, 4), ('X', 1, 6), ('X', 2, 2), ('Z', 0, 3), ('Z', 1, 0), ('Z', 2, 1)],
+            ],
+        },
+    },
+}
+
+
+def list_named_uhr_schedules(code_name: str) -> list[str]:
+    """Return sorted named schedule identifiers registered for `code_name`."""
+    key = str(code_name).upper()
+    if key not in NAMED_UHR_SCHEDULES:
+        return []
+    return sorted(NAMED_UHR_SCHEDULES[key].keys())
+
+
+def get_named_uhr_schedule(code_name: str, schedule_name: str) -> dict[str, Any]:
+    """Return a deep copy of a registered named UHR schedule (`code_name`, `schedule_name`)."""
+    code_key = str(code_name).upper()
+    if code_key not in NAMED_UHR_SCHEDULES:
+        raise KeyError(f"No named schedules registered for code {code_name!r}")
+    table = NAMED_UHR_SCHEDULES[code_key]
+    if schedule_name not in table:
+        raise KeyError(
+            f"Unknown schedule {schedule_name!r} for {code_key}; available={sorted(table.keys())}"
+        )
+    entry = table[schedule_name]
+    return {
+        "code_name": code_key,
+        "schedule_name": str(schedule_name),
+        "depth_cnots": int(entry["depth_cnots"]),
+        "ticks_per_round": int(entry["ticks_per_round"]),
+        "d_window": int(entry["d_window"]),
+        "source": str(entry["source"]),
+        "tick_plan": [[tuple(op) for op in tk] for tk in entry["tick_plan"]],
+    }
+
 def _bit_positions(mask: int) -> list[int]:
     out: list[int] = []
     cur = int(mask)

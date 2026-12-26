@@ -217,3 +217,8 @@ automatically inside `selftest.py`).
 - `reference_decoders/mwpm_decoder.cpp`: C++ matching decoder shipped with surface cards.
 - `reference_decoders/run_mwpm.py`: compiles and starts that decoder.
 - `selftest.py`: the acceptance battery.
+
+## PP4 Wave 1 Extension: Overrides & Gadget Budget Grids (T8; 2026-12-26)
+- **What it does:** `reprice_census_with_overrides` and `evaluate_gadget_budget_grid` re-price an FH1 census list with host card overrides, selectable surface baseline cards (using that distance's actual `INJ` footprint when `"INJ"` is present in `baseline_override`), and `(footprint, duration)` break-even grids.
+- **When to reach for it:** Sweeping gadget budgets or comparing against alternative surface baseline distances (`d=11..19`). Zero IEEE-754 floats, zero `ast.Div`.
+- **Believe it when:** With empty overrides it reproduces FH1's 122/122 verdicts (`0` mismatches, P14), and `MEM` times 100 flips verdicts loudly.

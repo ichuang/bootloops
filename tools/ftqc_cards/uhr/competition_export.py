@@ -17,6 +17,8 @@ Decoder metadata strictly uses `decoders/run_telescope.py` and
 
 from __future__ import annotations
 
+from fractions import Fraction
+
 import argparse
 from collections.abc import Iterable, Sequence
 import hashlib
@@ -48,6 +50,11 @@ CARD_SCHEMA = "uhr-ftqc-card-v1"
 INTERFACE_SCHEMA = "uhr-ftqc-interface-v1"
 PARTIES = ("A", "B")
 FREE_CONTRACT_ID = "free"
+SD_I10_CONTRACT_ID = "free/sd-i10/p=1e-3/latency=10"
+CONTRACT_IDLE_RATIOS: dict[str, Fraction] = {
+    FREE_CONTRACT_ID: Fraction(1, 1),
+    SD_I10_CONTRACT_ID: Fraction(1, 10),
+}
 
 DEFAULT_DECODER_COMMAND = ["python3", "decoders/run_telescope.py"]
 DEFAULT_DECODER_SOURCE_FILES = [
@@ -1675,10 +1682,11 @@ def export_uhr_component_card(
     allow_placeholder_decoder: bool = False,
     joint_low_weight_basis: bool = True,
     round_layers_override: Sequence[Sequence[tuple[str, int, int]]] | None = None,
+    schedule_name: str | None = None,
 ) -> dict[str, Any]:
     """Export a strict competition v2 component card (`MEM`, `IO`, `PPM_IN`, optional `PPM_X`, no `INJ`)."""
-    if contract != FREE_CONTRACT_ID:
-        raise ValueError(f"Only contract={FREE_CONTRACT_ID!r} is supported by competition_export")
+    if contract not in CONTRACT_IDLE_RATIOS:
+        raise ValueError(f"Unsupported contract={contract!r}; expected one of {sorted(CONTRACT_IDLE_RATIOS)}")
     if evidence_tier not in ("measured", "anchored"):
         raise ValueError(f"Unsupported evidence_tier={evidence_tier!r}")
 
@@ -1715,7 +1723,27 @@ def export_uhr_component_card(
         cdir, decoder_src_dir, allow_placeholder_decoder=allow_placeholder_decoder
     )
 
-    if loaded["roster"].get("family") == "bb":
+    if schedule_name is not None and round_layers_override is not None:
+        raise ValueError("Specify at most one of schedule_name or round_layers_override")
+    if schedule_name is not None:
+        from .schedules import get_named_uhr_schedule
+        from ftqc_decoders.interleaved_schedules import build_interleaved_pp_round_layers
+        _ns = get_named_uhr_schedule(code_name, schedule_name)
+        if d_window is None:
+            d_win = int(_ns["d_window"])
+            if r_merge is None:
+                eff_r_merge = d_win
+            if ppm_in_m_layers is None:
+                eff_ppm_in_m = d_win
+            if ppm_x_m_layers is None:
+                eff_ppm_x_m = d_win
+        _built = build_interleaved_pp_round_layers(code, _ns["tick_plan"], verify=True)
+        sched = {
+            "round_layers": _built["round_layers"],
+            "source": f"{schedule_name}:{_ns['source']}",
+            "ticks_per_round": len(_built["round_layers"]) + 2,
+        }
+    elif loaded["roster"].get("family") == "bb":
         sched = schedule_css_round(code, interleave=interleave)
     elif loaded["roster"].get("family") == "rotated_surface" and interleave:
         from .schedules import surface_round_layers
@@ -3153,6 +3181,458 @@ def export_uhr_surface_multislot_interface_card(
 # CLI
 # ---------------------------------------------------------------------------
 
+
+
+# ---------------------------------------------------------------------------
+# T2: Contract-parameterized Stim noise injection & sparse-v1 DEM export
+# ---------------------------------------------------------------------------
+
+_DEFAULT_ONE_Q_GATES = frozenset({
+    "H", "S", "S_DAG", "X", "Y", "Z", "H_XY", "H_YZ", "H_XZ",
+    "SQRT_X", "SQRT_X_DAG", "SQRT_Y", "SQRT_Y_DAG",
+})
+_DEFAULT_TWO_Q_GATES = frozenset({
+    "CX", "CNOT", "CY", "CZ", "SWAP", "ISWAP", "CXSWAP",
+})
+
+
+def _fraction_to_plain_decimal_str(val: Fraction, prec: int = 80) -> str:
+    """Convert exact Fraction to plain decimal string without `ast.Div` (`/`)."""
+    from decimal import Decimal, localcontext
+    if not isinstance(val, Fraction):
+        raise TypeError(f"Expected Fraction, got {type(val).__name__}")
+    with localcontext() as ctx:
+        ctx.prec = prec
+        dec = Decimal(val.numerator).__truediv__(Decimal(val.denominator))
+    s = format(dec, "f")
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return s if s else "0"
+
+
+def apply_contract_noise_to_stim(
+    raw_stim_text: str,
+    *,
+    p_gate: Fraction = Fraction(1, 1000),
+    idle_ratio: Fraction = Fraction(1, 1),
+    one_q_gates: frozenset[str] = _DEFAULT_ONE_Q_GATES,
+    two_q_gates: frozenset[str] = _DEFAULT_TWO_Q_GATES,
+) -> tuple[str, dict[str, int]]:
+    """Expand a noiseless 3-zone competition Stim circuit with configurable idle noise.
+
+    Matches the frozen `free` contract layout exactly when `idle_ratio == Fraction(1, 1)`,
+    and supports `free/sd-i10` (`Fraction(1, 10)`) and zero-idle diagnostics (`Fraction(0, 1)`).
+    All gate/SPAM errors remain at `p_gate`; idle `DEPOLARIZE1` inside `ZONE_BODY` uses
+    `p_idle = p_gate * idle_ratio` (omitted when `p_idle == 0`).
+    """
+    if not isinstance(p_gate, Fraction) or not (Fraction(0) <= p_gate <= Fraction(1)):
+        raise ValueError(f"p_gate must be Fraction in [0,1], got {p_gate!r}")
+    if not isinstance(idle_ratio, Fraction) or not (Fraction(0) <= idle_ratio <= Fraction(1)):
+        raise ValueError(f"idle_ratio must be Fraction in [0,1], got {idle_ratio!r}")
+    p_idle = p_gate * idle_ratio
+    pg_s = _fraction_to_plain_decimal_str(p_gate)
+    pi_s = _fraction_to_plain_decimal_str(p_idle)
+
+    enc_ticks: list[list[tuple[str, list[int]]]] = []
+    body_ticks: list[list[tuple[str, list[int]]]] = []
+    ro_ops: list[tuple[str, list[int]]] = []
+    dets_rec: list[list[int]] = []
+    obs_rec: list[tuple[int, list[int]]] = []
+    zone = ""
+    cur: list[tuple[str, list[int]]] = []
+    body_qs_set: set[int] = set()
+    n_meas = 0
+
+    for raw_ln in raw_stim_text.splitlines():
+        ln = raw_ln.strip()
+        if not ln or ln.startswith("#"):
+            continue
+        if ln == "ZONE_ENCODE":
+            zone = "encode"
+            cur = []
+            continue
+        if ln == "ZONE_BODY":
+            if zone == "encode" and cur:
+                enc_ticks.append(cur)
+            zone = "body"
+            cur = []
+            continue
+        if ln in ("INSTANCE_START", "INSTANCE_END"):
+            continue
+        if ln == "ZONE_READOUT":
+            if zone == "body" and cur:
+                body_ticks.append(cur)
+            zone = "readout"
+            cur = []
+            continue
+        if ln == "TICK":
+            if zone == "encode":
+                enc_ticks.append(cur)
+            elif zone == "body":
+                body_ticks.append(cur)
+            cur = []
+            continue
+        if ln.startswith("DETECTOR"):
+            toks = ln.split()
+            recs = [int(t[4:-1]) for t in toks if t.startswith("rec[") and t.endswith("]")]
+            dets_rec.append(recs)
+            continue
+        if ln.startswith("OBSERVABLE_INCLUDE("):
+            oid = int(ln.split("(", 1)[1].split(")", 1)[0])
+            toks = ln.split()
+            recs = [int(t[4:-1]) for t in toks if t.startswith("rec[") and t.endswith("]")]
+            obs_rec.append((oid, recs))
+            continue
+        toks = ln.split()
+        op = toks[0]
+        if op in ("DEPOLARIZE1", "DEPOLARIZE2", "X_ERROR", "Y_ERROR", "Z_ERROR") or "(" in op:
+            raise ValueError(f"Entrant noise op forbidden in raw Stim input: {ln!r}")
+        qargs = [int(x) for x in toks[1:]]
+        if op in ("M", "MX", "MZ"):
+            n_meas += len(qargs)
+        if zone == "encode":
+            cur.append((op, qargs))
+        elif zone == "body":
+            cur.append((op, qargs))
+            body_qs_set.update(qargs)
+        elif zone == "readout":
+            ro_ops.append((op, qargs))
+        else:
+            raise ValueError(f"Instruction outside 3-zone headers: {ln!r}")
+
+    body_qs = sorted(body_qs_set)
+    lines: list[str] = []
+    n_idle_locs = 0
+    n_2q_gates = 0
+    n_1q_gates = 0
+    n_spam_ops = 0
+    n_body_ticks = 0
+
+    for tick_ops in enc_ticks:
+        for op, qargs in tick_ops:
+            lines.append(f"{op} " + " ".join(str(q) for q in qargs))
+    for tick_ops in body_ticks:
+        n_body_ticks += 1
+        touched: set[int] = set()
+        for op, qargs in tick_ops:
+            touched.update(qargs)
+            ql = " ".join(str(q) for q in qargs)
+            if op == "R":
+                n_spam_ops += len(qargs)
+                lines.append(f"R {ql}")
+                if p_gate > 0:
+                    lines.append(f"X_ERROR({pg_s}) {ql}")
+            elif op == "RX":
+                n_spam_ops += len(qargs)
+                lines.append(f"RX {ql}")
+                if p_gate > 0:
+                    lines.append(f"Z_ERROR({pg_s}) {ql}")
+            elif op in one_q_gates:
+                n_1q_gates += len(qargs)
+                lines.append(f"{op} {ql}")
+                if p_gate > 0:
+                    lines.append(f"DEPOLARIZE1({pg_s}) {ql}")
+            elif op in two_q_gates:
+                n_2q_gates += len(qargs) // 2
+                lines.append(f"{op} {ql}")
+                if p_gate > 0:
+                    lines.append(f"DEPOLARIZE2({pg_s}) {ql}")
+            elif op == "M":
+                n_spam_ops += len(qargs)
+                if p_gate > 0:
+                    lines.append(f"X_ERROR({pg_s}) {ql}")
+                lines.append(f"M {ql}")
+            elif op == "MX":
+                n_spam_ops += len(qargs)
+                if p_gate > 0:
+                    lines.append(f"Z_ERROR({pg_s}) {ql}")
+                lines.append(f"MX {ql}")
+            else:
+                lines.append(f"{op} {ql}")
+        idle = [q for q in body_qs if q not in touched]
+        if idle:
+            n_idle_locs += len(idle)
+            if p_idle > 0:
+                lines.append(f"DEPOLARIZE1({pi_s}) " + " ".join(str(q) for q in idle))
+        lines.append("TICK")
+    for op, qargs in ro_ops:
+        lines.append(f"{op} " + " ".join(str(q) for q in qargs))
+    for recs in dets_rec:
+        tgts = [f"rec[{idx if idx < 0 else idx - n_meas}]" for idx in recs]
+        if tgts:
+            lines.append("DETECTOR " + " ".join(tgts))
+    for oid, recs in obs_rec:
+        tgts = [f"rec[{idx if idx < 0 else idx - n_meas}]" for idx in recs]
+        if tgts:
+            lines.append(f"OBSERVABLE_INCLUDE({oid}) " + " ".join(tgts))
+    text = "\n".join(lines) + "\n"
+    stats = {
+        "n_body_ticks": n_body_ticks,
+        "n_body_qubits": len(body_qs),
+        "n_idle_locs": n_idle_locs,
+        "n_2q_gates": n_2q_gates,
+        "n_1q_gates": n_1q_gates,
+        "n_spam_ops": n_spam_ops,
+        "p_gate": pg_s,
+        "idle_ratio": f"{idle_ratio.numerator}/{idle_ratio.denominator}",
+        "p_idle": pi_s,
+    }
+    return text, stats
+
+
+def write_sparse_v1_dem_json(circ: Any, out_path: str | Path) -> dict[str, Any]:
+    """Export Stim circuit detector error model into merged `sparse-v1` JSON (zero IEEE floats)."""
+    from decimal import Decimal
+    dem = circ.detector_error_model(decompose_errors=False, allow_gauge_detectors=False)
+    merged: dict[tuple[tuple[int, ...], int], Decimal] = {}
+    max_deg = 0
+    one = Decimal(1)
+    half = Decimal("0.5")
+    cap = Decimal("0.499999999999999999")
+    for inst in dem.flattened():
+        if inst.type != "error":
+            continue
+        p = Decimal(str(inst.args_copy()[0]))
+        if p <= 0:
+            continue
+        seen: set[int] = set()
+        om = 0
+        for tgt in inst.targets_copy():
+            if tgt.is_relative_detector_id():
+                d = int(tgt.val)
+                if d in seen:
+                    seen.remove(d)
+                else:
+                    seen.add(d)
+            elif tgt.is_logical_observable_id():
+                om ^= 1 << int(tgt.val)
+        dt = tuple(sorted(seen))
+        if not dt and om == 0:
+            continue
+        if len(dt) > max_deg:
+            max_deg = len(dt)
+        k = (dt, om)
+        if k in merged:
+            q = merged[k]
+            merged[k] = q * (one - p) + p * (one - q)
+        else:
+            merged[k] = p
+    mechs: list[list[Any]] = []
+    for (dt, om), p in sorted(merged.items()):
+        if p <= 0:
+            continue
+        if p >= half:
+            p = cap
+        mechs.append([format(p, "f"), list(dt), int(om)])
+    op = Path(out_path)
+    op.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "format": "sparse-v1",
+        "syndrome_format": "sparse-lines",
+        "num_detectors": int(circ.num_detectors),
+        "num_observables": int(circ.num_observables),
+        "n_mechs": len(mechs),
+        "max_det_deg": int(max_deg),
+        "mechanisms": mechs,
+    }
+    op.write_text(json.dumps(payload, separators=(",", ":")) + "\n", encoding="utf-8")
+    return {
+        "path": str(op),
+        "sha256": file_sha256(op),
+        "n_det": int(circ.num_detectors),
+        "n_obs": int(circ.num_observables),
+        "n_mechs": len(mechs),
+        "max_det_deg": int(max_deg),
+        "bytes": int(op.stat().st_size),
+    }
+
+
+# ---------------------------------------------------------------------------
+# T7: Control P17 export checks (local final detectors + non-redundant obs)
+# ---------------------------------------------------------------------------
+
+_P17_NOISE_OPS = ("DEPOLARIZE1", "DEPOLARIZE2", "X_ERROR", "Y_ERROR", "Z_ERROR")
+
+
+def _int_median(vals: Sequence[int]) -> int:
+    s = sorted(int(v) for v in vals)
+    if not s:
+        return 0
+    m = len(s) // 2
+    if len(s) % 2 == 1:
+        return s[m]
+    return (s[m - 1] + s[m]) // 2
+
+
+def faults_per_detector(circuit: Any) -> list[int]:
+    """Return count of distinct DEM error mechanisms touching each detector."""
+    from collections import Counter
+    cnt: Counter[int] = Counter()
+    for inst in circuit.detector_error_model(decompose_errors=False, allow_gauge_detectors=False).flattened():
+        if inst.type == "error":
+            cnt.update(t.val for t in inst.targets_copy() if t.is_relative_detector_id())
+    return [int(cnt[k]) for k in range(int(circuit.num_detectors))]
+
+
+def check_final_detectors_local(
+    circuit: Any,
+    n_final: int,
+    *,
+    max_final_median: int = 80,
+) -> dict[str, Any]:
+    """Reject circuits whose final `n_final` detectors touch too many DEM mechanisms."""
+    fpd = faults_per_detector(circuit)
+    if n_final <= 0 or n_final > len(fpd):
+        return {"pass": False, "reason": f"bad n_final={n_final} for {len(fpd)} dets"}
+    med_all = _int_median(fpd)
+    med_fin = _int_median(fpd[-n_final:])
+    max_fin = max(fpd[-n_final:])
+    ok = med_fin <= max_final_median
+    return {
+        "n_detectors": int(circuit.num_detectors),
+        "n_final": int(n_final),
+        "median_all_faults_per_det": med_all,
+        "median_final_faults_per_det": med_fin,
+        "max_final_faults_per_det": max_fin,
+        "threshold_max_final_median": int(max_final_median),
+        "pass": bool(ok),
+    }
+
+
+def check_observable_independence(
+    stim_text: str,
+    basis: str,
+    flips_supp: Sequence[Sequence[int]],
+    expected_obs: int,
+    *,
+    cut_line_idx: int | None = None,
+) -> dict[str, Any]:
+    """Verify via noiseless GF(2) rank that declared observables are independent and match `expected_obs`."""
+    import stim
+    lines = [
+        x for x in stim_text.splitlines()
+        if x.strip() and x.split("(")[0].split(" ")[0] not in _P17_NOISE_OPS
+    ]
+    if cut_line_idx is None:
+        gate = next(k for k, x in enumerate(lines) if x.startswith(("CX", "CZ")))
+        cut = next(k for k, x in enumerate(lines) if k > gate and x.split(" ")[0] in ("R", "RX", "RZ"))
+    else:
+        cut = int(cut_line_idx)
+    err = "Z_ERROR(1) " if basis.upper() == "X" else "X_ERROR(1) "
+    responses = []
+    for supp in flips_supp:
+        if not supp:
+            continue
+        c = stim.Circuit("\n".join(lines[:cut] + [err + " ".join(str(q) for q in supp)] + lines[cut:]))
+        dets, obs = c.compile_detector_sampler(seed=0).sample(2, separate_observables=True)
+        if dets.any():
+            return {"pass": False, "reason": "logical flip fired detector(s)"}
+        if not (obs == obs[0]).all():
+            return {"pass": False, "reason": "nondeterministic observable under noiseless flip"}
+        responses.append(obs[0])
+    n_obs = int(len(responses[0])) if responses else 0
+    pivots: dict[int, tuple[int, int]] = {}
+    redundant: list[list[int]] = []
+    for i in range(n_obs):
+        v = sum(int(r[i]) << j for j, r in enumerate(responses))
+        combo = 1 << i
+        while v:
+            b = v.bit_length() - 1
+            if b not in pivots:
+                pivots[b] = (v, combo)
+                break
+            v ^= pivots[b][0]
+            combo ^= pivots[b][1]
+        else:
+            redundant.append([k for k in range(n_obs) if (combo >> k) & 1])
+    indep = len(pivots)
+    ok = (n_obs == int(expected_obs) and indep == int(expected_obs) and len(redundant) == 0)
+    return {
+        "n_observables": n_obs,
+        "n_independent": indep,
+        "expected_obs": int(expected_obs),
+        "n_redundant_combos": len(redundant),
+        "sample_redundant": redundant[:3],
+        "pass": bool(ok),
+    }
+
+
+def _corrupt_nonlocal_final_detectors(stim_text: str, n_final: int) -> str:
+    lines = stim_text.splitlines()
+    det_idxs = [k for k, ln in enumerate(lines) if ln.startswith("DETECTOR")][-n_final:]
+    for k in det_idxs:
+        toks = lines[k].split()
+        recs = [t for t in toks if t.startswith("rec[")]
+        if len(recs) >= 2:
+            head = [t for t in toks if not t.startswith("rec[")]
+            lines[k] = " ".join(head + recs[:-1])
+    return "\n".join(lines) + "\n"
+
+
+def _corrupt_redundant_observable(stim_text: str) -> str:
+    lines = stim_text.splitlines()
+    obs_lines = [ln for ln in lines if ln.startswith("OBSERVABLE_INCLUDE")]
+    if len(obs_lines) < 2:
+        raise ValueError("Need >= 2 observables for P17b corruption")
+    new_oid = len(obs_lines)
+    r0 = [t for t in obs_lines[0].split() if t.startswith("rec[")]
+    r1 = [t for t in obs_lines[1].split() if t.startswith("rec[")]
+    s = set(r0) ^ set(r1)
+    lines.append(f"OBSERVABLE_INCLUDE({new_oid}) " + " ".join(sorted(s)))
+    return "\n".join(lines) + "\n"
+
+
+def audit_circuit_export_p17(
+    stim_text: str,
+    *,
+    basis: str,
+    n_final: int,
+    flips_supp: Sequence[Sequence[int]],
+    expected_obs: int,
+    max_final_median: int = 80,
+    cut_line_idx: int | None = None,
+    run_neg_controls: bool = True,
+) -> dict[str, Any]:
+    """Run T7 / Control P17 checks on a Stim circuit (plus P17a/P17b negative controls)."""
+    import stim
+    circ = stim.Circuit(stim_text)
+    c1 = check_final_detectors_local(circ, n_final, max_final_median=max_final_median)
+    c2 = check_observable_independence(stim_text, basis, flips_supp, expected_obs, cut_line_idx=cut_line_idx)
+    res: dict[str, Any] = {
+        "check_final_detectors": c1,
+        "check_observable_independence": c2,
+        "clean_pass": bool(c1["pass"] and c2["pass"]),
+    }
+    if run_neg_controls:
+        bad_a_txt = _corrupt_nonlocal_final_detectors(stim_text, n_final)
+        p17a_caught = False
+        p17a_reason = ""
+        try:
+            bad_a_circ = stim.Circuit(bad_a_txt)
+            ca = check_final_detectors_local(bad_a_circ, n_final, max_final_median=max_final_median)
+            if not ca["pass"]:
+                p17a_caught = True
+                p17a_reason = f"median_final_jumped_to_{ca['median_final_faults_per_det']}"
+        except Exception as exc:
+            p17a_caught = True
+            p17a_reason = f"nondeterministic_raised:{type(exc).__name__}"
+        bad_b_txt = _corrupt_redundant_observable(stim_text)
+        cb = check_observable_independence(bad_b_txt, basis, flips_supp, expected_obs, cut_line_idx=cut_line_idx)
+        p17b_caught = (not cb["pass"]) and (int(cb.get("n_redundant_combos", 0)) >= 1)
+        res["neg_p17a_omitted_last_round"] = {"caught": bool(p17a_caught), "reason": p17a_reason}
+        res["neg_p17b_redundant_obs"] = {"caught": bool(p17b_caught), "n_redundant": int(cb.get("n_redundant_combos", 0))}
+        res["pass"] = bool(res["clean_pass"] and p17a_caught and p17b_caught)
+    else:
+        res["pass"] = bool(res["clean_pass"])
+    return res
+
+
+def assert_circuit_export_p17(stim_text: str, **kwargs: Any) -> dict[str, Any]:
+    """Loudly raise `ValueError` if any T7 / Control P17 check fails."""
+    res = audit_circuit_export_p17(stim_text, **kwargs)
+    if not res["pass"]:
+        raise ValueError(f"T7 / Control P17 export check failed: {json.dumps(res, sort_keys=True)}")
+    return res
 
 def _build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(

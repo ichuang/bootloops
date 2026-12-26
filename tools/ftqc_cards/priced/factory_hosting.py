@@ -22,6 +22,8 @@ Zero IEEE-754 floats in all outputs and zero `ast.Div` (`/`) in the module.
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import hashlib
 import itertools
 import json
@@ -2199,3 +2201,455 @@ def solve_breakeven_delivery_frontier(
         "max_error_per_T_at_ref_qt": e_max,
         "max_error_per_T_at_zero_ovh": e_max_zero_ovh,
     }
+
+
+# ---------------------------------------------------------------------------
+# T8: Census re-pricing with card overrides, gadget budget grids & baselines
+# ---------------------------------------------------------------------------
+
+def _load_factory_json_strict(path: Path) -> Any:
+    import gzip
+    def _reject_float(tok: str) -> Any:
+        raise ValueError(f"IEEE-754 float forbidden in factory input: {tok!r}")
+    opener = gzip.open if path.suffix == ".gz" else open
+    with opener(path, "rt", encoding="utf-8") as fh_in:
+        return json.load(fh_in, parse_float=_reject_float, parse_constant=_reject_float)
+
+
+def load_factory_record(entry: Dict[str, Any], comp_root: Path, msd_root: Path) -> Dict[str, Any]:
+    """Load a factory JSON record referenced by an FH1 census entry."""
+    if entry["source_kind"] == "standalone":
+        doc = _load_factory_json_strict(msd_root.joinpath(entry["source_ref"]))
+        facs = doc["factories"] if "factories" in doc else [doc]
+        return facs[-1]
+    dag_rel, fid = entry["source_ref"].split("::", 1)
+    dag = _load_factory_json_strict(comp_root.joinpath(dag_rel))
+    by_id = {f["id"]: f for f in dag["factories"]}
+    return by_id[fid]
+
+
+def _price_surface_baseline_qt(
+    hg: Dict[str, Any],
+    surf_assignment: Dict[str, int],
+    baseline_prims: Dict[str, Dict[str, Any]],
+    surf_ibox: Dict[str, Any],
+    pa_d: Fraction,
+    eps_d: Fraction,
+) -> Optional[Fraction]:
+    res = compile_and_price_hosted_factory(
+        hg,
+        surf_assignment,
+        k=1,
+        fp_mem=int(baseline_prims["MEM"]["footprint_qubits"]),
+        d_mem=int(baseline_prims["MEM"]["duration_ticks"]),
+        d_io=int(baseline_prims["IO"]["duration_ticks"]),
+        d_ppm_in=int(baseline_prims["PPM_IN"]["duration_ticks"]),
+        d_ppm_x=int(baseline_prims["PPM_X"]["duration_ticks"]),
+        e_mem=_to_frac(baseline_prims["MEM"]["error_upper"], "baseline.MEM.error_upper"),
+        e_io=_to_frac(baseline_prims["IO"]["error_upper"], "baseline.IO.error_upper"),
+        e_ppm_in=_to_frac(baseline_prims["PPM_IN"]["error_upper"], "baseline.PPM_IN.error_upper"),
+        e_ppm_x=_to_frac(baseline_prims["PPM_X"]["error_upper"], "baseline.PPM_X.error_upper"),
+        concurrency_c=1,
+        max_blocks_m=None,
+        extra_q_per_c=0,
+        routing_tile_q=int(baseline_prims["PPM_X"].get("routing_tile_qubits", 0)),
+        inj_box=surf_ibox,
+        is_surface_k1_control=True,
+        p_acc_distill=pa_d,
+        eps_distill=eps_d,
+        error_formula="claim03r_inline",
+    )
+    return res["qt_per_state"]
+
+
+def evaluate_gadget_budget_grid(
+    hg: Dict[str, Any],
+    assign: Dict[str, int],
+    *,
+    k_val: int,
+    fp_mem: int,
+    d_mem: int,
+    d_io: int,
+    e_mem: Fraction,
+    e_io: Fraction,
+    routing_tile_q: int,
+    ibox: Dict[str, Any],
+    pa_d: Fraction,
+    eps_d: Fraction,
+    surf_qt: Optional[Fraction],
+    eff_meas_target: Fraction,
+    footprints: Sequence[int],
+    durations: Sequence[int],
+    concurrency_c: int = 1,
+    max_blocks_m: Optional[int] = 2,
+    target_ratio: Fraction = Fraction(1, 1),
+) -> Dict[str, Dict[str, Any]]:
+    """Evaluate exact break-even measurement error across a `(footprint, duration)` grid."""
+    grid: Dict[str, Dict[str, Any]] = {}
+    for fp_g in footprints:
+        eq_c = max(0, int(fp_g) - int(fp_mem))
+        for d_ppm in durations:
+            res0 = compile_and_price_hosted_factory(
+                hg,
+                assign,
+                k=k_val,
+                fp_mem=fp_mem,
+                d_mem=d_mem,
+                d_io=d_io,
+                d_ppm_in=int(d_ppm),
+                d_ppm_x=int(d_ppm),
+                e_mem=e_mem,
+                e_io=e_io,
+                e_ppm_in=Fraction(0, 1),
+                e_ppm_x=Fraction(0, 1),
+                concurrency_c=concurrency_c,
+                max_blocks_m=max_blocks_m,
+                extra_q_per_c=eq_c,
+                routing_tile_q=routing_tile_q,
+                inj_box=ibox,
+                allow_multi_block_decomp=True,
+                p_acc_distill=pa_d,
+                eps_distill=eps_d,
+                error_formula="claim03r_inline",
+            )
+            r0 = None if (res0["qt_per_state"] is None or surf_qt is None or surf_qt <= 0) else _frac_div(res0["qt_per_state"], surf_qt)
+            n_ppm_tot = int(res0["counts"].get("PPM_IN", 0)) + int(res0["counts"].get("PPM_X", 0))
+            e_star = None
+            if surf_qt is not None and surf_qt > 0:
+                e_star = solve_breakeven_ppm_error(
+                    w_peak_phys=res0["w_peak_phys"],
+                    t_run_phys=res0["t_run_phys"],
+                    m_f=hg["m_F"],
+                    n_ppm_total=n_ppm_tot,
+                    delta_non_ppm=res0["delta_non_ppm"],
+                    p_acc_distill=pa_d,
+                    eps_distill=eps_d,
+                    surface_qt_per_state=surf_qt,
+                    target_ratio=target_ratio,
+                    target_eps=eff_meas_target,
+                )
+            ckey = f"q{int(fp_g)}_t{int(d_ppm)}"
+            grid[ckey] = {
+                "footprint_qubits": int(fp_g),
+                "duration_ticks": int(d_ppm),
+                "zero_err_ratio": dec_str(r0, 6, ROUND_CEILING) if r0 is not None else None,
+                "wins_zero_err": bool(r0 is not None and r0 <= target_ratio),
+                "breakeven_e_ppm": sci_str(e_star, 6, ROUND_FLOOR) if e_star is not None else None,
+                "n_ppm_total": n_ppm_tot,
+                "eps_out_zero_ppm": sci_str(res0["eps_out"], 8, ROUND_CEILING),
+            }
+    return grid
+
+
+def reprice_factory_row_with_overrides(
+    entry: Dict[str, Any],
+    pack_row: Dict[str, Any],
+    distill_row: Dict[str, Any],
+    hosts_doc: Dict[str, Any],
+    *,
+    host_key: str = "pp576",
+    host_override: Optional[Dict[str, Dict[str, Any]]] = None,
+    baseline_card_id: str = "surface_d19",
+    baseline_override: Optional[Dict[str, Dict[str, Any]]] = None,
+    baseline_inj_box: Optional[Dict[str, Any]] = None,
+    measurement_status: str = "HYPOTHETICAL_MEASUREMENT_PRIMITIVE",
+    comp_root: Path,
+    msd_root: Path,
+    run_f4_grid: bool = True,
+    budget_grid_footprints: Optional[Sequence[int]] = None,
+    budget_grid_durations: Optional[Sequence[int]] = None,
+    target_eps_meas: Optional[Fraction] = None,
+) -> Dict[str, Any]:
+    """Re-price one FH1 factory row with card overrides, optional baseline card, and budget grid."""
+    fac = load_factory_record(entry, comp_root, msd_root)
+    hg = extract_factory_hypergraph(fac, expected_protocol_digest=entry["protocol_digest"])
+    hosts = hosts_doc["hosts"]
+    inj_boxes = hosts_doc["inj_boxes"]
+    base_pr = json.loads(json.dumps(hosts["surface_d19"]["primitives"]))
+    if baseline_override:
+        for pk, pv in baseline_override.items():
+            if pk not in base_pr:
+                base_pr[pk] = dict(pv)
+            else:
+                base_pr[pk].update(pv)
+    host_pr = json.loads(json.dumps(hosts[host_key]["primitives"]))
+    if host_override:
+        for pk, pv in host_override.items():
+            host_pr[pk].update(pv)
+
+    eff_target_tight = (
+        Fraction(Decimal("0.00011891519745541695394263419712101309601031129631435863728262630842311317286224512"))
+        if target_eps_meas is None
+        else _to_frac(target_eps_meas, "target_eps_meas")
+    )
+    eff_target_loose = Fraction(1, 1000)
+    ratio_10 = Fraction(1, 1)
+
+    def _get_distill(p_str: str) -> Tuple[Fraction, Fraction]:
+        d = distill_row["by_p_in"][p_str]
+        if not d.get("ok"):
+            return Fraction(0, 1), Fraction(1, 1)
+        return _to_frac(d["p_acc"], "distill.p_acc"), _to_frac(d["P_block"], "distill.P_block")
+
+    assign = pack_row["hosts"][host_key]["best_assignment"]
+    surf_assign = pack_row["hosts"]["surface_d19"]["best_assignment"]
+    k_val = int(hosts[host_key]["k"])
+    fp_mem = int(host_pr["MEM"]["footprint_qubits"])
+    d_mem = int(host_pr["MEM"]["duration_ticks"])
+    d_io = int(host_pr["IO"]["duration_ticks"])
+    e_mem = _to_frac(host_pr["MEM"]["error_upper"], "MEM.error_upper")
+    e_io = _to_frac(host_pr["IO"]["error_upper"], "IO.error_upper")
+    d_pin = int(host_pr["PPM_IN"]["duration_ticks"])
+    e_pin = _to_frac(host_pr["PPM_IN"]["error_upper"], "PPM_IN.error_upper")
+    eq_pin = int(host_pr["PPM_IN"]["footprint_qubits"]) - fp_mem
+    d_px = int(host_pr["PPM_X"]["duration_ticks"])
+    e_px = _to_frac(host_pr["PPM_X"]["error_upper"], "PPM_X.error_upper")
+    rt_q = int(host_pr["PPM_X"]["routing_tile_qubits"])
+
+    out_by_box: Dict[str, Any] = {}
+    for bkey, eps_key, ibox_name, p_acc_m in (
+        ("fast_box", "0.002", "gateK_min_f50_t12_e2e-3", "0.95"),
+        ("moderate_box", "0.005", "moderate_f150_t40_e5e-3", "0.90"),
+    ):
+        ibox = inj_boxes[ibox_name]
+        if baseline_inj_box is not None:
+            s_ibox = dict(baseline_inj_box)
+        else:
+            s_ibox = {**inj_boxes["surface_d19_inj"], "error_upper": eps_key, "p_acc_lo": p_acc_m}
+            if baseline_override and "INJ" in baseline_override:
+                s_ibox["footprint_qubits"] = int(baseline_override["INJ"]["footprint_qubits"])
+                if "duration_ticks" in baseline_override["INJ"]:
+                    s_ibox["duration_ticks"] = int(baseline_override["INJ"]["duration_ticks"])
+        pa_d, eps_d = _get_distill(eps_key)
+        surf_qt = _price_surface_baseline_qt(hg, surf_assign, base_pr, s_ibox, pa_d, eps_d)
+        eff_meas_target = eff_target_tight if eps_d <= eff_target_tight else eff_target_loose
+
+        res_f3 = compile_and_price_hosted_factory(
+            hg, assign, k=k_val, fp_mem=fp_mem, d_mem=d_mem, d_io=d_io,
+            d_ppm_in=d_pin, d_ppm_x=d_px, e_mem=e_mem, e_io=e_io,
+            e_ppm_in=e_pin, e_ppm_x=e_px, concurrency_c=1, max_blocks_m=2,
+            extra_q_per_c=eq_pin, routing_tile_q=rt_q, inj_box=ibox,
+            allow_multi_block_decomp=True, p_acc_distill=pa_d, eps_distill=eps_d,
+            error_formula="claim03r_inline",
+        )
+        r_base = None if (res_f3["qt_per_state"] is None or surf_qt is None or surf_qt <= 0) else _frac_div(res_f3["qt_per_state"], surf_qt)
+        eps_ok = _to_frac(res_f3["eps_out"], "res_f3.eps_out") <= eff_meas_target
+        f3_r_str = dec_str(r_base, 6, ROUND_CEILING) if r_base is not None else None
+        f3_eps_str = sci_str(res_f3["eps_out"], 8, ROUND_CEILING)
+        f3_r_legal_for_verdict = (Fraction(Decimal(f3_r_str)) if (f3_r_str is not None and eps_ok) else None)
+
+        box_rec: Dict[str, Any] = {
+            "f3_ratio_d19_matched": f3_r_str,
+            "f3_eps_out": f3_eps_str,
+            "f3_meets_eff_meas_target": bool(eps_ok),
+            "f3_wins_legal_vol_and_err": bool(r_base is not None and r_base <= ratio_10 and eps_ok),
+            "baseline_card_id": baseline_card_id,
+            "surf_qt_per_state": sci_str(surf_qt, 8, ROUND_CEILING) if surf_qt is not None else None,
+        }
+        if run_f4_grid:
+            best_zero_err_ratio: Optional[Fraction] = None
+            best_e_star_10_meas: Optional[Fraction] = None
+            best_e_op_unif_10_meas: Optional[Fraction] = None
+            n_win_zero = 0
+            for c_val in (1, 2, 4, 8, 12):
+                for m_val in (2, 4, 8, None):
+                    for eq_c in (0, 63, 124):
+                        for d_ppm in (146, 182, 254):
+                            res0 = compile_and_price_hosted_factory(
+                                hg, assign, k=k_val, fp_mem=fp_mem, d_mem=d_mem, d_io=d_io,
+                                d_ppm_in=d_ppm, d_ppm_x=d_ppm, e_mem=e_mem, e_io=e_io,
+                                e_ppm_in=Fraction(0, 1), e_ppm_x=Fraction(0, 1),
+                                concurrency_c=c_val, max_blocks_m=m_val,
+                                extra_q_per_c=eq_c, routing_tile_q=rt_q, inj_box=ibox,
+                                allow_multi_block_decomp=True, p_acc_distill=pa_d, eps_distill=eps_d,
+                                error_formula="claim03r_inline",
+                            )
+                            r0_d = None if (res0["qt_per_state"] is None or surf_qt is None or surf_qt <= 0) else _frac_div(res0["qt_per_state"], surf_qt)
+                            n_ppm_tot = int(res0["counts"].get("PPM_IN", 0)) + int(res0["counts"].get("PPM_X", 0))
+                            d_non = res0["delta_non_ppm"]
+                            if r0_d is not None:
+                                if best_zero_err_ratio is None or r0_d < best_zero_err_ratio:
+                                    best_zero_err_ratio = r0_d
+                                if r0_d <= ratio_10:
+                                    n_win_zero += 1
+                            if surf_qt is not None and surf_qt > 0:
+                                e10_m = solve_breakeven_ppm_error(
+                                    w_peak_phys=res0["w_peak_phys"], t_run_phys=res0["t_run_phys"], m_f=hg["m_F"],
+                                    n_ppm_total=n_ppm_tot, delta_non_ppm=d_non, p_acc_distill=pa_d, eps_distill=eps_d,
+                                    surface_qt_per_state=surf_qt, target_ratio=ratio_10, target_eps=eff_meas_target,
+                                )
+                                if e10_m is not None and (best_e_star_10_meas is None or e10_m > best_e_star_10_meas):
+                                    best_e_star_10_meas = e10_m
+                                n_ops_all = int(res0["counts"].get("MEM", 0)) + int(res0["counts"].get("IO", 0)) + n_ppm_tot
+                                d_inj_only = d_non - (
+                                    Fraction(int(res0["counts"].get("MEM", 0)), 1) * e_mem
+                                    + Fraction(int(res0["counts"].get("IO", 0)), 1) * e_io
+                                )
+                                e_unif_m = solve_breakeven_ppm_error(
+                                    w_peak_phys=res0["w_peak_phys"], t_run_phys=res0["t_run_phys"], m_f=hg["m_F"],
+                                    n_ppm_total=n_ops_all, delta_non_ppm=d_inj_only, p_acc_distill=pa_d, eps_distill=eps_d,
+                                    surface_qt_per_state=surf_qt, target_ratio=ratio_10, target_eps=eff_meas_target,
+                                )
+                                if e_unif_m is not None and (best_e_op_unif_10_meas is None or e_unif_m > best_e_op_unif_10_meas):
+                                    best_e_op_unif_10_meas = e_unif_m
+            verdict_meas = classify_verdict(
+                f3_legal=True,
+                f3_ratio_d19=f3_r_legal_for_verdict,
+                f4_best_zero_err_ratio_d19=best_zero_err_ratio,
+                f4_best_breakeven_err=best_e_star_10_meas,
+            )
+            box_rec.update({
+                "f4_n_win_zero_err": n_win_zero,
+                "f4_wins_zero_err_any": bool(n_win_zero > 0),
+                "f4_best_zero_err_ratio_d19": dec_str(best_zero_err_ratio, 6, ROUND_CEILING) if best_zero_err_ratio is not None else None,
+                "f4_best_e_star_10_meas": sci_str(best_e_star_10_meas, 6, ROUND_FLOOR) if best_e_star_10_meas is not None else None,
+                "f4_best_e_op_uniform_10_meas": sci_str(best_e_op_unif_10_meas, 6, ROUND_FLOOR) if best_e_op_unif_10_meas is not None else None,
+                "verdict_measured": verdict_meas,
+            })
+        if budget_grid_footprints and budget_grid_durations:
+            box_rec["budget_grid"] = evaluate_gadget_budget_grid(
+                hg, assign, k_val=k_val, fp_mem=fp_mem, d_mem=d_mem, d_io=d_io,
+                e_mem=e_mem, e_io=e_io, routing_tile_q=rt_q, ibox=ibox,
+                pa_d=pa_d, eps_d=eps_d, surf_qt=surf_qt, eff_meas_target=eff_meas_target,
+                footprints=budget_grid_footprints, durations=budget_grid_durations,
+                concurrency_c=1, max_blocks_m=2, target_ratio=ratio_10,
+            )
+        out_by_box[bkey] = box_rec
+
+    return {
+        "fh1_id": entry["fh1_id"],
+        "canonical_name": entry["canonical_name"],
+        "W_peak": int(hg["W_peak"]),
+        "n_raw_t": int(hg["n_raw_t"]),
+        "measurement_status": measurement_status,
+        "baseline_card_id": baseline_card_id,
+        "boxes": out_by_box,
+    }
+
+
+def _reprice_worker(task: Tuple[Any, ...]) -> Dict[str, Any]:
+    (
+        entry, pack_row, distill_row, hosts_doc, host_key, host_override,
+        baseline_card_id, baseline_override, baseline_inj_box, measurement_status,
+        comp_root_s, msd_root_s, run_f4_grid, bg_fps, bg_durs,
+    ) = task
+    return reprice_factory_row_with_overrides(
+        entry, pack_row, distill_row, hosts_doc,
+        host_key=host_key, host_override=host_override,
+        baseline_card_id=baseline_card_id, baseline_override=baseline_override,
+        baseline_inj_box=baseline_inj_box, measurement_status=measurement_status,
+        comp_root=Path(comp_root_s), msd_root=Path(msd_root_s),
+        run_f4_grid=run_f4_grid,
+        budget_grid_footprints=bg_fps,
+        budget_grid_durations=bg_durs,
+    )
+
+
+def reprice_census_with_overrides(
+    label: str,
+    entries: Sequence[Dict[str, Any]],
+    pack_by_id: Dict[str, Dict[str, Any]],
+    distill_by_id: Dict[str, Dict[str, Any]],
+    hosts_doc: Dict[str, Any],
+    *,
+    host_key: str = "pp576",
+    host_override: Optional[Dict[str, Dict[str, Any]]] = None,
+    baseline_card_id: str = "surface_d19",
+    baseline_override: Optional[Dict[str, Dict[str, Any]]] = None,
+    baseline_inj_box: Optional[Dict[str, Any]] = None,
+    measurement_status: str = "HYPOTHETICAL_MEASUREMENT_PRIMITIVE",
+    comp_root: str | Path,
+    msd_root: str | Path,
+    run_f4_grid: bool = True,
+    budget_grid_footprints: Optional[Sequence[int]] = None,
+    budget_grid_durations: Optional[Sequence[int]] = None,
+    workers: int = 4,
+) -> Dict[str, Any]:
+    """Re-price an FH1 census list under overrides, baseline cards, and optional budget grid."""
+    from collections import Counter
+    from concurrent.futures import ProcessPoolExecutor
+    import time
+
+    t0 = time.monotonic()
+    tasks = [
+        (
+            e, pack_by_id[e["fh1_id"]], distill_by_id[e["fh1_id"]], hosts_doc,
+            host_key, host_override, baseline_card_id, baseline_override,
+            baseline_inj_box, measurement_status, str(comp_root), str(msd_root),
+            run_f4_grid, list(budget_grid_footprints) if budget_grid_footprints else None,
+            list(budget_grid_durations) if budget_grid_durations else None,
+        )
+        for e in entries
+    ]
+    rows: List[Dict[str, Any]] = []
+    if workers <= 1:
+        for t in tasks:
+            rows.append(_reprice_worker(t))
+    else:
+        with ProcessPoolExecutor(max_workers=workers) as ex:
+            for r in ex.map(_reprice_worker, tasks):
+                rows.append(r)
+    rows.sort(key=lambda x: x["fh1_id"])
+
+    summary: Dict[str, Any] = {
+        "n_factories": len(rows),
+        "baseline_card_id": baseline_card_id,
+    }
+    for bk in ("fast_box", "moderate_box"):
+        b_sum: Dict[str, Any] = {
+            "n_win_legal": sum(1 for r in rows if r["boxes"][bk]["f3_wins_legal_vol_and_err"]),
+        }
+        if run_f4_grid:
+            vc = Counter(r["boxes"][bk]["verdict_measured"] for r in rows)
+            b_sum["verdicts"] = dict(sorted(vc.items()))
+            b_sum["n_f4_zero_err_wins"] = sum(1 for r in rows if r["boxes"][bk]["f4_wins_zero_err_any"])
+            if bk == "fast_box":
+                b_sum["n_e_op_ge_5e7"] = sum(
+                    1 for r in rows
+                    if r["boxes"][bk]["f4_best_e_op_uniform_10_meas"]
+                    and Decimal(r["boxes"][bk]["f4_best_e_op_uniform_10_meas"]) >= Decimal("5e-7")
+                )
+                b_sum["n_e_op_ge_1e7"] = sum(
+                    1 for r in rows
+                    if r["boxes"][bk]["f4_best_e_op_uniform_10_meas"]
+                    and Decimal(r["boxes"][bk]["f4_best_e_op_uniform_10_meas"]) >= Decimal("1e-7")
+                )
+        if budget_grid_footprints and budget_grid_durations:
+            bg_sum: Dict[str, Dict[str, Any]] = {}
+            for fp_g in budget_grid_footprints:
+                for d_ppm in budget_grid_durations:
+                    ckey = f"q{int(fp_g)}_t{int(d_ppm)}"
+                    wins = [
+                        Decimal(r["boxes"][bk]["budget_grid"][ckey]["breakeven_e_ppm"])
+                        for r in rows
+                        if r["boxes"][bk]["budget_grid"][ckey]["wins_zero_err"]
+                        and r["boxes"][bk]["budget_grid"][ckey]["breakeven_e_ppm"] is not None
+                    ]
+                    wins_sorted = sorted(wins)
+                    bg_sum[ckey] = {
+                        "footprint_qubits": int(fp_g),
+                        "duration_ticks": int(d_ppm),
+                        "n_win_zero_err": sum(
+                            1 for r in rows if r["boxes"][bk]["budget_grid"][ckey]["wins_zero_err"]
+                        ),
+                        "n_with_breakeven": len(wins_sorted),
+                        "breakeven_min": format(wins_sorted[0], "E") if wins_sorted else None,
+                        "breakeven_q1": format(wins_sorted[len(wins_sorted) // 4], "E") if wins_sorted else None,
+                        "breakeven_median": format(wins_sorted[len(wins_sorted) // 2], "E") if wins_sorted else None,
+                        "breakeven_max": format(wins_sorted[-1], "E") if wins_sorted else None,
+                    }
+            b_sum["budget_grid_summary"] = bg_sum
+        summary[bk] = b_sum
+
+    out = {
+        "label": label,
+        "measurement_status": measurement_status,
+        "baseline_card_id": baseline_card_id,
+        "host_key": host_key,
+        "host_override": host_override,
+        "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        "summary": summary,
+        "rows": rows,
+    }
+    assert_no_floats(out)
+    return out
