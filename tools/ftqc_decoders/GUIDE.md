@@ -805,3 +805,7 @@ Test modules and `__init__.py` files are not listed.
 - `decoder_loss_report.py`: zero-float non-convergence, `suboptimal`, and `realization_beating` loss reporter.
 - `wave2_candidates.py`: admissible seeded/sub-MIP/LSD/check-neighborhood decoder candidates.
 - `run_wave2_decoder.py`: CLI wrapper emitting `RELAY_EXACT_V1` problems for `relay_bp_exact`.
+
+## PP4 Wave 1 Extensions: Low-Weight Probes & Gate D (T3, T4; 2026-12-26)
+- **Low-weight fault probes (T3, `low_weight_probes.py`):** Draws deterministic weight-`w` mechanism subsets from a `sparse-v1` DEM, checks exact weight-`<= w` logical collisions via DFS or Gurobi (`MIPGap=0`), and runs CLI decoders (`<exe> <dem_path>`, `s:d1,d2` / `0` stdin). **Believe it when:** `selftest_p18()` passes clean and catches the planted weight-2 logical pair.
+- **Gate D diagnosis (T4, `decoder_loss_report.py`):** `classify_gate_d_family` and `evaluate_gate_d` emit exact `IDLE_LIMITED`, `DECODER_LIMITED`, `FAULT_LIMITED`, `DISTANCE_CONTRADICTED` labels and `kill_k1_fired` with zero-float `Fraction`/integer rules.

@@ -190,3 +190,5 @@ is outside this index and outside `run_selftests.py`, and its self-test is
 Some packages keep sha-pinned records (pin ledgers, battery logs) in-tree; these are the packages' verification chain and are not meant
 to be edited — the selftests check the pins first and refuse to run on a modified
 tree.
+
+- **PP4 Wave 1 (`feat/pp576-inblock-measurement`, 2026-12-26):** T1 named `PP576` schedules (`ftqc_cards/uhr/schedules.py`), T2 configurable `idle_ratio` & `SD_I10_CONTRACT_ID` (`circuit_ir.py`, `competition_export.py`), T3 `ftqc_decoders/low_weight_probes.py`, T4 Gate D classifier (`decoder_loss_report.py`), T7 Control P17 export check (`competition_export.py`), T8 census override/budget-grid re-pricing (`ftqc_cards/priced/factory_hosting.py`), T9 `find_min_support_logical_product` (`ftqc_codes/orbit_minweight.py`). Battery: `ftqc_cards/uhr/pp4_wave1`.

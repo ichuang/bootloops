@@ -55,6 +55,7 @@ class ContractSpec:
     connectivity: str = "free"
     p: Fraction = Fraction(1, 1000)
     reaction_latency_ticks: int = 10
+    idle_ratio: Fraction = Fraction(1, 1)
 
     def __post_init__(self) -> None:
         if self.connectivity not in ("free", "grid"):
@@ -63,8 +64,16 @@ class ContractSpec:
         if not (Fraction(0) <= p_f <= Fraction(1)):
             raise CircuitSpecError("INVALID-CONTRACT", f"Noise probability out of [0,1]: {p_f}")
         object.__setattr__(self, "p", p_f)
+        ir_f = parse_exact_fraction(self.idle_ratio, "contract.idle_ratio")
+        if not (Fraction(0) <= ir_f <= Fraction(1)):
+            raise CircuitSpecError("INVALID-CONTRACT", f"idle_ratio out of [0,1]: {ir_f}")
+        object.__setattr__(self, "idle_ratio", ir_f)
         if type(self.reaction_latency_ticks) is not int or self.reaction_latency_ticks < 1:
             raise CircuitSpecError("INVALID-CONTRACT", "reaction_latency_ticks must be int >= 1")
+
+    @property
+    def p_idle(self) -> Fraction:
+        return self.p * self.idle_ratio
 
 
 @dataclass
@@ -100,6 +109,7 @@ def _validate_and_expand_tick_ops(
     p: Fraction,
     connectivity: str,
     grid_coords: dict[int, tuple[int, int]] | None,
+    idle_ratio: Fraction = Fraction(1, 1),
 ) -> tuple[list[tuple[Any, ...]], set[int], int]:
     """Validate 1-op-per-qubit-per-tick and expand contract noise in BODY."""
     if zone not in ("ENCODE", "BODY", "READOUT"):
@@ -181,12 +191,16 @@ def _validate_and_expand_tick_ops(
     if gates_1q:
         out.append(("D1", gates_1q))
     if idle_qs:
-        out.append(("D1", idle_qs))
+        out.append(("D1_IDLE", idle_qs))
 
-    # Materialize probability p onto noise ops
+    # Materialize probability p (and p_idle = p * idle_ratio) onto noise ops
+    p_idle = p * idle_ratio
     final_tick: list[tuple[Any, ...]] = []
     for item in out:
-        if item[0] in VALID_NOISE_OPS:
+        if item[0] == "D1_IDLE":
+            if p_idle > 0:
+                final_tick.append(("D1", p_idle, item[1]))
+        elif item[0] in VALID_NOISE_OPS:
             final_tick.append((item[0], p, item[1]))
         else:
             final_tick.append(item)
@@ -242,6 +256,7 @@ def compile_contract_circuit(
             contract.p,
             contract.connectivity,
             tc.grid_coords,
+            idle_ratio=contract.idle_ratio,
         )
         flat.extend(expanded)
         total_idles += n_idles

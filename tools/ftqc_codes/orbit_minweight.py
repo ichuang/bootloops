@@ -468,3 +468,192 @@ def eval_orbit_minweight_cpp(
         "orbits": orb_cert["orbits"],
         "generators": orb_cert["generators"],
     }
+
+
+def _reduce_coset_greedy_2opt(op_mask, stabs, *, seed=0, max_rounds=40):
+    """Exact GF(2) stabilizer-coset weight reduction using greedy + 2-opt swaps."""
+    import random
+    rng = random.Random(int(seed))
+    cur = int(op_mask)
+    w_cur = cur.bit_count()
+    rows = [int(r) for r in stabs if int(r)]
+    for _ in range(int(max_rounds)):
+        improved = False
+        order = list(range(len(rows)))
+        rng.shuffle(order)
+        for ri in order:
+            cand = cur ^ rows[ri]
+            wc = cand.bit_count()
+            if wc < w_cur:
+                cur, w_cur = cand, wc
+                improved = True
+        if improved:
+            continue
+        # Randomized 2-opt scan (bounded) for plateau escape
+        if len(rows) >= 2:
+            for _t in range(min(200, len(rows))):
+                i = rng.randrange(len(rows))
+                j = rng.randrange(len(rows))
+                if i == j:
+                    continue
+                cand = cur ^ rows[i] ^ rows[j]
+                wc = cand.bit_count()
+                if wc < w_cur:
+                    cur, w_cur = cand, wc
+                    improved = True
+                    break
+        if not improved:
+            break
+    return cur
+
+
+def _in_gf2_span(vec, basis_rows):
+    bm = {}
+    for r in basis_rows:
+        x = int(r)
+        while x:
+            b = x.bit_length() - 1
+            if b in bm:
+                x ^= bm[b]
+            else:
+                bm[b] = x
+                break
+    x = int(vec)
+    while x:
+        b = x.bit_length() - 1
+        if b in bm:
+            x ^= bm[b]
+        else:
+            return False
+    return True
+
+
+def find_min_support_logical_product(
+    n_qubits,
+    hx,
+    hz,
+    same_basis_bars,
+    dual_basis_bars,
+    weight,
+    *,
+    basis="Z",
+    orbit_reps=None,
+    n_trials=128,
+    max_coset_rounds=40,
+    seed=0,
+):
+    """T9: Find a smallest-support physical representative of a weight-`weight`
+    product of distinct named logical operators, with free placement among the `k` slots.
+
+    Uses overlap-guided greedy expansion from each anchor (picking the next unused logical
+    whose XOR minimizes post-stabilizer-reduction weight) plus randomized multi-start
+    candidates, then verifies stabilizer commutation, nontriviality, and exact dual pairing.
+    """
+    import random
+    k = len(same_basis_bars)
+    if k != len(dual_basis_bars):
+        raise ValueError("same_basis_bars and dual_basis_bars length mismatch")
+    w = int(weight)
+    if w < 1 or w > k:
+        raise ValueError(f"weight={w} out of [1, {k}]")
+    same_stabs = [int(r) for r in (hz if basis.upper() == "Z" else hx)]
+    opp_stabs = [int(r) for r in (hx if basis.upper() == "Z" else hz)]
+    bars = [int(v) for v in same_basis_bars]
+    duals = [int(v) for v in dual_basis_bars]
+    anchors = list(range(k)) if orbit_reps is None else [int(i) for i in orbit_reps]
+    rng = random.Random(int(seed))
+
+    # Pre-reduce individual single logicals once for fast overlap scoring
+    red_bars = [
+        _reduce_coset_greedy_2opt(b, same_stabs, seed=int(seed) + i, max_rounds=max_coset_rounds)
+        for i, b in enumerate(bars)
+    ]
+
+    candidate_combos = []
+    # 1. Overlap-guided greedy growth from each anchor (raw XOR overlap proxy, fast O(k*w))
+    for a in anchors:
+        chosen = [a]
+        cur_mask = red_bars[a]
+        chosen_set = {a}
+        while len(chosen) < w:
+            best_j = -1
+            best_wj = None
+            for j in range(k):
+                if j in chosen_set:
+                    continue
+                wj = (cur_mask ^ red_bars[j]).bit_count()
+                if best_wj is None or wj < best_wj:
+                    best_wj = wj
+                    best_j = j
+            chosen.append(best_j)
+            chosen_set.add(best_j)
+            cur_mask ^= red_bars[best_j]
+        candidate_combos.append(tuple(sorted(chosen)))
+
+    # 2. Top-k lightest individual logicals combination
+    light_order = sorted(range(k), key=lambda i: (red_bars[i].bit_count(), i))
+    candidate_combos.append(tuple(sorted(light_order[:w])))
+
+    # 3. Multi-start random combinations anchored at orbit reps + pure random among top-half lightest
+    half_pool = light_order[: max(w, k // 2)]
+    for a in anchors:
+        if w == 1:
+            candidate_combos.append((a,))
+        else:
+            rem = [i for i in range(k) if i != a]
+            candidate_combos.append(tuple(sorted([a] + rem[: w - 1])))
+            for _ in range(max(1, int(n_trials) // max(1, len(anchors)))):
+                candidate_combos.append(tuple(sorted([a] + rng.sample(rem, w - 1))))
+    for _ in range(max(16, int(n_trials) // 2)):
+        candidate_combos.append(tuple(sorted(rng.sample(half_pool, w))))
+
+    # Rank unique combos quickly by pre-reduced XOR weight and fully reduce the top contenders
+    seen_combos = set()
+    scored = []
+    for combo in candidate_combos:
+        if combo in seen_combos:
+            continue
+        seen_combos.add(combo)
+        m = 0
+        for idx in combo:
+            m ^= red_bars[idx]
+        scored.append((m.bit_count(), combo, m))
+    scored.sort(key=lambda t: (t[0], t[1]))
+    top_k = scored[: max(32, min(len(scored), int(n_trials)))]
+
+    best = None
+    for _est_w, combo, raw_op in top_k:
+        red = raw_op
+        for s_off in range(4):
+            cand = _reduce_coset_greedy_2opt(
+                raw_op, same_stabs, seed=rng.randrange(1 << 30) + s_off, max_rounds=max_coset_rounds
+            )
+            if cand.bit_count() < red.bit_count():
+                red = cand
+        if any(((red & s).bit_count() & 1) != 0 for s in opp_stabs):
+            raise AssertionError("Representative failed stabilizer commutation check")
+        if _in_gf2_span(red, same_stabs):
+            raise AssertionError("Representative collapsed into stabilizer group")
+        eff_idxs = tuple(j for j, dv in enumerate(duals) if ((red & dv).bit_count() & 1) == 1)
+        if eff_idxs != combo:
+            raise AssertionError(f"Logical index mismatch: expected {combo}, got {eff_idxs}")
+        sw = red.bit_count()
+        if best is None or sw < best["support_weight"]:
+            supp = []
+            m = red
+            while m:
+                lsb = m & -m
+                supp.append(lsb.bit_length() - 1)
+                m ^= lsb
+            best = {
+                "basis": basis.upper(),
+                "logical_weight": w,
+                "logical_indices": list(combo),
+                "support_weight": int(sw),
+                "support_qubits": supp,
+                "n_combos_searched": len(seen_combos),
+            }
+    best["n_combos_searched"] = len(seen_combos)
+    best["min_single_bar_weight"] = min(b.bit_count() for b in red_bars)
+    best["median_single_bar_weight"] = sorted(b.bit_count() for b in red_bars)[k // 2]
+    return best

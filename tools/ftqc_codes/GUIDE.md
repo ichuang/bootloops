@@ -460,3 +460,6 @@ Test modules and `__init__.py` files are not listed.
 - `symmetry.py`: structured logical bases and checks of symmetry and lift maps
 - `transversal_ccz_verify.py`: exact test that a transversal CCZ acts correctly on a code.
 - `uhr_css.py`: load the ultra-high-rate CSS codes by name or descriptor
+
+## PP4 Wave 1 Extension: Minimum-Support Logical Product (T9; 2026-12-26)
+- **`find_min_support_logical_product` (`orbit_minweight.py`):** Searches free placement of `weight` distinct logical operators (pure `Z` or pure `X`) using overlap-guided greedy expansion plus multi-start stabilizer-coset reduction, checking commutation, nontriviality, and exact dual symplectic indices. **Believe it when:** verified on `[[4,2,2]]` known answer and dual-pairing assertions pass.

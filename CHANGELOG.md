@@ -12,6 +12,18 @@
 - `tools/ftqc_magic/selftest.py`: leg `L0` treats the three new modules as sampling modules (floats allowed, no other module may import them).
 - The four example receipts of `ftqc_magic` are reissued because they bind the hash of the package sources. Only `source_sha256` changed.
 
+## Unreleased (feat/pp576-inblock-measurement (Wave 1: T1-T4, T7-T9), 2026-12-26)
+
+### Added
+- `tools/ftqc_cards/uhr/schedules.py`: `NAMED_UHR_SCHEDULES["PP576"]` (`l10_k00`, `l8_s09`, `l8_s02`), `list_named_uhr_schedules`, `get_named_uhr_schedule`; wired `schedule_name` into `export_uhr_component_card` (T1).
+- `tools/ftqc_cards/uhr/circuit_ir.py` & `competition_export.py`: `ContractSpec.idle_ratio`, `SD_I10_CONTRACT_ID`, `apply_contract_noise_to_stim`, `write_sparse_v1_dem_json` (T2).
+- `tools/ftqc_cards/uhr/competition_export.py`: Control P17 export checks (`check_final_detectors_local`, `check_observable_independence`, `audit_circuit_export_p17`, `assert_circuit_export_p17`) (T7).
+- `tools/ftqc_cards/priced/factory_hosting.py`: `load_factory_record`, `evaluate_gadget_budget_grid`, `reprice_factory_row_with_overrides`, `reprice_census_with_overrides` with selectable surface baselines, actual `INJ` footprints, and zero-float receipts (T8).
+- `tools/ftqc_decoders/low_weight_probes.py`: weight-`w` DEM fault probes with exact DFS and weight-bounded Gurobi oracle, CLI decoder runner, and P18 selftest (T3).
+- `tools/ftqc_decoders/decoder_loss_report.py`: exact Gate D family classifier (`classify_gate_d_family`, `evaluate_gate_d`, Kill K1) (T4).
+- `tools/ftqc_codes/orbit_minweight.py`: `find_min_support_logical_product` with overlap-guided greedy + randomized multi-start stabilizer-coset weight reduction (T9).
+- `tools/ftqc_cards/uhr/tests/test_pp4_wave1_tools.py` and battery `ftqc_cards/uhr/pp4_wave1`.
+
 ## Unreleased (feat/pp576-symmetric-schedule-search, 2026-12-25)
 
 ### Added
