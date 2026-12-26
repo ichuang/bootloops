@@ -75,3 +75,14 @@ class NativeTest(TestCase):
             beliefs = [rng.randrange(-1000000, 1000000) for _ in source["groups"]]
             self.assertEqual(native_transfer(os.environ["GFI_TRANSFER"], source, target, priors, beliefs),
                              regroup(source, target, priors, beliefs))
+
+    @skipUnless(os.getenv("GFI_BP"), "requires native BP")
+    def test_wire_flags_and_zero_tie(self):
+        import subprocess
+        from .frontier_native import native_bp
+        exe = os.environ["GFI_BP"]
+        for bit in (0, 1):
+            wire = f"1 1 0 0 1 1 {bit} 0 1 0\n"
+            reply = subprocess.run([exe], input=wire, text=True, capture_output=True, check=True)
+            self.assertEqual(list(map(int, reply.stdout.split())), [1-bit, 0, 0, 0])
+        self.assertEqual(native_bp(exe, [(0,)], [F(1, 2)], [0], 0)[2], (0,))
