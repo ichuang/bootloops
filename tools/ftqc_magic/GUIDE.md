@@ -381,6 +381,7 @@ Python only: no `check` kind, no receipt and no schema.
 | `transversal_multi.py` | The same for blocks with several outputs, kept one by one | `low_degree_checks`, `MultiEngine`, `side_rejection` | as above |
 | `transversal_handoff.py` | What is the error of a delivered patch that is merged onward, and does it add to that of the next stage? | `Onward`, `build_handoff`, `HandoffEngine` | as `transversal_delivery`; the next stage is a stand-in (patch memory, or a merge into a noiseless second patch) |
 | `merge_gap.py` (`merge_relay.cpp`) | How confident is the decoder about one logical outcome when a patch is merged into a qLDPC block? | `MergeDecoder(mechanisms, keep, seam, window)`, `.decode(syndromes)`, `mechanisms_of(circuit)` | no: the gap is a difference of two upper bounds; check it against an exact solver on your circuit |
+| `transversal_joint.py` | How do I sample a T source together with the merge that consumes its patch, exactly, in two stages? | `SourcePort(spec, params, p)`: `.sample`, `.detectors`, `.mechanisms`, `.residual`; `port_columns`, `realize` | needs Stim and PyMatching; the next stage must be Clifford, start from the same patch checks, and use the source's logical operators; the full label must be handed over, not (accept, class) |
 | `transversal_source_examples.py` | Small circuits to copy from | `Builder`, `css_source`, `cube_delivery`, `standard_cases` | not fault tolerant by design |
 
 **Known answers.** With ideal checks, [[15,1,3]] has block error 3.5105 × 10⁻⁸ for
