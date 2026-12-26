@@ -25,3 +25,20 @@ class DecodeTests(unittest.TestCase):
 
     def test_partition(self):
         self.assertEqual(partition([(3, 0, 1), (6, 1, 1), (8, 0, 1)]), [7, 8])
+
+
+class Pipeline(unittest.TestCase):
+    def test_linked(self):
+        from .frontier_decode import Decoder
+        cols = [(3, 1, F(1, 9)), (12, 0, F(1, 7)), (15, 1, F(1, 11))]
+        decoder = Decoder(cols, 4, 1)
+        for s in (0, 3, 12, 15):
+            for arm in ("fr_exact", "fr_plain", "fr_guided_single", "fr_guided"):
+                self.assertEqual(decoder.decode(s, arm)["label"], s & 1)
+
+    def test_fallback(self):
+        from .frontier_decode import Decoder
+        decoder = Decoder([(1, 1, F(3, 4))], 1, 1)
+        self.assertEqual(decoder.decode(1)["label"], 1)
+        with self.assertRaises(ValueError):
+            decoder.decode(0, "fr_guided")

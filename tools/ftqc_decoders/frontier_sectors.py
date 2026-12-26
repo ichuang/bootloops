@@ -71,8 +71,8 @@ def _aggregate(sector, mechanism_priors, *, quantize=False):
     return tuple(map(_quantize, values)) if quantize else values
 
 
-def _run(sector, priors, syndrome, iterations, algorithm):
-    messages, posterior, decisions = bp(sector['columns'], priors,
+def _run(sector, priors, syndrome, iterations, algorithm, engine):
+    messages, posterior, decisions = engine(sector['columns'], priors,
                                         _local_syndrome(sector, syndrome),
                                         iterations, algorithm=algorithm)
     return {'messages': messages, 'posterior': posterior, 'decisions': decisions}
@@ -92,15 +92,15 @@ def _valid(sector, syndrome, decisions):
     return tuple(actual) == _local_syndrome(sector, syndrome)
 
 
-def stage1(linked, syndrome, target=0):
+def stage1(linked, syndrome, target=0, *, engine=bp):
     """Run helper 28 and target 20 min-sum iterations; return gate result."""
     if target not in (0, 1):
         raise ValueError('target must be 0 or 1')
     a, b = linked['sectors'][target], linked['sectors'][1-target]
     priors = linked['priors']
-    helper = _run(b, _aggregate(b, priors), syndrome, 28, 'min_sum')
+    helper = _run(b, _aggregate(b, priors), syndrome, 28, 'min_sum', engine)
     updated = _transfer(b, priors, helper['posterior'])
-    target_run = _run(a, _aggregate(a, updated, quantize=True), syndrome, 20, 'min_sum')
+    target_run = _run(a, _aggregate(a, updated, quantize=True), syndrome, 20, 'min_sum', engine)
     accepted = (_valid(a, syndrome, target_run['decisions']) and
                 all(abs(x) >= 3*SCALE//2 for x in target_run['posterior']))
     label = 0
@@ -111,18 +111,18 @@ def stage1(linked, syndrome, target=0):
             'helper': helper, 'target': target_run}
 
 
-def stage2(linked, syndrome, target=0):
+def stage2(linked, syndrome, target=0, *, engine=bp):
     """Run A→B→A SP exchange and return complemented target model and offsets."""
     if target not in (0, 1):
         raise ValueError('target must be 0 or 1')
     a, b = linked['sectors'][target], linked['sectors'][1-target]
     original = linked['priors']
-    first_a = _run(a, _aggregate(a, original), syndrome, 20, 'sp')
+    first_a = _run(a, _aggregate(a, original), syndrome, 20, 'sp', engine)
     into_b = _transfer(a, original, first_a['posterior'])
-    run_b = _run(b, _aggregate(b, into_b, quantize=True), syndrome, 20, 'sp')
+    run_b = _run(b, _aggregate(b, into_b, quantize=True), syndrome, 20, 'sp', engine)
     into_a = _transfer(b, original, run_b['posterior'])
     a_priors = _aggregate(a, into_a, quantize=True)
-    final_a = _run(a, a_priors, syndrome, 20, 'sp')
+    final_a = _run(a, a_priors, syndrome, 20, 'sp', engine)
     det_offset = label_offset = 0
     complemented = []
     for col, label, p in zip(a['columns'], a['labels'], a_priors):

@@ -1,5 +1,7 @@
 """Bidirectional Frontier inference, retry policy and retained-mass certificates."""
 from fractions import Fraction
+from functools import partial, lru_cache
+from .frontier_native import native, native_bp
 from .frontier import _bits, _validate, deadline
 from .frontier_numeric import endpoint_fraction
 from .frontier_search import suffix, sweep
@@ -39,14 +41,15 @@ def partition(columns):
     return out
 
 
-def _guided(columns, syndrome):
+def _guided(columns, syndrome, engine):
     priors = [p for _, _, p in columns]
     if any(p > Fraction(1, 2) for p in priors):
         raise ValueError("complement high priors first")
     n = max([syndrome.bit_length()] + [h.bit_length() for h, _, _ in columns])
-    messages, _, _ = bp([tuple(_bits(h)) for h, _, _ in columns], priors,
+    messages, _, _ = engine([tuple(_bits(h)) for h, _, _ in columns], priors,
                         [(syndrome >> r) & 1 for r in range(n)], 24, damping=(17, 20))
 
+    @lru_cache(maxsize=None)
     def guide(j, mask):
         p = priors[j]
         other = sum(v for r, v in messages[j].items() if not mask & (1 << r))
@@ -89,20 +92,20 @@ def _merge(maps, bits, offset):
 
 
 def search(columns, syndrome, *, guided=False, blocks=None, offset=0, cap=8192,
-           window=13, precision=None, escalate=True):
+           window=13, precision=None, escalate=True, engine=bp, runner=sweep, attempts=2):
     """Search a single model. The caller handles fallback to original priors."""
     _validate(columns)
     if type(syndrome) is not int or syndrome < 0 or syndrome.bit_length() > 65536:
         raise ValueError("invalid syndrome")
     if guided and blocks is None:
         blocks = partition(columns)
-    guide = _guided(columns, syndrome) if guided else None
+    guide = _guided(columns, syndrome, engine) if guided else None
     orders = [deadline(columns, reverse) for reverse in (False, True)]
     tables = [suffix(columns, o, blocks if guided else None, guide) for o in orders]
     history = []
-    for attempt in range(2):
+    for attempt in range(attempts):
         while True:
-            pair = [sweep(columns, syndrome, order, table, cap=cap, window=window,
+            pair = [runner(columns, syndrome, order, table, cap=cap, window=window,
                           precision=precision) for order, table in zip(orders, tables)]
             result = _merge([row for row, _ in pair], precision, offset)
             history.append(dict(window=window, cap=cap, precision=precision,
@@ -117,3 +120,110 @@ def search(columns, syndrome, *, guided=False, blocks=None, offset=0, cap=8192,
         window = 22
     result.update(history=history, stage="sweep" if result["label"] is not None else "empty")
     return result
+
+
+def _local_model(sector, priors):
+    return [(sum(1 << d for d in rows), label, p)
+            for rows, label, p in zip(sector["columns"], sector["labels"], priors)]
+
+
+def _project(syndrome, indices):
+    return sum(((syndrome >> d) & 1) << i for i, d in enumerate(indices))
+
+
+def _complement(columns, syndrome):
+    result, offset = [], 0
+    for h, l, p in columns:
+        if p > Fraction(1, 2):
+            p = 1 - p
+            syndrome ^= h
+            offset ^= l
+        result.append((h, l, p))
+    return result, syndrome, offset
+
+
+class Decoder:
+    """Reuse a DEM and its partitions across independent shot calls."""
+
+    def __init__(self, columns, detector_count, observable_count, *, binary=None, bp_binary=None):
+        self.columns = tuple(columns)
+        _validate(self.columns)
+        if (type(detector_count) is not int or not 0 <= detector_count <= 65536
+                or type(observable_count) is not int or not 0 <= observable_count <= 64
+                or any(h.bit_length() > detector_count or l.bit_length() > observable_count
+                       for h, l, _ in self.columns)):
+            raise ValueError("invalid model dimensions")
+        self.m, self.k = detector_count, observable_count
+        self.runner = partial(native, binary) if binary else sweep
+        self.engine = partial(native_bp, bp_binary) if bp_binary else bp
+        self.models = None
+
+    def _prepare(self):
+        from .frontier_sectors import split_linked, _aggregate
+        self.linked = (split_linked(self.columns, self.m, self.k)
+                       if self.m and self.k and all(0 < p < 1 for _, _, p in self.columns) else None)
+        if self.linked is None:
+            self.models = [(None, self.columns, tuple(range(self.m)), partition(self.columns))]
+            return
+        models = []
+        for i, part in enumerate(self.linked["sectors"]):
+            if not any(part["labels"]):
+                continue
+            cols = _local_model(part, _aggregate(part, self.linked["priors"]))
+            models.append((i, cols, part["det_indices"], partition(cols)))
+        if not models:
+            raise ValueError("verified split has no observable sector")
+        self.models = models
+
+    def decode(self, syndrome, arm="fr_plain", precision=None):
+        from .frontier import exact
+        from .frontier_sectors import stage1, stage2
+        if type(syndrome) is not int or syndrome < 0 or syndrome.bit_length() > self.m:
+            raise ValueError("invalid syndrome")
+        if arm == "fr_exact":
+            masses = exact(self.columns, syndrome)
+            ranked = sorted(masses, key=lambda k: (-masses[k], k))
+            return dict(arm=arm, stage="exact", label=ranked[0] if ranked else None,
+                        totals={str(k): str(masses[k]) for k in ranked})
+        if arm not in ("fr_plain", "fr_guided_single", "fr_guided"):
+            raise ValueError("unknown Frontier arm")
+        if self.models is None:
+            self._prepare()
+        if arm == "fr_guided" and self.linked is None:
+            raise ValueError("full guidance needs a verified two-sector split")
+        results = []
+        for i, original, indices, blocks in self.models:
+            options = dict(guided=arm != "fr_plain", blocks=blocks, runner=self.runner,
+                           engine=self.engine, precision=precision)
+            if arm == "fr_guided":
+                gate = stage1(self.linked, syndrome, target=i, engine=self.engine)
+                if gate["accepted"]:
+                    results.append(dict(stage="bp", model="conditioned", label=gate["label"],
+                                        settled=None, top=[], margin=None, history=[]))
+                    continue
+                updated = stage2(self.linked, syndrome, target=i, engine=self.engine)
+                cols = _local_model(updated, updated["priors"])
+                result = search(cols, _project(updated["syndrome"], indices),
+                                offset=updated["label_offset"], **options)
+                result["model"] = "conditioned"
+                if result["label"] is not None:
+                    results.append(result)
+                    continue
+                prior_history = result["history"]
+                options.update(window=22, cap=prior_history[-1]["cap"], attempts=1)
+            else:
+                prior_history = []
+            cols, s, offset = _complement(original, _project(syndrome, indices))
+            result = search(cols, s, offset=offset, **options)
+            result["history"] = prior_history + result["history"]
+            result["model"] = "original"
+            results.append(result)
+        if len(results) == 1:
+            return dict(arm=arm, **results[0])
+        label = 0
+        for result in results:
+            if result["label"] is None:
+                label = None
+                break
+            label ^= result["label"]
+        return dict(arm=arm, stage="sectors", label=label, sectors=results)
