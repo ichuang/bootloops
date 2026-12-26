@@ -172,6 +172,7 @@ class TestTesseractHybrid(unittest.TestCase):
         self.assertIn("cfg.beam_climbing = climb;", src)
         e_ovr = {
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", ""),
             "UHR_HYBRID_UNPROJ_ALWAYS": "0",
             "UHR_HYBRID_P2_ON_LOW_CONF": "0",
             "UHR_HYBRID_MCL_ESCALATE": "0",
@@ -640,7 +641,7 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
                 if cp.returncode != 0:
                     killed, reason = True, "compile_fail"
                 else:
-                    rm = subprocess.run([str(mbin), str(dem)], input="s:\ns:0\n", capture_output=True, text=True, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "UHR_TELE_STATS": "1"}, timeout=15)
+                    rm = subprocess.run([str(mbin), str(dem)], input="s:\ns:0\n", capture_output=True, text=True, env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", ""), "UHR_TELE_STATS": "1"}, timeout=15)
                     if "hy_ts_p2=" in rm.stderr:
                         killed, reason = True, "leaked_hy_ts_p2_in_small_dem_stats"
             results.append({"mutation": mname, "killed": killed, "reason": reason})

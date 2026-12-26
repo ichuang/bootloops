@@ -805,7 +805,71 @@ Test modules and `__init__.py` files are not listed.
 - `decoder_loss_report.py`: zero-float non-convergence, `suboptimal`, and `realization_beating` loss reporter.
 - `wave2_candidates.py`: admissible seeded/sub-MIP/LSD/check-neighborhood decoder candidates.
 - `run_wave2_decoder.py`: CLI wrapper emitting `RELAY_EXACT_V1` problems for `relay_bp_exact`.
+- `accel/proofreader_cli.cpp`: host-agnostic standalone C++17 Proofreader CLI and T4 JSON tree evaluator (needs a compiler)
+- `low_weight_probes.py`: deterministic weight-`w` fault probes and collision checks (P18)
+- `tests_wave2_gate_gb.py`: wave-2 Gate GB regression checks
 
 ## PP4 Wave 1 Extensions: Low-Weight Probes & Gate D (T3, T4; 2026-12-26)
 - **Low-weight fault probes (T3, `low_weight_probes.py`):** Draws deterministic weight-`w` mechanism subsets from a `sparse-v1` DEM, checks exact weight-`<= w` logical collisions via DFS or Gurobi (`MIPGap=0`), and runs CLI decoders (`<exe> <dem_path>`, `s:d1,d2` / `0` stdin). **Believe it when:** `selftest_p18()` passes clean and catches the planted weight-2 logical pair.
 - **Gate D diagnosis (T4, `decoder_loss_report.py`):** `classify_gate_d_family` and `evaluate_gate_d` emit exact `IDLE_LIMITED`, `DECODER_LIMITED`, `FAULT_LIMITED`, `DISTANCE_CONTRADICTED` labels and `kill_k1_fired` with zero-float `Fraction`/integer rules.
+
+
+## Decoder Map & Proofreader Reference (PV2 T0/T1)
+
+### Complete Decoder Map
+
+| Decoder / Engine | Module (Language) | Arithmetic | Input | Role | Named Presets / Notes | Campaigns |
+|---|---|---|---|---|---|---|
+| `bp_osd` | `bp_osd.py` (Python) | exact Q/int | CSS / DEM | certifying | `OSD-0`, `OSD-CS` | baseline |
+| `bp_lsd` | `bp_osd.py` (Python) | exact Q/int | CSS / DEM | certifying | localized clusters | baseline |
+| `relay_bp` | `relay_bp.py` (Python) | exact int | CSS / DEM | certifying | `memory_mode="dmem"` | PP1, PV2 |
+| `relay_bp_exact` | `accel/relay_bp_exact.cpp` (C++17) | exact int (zero-float) | `RELAY_EXACT_V1` | certifying / Host #2 | bit-exact w/ `relay_bp.py`; `--proofread-arm` | PP1, PV2 (`relay_exact`, `pr_bposd_exact`) |
+| `two_stage` | `two_stage.py` (Python) | exact int | CSS / DEM | certifying | Relay-BP -> ILP/OSD | PP1, PV2 |
+| `union_find` / `belief_find` | `union_find.py` (Python) | exact int | CSS / DEM | certifying | half-edge peeling | baseline |
+| `mwpm` | `mwpm.py` (Python) | exact int | graphlike DEM | certifying | Blossom + LP dual | baseline |
+| `ssf` / `metacheck_decode` | `ssf_metacheck.py` (Python) | exact int | HGP / surgery | certifying | single-shot repair | baseline |
+| `sat_mwd` | `sat_mwd.py` (Python) | exact int | CSS / DEM | certifying | Sinz-CNF + LRAT | baseline |
+| `open_ilp` | `open_ilp.py` (Python) | exact/MILP (opt.) | CSS / DEM | external adapter | HiGHS / OR-Tools | forensics |
+| `hybrid_card_decoder` | `accel/hybrid_card_decoder.cpp` (C++17) | float/double BP + exact int arbiter | `sparse-v1` DEM | card decoder / Host #1 | Stages S0, S1, S2a, S2b, S2c, S3; presets `dmem_relay_v1`, `dmem_relay_serial`, `dmem_relay_px1` | PV1, PP1–PP3, PV2 |
+| `tesseract_core` | `accel/tesseract_core.hpp`, `accel/tesseract_core_cli.cpp` (C++17) | double A* | hypergraph DEM | card decoder | admissible pruning | PV1, PP1–PP3 |
+| `proofreader` | `proofreader.py` (Python zero-float), `accel/proofreader.hpp` (C++17 zero-float), `accel/proofreader_cli.cpp` (C++17) | exact int64 | `sparse-v1` DEM + shots + cands | verified-proposal stage (default OFF) | presets: `off`, `bposd_default`, `relay_osd_fallback`, `arb_tel`, `v3_portfolio`, `wex_paper_d`, `sf_stage1`, `g2_learned` | PV1, PP1–PP3, PV2 |
+| `external:*` | `adapters/external_decoders.py`, `adapters/sinter_bridge.py` | external | `.dem` | external adapter | Tesseract, PyMatching, ldpc, Chromobius | baseline |
+| `orbit_cluster_enum` | `accel/orbit_cluster_enum.cpp` (C++17) | exact int (zero-float) | orbit spec | accelerator | cluster bounds | PP4 |
+| Not included | Guided Frontier, neural decoders (e.g. Hu et al., Bilgin et al. NNs) | — | — | external literature | studied in PV2 `READING_NOTES/` only; not shipped | — |
+
+**Two Relay-BP Implementations:** `relay_bp.py` / `accel/relay_bp_exact.cpp` use exact integer fixed-point arithmetic (zero IEEE-754 floats), while `accel/hybrid_card_decoder.cpp` uses `float`/`double` message passing. Do not conflate them; PV2 measures both head-to-head (`relay` vs `relay_exact`).
+
+### Card-Decoder Cascade & Proofreader Hook Points
+
+```
+syndrome s -> [W1 exact MAP lookup] -> (hit) output obs
+                   | (miss)
+                   v
+           [S0 fast NMS / dmem leg 0]  <-- records iter0_wt, post_iter0 (if Proofreader ON)
+                   | (not converged or s_stop not met)
+                   v
+           [S1 DMem-Relay legs] -> [S2a UF-LSD / S2b full OSD-CS / S2c rescue] -> [S3 BnB]
+                   |
+                   v (per component, default OFF)
+           [Proofreader: ExactArbiter + triggers (unlearned / wex / int64 tree)]
+              |- Host #1: HybridCardHost (BPOSD, RELAY_OSD, V1 O-pin, V2 V-pin, VW, VAR, V3, ARB_TEL, SF, WEX, G2, ALL)
+              |- Host #2: RelayExactHost (BPOSD, RELAY_OSD, V2, SF, WEX, ALL; zero-float)
+              +- CLI: proofreader_cli / python3 -m ftqc_decoders proofread
+                   |
+                   v (strictly cheaper valid correction, or fallback-only in RELAY_OSD)
+              output obs (+ optional UHR_PROOFREAD_COST_LOG / UHR_PROOFREAD_FEATURE_LOG)
+```
+
+### Proofreader Arms
+
+`V0` (base only), `V1` (O-pin), `V2` (V-pin), `VW` (anchored Tesseract window), `BPOSD` (BP-OSD proposal + arbiter), `RELAY_OSD` (BP-OSD fallback on non-convergence WITHOUT cost comparison), `VAR` (BP-OSD + serial DMem-Relay variant), `V3` (portfolio + horizon-2 window + margin-guarded O-pin), `ARB_TEL` (Telescope + `pr_bposd`, cheaper kept; ~2.5x sequential cost, default OFF), `SF` (mechanism-flip proposer + exact repair `e_hat = t ^ e_prime`), `WEX` (weight-excess trigger), `G2` (learned generation tree), `ALL` (full portfolio).
+
+### Worked Example Model (NOT a Default)
+
+`tools/ftqc_decoders/examples/proofreader/v3_on_px1_model.json` (plus `v3_on_px1_test_vectors.json` and `accel/examples/v3_on_px1_model.hpp`) ships PV1 `v3_on_px1` (`manifest_sha256: 901ceeee...`, `seed_bases_used: [2605200]`) as a worked example ONLY (`example_only: true, is_default: false`).
+
+### Environment Variables Read by `hybrid_card_decoder.cpp` / `proofreader.hpp`
+
+- **`UHR_PROOFREAD_*`:** `UHR_PROOFREAD_ENABLE`, `UHR_PROOFREAD_FORCE_ALL`, `UHR_PROOFREAD_NO_ARBITER`, `UHR_PROOFREAD_ARM`, `UHR_PROOFREAD_K`, `UHR_PROOFREAD_HORIZON`, `UHR_PROOFREAD_VPIN_M`, `UHR_PROOFREAD_OPIN_BIT`, `UHR_PROOFREAD_OPIN_LEGS`, `UHR_PROOFREAD_VPIN_LEGS`, `UHR_PROOFREAD_WIN_DETS`, `UHR_PROOFREAD_MAX_DETS`, `UHR_PROOFREAD_WIN_BEAM`, `UHR_PROOFREAD_WIN_PQLIMIT`, `UHR_PROOFREAD_WIN_ORDERS`, `UHR_PROOFREAD_WIN_BFS`, `UHR_PROOFREAD_TRIG_MIN_CL`, `UHR_PROOFREAD_TRIG_S2A_ONLY`, `UHR_PROOFREAD_MARGIN`, `UHR_PROOFREAD_V3_OPIN_MARGIN`, `UHR_PROOFREAD_STATS`, `UHR_PROOFREAD_COST_LOG`, `UHR_PROOFREAD_FEATURE_LOG`, `UHR_PROOFREAD_MODEL_FILE`, `UHR_PROOFREAD_WITHHOLD_TEL`, `UHR_PROOFREAD_PLANT_CORR`, `UHR_PROOFREAD_DUMP_TEL_CORR`, `UHR_PROOFREAD_DUMP_BASE_CORR`, `UHR_PROOFREAD_WEX_MODE`, `UHR_PROOFREAD_WEX_TAU`, `UHR_PROOFREAD_SF_ENABLE`, `UHR_PROOFREAD_SF_POOL`, `UHR_PROOFREAD_SF_SINGLE`, `UHR_PROOFREAD_SF_PAIR`, `UHR_PROOFREAD_SF_TRIPLE`, `UHR_PROOFREAD_SF_STAGE2`, `UHR_PROOFREAD_SF_STAGE2_POOL`, `UHR_PROOFREAD_SF_QUAD_CAP`, `UHR_PROOFREAD_SF_MAX_EVALS`, `UHR_PROOFREAD_SF_RANK`. Also `UHR_DUMP_CORR_PATH` and `UHR_TEL_EXACT_COMPAT`.
+- **`UHR_TELE_*`:** `UHR_TELE_PRESET`, `UHR_TELE_SEED`, `UHR_TELE_S0_ITERS`, `UHR_TELE_BP_ITERS`, `UHR_TELE_N_LEGS`, `UHR_TELE_S_STOP`, `UHR_TELE_ALPHA`, `UHR_TELE_S0_DAMP`, `UHR_TELE_S1_DAMP`, `UHR_TELE_G0`, `UHR_TELE_GMIN`, `UHR_TELE_GMAX`, `UHR_TELE_CAP`, `UHR_TELE_OSD_CAND`, `UHR_TELE_HARD_CL`, `UHR_TELE_BNB_MAX`, `UHR_TELE_RESCUE_LEGS`, `UHR_TELE_NO_PROJ`, `UHR_TELE_NO_BNB`, `UHR_TELE_NO_RESCUE`, `UHR_TELE_NO_EARLY_S2A`, `UHR_TELE_S0_EARLY`, `UHR_TELE_DMEM`, `UHR_TELE_PAR`, `UHR_TELE_STATS`.
+- **`UHR_HYBRID_*`:** `UHR_HYBRID_DISABLE`, `UHR_HYBRID_FORCE_ALL`, `UHR_HYBRID_BEAM`, `UHR_HYBRID_PQLIMIT`, `UHR_HYBRID_ORDERS`, `UHR_HYBRID_SPARSIFY_K`, `UHR_HYBRID_MAX_DETS` (default `100000`), `UHR_HYBRID_QUANT_SCALE`, `UHR_HYBRID_ORDER_METHOD`, `UHR_HYBRID_LOG_STAGE3`, `UHR_HYBRID_UNPROJ_ALWAYS`, `UHR_HYBRID_UNPROJ_LEGS`, `UHR_HYBRID_UNPROJ_LEGS_MAX_DETS`, `UHR_HYBRID_UNPROJ_S0_LEGS`, `UHR_HYBRID_MCL_ESCALATE`, `UHR_HYBRID_MCL_ESCALATE_HI`, `UHR_HYBRID_MCL_MAX_DETS`, `UHR_HYBRID_MCL_ONLY_NONCONV`, `UHR_HYBRID_MCL_UNPROJ_ONLY`, `UHR_HYBRID_P2_PQ_THRESH`, `UHR_HYBRID_P2_PQ_THRESH_HI`, `UHR_HYBRID_P2_BEAM`, `UHR_HYBRID_P2_BEAM_CLIMBING`, `UHR_HYBRID_P2_BEAM_HI`, `UHR_HYBRID_P2_ON_LOW_CONF`, `UHR_HYBRID_P2_ORDERS`, `UHR_HYBRID_P2_ORDERS_HI`, `UHR_HYBRID_P2_PQLIMIT`, `UHR_HYBRID_P2_PQLIMIT_HI`, `UHR_HYBRID_WINDOW`, `UHR_HYBRID_WINDOW_MODE`, `UHR_HYBRID_WINDOW_TRIGGER`, `UHR_HYBRID_WINDOW_LEGS`, `UHR_HYBRID_WINDOW_CONF_LOCK`, `UHR_HYBRID_WINDOW_BEAM`, `UHR_HYBRID_WINDOW_ORDERS`, `UHR_HYBRID_WINDOW_PQLIMIT`.

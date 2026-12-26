@@ -119,9 +119,103 @@ def main(argv: list[str] | None = None) -> int:
     # 8. selftest
     sub.add_parser("selftest", help="Run the self-contained <2s cold-clone verification & mutant battery")
 
+    # 9. proofread (T3 host-agnostic Proofreader CLI & presets)
+    p_pr = sub.add_parser("proofread", help="Run host-agnostic Proofreader arbitration, P7 cost verification, or preset export")
+    p_pr.add_argument("--preset", default="", help="Named preset (off, bposd_default, relay_osd_fallback, arb_tel, v3_portfolio, wex_paper_d, sf_stage1, g2_learned)")
+    p_pr.add_argument("--print-env", action="store_true", help="Print preset env dict as zero-float JSON")
+    p_pr.add_argument("--dem", type=Path, default=None, help="sparse-v1 DEM JSON file")
+    p_pr.add_argument("--shots", type=Path, default=None, help="Syndrome lines file (or - for stdin)")
+    p_pr.add_argument("--candidates", type=Path, default=None, help="Semicolon-separated candidate mechanism lists per shot")
+    p_pr.add_argument("--triggers", type=Path, default=None, help="Optional 0/1 trigger flag per shot")
+    p_pr.add_argument("--margin", type=int, default=0, help="Exact integer cost margin (0 = strict <)")
+    p_pr.add_argument("--scale", type=int, default=1_000_000, help="Integer weight scale")
+    p_pr.add_argument("--no-arbiter", action="store_true", help="Fallback only without cost comparison (RELAY_OSD)")
+    p_pr.add_argument("--backend", choices=("python", "cpp"), default="python", help="Arbiter implementation")
+    p_pr.add_argument("--verify-cost-log", nargs="+", default=None, help="Run P7 exact check on UHR_PROOFREAD_COST_LOG file(s)")
+    p_pr.add_argument("--eval-model", type=Path, default=None, help="Evaluate zero-float JSON tree model on --vectors")
+    p_pr.add_argument("--vectors", type=Path, default=None, help="Test vectors JSON for --eval-model")
+    p_pr.add_argument("-o", "--output", type=Path, default=None)
+
     args = parser.parse_args(argv)
 
     try:
+        if args.command == "proofread":
+            import subprocess
+            from . import proofreader as pr_mod
+
+            if args.print_env or (args.preset and args.dem is None and args.eval_model is None and args.verify_cost_log is None):
+                if args.preset not in pr_mod.PROOFREAD_PRESETS:
+                    raise RefusalError("UNKNOWN-PRESET", f"Unknown preset {args.preset!r}; choose from {sorted(pr_mod.PROOFREAD_PRESETS)}")
+                _emit_json({"preset": args.preset, "env": pr_mod.PROOFREAD_PRESETS[args.preset]}, args.output)
+                return 0
+            if args.verify_cost_log is not None:
+                if args.dem is None:
+                    raise RefusalError("MISSING-DEM", "--verify-cost-log requires --dem")
+                rep = pr_mod.verify_cost_log(str(args.dem), args.verify_cost_log, scale=args.scale)
+                _emit_json(rep, args.output)
+                return 0 if rep["status"] == "PASS" else 1
+            if args.eval_model is not None:
+                if args.vectors is None:
+                    raise RefusalError("MISSING-VECTORS", "--eval-model requires --vectors")
+                meta, models = pr_mod.load_int_tree_json(str(args.eval_model))
+                vdata = json.loads(args.vectors.read_text(encoding="utf-8"), parse_float=lambda tok: (_ for _ in ()).throw(RefusalError("FLOAT-INPUT-REFUSED", f"Float {tok} forbidden")))
+                checked = 0
+                mismatches = 0
+                for vec in vdata["vectors"]:
+                    feats = [int(x) for x in vec["features"]]
+                    for mn, expv in vec["expected"].items():
+                        got = models[mn].predict_one(feats)
+                        checked += 1
+                        if got != int(expv):
+                            mismatches += 1
+                rep = {"checked": checked, "mismatches": mismatches, "manifest_sha256": str(meta.get("manifest_sha256", ""))}
+                _emit_json(rep, args.output)
+                return 0 if mismatches == 0 else 1
+            if args.dem is None or args.candidates is None:
+                raise RefusalError("MISSING-ARGS", "proofread requires --dem and --candidates (or --preset / --verify-cost-log / --eval-model)")
+            if args.backend == "cpp":
+                exe = Path(__file__).resolve().parent / "accel" / "proofreader_cli"
+                if not exe.is_file():
+                    raise RefusalError("MISSING-BINARY", f"Build {exe} with make -C tools/ftqc_decoders/accel proofreader_cli")
+                cmd = [str(exe), "--dem", str(args.dem), "--shots", str(args.shots) if args.shots else "-", "--candidates", str(args.candidates), "--margin", str(args.margin), "--scale", str(args.scale)]
+                if args.triggers is not None:
+                    cmd.extend(["--triggers", str(args.triggers)])
+                if args.no_arbiter:
+                    cmd.append("--no-arbiter")
+                proc = subprocess.run(cmd, capture_output=True, text=True)
+                if proc.returncode != 0:
+                    raise RefusalError("CLI-FAILED", proc.stderr.strip())
+                if args.output is not None:
+                    args.output.write_text(proc.stdout, encoding="utf-8")
+                else:
+                    sys.stdout.write(proc.stdout)
+                return 0
+            # Exact Python reference backend
+            dem_obj = json.loads(args.dem.read_text(encoding="utf-8"), parse_float=lambda tok: (_ for _ in ()).throw(RefusalError("FLOAT-INPUT-REFUSED", f"Float {tok} forbidden")))
+            w_int, _ = pr_mod.exact_dem_weights(dem_obj["mechanisms"], scale=args.scale)
+            arb = pr_mod.ExactArbiterPy(dem_obj["num_detectors"], dem_obj["num_observables"], dem_obj["mechanisms"], w_int)
+            shot_lines = [ln.strip() for ln in (sys.stdin.read() if (args.shots is None or str(args.shots) == "-") else args.shots.read_text(encoding="utf-8")).splitlines() if ln.strip()]
+            cand_lines = [ln.strip() for ln in args.candidates.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            trig_lines = [ln.strip() for ln in args.triggers.read_text(encoding="utf-8").splitlines() if ln.strip()] if args.triggers is not None else ["1"] * len(shot_lines)
+            if len(cand_lines) != len(shot_lines) or len(trig_lines) != len(shot_lines):
+                raise RefusalError("LINE-COUNT-MISMATCH", "shots/candidates/triggers lengths differ")
+            out_lines = []
+            for sl, cl, tl in zip(shot_lines, cand_lines, trig_lines):
+                body = sl[2:] if sl.startswith("s:") else sl
+                dets = [] if (not body or body == "0") else [int(x) for x in body.split(",") if x.strip()]
+                cands = []
+                for part in cl.split(";"):
+                    pt = part.strip()
+                    cands.append([] if (not pt or pt in ("-", "none")) else [int(x) for x in pt.split(",") if x.strip()])
+                widx, ok, cost, obs_m = arb.arbitrate_candidates(dets, cands, trigger=(int(tl) != 0), min_margin=args.margin, no_arbiter=args.no_arbiter)
+                out_lines.append(f"{format(obs_m, 'x')} {1 if ok else 0} {cost if ok else -1} {widx}")
+            text = "\n".join(out_lines) + "\n"
+            if args.output is not None:
+                args.output.write_text(text, encoding="utf-8")
+            else:
+                sys.stdout.write(text)
+            return 0
+
         if args.command == "selftest":
             from .selftest import run_all
 

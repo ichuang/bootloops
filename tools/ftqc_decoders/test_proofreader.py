@@ -296,3 +296,196 @@ int main() {{
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestProofreaderPV2(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp_root = Path(tempfile.mkdtemp(prefix="bl_pr_pv2_"))
+        subprocess.run(["make", "-C", str(ACCEL_DIR), "hybrid_card_decoder", "relay_bp_exact", "proofreader_cli"], check=True)
+        cls.hyb_bin = ACCEL_DIR / "hybrid_card_decoder"
+        cls.rel_bin = ACCEL_DIR / "relay_bp_exact"
+        cls.cli_bin = ACCEL_DIR / "proofreader_cli"
+        cls.dem_path = cls.tmp_root / "planted.dem.json"
+        cls.dem_data = _make_planted_hypergraph_dem(cls.dem_path)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        shutil.rmtree(cls.tmp_root, ignore_errors=True)
+
+    def test_t0_t1_doc_map_and_env_vars(self) -> None:
+        import re
+        pkg_dir = Path(__file__).resolve().parent
+        readme = (pkg_dir / "README.md").read_text(encoding="utf-8")
+        guide = (pkg_dir / "GUIDE.md").read_text(encoding="utf-8")
+        # T0: every accel source & key module named in README or GUIDE map
+        for name in ("relay_bp_exact.cpp", "two_stage.py", "proofreader.py", "proofreader.hpp", "proofreader_cli.cpp", "hybrid_card_decoder.cpp", "tesseract_core.hpp", "tesseract_core_cli.cpp", "orbit_cluster_enum.cpp", "open_ilp.py"):
+            self.assertTrue((name in readme) or (name in guide), f"T0 missing from docs: {name}")
+        for preset in ("dmem_relay_v1", "dmem_relay_serial", "dmem_relay_px1", "bposd_default", "arb_tel", "relay_osd_fallback"):
+            self.assertIn(preset, guide, f"T0 missing preset: {preset}")
+        # T1: every UHR_PROOFREAD_*, UHR_TELE_*, UHR_HYBRID_* env var in C++ must appear in GUIDE.md
+        cpp_text = (ACCEL_DIR / "proofreader.hpp").read_text(encoding="utf-8") + "\n" + (ACCEL_DIR / "hybrid_card_decoder.cpp").read_text(encoding="utf-8")
+        envs = set(re.findall(r"UHR_(?:PROOFREAD|TELE|HYBRID)_[A-Z0-9_]+", cpp_text))
+        missing = sorted(e for e in envs if e not in guide)
+        self.assertEqual(missing, [], f"T1 env vars missing from GUIDE.md: {missing}")
+
+    def test_t3_cli_vs_python_reference_and_p1_planted(self) -> None:
+        from tools.ftqc_decoders import proofreader as pr_mod
+        shots = self.tmp_root / "shots.txt"
+        cands = self.tmp_root / "cands.txt"
+        trigs = self.tmp_root / "trigs.txt"
+        # Planted cases: tie, strictly cheaper, invalid c0 + valid c1, untriggered cheaper, mod2 dedup
+        shots.write_text("s:0,1\ns:0,1\ns:0,1\ns:0,1\ns:0,1\n", encoding="utf-8")
+        cands.write_text(
+            "0;1,2,3,4,5\n"          # c0 cheaper than c1 -> keep c0 (0)
+            "1,2,3,4,5;0\n"          # c1 strictly cheaper -> pick c1 (1)
+            "0,0;0\n"                # invalid c0 (mod2=empty) -> pick valid c1 (1)
+            "1,2,3,4,5;0\n"          # untriggered -> keep c0 (0)
+            "0;0,2,2\n",             # tie (mod2 dedup) -> keep c0 (0)
+            encoding="utf-8",
+        )
+        trigs.write_text("1\n1\n1\n0\n1\n", encoding="utf-8")
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2]) + ":" + str(Path(__file__).resolve().parents[1])
+        p_py = subprocess.run(
+            ["python3", "-m", "ftqc_decoders", "proofread", "--dem", str(self.dem_path), "--shots", str(shots), "--candidates", str(cands), "--triggers", str(trigs), "--backend", "python"],
+            capture_output=True, text=True, env=env, check=True,
+        )
+        p_cpp = subprocess.run(
+            ["python3", "-m", "ftqc_decoders", "proofread", "--dem", str(self.dem_path), "--shots", str(shots), "--candidates", str(cands), "--triggers", str(trigs), "--backend", "cpp"],
+            capture_output=True, text=True, env=env, check=True,
+        )
+        self.assertEqual(p_py.stdout.strip().splitlines(), p_cpp.stdout.strip().splitlines())
+        winners = [int(ln.split()[3]) for ln in p_py.stdout.strip().splitlines()]
+        self.assertEqual(winners, [0, 1, 1, 0, 0])
+        # Mechanism-0 sentinel regression: "0" must parse as [0], NOT empty []
+        s0 = self.tmp_root / "s_m0.txt"
+        c0 = self.tmp_root / "c_m0.txt"
+        s0.write_text("s:0,1\n", encoding="utf-8")
+        c0.write_text("-;0\n", encoding="utf-8")
+        m0_py = subprocess.run(["python3", "-m", "ftqc_decoders", "proofread", "--dem", str(self.dem_path), "--shots", str(s0), "--candidates", str(c0), "--backend", "python"], capture_output=True, text=True, env=env, check=True)
+        m0_cpp = subprocess.run(["python3", "-m", "ftqc_decoders", "proofread", "--dem", str(self.dem_path), "--shots", str(s0), "--candidates", str(c0), "--backend", "cpp"], capture_output=True, text=True, env=env, check=True)
+        self.assertEqual(m0_py.stdout.strip(), m0_cpp.stdout.strip())
+        self.assertEqual(int(m0_py.stdout.strip().split()[3]), 1)
+        # Verify P1 planted negative: swapped heavier rejected by verify_cost_log
+        rep = pr_mod.verify_cost_log(str(self.dem_path), [])
+        self.assertTrue(rep["neg_ctrl_heavier_caught"])
+
+    def test_t3_p3_corrupted_dem_fails_loudly(self) -> None:
+        bad_dem = self.tmp_root / "bad.dem.json"
+        bad_dem.write_text("{\"num_detectors\": 2, \"mechanisms\": BROKEN", encoding="utf-8")
+        cands = self.tmp_root / "c1.txt"
+        shots = self.tmp_root / "s1.txt"
+        cands.write_text("0\n", encoding="utf-8")
+        shots.write_text("s:0\n", encoding="utf-8")
+        r = subprocess.run([str(self.cli_bin), "--dem", str(bad_dem), "--shots", str(shots), "--candidates", str(cands)], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_t4_v3_on_px1_python_vs_cpp_vectors(self) -> None:
+        ex_dir = Path(__file__).resolve().parent / "examples" / "proofreader"
+        model_p = ex_dir / "v3_on_px1_model.json"
+        vec_p = ex_dir / "v3_on_px1_test_vectors.json"
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+        py_out = subprocess.run(
+            ["python3", "-m", "ftqc_decoders", "proofread", "--eval-model", str(model_p), "--vectors", str(vec_p)],
+            capture_output=True, text=True, env=env, check=True,
+        )
+        cpp_out = subprocess.run(
+            [str(self.cli_bin), "--eval-model", str(model_p), "--vectors", str(vec_p)],
+            capture_output=True, text=True, check=True,
+        )
+        py_j = json.loads(py_out.stdout)
+        cpp_j = json.loads(cpp_out.stdout)
+        self.assertEqual(py_j["mismatches"], 0)
+        self.assertEqual(cpp_j["mismatches"], 0)
+        self.assertEqual(py_j["checked"], 320)
+        self.assertEqual(cpp_j["checked"], 320)
+        self.assertEqual(py_j["manifest_sha256"], cpp_j["manifest_sha256"])
+
+    def test_p15_arb_tel_withhold_matches_bposd(self) -> None:
+        lines = ["s:0,1", "s:0,2", "s:0,1,2,3", "s:0,3,6,9", "s:1,2,7,8", "0"]
+        env_base = {k: v for k, v in os.environ.items() if not k.startswith("UHR_PROOFREAD_")}
+        env_bp = dict(env_base, UHR_HYBRID_DISABLE="1", UHR_PROOFREAD_ENABLE="1", UHR_PROOFREAD_ARM="BPOSD")
+        env_wh = dict(env_base, UHR_HYBRID_DISABLE="1", UHR_PROOFREAD_ENABLE="1", UHR_PROOFREAD_ARM="ARB_TEL", UHR_PROOFREAD_WITHHOLD_TEL="1")
+        o_bp = subprocess.run([str(self.hyb_bin), str(self.dem_path)], input="\n".join(lines) + "\n", capture_output=True, text=True, env=env_bp, check=True)
+        o_wh = subprocess.run([str(self.hyb_bin), str(self.dem_path)], input="\n".join(lines) + "\n", capture_output=True, text=True, env=env_wh, check=True)
+        self.assertEqual(o_bp.stdout, o_wh.stdout)
+
+    def test_t3b_relay_bp_exact_host2_and_p4(self) -> None:
+        prob_p = self.tmp_root / "tiny.rex"
+        # Tiny 4-check 5-mech RELAY_EXACT_V1 problem (weights strictly positive)
+        prob_p.write_text(
+            "RELAY_EXACT_V1 4 5 1\n"
+            "4600 1/100 D 2 0 1 L 0\n"
+            "4600 1/100 D 2 1 2 L 0\n"
+            "4600 1/100 D 2 2 3 L 0\n"
+            "4600 1/100 D 2 3 0 L 1 0\n"
+            "5300 1/200 D 3 0 1 2 L 0\n",
+            encoding="utf-8",
+        )
+        # Syndromes in little-endian hex (4 bits)
+        syns = "3\n6\nc\n9\n7\n0\n"
+        base = subprocess.run(
+            [str(self.rel_bin), "--problem", str(prob_p), "--mode", "stream", "--seed", "42", "--pre-iters", "20", "--num-relays", "4", "--iters-per-relay", "20"],
+            input=syns, capture_output=True, text=True, check=True,
+        )
+        off = subprocess.run(
+            [str(self.rel_bin), "--problem", str(prob_p), "--mode", "stream", "--seed", "42", "--pre-iters", "20", "--num-relays", "4", "--iters-per-relay", "20", "--proofread-arm", "none"],
+            input=syns, capture_output=True, text=True, check=True,
+        )
+        strip_ns = lambda txt: [ln.split()[:10] + ln.split()[12:] for ln in txt.strip().splitlines() if ln.strip()]
+        self.assertEqual(strip_ns(base.stdout), strip_ns(off.stdout))
+        # Run with BPOSD and SF arms (zero-float Host #2)
+        for arm in ("BPOSD", "RELAY_OSD", "SF"):
+            r = subprocess.run(
+                [str(self.rel_bin), "--problem", str(prob_p), "--mode", "stream", "--seed", "42", "--pre-iters", "20", "--num-relays", "4", "--iters-per-relay", "20", "--proofread-arm", arm, "--proofread-force-all", "--proofread-sf-max-evals", "8", "--proofread-stats"],
+                input=syns, capture_output=True, text=True, check=True,
+            )
+            self.assertIn("PROOFREAD_STATS", r.stderr)
+            self.assertEqual(len(r.stdout.strip().splitlines()), 6)
+
+    def test_p17_generation_hygiene_and_planted_leak(self) -> None:
+        from tools.ftqc_decoders.proofreader import audit_generation_hygiene
+        s0 = "0" * 64
+        s1 = "1" * 64
+        s2 = "2" * 64
+        d1 = [{"context_id": "mem_x", "noise_p_str": "2/1000", "seed_start": 8200000, "seed_end": 8200099, "num_shots": 100, "collector_model": "G0", "collector_model_sha256": s0}]
+        d2 = [{"context_id": "mem_x", "noise_p_str": "2/1000", "seed_start": 8220000, "seed_end": 8220099, "num_shots": 100, "collector_model": "G1", "collector_model_sha256": s1}]
+        ev = [{"context_id": "mem_x", "noise_p_str": "1/1000", "seed_start": 8240000, "seed_end": 8240099, "num_shots": 100}]
+        ac = [{"context_id": "mem_x", "noise_p_str": "1/1000", "seed_start": 8000000, "seed_end": 8000099, "num_shots": 100}]
+        ok, errs = audit_generation_hygiene(
+            collection_pools={"D1": d1, "D2": d2},
+            train_records_by_gen={"G1": d1, "G2": d1 + d2},
+            mode_by_gen={"G1": "cumulative", "G2": "cumulative"},
+            source_pools_by_gen={"G1": ["D1"], "G2": ["D1", "D2"]},
+            model_sha256_by_gen={"G0": s0, "G1": s1, "G2": s2},
+            eval_records=ev,
+            accept_records=ac,
+            prior_campaign_ranges=[(6100000, 6399999), (7000000, 7499999)],
+        )
+        self.assertTrue(ok, f"Clean P17 failed: {errs}")
+        # Planted 1-seed boundary overlap D1 vs D2 must FAIL
+        d2_bad = [dict(d2[0], seed_start=8200099, seed_end=8200199)]
+        ok_b, _ = audit_generation_hygiene(
+            collection_pools={"D1": d1, "D2": d2_bad},
+            train_records_by_gen={"G1": d1, "G2": d1 + d2_bad},
+            mode_by_gen={"G1": "cumulative", "G2": "cumulative"},
+            source_pools_by_gen={"G1": ["D1"], "G2": ["D1", "D2"]},
+            model_sha256_by_gen={"G0": s0, "G1": s1, "G2": s2},
+            eval_records=ev,
+            accept_records=ac,
+        )
+        self.assertFalse(ok_b)
+        # Planted self-labeling (collector_model == G2 on D2) must FAIL
+        d2_self = [dict(d2[0], collector_model="G2", collector_model_sha256=s2)]
+        ok_s, _ = audit_generation_hygiene(
+            collection_pools={"D1": d1, "D2": d2_self},
+            train_records_by_gen={"G1": d1, "G2": d1 + d2_self},
+            mode_by_gen={"G1": "cumulative", "G2": "cumulative"},
+            source_pools_by_gen={"G1": ["D1"], "G2": ["D1", "D2"]},
+            model_sha256_by_gen={"G0": s0, "G1": s1, "G2": s2},
+            eval_records=ev,
+            accept_records=ac,
+        )
+        self.assertFalse(ok_s)
