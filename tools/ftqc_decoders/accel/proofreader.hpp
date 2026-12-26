@@ -1207,7 +1207,7 @@ inline SessionOutcome run_proofreader_session(
     bool do_trig = pcfg.force_all || trig_unlearned || trig_wex || trig_model_hit;
     if (pcfg.arm == "WEX") do_trig = pcfg.force_all || trig_wex;
     if (pcfg.arm == "G2") do_trig = pcfg.force_all || trig_model_hit;
-    if (pcfg.arm == "RELAY_OSD") do_trig = (!c0_was_valid);
+    if (pcfg.arm == "RELAY_OSD") do_trig = pcfg.force_all || trig_unlearned;
 
     if (trig_wex && !trig_unlearned) ++pstats.wex_triggered;
     if (trig_model_hit && !trig_unlearned) ++pstats.model_triggered;
@@ -1270,7 +1270,7 @@ inline SessionOutcome run_proofreader_session(
 
     auto eval_cand = [&](const std::vector<uint8_t> &ce, uint64_t &win_cnt, const char *sname, int64_t margin_ov) -> bool {
         EvalResult ev;
-        if (pcfg.no_arbiter && !c0_was_valid && !arbiter.best_valid()) {
+        if (pcfg.no_arbiter) {
             if (arbiter.force_accept_if_valid(ce, &ev)) {
                 ++win_cnt;
                 ++pstats.accepted;
