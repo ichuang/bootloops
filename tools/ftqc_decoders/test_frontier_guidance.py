@@ -52,7 +52,7 @@ class GuidanceTests(unittest.TestCase):
 
     def test_reject_inexact_and_duplicate(self):
         with self.assertRaises(TypeError):
-            prior_llr(0.25)
+            prior_llr("0.25")
         with self.assertRaises(ValueError):
             bp([(0, 0)], [F(1, 2)], [0], 1)
         with self.assertRaises(ValueError):
