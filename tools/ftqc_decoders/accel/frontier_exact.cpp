@@ -136,6 +136,7 @@ static void add(Value& a, const Value& b, bool ball) {
     (void)ball;
 #endif
 }
+#include "frontier_plain.hpp"
 static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window, unsigned precision, unsigned mode) {
     bool guided = mode != 0;
 #ifndef GFI_ARB
@@ -191,6 +192,7 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
     }
     cpp_int seen = 0;
     for (auto it = columns.rbegin(); it != columns.rend(); ++it) { it->close = it->h & ~seen; seen |= it->h; }
+    if (!guided && !ball && try_plain_fast(columns, syndrome, cap, window)) return;
     std::map<Key, Value> states;
     if ((syndrome & ~seen) == 0) states.emplace(Key{syndrome,0}, weight(1,1,ball));
     std::map<cpp_int, Table> active;

@@ -86,3 +86,21 @@ class NativeTest(TestCase):
             reply = subprocess.run([exe], input=wire, text=True, capture_output=True, check=True)
             self.assertEqual(list(map(int, reply.stdout.split())), [1-bit, 0, 0, 0])
         self.assertEqual(native_bp(exe, [(0,)], [F(1, 2)], [0], 0)[2], (0,))
+
+    @skipUnless(os.getenv("GFI_BINARY"), "requires native sweep")
+    def test_plain_key_widths(self):
+        import random
+        rng = random.Random(731421097)
+        for width in (1, 63, 64, 65, 256, 257, 1024, 1025, 2048, 2049, 4096, 4097):
+            high = 1 << (width - 1)
+            columns = [(high | 1, 1 << 63, F(1,3)), (high, 0, F(1,2))]
+            for _ in range(11):
+                columns.append((rng.randrange(1 << min(width, 4)), rng.randrange(8),
+                                rng.choice([F(0), F(1,3), F(1,2), F(3,8)])))
+            for rev in (False, True):
+                order = deadline(columns, rev)
+                tables = suffix(columns, order)
+                for cap in (1, 7):
+                    expected = sweep(columns, high, order, tables, cap=cap)
+                    actual = native(os.environ["GFI_BINARY"], columns, high, order, tables, cap=cap)
+                    self.assertEqual(actual, expected)
