@@ -105,7 +105,8 @@ def _cadical_available() -> bool:
 
 
 # Monte Carlo and matching use floats. No other module may import these, so no receipt depends on them.
-SAMPLING_MODULES = {"transversal_encoders.py", "transversal_delivery.py", "transversal_multi.py"}
+SAMPLING_MODULES = {"transversal_encoders.py", "transversal_delivery.py", "transversal_multi.py",
+                    "transversal_handoff.py", "merge_gap.py", "transversal_joint.py"}
 
 
 def leg_l0_purity_and_pinned_receipts() -> str:

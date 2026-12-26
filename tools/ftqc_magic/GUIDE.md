@@ -379,6 +379,9 @@ Python only: no `check` kind, no receipt and no schema.
 | `transversal_encoders.py` | What does the block stage cost, and which fault pairs defeat it? | `load_design`, `build_circuit`, `enumerate_faults`, `sample_triples`, `monte_carlo`, `merged_code`, `to_block_spec` | all single faults and pairs; the rest is sampled |
 | `transversal_delivery.py` | What is the error after surgery into rotated patches? | `BlockSpec`, `Params`, `build_delivery`, `fault_table`, `DeliveryEngine`, `rm15_spec` | each sampled shot is scored exactly; the rate is an estimate |
 | `transversal_multi.py` | The same for blocks with several outputs, kept one by one | `low_degree_checks`, `MultiEngine`, `side_rejection` | as above |
+| `transversal_handoff.py` | What is the error of a delivered patch that is merged onward, and does it add to that of the next stage? | `Onward`, `build_handoff`, `HandoffEngine` | as `transversal_delivery`; the next stage is a stand-in (patch memory, or a merge into a noiseless second patch) |
+| `merge_gap.py` (`merge_relay.cpp`) | How confident is the decoder about one logical outcome when a patch is merged into a qLDPC block? | `MergeDecoder(mechanisms, keep, seam, window)`, `.decode(syndromes)`, `mechanisms_of(circuit)` | no: the gap is a difference of two upper bounds; check it against an exact solver on your circuit |
+| `transversal_joint.py` | How do I sample a T source together with the merge that consumes its patch, exactly, in two stages? | `SourcePort(spec, params, p)`: `.sample`, `.detectors`, `.mechanisms`, `.residual`; `port_columns`, `realize` | needs Stim and PyMatching; the next stage must be Clifford, start from the same patch checks, and use the source's logical operators; the full label must be handed over, not (accept, class) |
 | `transversal_source_examples.py` | Small circuits to copy from | `Builder`, `css_source`, `cube_delivery`, `standard_cases` | not fault tolerant by design |
 
 **Known answers.** With ideal checks, [[15,1,3]] has block error 3.5105 × 10⁻⁸ for
@@ -424,6 +427,35 @@ XOR and evaluate once.
 output i, `err` that of all outputs together. In `MultiEngine.score`, `gap[:, g]` is
 already the smallest gap of output group g.
 
+**Merging the patch onward.** `transversal_delivery` closes a patch with one noiseless
+round of checks. A patch that is consumed by another merge never gets that round. Three
+modules cover this case; pick by what the next stage is.
+
+- `transversal_handoff.py`, when a stand-in for the next stage is enough: more noisy
+  rounds of the patch (`Onward("memory", rounds, pad)`) or a merge into a noiseless second
+  patch (`Onward("merge", rounds, pad)`). `HandoffEngine.run(shots, seed)` scores each kept
+  shot three times: with all faults (`parts["joint"]`), with those before the cut (`"pre"`)
+  and with those after it (`"post"`). Weight `err` by `acc` before averaging. If the joint
+  error differs from the sum of the other two, adding the two error rates is wrong for this
+  circuit. The keep decision never uses data of the onward stage.
+- `transversal_joint.py`, when the next stage is a Clifford circuit of your own. Draw the
+  source with `SourcePort.sample`, place its labels in your detector list with `detectors`
+  and the columns from `port_columns`, XOR them with the labels of your stage, decode, and
+  score with `realize`. The flips given to `realize` are those of the whole route, decoder
+  frame included. **Do not hand on (accept, class) instead of the label: that is not
+  exact.** An output flip can leave the ideal state when faults sit on the T layer.
+- `merge_gap.py`, to decode a merge of a surface patch into a qLDPC block and get a
+  confidence for observable bit 0. `decode` returns the predicted observable masks and the
+  gap in nats. **A gap of -1 means that no correction was found, or that only one class
+  exists.** Do not use the prediction of such a shot. Reject it, and decode observables
+  that must survive the rejection with a decoder that always answers.
+
+Believe the results when the matching test passes on your sizes: for a hand-off, the output
+of the fault-free circuit is the T state and no accepted single fault gives an error without
+a detector; for a joint run, the labels from `port_columns` equal those of the whole circuit
+built in one piece (`test_transversal_joint.py` does this for both stand-in stages); for a
+gap, the class costs equal those of an exact solver on a sample of your syndromes.
+
 **Limits.**
 
 - One T tick. A circuit with T gates in two ticks is refused; for cultivation use
@@ -441,11 +473,17 @@ already the smallest gap of output group g.
 - Delivery rates come from Monte Carlo with a matching decoder in floating point. They are
   estimates, not certified bounds, and not input for closed-box `algorithm-cert`.
 - Delivery scoring uses one noiseless round of patch checks at the end. Decoding time
-  is not priced, and patches do not grow.
+  is not priced, and patches do not grow. Only `transversal_handoff.py` and
+  `transversal_joint.py` replace that round by a next stage.
 - The pair sum is not the whole error. At p = 10⁻³ and distance 19, sampling gave 3.4
   times the pair term for [[15,1,3]] and about 10 times for [[63,11,3]].
 - Outputs of one block are correlated. Do not feed two of them to a consumer that
   needs independent inputs.
+- A hand-off covers one output. With one onward merge round a flip of the seam check is
+  invisible; use at least two.
+- The class gap of `merge_gap.py` is a difference of two upper bounds, not a bound.
+  Every connected part of its seam graph needs a boundary edge that does not flip the
+  observable; without one, PyMatching stops with "No perfect matching".
 - The stored designs in `transversal_encoders_data.json` come from random search and
   are not proved optimal.
 
@@ -606,6 +644,7 @@ At the adder rate p=1/10000 the installed bank includes a fresh closed distance-
 - `ir.py`: target phase polynomials and the typed factory contract.
 - `limits.py`: non-triorthogonal stabilizer factories and lower bounds on the number of inputs.
 - `matrix.py`: binary-matrix, Pauli-rotation and borrowed-identity factories.
+- `merge_gap.py`: class gap of one observable for a merge into a qLDPC block, relay belief propagation (`merge_relay.cpp`) plus matching. Needs NumPy, PyMatching and a C++17 compiler.
 - `pipeline.py`: composes stages, checks catalysed C2T, sizes blocks and runs `suggest`.
 - `producers/first_stage.py`: checks the input state of the distance-five calculation by syndrome tomography. Needs the upstream checkout.
 - `producers/wan_zapirain.py`: builds and verifies a new closed distance-five point. Needs the upstream checkout and a C++17 compiler.
@@ -626,6 +665,8 @@ At the adder rate p=1/10000 the installed bank includes a fresh closed distance-
 - `transversal_block.py`: exact screen of a CSS block under a transversal T layer with ideal checks. Needs NumPy.
 - `transversal_delivery.py`: surgery of block outputs into rotated patches, fault labels, matching gap and sampling. Needs NumPy, Stim and PyMatching.
 - `transversal_encoders.py`: encoders, Z-check schedules, stored designs and exact pair sums of the block stage. Needs NumPy.
+- `transversal_handoff.py`: delivery circuit with an explicit next stage, scored with all faults, with those before the cut and with those after it. Needs NumPy, Stim and PyMatching.
+- `transversal_joint.py`: samples a source and hands its full fault label to a next stage, then scores the output exactly. Needs NumPy, Stim and PyMatching.
 - `transversal_multi.py`: two-stage sampling and per-output keeping for blocks with several outputs. Needs NumPy, Stim and PyMatching.
 - `transversal_source.py`: exact result of a Pauli fault configuration in a circuit with one T tick.
 - `transversal_source_examples.py`: small circuits for `transversal_source.py`.

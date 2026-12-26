@@ -253,7 +253,8 @@
    "guide": "tools/ftqc_magic/GUIDE.md",
    "parts": {
     "transversal": "Code screen, exact fault evaluator and encoders for blocks with one physical T layer ([guide](ftqc_magic/GUIDE.md#physical-transversal-t-sources))",
-    "transversal_delivery": "Surgery of transversal-T blocks into surface patches, exact per shot and sampled"
+    "transversal_delivery": "Surgery of transversal-T blocks into surface patches, exact per shot and sampled",
+    "transversal_merge": "Merge of a delivered patch into a next stage: hand-off circuits, joint sampling of source and merge, and the class gap of a merge into a qLDPC block"
    }
   },
   "ftqc_non_css": {

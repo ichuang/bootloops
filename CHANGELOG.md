@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased (feat/inblock-t-source, 2026-12-26)
+
+### Added
+- `tools/ftqc_magic/transversal_handoff.py`: delivery circuit followed by an explicit next stage (patch memory, or a merge into a noiseless second patch). Each kept shot is scored with all faults, with those before the cut and with those after it, so the error of adding the two rates can be measured. One output only.
+- `tools/ftqc_magic/transversal_joint.py`: two-stage sampling of a transversal-T source together with a Clifford stage that consumes its patch. The full fault label is handed on, and the class is evaluated after both stages and the decoder frame are combined.
+- `tools/ftqc_magic/merge_gap.py` and `merge_relay.cpp`: class gap of one observable for a merge of a surface patch into a qLDPC block, from relay belief propagation and matching. The gap is a difference of two upper bounds, not a bound. There is no fallback: a shot without a correction has gap -1.
+- Battery `ftqc_magic/transversal_merge`; paragraph "Merging the patch onward" in `tools/ftqc_magic/GUIDE.md`; entries in `catalog.json`, `FTQC.md` and `README.md`.
+
+### Changed
+- `tools/ftqc_magic/selftest.py`: leg `L0` treats the three new modules as sampling modules (floats allowed, no other module may import them).
+- The four example receipts of `ftqc_magic` are reissued because they bind the hash of the package sources. Only `source_sha256` changed.
+
 ## Unreleased (feat/pp576-inblock-measurement (Wave 1: T1-T4, T7-T9), 2026-12-26)
 
 ### Added

@@ -172,7 +172,7 @@ Battery: selftest
 
 ### `ftqc_magic`
 
-exact statements about magic-state factories (binary, PPR, GF(2^s) trace and non-triorthogonal codes for T, CS, CCZ, CCCZ) under the standard input-error model, check-qubit recycling, Clifford-hook cultivation distances, open-boundary escape gaps, analytical SOFT cultivation and live surface transfers, qLDPC CCZ factories, and pipeline contracts with correlation rules (`ftqc_magic-receipt-1`); also, without receipts, [noisy circuits with one physical T layer](../../ftqc_magic/GUIDE.md#physical-transversal-t-sources): code screen, exact fault evaluator, encoders and surgery into surface patches
+exact statements about magic-state factories (binary, PPR, GF(2^s) trace and non-triorthogonal codes for T, CS, CCZ, CCCZ) under the standard input-error model, check-qubit recycling, Clifford-hook cultivation distances, open-boundary escape gaps, analytical SOFT cultivation and live surface transfers, qLDPC CCZ factories, and pipeline contracts with correlation rules (`ftqc_magic-receipt-1`); also, without receipts, [noisy circuits with one physical T layer](../../ftqc_magic/GUIDE.md#physical-transversal-t-sources): code screen, exact fault evaluator, encoders, surgery into surface patches, and the merge that consumes a delivered patch
 
 Battery: selftest
 
