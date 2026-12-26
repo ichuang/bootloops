@@ -7,7 +7,7 @@ orbit_cluster_enum: orbit_cluster_enum.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $<
 
 clean:
-	rm -f orbit_cluster_enum relay_bp_exact hybrid_card_decoder tesseract_core_cli proofreader_cli frontier_exact frontier_bp frontier_arb
+	rm -f orbit_cluster_enum relay_bp_exact hybrid_card_decoder tesseract_core_cli proofreader_cli frontier_exact frontier_bp frontier_arb frontier_transfer
 
 relay_bp_exact: relay_bp_exact.cpp proofreader.hpp
 	$(CXX) -O3 -ffp-contract=off -std=c++17 -Wall -Wextra -o $@ relay_bp_exact.cpp
@@ -46,3 +46,7 @@ frontier_arb: frontier_exact.cpp frontier_mass.hpp frontier_suffix.hpp
 .PHONY: frontier-test
 frontier-test:
 	cd ../../.. && PYTHONPATH=tools $${PYTHON:-python3} -m unittest discover -s tools/ftqc_decoders -t tools -p 'test_frontier*.py'
+
+frontier_transfer: frontier_transfer.cpp
+	@$(PKG_CONFIG) --atleast-version=3 flint || { echo "FLINT 3 required" >&2; exit 2; }
+	$(CXX) $(CXXFLAGS) $$($(PKG_CONFIG) --cflags flint) -o $@ $< $$($(PKG_CONFIG) --libs flint)

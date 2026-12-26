@@ -153,7 +153,7 @@ def _complement(columns, syndrome):
 class Decoder:
     """Reuse a DEM and its partitions across independent shot calls."""
 
-    def __init__(self, columns, detector_count, observable_count, *, binary=None, bp_binary=None):
+    def __init__(self, columns, detector_count, observable_count, *, binary=None, bp_binary=None, transfer_binary=None):
         self.columns = tuple(columns)
         _validate(self.columns)
         if (type(detector_count) is not int or not 0 <= detector_count <= 65536
@@ -164,6 +164,9 @@ class Decoder:
         self.m, self.k = detector_count, observable_count
         self.runner = partial(native, binary) if binary else sweep
         self.engine = partial(native_bp, bp_binary) if bp_binary else bp
+        from .frontier_native import native_transfer
+        from .frontier_sectors import regroup
+        self.exchange = partial(native_transfer, transfer_binary) if transfer_binary else regroup
         self.models = None
         self.static_cache = {}
 
@@ -205,12 +208,12 @@ class Decoder:
             options = dict(guided=arm != "fr_plain", blocks=blocks, runner=self.runner,
                            engine=self.engine, precision=precision, static_cache=self.static_cache)
             if arm == "fr_guided":
-                gate = stage1(self.linked, syndrome, target=i, engine=self.engine)
+                gate = stage1(self.linked, syndrome, target=i, engine=self.engine, exchange=self.exchange)
                 if gate["accepted"]:
                     results.append(dict(stage="bp", model="conditioned", label=gate["label"],
                                         settled=None, top=[], margin=None, history=[]))
                     continue
-                updated = stage2(self.linked, syndrome, target=i, engine=self.engine)
+                updated = stage2(self.linked, syndrome, target=i, engine=self.engine, exchange=self.exchange)
                 cols = _local_model(updated, updated["priors"])
                 result = search(cols, _project(updated["syndrome"], indices),
                                 offset=updated["label_offset"], **options)
