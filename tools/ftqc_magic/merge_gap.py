@@ -9,6 +9,10 @@ would close an odd loop are handed back to the relay stage. The class cost is th
 Each class cost is the cost of an explicit valid correction, so it bounds the class minimum from above; the gap is a difference of two
 upper bounds and is NOT a bound. Compare it with an exact solver before relying on it (IT1 did so with an integer program).
 
+There is no fallback: where relay finds no valid correction the gap is -1 and the prediction is 0. Reject such a shot, and decode
+observables that must survive a rejection (other logical qubits of the block) with a decoder that always answers. In IT1 27 of 2,000,000
+shots had no correction, and all 27 mispredicted a sibling.
+
 Give `window` (the detectors known at the decision) to get a gap that uses only data available then. Repeated detectors, which
 two routes to the same check produce, are removed: they made relay belief propagation fail about twice as often in IT1.
 
