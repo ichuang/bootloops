@@ -29,9 +29,7 @@ inline std::int64_t exponent(__int128 e) {
     return static_cast<std::int64_t>(e);
 }
 inline unsigned bits(std::uint64_t x) {
-    unsigned n = 0;
-    while (x) { ++n; x >>= 1; }
-    return n;
+    return x ? 64U - static_cast<unsigned>(__builtin_clzll(x)) : 0U;
 }
 inline Dyadic round(cpp_int m, __int128 e, bool up) {
     if (m < 0) throw std::invalid_argument("negative mass");
@@ -46,6 +44,20 @@ inline Dyadic round(cpp_int m, __int128 e, bool up) {
         if (boost::multiprecision::msb(m) + 1 > 63) { m >>= 1; ++e; }
     }
     return {m.convert_to<std::uint64_t>(), exponent(e)};
+}
+inline Dyadic round_u128(unsigned __int128 m, __int128 e, bool up) {
+    if (!m) return {};
+    std::uint64_t high = static_cast<std::uint64_t>(m >> 64);
+    unsigned n = high ? 64U + bits(high) : bits(static_cast<std::uint64_t>(m));
+    if (n > 63) {
+        unsigned shift = n - 63;
+        unsigned __int128 q = m >> shift;
+        bool rem = m != (q << shift);
+        m = q + (up && rem ? 1 : 0);
+        e += shift;
+        if (m >= (static_cast<unsigned __int128>(1) << 63)) { m >>= 1; ++e; }
+    }
+    return {static_cast<std::uint64_t>(m), exponent(e)};
 }
 inline Dyadic ratio(const cpp_int& n, const cpp_int& d, bool up) {
     if (n < 0 || d <= 0) throw std::invalid_argument("invalid nonnegative rational");
@@ -69,11 +81,11 @@ inline Dyadic add(Dyadic a, Dyadic b, bool up) {
     __int128 topa = static_cast<__int128>(a.e) + bits(a.m);
     __int128 topb = static_cast<__int128>(b.e) + bits(b.m);
     __int128 scale = (topa > topb ? topa : topb) - 65;
-    cpp_int total = 0;
+    unsigned __int128 total = 0;
     bool sticky = false;
     for (Dyadic x : {a, b}) {
         __int128 delta = static_cast<__int128>(x.e) - scale;
-        if (delta >= 0) total += cpp_int(x.m) << static_cast<unsigned>(delta);
+        if (delta >= 0) total += static_cast<unsigned __int128>(x.m) << static_cast<unsigned>(delta);
         else if (-delta >= bits(x.m)) sticky = true;
         else {
             unsigned s = static_cast<unsigned>(-delta);
@@ -83,11 +95,12 @@ inline Dyadic add(Dyadic a, Dyadic b, bool up) {
         }
     }
     if (sticky) { total = (total << 1) | 1; --scale; }
-    return round(total, scale, up);
+    return round_u128(total, scale, up);
 }
 inline Dyadic multiply(Dyadic a, Dyadic b, bool up) {
     if (!a.m || !b.m) return {};
-    return round(cpp_int(a.m) * b.m, static_cast<__int128>(a.e) + b.e, up);
+    return round_u128(static_cast<unsigned __int128>(a.m) * b.m,
+                      static_cast<__int128>(a.e) + b.e, up);
 }
 }
 

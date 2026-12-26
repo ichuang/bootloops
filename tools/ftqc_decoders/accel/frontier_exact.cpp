@@ -53,9 +53,42 @@ static std::pair<cpp_int, cpp_int> ln_bounds(const cpp_int& num, const cpp_int& 
     }
     return {acc, acc + bits / 3 + 3};
 }
+// Lower bound for log(m / base) in Q62, base <= m <= 2*base.
+// z=(m-base)/(m+base) <= 1/3. Truncating z and z^2 costs <1 and
+// <2 units respectively. Each odd power has error <4 by induction
+// (previous error/9 + 2 + 1). The 22 terms thus lose <220 units
+// after division and doubling. The omitted tail costs <1 more.
+using Wide = unsigned __int128;
+static uint64_t fast_log(uint64_t m, uint64_t base) {
+    uint64_t z = (Wide(m - base) << 62) / (m + base);
+    uint64_t zz = Wide(z) * z >> 62;
+    uint64_t acc = 0, power = z;
+    for (unsigned i = 1; i <= 43 && power; i += 2) {
+        acc += power / i;
+        power = Wide(power) * zz >> 62;
+    }
+    return 2 * acc;
+}
+static __int128 lattice(__int128 x) {
+    bool negative = x < 0;
+    Wide a = negative ? -x : x;
+    Wide q = a >> 46;
+    Wide r = a & ((Wide(1) << 46) - 1);
+    Wide half = Wide(1) << 45;
+    __int128 y = q + (r > half || (r == half && (q & 1)));
+    return negative ? -y : y;
+}
 static cpp_int log_units(gfi::Dyadic x) {
     if (!x.m) throw std::runtime_error("log of zero");
-    static std::map<std::pair<std::uint64_t,std::int64_t>, cpp_int> cache;
+    unsigned shift = gfi::detail::bits(x.m) - 1;
+    static const uint64_t ln2 = fast_log(2, 1);
+    __int128 power = __int128(x.e) + shift;
+    __int128 center = fast_log(x.m, uint64_t(1) << shift) + power * ln2;
+    __int128 low = lattice(center + (power < 0 ? power * 256 : 0));
+    __int128 high = lattice(center + 256 + (power > 0 ? power * 256 : 0));
+    if (low == high && low >= INT64_MIN && low <= INT64_MAX)
+        return static_cast<int64_t>(low);
+    static thread_local std::map<std::pair<std::uint64_t,std::int64_t>, cpp_int> cache;
     auto key = std::make_pair(x.m, x.e);
     auto found = cache.find(key); if (found != cache.end()) return found->second;
     unsigned s = gfi::detail::bits(x.m) - 1;

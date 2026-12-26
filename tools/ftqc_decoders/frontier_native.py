@@ -54,3 +54,23 @@ def native(binary, columns, syndrome, order, tables, *, cap=8192, window=13, pre
     payload = encode(columns, syndrome, order, tables, cap=cap, window=window, precision=precision)
     result = subprocess.run([binary], input=payload, text=True, check=True, capture_output=True)
     return parse(result.stdout, precision)
+
+
+def native_bp(binary, columns, priors, syndrome, iterations, *, algorithm="sp", damping=(1, 1)):
+    from .frontier_guidance import prior_llr
+    if algorithm not in ("min_sum", "sp") or len(columns) != len(priors):
+        raise ValueError("invalid BP input")
+    if type(iterations) is not int or not 0 <= iterations <= 28:
+        raise ValueError("invalid BP iteration limit")
+    args = [len(columns), len(syndrome), iterations, int(algorithm == "sp"), *damping, *syndrome]
+    for col, p in zip(columns, priors):
+        args.extend((prior_llr(p), len(col), *col))
+    result = subprocess.run([binary], input=" ".join(map(str, args)) + "\n",
+                            text=True, check=True, capture_output=True)
+    fields = list(map(int, result.stdout.split()))
+    if len(fields) != 2 + len(columns) + sum(map(len, columns)):
+        raise ValueError("invalid BP output size")
+    values = iter(fields[2+len(columns):])
+    messages = tuple({r: next(values) for r in col} for col in columns)
+    posterior = tuple(fields[2:2+len(columns)])
+    return messages, posterior, tuple(int(v < 0) for v in posterior)
