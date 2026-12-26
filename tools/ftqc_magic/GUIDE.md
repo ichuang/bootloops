@@ -447,7 +447,7 @@ modules cover this case; pick by what the next stage is.
 - `merge_gap.py`, to decode a merge of a surface patch into a qLDPC block and get a
   confidence for observable bit 0. `decode` returns the predicted observable masks and the
   gap in nats. **A gap of -1 means that no correction was found, or that only one class
-  exists; the prediction of such a shot means nothing.** Reject it, and decode observables
+  exists.** Do not use the prediction of such a shot. Reject it, and decode observables
   that must survive the rejection with a decoder that always answers.
 
 Believe the results when the matching test passes on your sizes: for a hand-off, the output
@@ -482,6 +482,8 @@ gap, the class costs equal those of an exact solver on a sample of your syndrome
 - A hand-off covers one output. With one onward merge round a flip of the seam check is
   invisible; use at least two.
 - The class gap of `merge_gap.py` is a difference of two upper bounds, not a bound.
+  Every connected part of its seam graph needs a boundary edge that does not flip the
+  observable; without one, PyMatching stops with "No perfect matching".
 - The stored designs in `transversal_encoders_data.json` come from random search and
   are not proved optimal.
 
