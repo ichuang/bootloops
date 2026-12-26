@@ -24,3 +24,15 @@ class NativeTest(TestCase):
                         self.assertEqual(a.keys(), b.keys())
                         for key in a:
                             self.assertEqual([v.raw() for v in a[key]], [v.raw() for v in b[key]])
+
+    @skipUnless(os.getenv("GFI_BP"), "set GFI_BP to the BP executable")
+    def test_bp(self):
+        from .frontier_guidance import bp
+        from .frontier_native import native_bp
+        cols = [(0, 1), (1, 2), (1,), (0, 1), ()]
+        p = [F(1, 3), F(1, 5), F(1, 2), F(1, 7), F(1, 13)]
+        for n in range(8):
+            s = [(n >> j) & 1 for j in range(3)]
+            for algorithm, damping in (("min_sum", (1, 1)), ("sp", (1, 1)), ("sp", (17, 20))):
+                kw = dict(algorithm=algorithm, damping=damping)
+                self.assertEqual(bp(cols, p, s, 5, **kw), native_bp(os.environ["GFI_BP"], cols, p, s, 5, **kw))
