@@ -25,7 +25,7 @@ proofreader_cli: proofreader_cli.cpp proofreader.hpp
 # The Arb target requires FLINT 3 with a working pkg-config file.
 PKG_CONFIG ?= pkg-config
 
-frontier_exact: frontier_exact.cpp frontier_mass.hpp
+frontier_exact: frontier_exact.cpp frontier_mass.hpp frontier_suffix.hpp
 	@if $(PKG_CONFIG) --atleast-version=3 flint; then \
 	  $(CXX) $(CXXFLAGS) -DGFI_ARB $$($(PKG_CONFIG) --cflags flint) -o $@ frontier_exact.cpp $$($(PKG_CONFIG) --libs flint); \
 	else \
@@ -39,7 +39,7 @@ frontier_bp: frontier_bp.cpp frontier_bp.hpp
 	  $(CXX) $(CXXFLAGS) -o $@ frontier_bp.cpp; \
 	fi
 
-frontier_arb: frontier_exact.cpp frontier_mass.hpp
+frontier_arb: frontier_exact.cpp frontier_mass.hpp frontier_suffix.hpp
 	@$(PKG_CONFIG) --atleast-version=3 flint || { echo "FLINT 3 not found via pkg-config" >&2; exit 2; }
 	$(CXX) $(CXXFLAGS) -DGFI_ARB $$($(PKG_CONFIG) --cflags flint) -o $@ frontier_exact.cpp $$($(PKG_CONFIG) --libs flint)
 

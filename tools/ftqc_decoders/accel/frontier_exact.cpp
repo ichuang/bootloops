@@ -81,6 +81,7 @@ static __int128 lattice(__int128 x) {
 }
 static cpp_int log_units(gfi::Dyadic x) {
     if (!x.m) throw std::runtime_error("log of zero");
+    if (x.m == (uint64_t(1) << 63)) { x.m >>= 1; x.e = gfi::detail::exponent(__int128(x.e) + 1); }
     unsigned shift = gfi::detail::bits(x.m) - 1;
     static const uint64_t ln2 = fast_log(2, 1);
     __int128 power = __int128(x.e) + shift;
@@ -107,6 +108,8 @@ static cpp_int log_units(gfi::Dyadic x) {
     }
     throw std::runtime_error("ambiguous logarithm");
 }
+#include "frontier_suffix.hpp"
+
 static Value weight(const cpp_int& n, const cpp_int& d, bool ball) {
     Value v; v.mass = gfi::Mass::ratio(n,d);
 #ifdef GFI_ARB
@@ -133,7 +136,8 @@ static void add(Value& a, const Value& b, bool ball) {
     (void)ball;
 #endif
 }
-static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window, unsigned precision, bool guided) {
+static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window, unsigned precision, unsigned mode) {
+    bool guided = mode != 0;
 #ifndef GFI_ARB
     if (precision) throw std::runtime_error("Arb support not compiled");
 #else
@@ -142,13 +146,22 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
     bool ball = precision != 0;
     std::vector<Column> columns(n);
     std::uint64_t incidences = 0;
+    std::vector<std::map<cpp_int, std::pair<cpp_int, cpp_int>>> guides(mode == 2 ? n : 0);
     for (auto& col : columns) {
         col.h = readint(); col.label = readint(); col.n = readint(); col.d = readint();
         if (!fits(col.h, 65536) || !fits(col.label, 64) || !fits(col.n, 4096) || !fits(col.d, 4096) || col.d == 0 || col.n > col.d) throw std::runtime_error("invalid column");
         cpp_int h = col.h; while (h != 0) { h &= h-1; if (++incidences > (1U << 24)) throw std::runtime_error("too many incidences"); }
         unsigned count = size_limit(readint(), 65536);
         for (unsigned j = 0; j < count; ++j) {
-            cpp_int mask = readint(); unsigned k = size_limit(readint(), 16);
+            cpp_int mask = readint();
+            if (mode == 2) {
+                cpp_int qn = readint(), qd = readint();
+                if (!fits(mask,65536) || !fits(qd,4096) || qn>qd ||
+                    !guides[&col - columns.data()].emplace(mask, std::make_pair(qn,qd)).second)
+                    throw std::runtime_error("invalid guide entry");
+                continue;
+            }
+            unsigned k = size_limit(readint(), 16);
             if (mask == 0 || !fits(mask,65536) || (mask & col.h) == 0) throw std::runtime_error("invalid update mask");
             cpp_int t = mask; unsigned pop = 0; while (t != 0) { t &= t-1; ++pop; }
             if (pop > 4 || (!guided && pop != 1)) throw std::runtime_error("invalid block");
@@ -160,6 +173,7 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
             if (!col.updates.emplace(mask, std::move(table)).second) throw std::runtime_error("duplicate update");
         }
     }
+    if (mode == 2) gfi::guided_suffix(columns, guides);
     // Every step must update precisely the blocks touched by its column.
     // Then all other block scores are constant across either branch.
     cpp_int assigned = 0;
@@ -268,9 +282,9 @@ int main() {
         while (std::cin >> first) {
             unsigned n = size_limit(integer(first), 1U << 20);
             cpp_int syndrome = readint(); if (!fits(syndrome,65536)) throw std::runtime_error("invalid syndrome");
-            unsigned cap = size_limit(readint(), 16384), window = size_limit(readint(), 0xffffffffU), precision = size_limit(readint(), 4096), guided = size_limit(readint(),1);
+            unsigned cap = size_limit(readint(), 16384), window = size_limit(readint(), 0xffffffffU), precision = size_limit(readint(), 4096), guided = size_limit(readint(),2);
             if (!cap || (precision && precision < 64)) throw std::runtime_error("invalid settings");
-            run_case(n, syndrome, cap, window, precision, guided != 0);
+            run_case(n, syndrome, cap, window, precision, guided);
         }
         if (!std::cin.eof()) throw std::runtime_error("input error");
     } catch (const std::exception& e) { std::cerr << "frontier_exact: " << e.what() << '\n'; return 1; }

@@ -1,7 +1,7 @@
 """Bidirectional Frontier inference, retry policy and retained-mass certificates."""
 from fractions import Fraction
 from functools import partial, lru_cache
-from .frontier_native import native, native_bp
+from .frontier_native import native, native_bp, guide_tables
 from .frontier import _bits, _validate, deadline
 from .frontier_numeric import endpoint_fraction
 from .frontier_search import suffix, sweep
@@ -92,7 +92,7 @@ def _merge(maps, bits, offset):
 
 
 def search(columns, syndrome, *, guided=False, blocks=None, offset=0, cap=8192,
-           window=13, precision=None, escalate=True, engine=bp, runner=sweep, attempts=2):
+           window=13, precision=None, escalate=True, engine=bp, runner=sweep, attempts=2, static_cache=None):
     """Search a single model. The caller handles fallback to original priors."""
     _validate(columns)
     if type(syndrome) is not int or syndrome < 0 or syndrome.bit_length() > 65536:
@@ -101,7 +101,15 @@ def search(columns, syndrome, *, guided=False, blocks=None, offset=0, cap=8192,
         blocks = partition(columns)
     guide = _guided(columns, syndrome, engine) if guided else None
     orders = [deadline(columns, reverse) for reverse in (False, True)]
-    tables = [suffix(columns, o, blocks if guided else None, guide) for o in orders]
+    if guided and isinstance(runner, partial) and runner.func is native:
+        tables = [guide_tables(columns, o, blocks, guide) for o in orders]
+    elif not guided and static_cache is not None:
+        key = tuple(columns)
+        if key not in static_cache:
+            static_cache[key] = [suffix(columns, o) for o in orders]
+        tables = static_cache[key]
+    else:
+        tables = [suffix(columns, o, blocks if guided else None, guide) for o in orders]
     history = []
     for attempt in range(attempts):
         while True:
@@ -157,6 +165,7 @@ class Decoder:
         self.runner = partial(native, binary) if binary else sweep
         self.engine = partial(native_bp, bp_binary) if bp_binary else bp
         self.models = None
+        self.static_cache = {}
 
     def _prepare(self):
         from .frontier_sectors import split_linked, _aggregate
@@ -194,7 +203,7 @@ class Decoder:
         results = []
         for i, original, indices, blocks in self.models:
             options = dict(guided=arm != "fr_plain", blocks=blocks, runner=self.runner,
-                           engine=self.engine, precision=precision)
+                           engine=self.engine, precision=precision, static_cache=self.static_cache)
             if arm == "fr_guided":
                 gate = stage1(self.linked, syndrome, target=i, engine=self.engine)
                 if gate["accepted"]:

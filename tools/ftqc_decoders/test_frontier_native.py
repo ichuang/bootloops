@@ -36,3 +36,27 @@ class NativeTest(TestCase):
             for algorithm, damping in (("min_sum", (1, 1)), ("sp", (1, 1)), ("sp", (17, 20))):
                 kw = dict(algorithm=algorithm, damping=damping)
                 self.assertEqual(bp(cols, p, s, 5, **kw), native_bp(os.environ["GFI_BP"], cols, p, s, 5, **kw))
+
+    @skipUnless(os.getenv("GFI_BINARY"), "set GFI_BINARY to a built accelerator")
+    def test_guided_convolution(self):
+        from .frontier_native import guide_tables
+        import random
+        rng = random.Random(1234)
+        for n in range(1, 25):
+            cols = [(rng.randrange(16), rng.randrange(4), F(1, 7)) for _ in range(n)]
+            cols[0] = (15, 1, F(1, 3))
+            order = deadline(cols, n % 2)
+            ps = [rng.choice([F(0), F(1), F(1, 3), F(1, 2**300), F(2**130-1, 2**130)]) for _ in cols]
+            def guide(j, mask):
+                return ps[j]
+            blocks = [15] if n % 3 else [3, 12]
+            py = suffix(cols, order, blocks, guide)
+            cpp = guide_tables(cols, order, blocks, guide)
+            for s in (0, 3, 15):
+                args = dict(cap=7, window=13, precision=64)
+                rows, stats = sweep(cols, s, order, py, **args)
+                native_rows, native_stats = native(os.environ["GFI_BINARY"], cols, s, order, cpp, **args)
+                self.assertEqual(stats, native_stats)
+                def dump(records):
+                    return {k: [x.raw() for x in v] for k, v in records.items()}
+                self.assertEqual(dump(rows), dump(native_rows))
