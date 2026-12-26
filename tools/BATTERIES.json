@@ -314,7 +314,7 @@
     "cwd": "root"
   },
   "ftqc_magic/transversal_delivery": {
-    "cmd": "python3 -m unittest ftqc_magic.test_transversal_delivery ftqc_magic.test_transversal_multi",
+    "cmd": "python3 -m unittest ftqc_magic.test_transversal_delivery ftqc_magic.test_transversal_multi ftqc_magic.test_transversal_handoff",
     "cwd": "root"
   }
 }

@@ -379,6 +379,7 @@ Python only: no `check` kind, no receipt and no schema.
 | `transversal_encoders.py` | What does the block stage cost, and which fault pairs defeat it? | `load_design`, `build_circuit`, `enumerate_faults`, `sample_triples`, `monte_carlo`, `merged_code`, `to_block_spec` | all single faults and pairs; the rest is sampled |
 | `transversal_delivery.py` | What is the error after surgery into rotated patches? | `BlockSpec`, `Params`, `build_delivery`, `fault_table`, `DeliveryEngine`, `rm15_spec` | each sampled shot is scored exactly; the rate is an estimate |
 | `transversal_multi.py` | The same for blocks with several outputs, kept one by one | `low_degree_checks`, `MultiEngine`, `side_rejection` | as above |
+| `transversal_handoff.py` | What is the error of a delivered patch that is merged onward, and does it add to that of the next stage? | `Onward`, `build_handoff`, `HandoffEngine` | as `transversal_delivery`; the next stage is a stand-in (patch memory, or a merge into a noiseless second patch) |
 | `transversal_source_examples.py` | Small circuits to copy from | `Builder`, `css_source`, `cube_delivery`, `standard_cases` | not fault tolerant by design |
 
 **Known answers.** With ideal checks, [[15,1,3]] has block error 3.5105 × 10⁻⁸ for
