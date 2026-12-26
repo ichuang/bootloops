@@ -145,7 +145,7 @@ Do not edit it by hand.
 | `ftqc_lppm/reference/` | Reference arithmetic circuits and the simulator that checks them ([guide](ftqc_lppm/reference/GUIDE.md)) | selftest |
 | `ftqc_magic/` | Exact distance, acceptance, output error and active-qubit count of magic-state factories, cultivation checks and pipelines. ([guide](ftqc_magic/GUIDE.md)) | selftest |
 | `ftqc_magic/transversal/` | Code screen, exact fault evaluator and encoders for blocks with one physical T layer ([guide](ftqc_magic/GUIDE.md#physical-transversal-t-sources)) | selftest |
-| `ftqc_magic/transversal_delivery/` | Surgery of transversal-T blocks into surface patches, exact per shot and sampled | selftest |
+| `ftqc_magic/transversal_delivery/` | Surgery of transversal-T blocks into surface patches with configurable idle noise in sampled delivery | selftest |
 | `ftqc_magic/transversal_merge/` | Merge of a delivered patch into a next stage: hand-off circuits, joint sampling of source and merge, and the class gap of a merge into a qLDPC block | selftest |
 | `ftqc_non_css/` | Distance proofs and logical failure bounds for codes that are not CSS and for long codes of rate near one half. ([guide](ftqc_non_css/GUIDE.md)) | selftest |
 | `ftqc_uhr_gadgets/` | Interleaved schedules, code symmetries, girth bounds and CCZ factories for ultra-high-rate CSS blocks. ([guide](ftqc_uhr_gadgets/GUIDE.md)) | selftest |

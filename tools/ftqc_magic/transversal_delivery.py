@@ -618,12 +618,15 @@ def independent_rates(kind: str, p: float) -> float:
     return (1 - math.sqrt(1 - 4 * p / 3)) / 2
 
 
-def merged_rates(tab: FaultTable, p: float) -> dict[int, float]:
+def merged_rates(tab: FaultTable, p: float, *, idle_ratio: float = 1.0) -> dict[int, float]:
     """label -> probability that an odd number of its independent mechanisms occur."""
     out: dict[int, float] = {}
     rate = {kd: independent_rates(kd, p) for kd in ("RESET", "MEAS", "D1", "D2", "IDLE")}
+    if not 0 <= idle_ratio <= 1:
+        raise ValueError("idle_ratio must be in [0, 1]")
+    rate["IDLE"] = independent_rates("IDLE", p * idle_ratio)
     for lab, li in zip(tab.labels, tab.loc):
-        if lab:
+        if lab and (idle_ratio or tab.kinds[li] != "IDLE"):
             q, o = rate[tab.kinds[li]], out.get(lab, 0.0)
             out[lab] = o + q - 2 * o * q
     return out
@@ -749,18 +752,18 @@ class DeliveryEngine:
     exact T evaluator, the same for the S-for-T stand-in, the open gap and the closed gap."""
 
     def __init__(self, spec: BlockSpec, params: Params, p: float = 1e-3, evaluator: bool = True,
-                 noisy: Any = None) -> None:
+                 noisy: Any = None, *, idle_ratio: float = 1.0) -> None:
         """noisy(location index, fault table, delivery) -> bool restricts the sampled noise to a subset of
         locations (error budgets). The decoder and the gap keep the full noise model."""
         import stim
         self.full = build_delivery(spec, params)
         self.tab = fault_table(self.full.circuit)
-        self.rates = merged_rates(self.tab, p)
+        self.rates = merged_rates(self.tab, p, idle_ratio=idle_ratio)
         self.matcher = PatchMatcher(self.full, self.rates, self.tab)
         if params.latency:
             self.vis = build_delivery(spec, replace(params, latency=0))
             vt = fault_table(self.vis.circuit)
-            self.vis_matcher = PatchMatcher(self.vis, merged_rates(vt, p), vt)
+            self.vis_matcher = PatchMatcher(self.vis, merged_rates(vt, p, idle_ratio=idle_ratio), vt)
         else:
             self.vis, self.vis_matcher = self.full, self.matcher
         where = {kd: j for j, kd in enumerate(self.full.det_kind)}
@@ -772,7 +775,7 @@ class DeliveryEngine:
         if noisy is not None:
             pick = [i for i, li in enumerate(self.tab.loc) if noisy(li, self.tab, self.full)]
             rates = merged_rates(replace(self.tab, labels=[self.tab.labels[i] for i in pick],
-                                         loc=[self.tab.loc[i] for i in pick]), p)
+                                         loc=[self.tab.loc[i] for i in pick]), p, idle_ratio=idle_ratio)
         for lab, q in rates.items():
             dem.append("error", q, [stim.target_relative_detector_id(b) for b in supp(lab)])
         self.width = self.tab.n + self.tab.nd + 2 * self.tab.k

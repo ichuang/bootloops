@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (2026-12-26)
+
+- Sampled transversal delivery and joint source ports accept an idle probability ratio. The default keeps uniform noise. Both matchers use the same profile as the sampled source.
+
 ## Unreleased (feat/inblock-t-source, 2026-12-26)
 
 ### Added

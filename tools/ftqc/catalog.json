@@ -245,7 +245,7 @@
    "layer": 3,
    "status": "core",
    "purpose": "Exact distance, acceptance, output error and active-qubit count of magic-state factories, cultivation checks and pipelines.",
-   "use_when": "A resource estimate depends on a factory or cultivation schedule, or on whether its outputs are independent.",
+   "use_when": "A resource estimate depends on a factory or cultivation schedule, output independence or the idle noise of a sampled transversal source.",
    "schemas": {
     "ftqc_magic-receipt-1": "python3 -m ftqc verify (needs --spec)",
     "ftqc-soft-reference-1": "python3 -m ftqc_magic verify SPEC RECEIPT",
@@ -260,7 +260,7 @@
    "guide": "tools/ftqc_magic/GUIDE.md",
    "parts": {
     "transversal": "Code screen, exact fault evaluator and encoders for blocks with one physical T layer ([guide](ftqc_magic/GUIDE.md#physical-transversal-t-sources))",
-    "transversal_delivery": "Surgery of transversal-T blocks into surface patches, exact per shot and sampled",
+    "transversal_delivery": "Surgery of transversal-T blocks into surface patches with configurable idle noise in sampled delivery",
     "transversal_merge": "Merge of a delivered patch into a next stage: hand-off circuits, joint sampling of source and merge, and the class gap of a merge into a qLDPC block"
    }
   },
