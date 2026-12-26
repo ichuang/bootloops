@@ -56,3 +56,8 @@ class SectorTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class ProjectionOrder(unittest.TestCase):
+    def test_first_occurrence_precedes_label_sort(self):
+        cols = [(3, 1, F(1, 8)), (3, 0, F(1, 7)), (12, 0, F(1, 6))]
+        self.assertEqual(split_linked(cols, 4, 1)["sectors"][0]["labels"], (1, 0))

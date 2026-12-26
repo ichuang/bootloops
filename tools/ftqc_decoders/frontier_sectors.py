@@ -53,7 +53,7 @@ def split_linked(columns, detector_count, observable_count):
             obs = l & obs_mask
             if local or obs:
                 groups.setdefault((local, obs), []).append(i)
-        items = sorted(groups.items(), key=lambda kv: (kv[0][1], kv[0][0]))
+        items = groups.items()  # First DEM occurrence defines natural order.
         sectors.append({'det_indices': det_indices,
                         'columns': tuple(key[0] for key, _ in items),
                         'labels': tuple(key[1] for key, _ in items),
