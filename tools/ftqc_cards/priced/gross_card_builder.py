@@ -236,6 +236,7 @@ def _competition_root(repo_root):
 def export_gross_card(
     out_dir: Path,
     *,
+    contract: str = "free",
     schedule: str = "interleaved",
     tier: str = "measured",
     repo_root: Optional[Path] = None,
@@ -263,7 +264,7 @@ def export_gross_card(
     circ_dir = out_dir / "circuits"
     circ_dir.mkdir(parents=True, exist_ok=True)
 
-    contract_obj = load_contract("free")
+    contract_obj = load_contract(contract)
     dec_cfg = write_cpp_decoder_bundle(out_dir, cpp_source, kind="bposd")
     anchors_list = [str(a) for a in anchors] if anchors else ["0.01", "0.005", "0.002"]
 
@@ -321,8 +322,8 @@ def export_gross_card(
 
     card = {
         "schema_version": "uhr-ftqc-card-v1",
-        "card_id": card_id or f"gross_144_12_12_{schedule}_free_{tier}",
-        "contract": "free",
+        "card_id": card_id or f"gross_144_12_12_{schedule}_{contract}_{tier}",
+        "contract": contract,
         "family": "bivariate_bicycle",
         "d_window": 12,
         "block": {
