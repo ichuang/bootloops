@@ -11,6 +11,7 @@ using Key = std::pair<cpp_int, cpp_int>;
 using Table = std::map<cpp_int, cpp_int>;
 struct Column { cpp_int h, label, n, d, close; std::map<cpp_int, Table> updates; };
 struct Value {
+    cpp_int estimate = 0;
     gfi::Mass mass;
 #ifdef GFI_ARB
     gfi::Ball ball;
@@ -159,6 +160,21 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
             if (!col.updates.emplace(mask, std::move(table)).second) throw std::runtime_error("duplicate update");
         }
     }
+    // Every step must update precisely the blocks touched by its column.
+    // Then all other block scores are constant across either branch.
+    cpp_int assigned = 0;
+    std::map<cpp_int, bool> known;
+    for (const auto& col : columns) {
+        cpp_int covered = 0;
+        for (const auto& u : col.updates) {
+            if (known.emplace(u.first, true).second) {
+                if ((assigned & u.first) != 0) throw std::runtime_error("overlapping blocks");
+                assigned |= u.first;
+            }
+            covered |= u.first;
+        }
+        if ((covered & col.h) != col.h) throw std::runtime_error("missing block");
+    }
     cpp_int seen = 0;
     for (auto it = columns.rbegin(); it != columns.rend(); ++it) { it->close = it->h & ~seen; seen |= it->h; }
     std::map<Key, Value> states;
@@ -168,44 +184,67 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
     bool truncated = false;
     for (const auto& col : columns) {
         if (states.empty()) break;
+        using Update = std::pair<cpp_int, Table>;
+        std::vector<Update> old;
+        std::vector<const cpp_int*> changed;
         for (const auto& u : col.updates) {
-            if (u.second.size() == 1 && u.second.begin()->first == 0 && u.second.begin()->second == 0) active.erase(u.first);
-            else active[u.first] = u.second;
+            auto prior = active.find(u.first);
+            if (prior != active.end()) {
+                old.emplace_back(u.first, std::move(prior->second));
+                active.erase(prior);
+            }
+            if (u.second.size() != 1 || u.second.begin()->first != 0 || u.second.begin()->second != 0) {
+                active.emplace(u.first,u.second);
+                changed.push_back(&u.first);
+            }
         }
+        std::vector<std::pair<const cpp_int*, const Table*>> fresh;
+        for (auto b : changed) fresh.emplace_back(b, &active.at(*b));
         Value weights[2] = {weight(col.d-col.n,col.d,ball), weight(col.n,col.d,ball)};
         std::map<Key, Value> children;
         transitions += 2 * states.size();
-        for (const auto& parent : states) for (unsigned bit = 0; bit < 2; ++bit) {
-            Key key = parent.first;
-            if (bit) { key.first ^= col.h; key.second ^= col.label; }
-            if ((key.first & col.close) != 0 || !weights[bit].mass.lower.m) continue;
-            Value child = multiply(parent.second, weights[bit], ball);
-            auto it = children.find(key);
-            if (it == children.end()) children.emplace(std::move(key), std::move(child));
-            else add(it->second, child, ball);
-        }
-        struct Ranked { cpp_int negscore; Key key; };
-        std::vector<Ranked> ranked;
-        for (const auto& child : children) {
-            cpp_int estimate = 0; bool supported = true;
-            for (const auto& block : active) {
-                auto it = block.second.find(child.first.first & block.first);
-                if (it == block.second.end()) { supported = false; break; }
-                estimate += it->second;
+        for (const auto& parent : states) {
+            cpp_int base = parent.second.estimate;
+            for (const auto& u : old) base -= u.second.at(parent.first.first & u.first);
+            for (unsigned bit = 0; bit < 2; ++bit) {
+                Key key = parent.first;
+                if (bit) { key.first ^= col.h; key.second ^= col.label; }
+                if ((key.first & col.close) != 0 || !weights[bit].mass.lower.m) continue;
+                cpp_int score = base;
+                bool supported = true;
+                for (const auto& u : fresh) {
+                    auto at = u.second->find(key.first & *u.first);
+                    if (at == u.second->end()) { supported = false; break; }
+                    score += at->second;
+                }
+                if (!supported) continue;
+                Value child = multiply(parent.second, weights[bit], ball);
+                child.estimate = score;
+                auto pos = children.try_emplace(std::move(key),std::move(child));
+                if (!pos.second) {
+                    if (pos.first->second.estimate != score) throw std::logic_error("inconsistent score");
+                    add(pos.first->second, child, ball);
+                }
             }
-            if (!supported) continue;
+        }
+        struct Ranked { cpp_int negscore; decltype(children)::iterator item; };
+        std::vector<Ranked> ranked;
+        ranked.reserve(children.size());
+        for (auto it = children.begin(); it != children.end(); ++it) {
+            auto& child = *it;
+            cpp_int estimate = child.second.estimate;
             if (!guided) estimate = nearest(4 * estimate, 5);
-            ranked.push_back({-(log_units(child.second.mass.lower) + estimate), child.first});
+            ranked.push_back({-(log_units(child.second.mass.lower) + estimate), it});
         }
         std::sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
-            return a.negscore != b.negscore ? a.negscore < b.negscore : a.key < b.key;
+            return a.negscore != b.negscore ? a.negscore < b.negscore : a.item->first < b.item->first;
         });
         cpp_int cutoff = 0;
         if (!ranked.empty()) cutoff = ranked[0].negscore + cpp_int(window) * 65536;
         if (ranked.size() > cap && ranked[cap].negscore <= cutoff) truncated = true;
         states.clear();
         for (std::size_t i = 0; i < ranked.size() && i < cap && ranked[i].negscore <= cutoff; ++i) {
-            auto it = children.find(ranked[i].key);
+            auto it = ranked[i].item;
             states.emplace(it->first, std::move(it->second));
         }
         peak = std::max(peak, static_cast<std::uint64_t>(states.size()));
