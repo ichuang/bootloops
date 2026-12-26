@@ -92,3 +92,24 @@ def native_bp(binary, columns, priors, syndrome, iterations, *, algorithm="sp", 
     messages = tuple({r: next(values) for r in col} for col in columns)
     posterior = tuple(fields[2:2+len(columns)])
     return messages, posterior, tuple(int(v < 0) for v in posterior)
+
+
+def native_transfer(binary, source, target, priors, beliefs):
+    from fractions import Fraction
+    from .frontier_guidance import probability
+    if len(beliefs) != len(source["groups"]):
+        raise ValueError("wrong posterior count")
+    args = [len(priors), len(beliefs), len(target["groups"])]
+    for p in priors:
+        args.extend((p.numerator, p.denominator))
+    for group, llr in zip(source["groups"], beliefs):
+        q = probability(llr)
+        args.extend((q.numerator, q.denominator, len(group), *group))
+    for group in target["groups"]:
+        args.extend((len(group), *group))
+    result = subprocess.run([binary], input=" ".join(map(str, args)) + "\n",
+                            text=True, check=True, capture_output=True)
+    nums = list(map(int, result.stdout.split()))
+    if len(nums) != len(target["groups"]) or any(not 0 <= n <= 1 << 48 for n in nums):
+        raise ValueError("invalid transfer output")
+    return tuple(Fraction(n, 1 << 48) for n in nums)

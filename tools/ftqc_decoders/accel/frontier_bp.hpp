@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <map>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -53,11 +54,16 @@ struct Ball {
 };
 // All operands are exact lattice points. Arb encloses the whole expression;
 // rounding is accepted only when both endpoints round to the same integer.
-inline std::vector<int32_t> sp_all(const std::vector<int32_t>& vals) {
+// Cache is owned by one run; no state is shared between threads. Once full,
+// unseen values are computed directly. Precision is part of the cache key.
+using TanhCache = std::map<std::pair<slong, int32_t>, std::unique_ptr<Ball>>;
+inline std::vector<int32_t> sp_all(const std::vector<int32_t>& vals, TanhCache& cache) {
     const size_t n = vals.size();
     std::vector<int32_t> result(n, 0);
     std::vector<uint8_t> done(n, 0);
     if (n == 1) { result[0] = limit; return result; }
+    // 2*atanh(tanh(|x|/2)) = |x| exactly.
+    if (n == 2) { result[0] = std::abs(vals[1]); result[1] = std::abs(vals[0]); return result; }
     size_t remaining = n;
     for (slong prec = 64; prec <= 4096 && remaining; prec *= 2) {
         std::unique_ptr<Ball[]> factors(new Ball[n]);
@@ -65,8 +71,20 @@ inline std::vector<int32_t> sp_all(const std::vector<int32_t>& vals) {
         std::unique_ptr<Ball[]> suffix(new Ball[n+1]);
         Ball x, prod, one, y; arb_one(one.v); arb_one(prefix[0].v); arb_one(suffix[n].v);
         for (size_t i = 0; i < n; ++i) {
-            arb_set_si(x.v, std::abs(vals[i])); arb_mul_2exp_si(x.v, x.v, -17);
-            arb_tanh(factors[i].v, x.v, prec);
+            const int32_t magnitude = std::abs(vals[i]);
+            const auto key = std::make_pair(prec, magnitude);
+            auto found = cache.find(key);
+            if (found != cache.end()) {
+                arb_set(factors[i].v, found->second->v);
+            } else {
+                arb_set_si(x.v, magnitude); arb_mul_2exp_si(x.v, x.v, -17);
+                arb_tanh(factors[i].v, x.v, prec);
+                if (cache.size() < 4096) {
+                    auto value = std::make_unique<Ball>();
+                    arb_set(value->v, factors[i].v);
+                    cache.emplace(key, std::move(value));
+                }
+            }
             arb_mul(prefix[i+1].v, prefix[i].v, factors[i].v, prec);
         }
         for (size_t i = n; i-- > 0;) arb_mul(suffix[i].v, suffix[i+1].v, factors[i].v, prec);
@@ -120,6 +138,9 @@ inline Result run(const std::vector<std::vector<uint32_t>>& columns,
             rows[r].push_back({static_cast<uint32_t>(j), static_cast<uint32_t>(k)});
         }
     }
+#ifdef GFI_ARB
+    detail::TanhCache tanh_cache;
+#endif
     for (size_t iter = 0; iter < iterations; ++iter) {
         auto variable = out.messages;
         for (size_t j = 0; j < columns.size(); ++j) {
@@ -136,7 +157,7 @@ inline Result run(const std::vector<std::vector<uint32_t>>& columns,
             }
 #ifdef GFI_ARB
             std::vector<int32_t> sp_values;
-            if (algorithm == Algorithm::sp && !edges.empty()) sp_values = detail::sp_all(vals);
+            if (algorithm == Algorithm::sp && !edges.empty()) sp_values = detail::sp_all(vals, tanh_cache);
 #endif
             for (size_t i = 0; i < edges.size(); ++i) {
                 int mag;

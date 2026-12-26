@@ -141,6 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     p_frontier.add_argument("--arm", default="fr_plain", help="Frontier decoding arm")
     p_frontier.add_argument("--precision", type=int, default=None, help="Optional Arb precision in bits")
     p_frontier.add_argument("--binary", type=Path, default=None, help="Optional Frontier executable")
+    p_frontier.add_argument("--transfer-binary", type=Path, help="Optional native parity regrouping executable")
     p_frontier.add_argument("--bp-binary", type=Path, default=None, help="Optional BP executable")
     p_frontier.add_argument("-o", "--output", type=Path, default=None)
 
@@ -170,6 +171,7 @@ def main(argv: list[str] | None = None) -> int:
                 from .frontier_decode import Decoder
                 decoder = Decoder(columns, raw["detector_count"], raw["observable_count"],
                                   binary=str(args.binary) if args.binary else None,
+                                  transfer_binary=str(args.transfer_binary) if args.transfer_binary else None,
                                   bp_binary=str(args.bp_binary) if args.bp_binary else None)
                 result = decoder.decode(raw["syndrome"], arm=args.arm, precision=args.precision)
             except (ImportError, OSError) as exc:

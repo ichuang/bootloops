@@ -60,3 +60,18 @@ class NativeTest(TestCase):
                 def dump(records):
                     return {k: [x.raw() for x in v] for k, v in records.items()}
                 self.assertEqual(dump(rows), dump(native_rows))
+
+    @skipUnless(os.getenv("GFI_TRANSFER"), "set GFI_TRANSFER to the transfer executable")
+    def test_regroup(self):
+        from .frontier_native import native_transfer
+        from .frontier_sectors import regroup
+        import random
+        rng = random.Random(731421021)
+        for _ in range(32):
+            priors = [rng.choice([F(0), F(1, 2), F(1, 3), F(3, 7), F(1), F(1, 2**160)])
+                      for _ in range(13)]
+            source = dict(groups=[[0, 1, 2], [3, 4, 5, 6], [7, 8], [9], [10, 11]])
+            target = dict(groups=[[1, 3, 5], [0, 2, 4], [6, 7, 11, 12], [9, 10]])
+            beliefs = [rng.randrange(-1000000, 1000000) for _ in source["groups"]]
+            self.assertEqual(native_transfer(os.environ["GFI_TRANSFER"], source, target, priors, beliefs),
+                             regroup(source, target, priors, beliefs))
