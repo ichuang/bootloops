@@ -1,0 +1,205 @@
+#include "frontier_mass.hpp"
+#include <algorithm>
+#include <iostream>
+#include <map>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using gfi::cpp_int;
+using Key = std::pair<cpp_int, cpp_int>;
+using Table = std::map<cpp_int, cpp_int>;
+struct Column { cpp_int h, label, n, d, close; std::map<cpp_int, Table> updates; };
+struct Value {
+    gfi::Mass mass;
+#ifdef GFI_ARB
+    gfi::Ball ball;
+#endif
+};
+
+static cpp_int integer(const std::string& s, bool nonnegative = true) {
+    if (s.empty()) throw std::runtime_error("empty integer");
+    std::size_t i = s[0] == '-' ? 1 : 0;
+    if (i == s.size() || (nonnegative && i)) throw std::runtime_error("invalid integer");
+    cpp_int v = 0;
+    for (; i < s.size(); ++i) {
+        if (s[i] < '0' || s[i] > '9') throw std::runtime_error("invalid integer");
+        v *= 10; v += s[i] - '0';
+    }
+    return s[0] == '-' ? -v : v;
+}
+static std::string token() { std::string s; if (!(std::cin >> s)) throw std::runtime_error("unexpected end of input"); return s; }
+static cpp_int readint(bool nonnegative = true) { return integer(token(), nonnegative); }
+static unsigned size_limit(const cpp_int& x, unsigned max) {
+    if (x < 0 || x > max) throw std::runtime_error("integer out of range");
+    return x.convert_to<unsigned>();
+}
+static bool fits(const cpp_int& x, unsigned n) { return x == 0 || boost::multiprecision::msb(x) < n; }
+
+// Round a signed rational to nearest integer, ties to even.
+static cpp_int nearest(cpp_int n, const cpp_int& d) {
+    bool neg = n < 0; if (neg) n = -n;
+    cpp_int q = n / d, r = n % d;
+    if (2 * r > d || (2 * r == d && (q & 1) != 0)) ++q;
+    if (neg) q = -q;
+    return q;
+}
+static std::pair<cpp_int, cpp_int> ln_bounds(const cpp_int& num, const cpp_int& den, unsigned bits) {
+    cpp_int a = num - den, b = num + den, aa = a*a, bb = b*b;
+    cpp_int acc = 0, u = a, v = b;
+    for (unsigned k = 0; k < bits / 3 + 2; ++k) {
+        acc += (u << (bits + 1)) / (v * (2*k + 1));
+        u *= aa; v *= bb;
+    }
+    return {acc, acc + bits / 3 + 3};
+}
+static cpp_int log_units(gfi::Dyadic x) {
+    if (!x.m) throw std::runtime_error("log of zero");
+    static std::map<std::pair<std::uint64_t,std::int64_t>, cpp_int> cache;
+    auto key = std::make_pair(x.m, x.e);
+    auto found = cache.find(key); if (found != cache.end()) return found->second;
+    unsigned s = gfi::detail::bits(x.m) - 1;
+    for (unsigned b : {64U, 96U, 160U, 320U, 640U}) {
+        auto v = ln_bounds(cpp_int(x.m), cpp_int(1) << s, b);
+        auto l2 = ln_bounds(2, 1, b);
+        cpp_int exponent = cpp_int(x.e) + s;
+        cpp_int a = l2.first * exponent, c = l2.second * exponent;
+        cpp_int lo = nearest((v.first + std::min(a,c)) << 16, cpp_int(1) << b);
+        cpp_int hi = nearest((v.second + std::max(a,c)) << 16, cpp_int(1) << b);
+        if (lo == hi) {
+            if (cache.size() >= 65536) cache.clear();
+            cache.emplace(key, lo); return lo;
+        }
+    }
+    throw std::runtime_error("ambiguous logarithm");
+}
+static Value weight(const cpp_int& n, const cpp_int& d, bool ball) {
+    Value v; v.mass = gfi::Mass::ratio(n,d);
+#ifdef GFI_ARB
+    if (ball) v.ball = gfi::Ball::ratio(n,d);
+#else
+    (void)ball;
+#endif
+    return v;
+}
+static Value multiply(const Value& a, const Value& b, bool ball) {
+    Value v; v.mass = a.mass * b.mass;
+#ifdef GFI_ARB
+    if (ball) v.ball = a.ball * b.ball;
+#else
+    (void)ball;
+#endif
+    return v;
+}
+static void add(Value& a, const Value& b, bool ball) {
+    a.mass = a.mass + b.mass;
+#ifdef GFI_ARB
+    if (ball) a.ball = a.ball + b.ball;
+#else
+    (void)ball;
+#endif
+}
+static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window, unsigned precision, bool guided) {
+#ifndef GFI_ARB
+    if (precision) throw std::runtime_error("Arb support not compiled");
+#else
+    if (precision) gfi::Ball::set_precision(precision);
+#endif
+    bool ball = precision != 0;
+    std::vector<Column> columns(n);
+    std::uint64_t incidences = 0;
+    for (auto& col : columns) {
+        col.h = readint(); col.label = readint(); col.n = readint(); col.d = readint();
+        if (!fits(col.h, 65536) || !fits(col.label, 64) || !fits(col.n, 4096) || !fits(col.d, 4096) || col.d == 0 || col.n > col.d) throw std::runtime_error("invalid column");
+        cpp_int h = col.h; while (h != 0) { h &= h-1; if (++incidences > (1U << 24)) throw std::runtime_error("too many incidences"); }
+        unsigned count = size_limit(readint(), 65536);
+        for (unsigned j = 0; j < count; ++j) {
+            cpp_int mask = readint(); unsigned k = size_limit(readint(), 16);
+            if (mask == 0 || !fits(mask,65536) || (mask & col.h) == 0) throw std::runtime_error("invalid update mask");
+            cpp_int t = mask; unsigned pop = 0; while (t != 0) { t &= t-1; ++pop; }
+            if (pop > 4 || (!guided && pop != 1)) throw std::runtime_error("invalid block");
+            Table table;
+            for (unsigned z = 0; z < k; ++z) {
+                cpp_int pattern = readint(), score = readint(false);
+                if ((pattern & mask) != pattern || !table.emplace(pattern, score).second) throw std::runtime_error("invalid pattern");
+            }
+            if (!col.updates.emplace(mask, std::move(table)).second) throw std::runtime_error("duplicate update");
+        }
+    }
+    cpp_int seen = 0;
+    for (auto it = columns.rbegin(); it != columns.rend(); ++it) { it->close = it->h & ~seen; seen |= it->h; }
+    std::map<Key, Value> states;
+    if ((syndrome & ~seen) == 0) states.emplace(Key{syndrome,0}, weight(1,1,ball));
+    std::map<cpp_int, Table> active;
+    std::uint64_t transitions = 0, peak = 0, total = 0, processed = 0;
+    bool truncated = false;
+    for (const auto& col : columns) {
+        if (states.empty()) break;
+        for (const auto& u : col.updates) {
+            if (u.second.size() == 1 && u.second.begin()->first == 0 && u.second.begin()->second == 0) active.erase(u.first);
+            else active[u.first] = u.second;
+        }
+        Value weights[2] = {weight(col.d-col.n,col.d,ball), weight(col.n,col.d,ball)};
+        std::map<Key, Value> children;
+        transitions += 2 * states.size();
+        for (const auto& parent : states) for (unsigned bit = 0; bit < 2; ++bit) {
+            Key key = parent.first;
+            if (bit) { key.first ^= col.h; key.second ^= col.label; }
+            if ((key.first & col.close) != 0 || !weights[bit].mass.lower.m) continue;
+            Value child = multiply(parent.second, weights[bit], ball);
+            auto it = children.find(key);
+            if (it == children.end()) children.emplace(std::move(key), std::move(child));
+            else add(it->second, child, ball);
+        }
+        struct Ranked { cpp_int negscore; Key key; };
+        std::vector<Ranked> ranked;
+        for (const auto& child : children) {
+            cpp_int estimate = 0; bool supported = true;
+            for (const auto& block : active) {
+                auto it = block.second.find(child.first.first & block.first);
+                if (it == block.second.end()) { supported = false; break; }
+                estimate += it->second;
+            }
+            if (!supported) continue;
+            if (!guided) estimate = nearest(4 * estimate, 5);
+            ranked.push_back({-(log_units(child.second.mass.lower) + estimate), child.first});
+        }
+        std::sort(ranked.begin(), ranked.end(), [](const Ranked& a, const Ranked& b) {
+            return a.negscore != b.negscore ? a.negscore < b.negscore : a.key < b.key;
+        });
+        cpp_int cutoff = 0;
+        if (!ranked.empty()) cutoff = ranked[0].negscore + cpp_int(window) * 65536;
+        if (ranked.size() > cap && ranked[cap].negscore <= cutoff) truncated = true;
+        states.clear();
+        for (std::size_t i = 0; i < ranked.size() && i < cap && ranked[i].negscore <= cutoff; ++i) {
+            auto it = children.find(ranked[i].key);
+            states.emplace(it->first, std::move(it->second));
+        }
+        peak = std::max(peak, static_cast<std::uint64_t>(states.size()));
+        total += states.size(); ++processed;
+    }
+    std::map<cpp_int, Value> labels;
+    for (auto& state : states) labels[state.first.second] = std::move(state.second);
+    std::cout << transitions << ' ' << peak << ' ' << total << ' ' << processed << ' ' << (truncated ? 1 : 0) << ' ' << labels.size();
+    for (const auto& item : labels) {
+        const auto& m = item.second.mass;
+        std::cout << ' ' << item.first << ' ' << m.lower.m << ' ' << m.lower.e << ' ' << m.upper.m << ' ' << m.upper.e;
+#ifdef GFI_ARB
+        if (ball) { auto raw = item.second.ball.raw(); std::cout << ' ' << raw.midpoint.m << ' ' << raw.midpoint.e << ' ' << raw.radius.m << ' ' << raw.radius.e; }
+#endif
+    }
+    std::cout << '\n';
+}
+int main() {
+    try {
+        std::string first;
+        while (std::cin >> first) {
+            unsigned n = size_limit(integer(first), 1U << 20);
+            cpp_int syndrome = readint(); if (!fits(syndrome,65536)) throw std::runtime_error("invalid syndrome");
+            unsigned cap = size_limit(readint(), 16384), window = size_limit(readint(), 0xffffffffU), precision = size_limit(readint(), 4096), guided = size_limit(readint(),1);
+            if (!cap || (precision && precision < 64)) throw std::runtime_error("invalid settings");
+            run_case(n, syndrome, cap, window, precision, guided != 0);
+        }
+        if (!std::cin.eof()) throw std::runtime_error("input error");
+    } catch (const std::exception& e) { std::cerr << "frontier_exact: " << e.what() << '\n'; return 1; }
+}
