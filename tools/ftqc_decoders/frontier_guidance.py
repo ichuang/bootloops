@@ -6,6 +6,7 @@ This is a small, clean-room reference, not a production decoder.
 """
 from decimal import Decimal, localcontext, ROUND_HALF_EVEN
 from fractions import Fraction
+from functools import lru_cache
 
 SCALE = 1 << 16
 LIMIT = 32 * SCALE
@@ -34,6 +35,7 @@ def _clip(x):
     return max(-LIMIT, min(LIMIT, x))
 
 
+@lru_cache(maxsize=65536, typed=True)
 def prior_llr(p):
     p = _prob(p)
     if p == 0:
@@ -46,6 +48,7 @@ def prior_llr(p):
         return _clip(_round_decimal(odds.ln() * SCALE))
 
 
+@lru_cache(maxsize=65536, typed=True)
 def probability(llr):
     """Inverse logistic, quantized to 2**-48 (including saturated LLRs)."""
     with localcontext() as ctx:
