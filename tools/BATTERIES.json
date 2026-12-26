@@ -316,5 +316,9 @@
   "ftqc_magic/transversal_delivery": {
     "cmd": "python3 -m unittest ftqc_magic.test_transversal_delivery ftqc_magic.test_transversal_multi",
     "cwd": "root"
+  },
+  "ftqc_cards/uhr/pp4_wave1": {
+    "cmd": "PYTHONPATH=tools python3 -m pytest tools/ftqc_cards/uhr/tests/test_pp4_wave1_tools.py -q -p no:cacheprovider",
+    "cwd": "root"
   }
 }

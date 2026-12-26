@@ -265,3 +265,74 @@ def exact_mcnemar_two_sided_str(n_10: int, n_01: int) -> str:
         p_two = min(Decimal(1), Decimal(2) * s)
         ctx.rounding = ROUND_CEILING
         return str(p_two.quantize(Decimal("1e-18"), rounding=ROUND_CEILING))
+
+
+def classify_gate_d_family(
+    *,
+    family_id: str,
+    fails_idle_p: int,
+    shots_idle_p: int,
+    fails_idle_p_div_10: int,
+    shots_idle_p_div_10: int,
+    best_arm_fails_idle_0: int,
+    best_arm_shots_idle_0: int,
+    adm_probe_w23_fails: int,
+    exact_probe_w23_fails: int,
+    oracle_solved_total: int,
+    oracle_suboptimal_total: int,
+    oracle_solved_i10: int,
+    oracle_lighter_i10: int,
+    fitted_slope_exponent: Fraction | None = None,
+) -> dict[str, Any]:
+    """Classify one gadget family under PP4 Gate D rules using exact integer/Fraction math.
+
+    Labels:
+      - `IDLE_LIMITED`: rate at idle `p` >= 10 * rate at idle `p/10`.
+      - `DECODER_LIMITED`: admissible decoder fails a w=2/3 probe OR >= 80% of solved fails are suboptimal.
+      - `FAULT_LIMITED`: >= 20% of solved idle-p/10 fails are true lighter faults OR slope < 3.
+      - `DISTANCE_CONTRADICTED`: exact oracle fails a w=2/3 probe.
+
+    Advances unless `DISTANCE_CONTRADICTED`, or (`FAULT_LIMITED` and idle-0 best-arm rate > 1e-3).
+    """
+    labels: list[str] = []
+    if shots_idle_p > 0 and shots_idle_p_div_10 > 0:
+        if fails_idle_p * shots_idle_p_div_10 >= 10 * fails_idle_p_div_10 * shots_idle_p and fails_idle_p > 0:
+            labels.append("IDLE_LIMITED")
+    dec_limited = (adm_probe_w23_fails > 0) or (
+        oracle_solved_total > 0 and oracle_suboptimal_total * 5 >= oracle_solved_total * 4
+    )
+    if dec_limited:
+        labels.append("DECODER_LIMITED")
+    fault_limited = (
+        oracle_solved_i10 > 0 and oracle_lighter_i10 * 5 >= oracle_solved_i10
+    ) or (fitted_slope_exponent is not None and fitted_slope_exponent < Fraction(3, 1))
+    if fault_limited:
+        labels.append("FAULT_LIMITED")
+    if exact_probe_w23_fails > 0:
+        labels.append("DISTANCE_CONTRADICTED")
+
+    idle0_gt_1e3 = (best_arm_shots_idle_0 > 0) and (best_arm_fails_idle_0 * 1000 > best_arm_shots_idle_0)
+    advances = ("DISTANCE_CONTRADICTED" not in labels) and not ("FAULT_LIMITED" in labels and idle0_gt_1e3)
+    return {
+        "family_id": str(family_id),
+        "labels": labels,
+        "idle0_best_rate_gt_1e3": bool(idle0_gt_1e3),
+        "advances_to_track_b": bool(advances),
+        "slope_exponent_str": (
+            f"{fitted_slope_exponent.numerator}/{fitted_slope_exponent.denominator}"
+            if fitted_slope_exponent is not None
+            else None
+        ),
+    }
+
+
+def evaluate_gate_d(family_reports: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Aggregate Gate D verdicts across families and decide Kill K1."""
+    advancing = [str(r["family_id"]) for r in family_reports if r.get("advances_to_track_b")]
+    return {
+        "schema": "ftqc-gate-d-report-1",
+        "n_families": len(family_reports),
+        "families": [dict(r) for r in family_reports],
+        "advancing_families": advancing,
+        "kill_k1_fired": len(advancing) == 0,
+    }
