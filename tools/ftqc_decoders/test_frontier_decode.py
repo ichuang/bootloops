@@ -42,3 +42,21 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(decoder.decode(1)["label"], 1)
         with self.assertRaises(ValueError):
             decoder.decode(0, "fr_guided")
+
+    def test_audit_preserves_fixed_and_offset(self):
+        import os
+        from .frontier_decode import Decoder
+        decoder = Decoder([(1, 1, F(3, 4))], 1, 1, binary=os.getenv("GFI_BINARY"))
+        plain = decoder.decode(1)
+        audited = decoder.decode(1, audit=True, retain=True)
+        self.assertEqual(audited.pop("retained"), [1])
+        self.assertEqual(audited["history"][0].pop("overlap_checks"), 2)
+        self.assertEqual(audited, plain)
+
+    def test_disjoint(self):
+        from .frontier_decode import _overlap
+        from .frontier_native import RawBall
+        from .frontier_numeric import Mass
+        row = (Mass((3, -2), (3, -2)), RawBall((1, -2), (1, -5)))
+        with self.assertRaises(ArithmeticError):
+            _overlap([({1: row}, {})])
