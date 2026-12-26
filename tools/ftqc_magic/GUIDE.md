@@ -438,6 +438,11 @@ modules cover this case; pick by what the next stage is.
   and with those after it (`"post"`). Weight `err` by `acc` before averaging. If the joint
   error differs from the sum of the other two, adding the two error rates is wrong for this
   circuit. The keep decision never uses data of the onward stage.
+- `SourcePort` and `DeliveryEngine` take an optional keyword `idle_ratio`.
+  The default 1 preserves uniform noise. Set 0.1 for idle probability p/10
+  or 0 for no idle faults. This scales only IDLE locations before Pauli
+  decomposition in the sampled source, full matcher and visible matcher.
+  Apply the same profile separately to your receiving circuit.
 - `transversal_joint.py`, when the next stage is a Clifford circuit of your own. Draw the
   source with `SourcePort.sample`, place its labels in your detector list with `detectors`
   and the columns from `port_columns`, XOR them with the labels of your stage, decode, and

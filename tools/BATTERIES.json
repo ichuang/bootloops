@@ -318,7 +318,7 @@
     "cwd": "root"
   },
   "ftqc_magic/transversal_merge": {
-    "cmd": "python3 -m unittest ftqc_magic.test_transversal_handoff ftqc_magic.test_transversal_joint ftqc_magic.test_support_merge_gap",
+    "cmd": "python3 -m unittest ftqc_magic.test_transversal_handoff ftqc_magic.test_transversal_joint ftqc_magic.test_idle_profile ftqc_magic.test_support_merge_gap",
     "cwd": "root"
   },
   "ftqc_cards/uhr/pp4_wave1": {

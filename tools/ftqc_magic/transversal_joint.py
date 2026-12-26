@@ -37,12 +37,12 @@ class SourceBatch:
 class SourcePort:
     """One transversal-T source with one output, whose patch is handed to a next stage."""
 
-    def __init__(self, spec: BlockSpec, params: Params, p: float = 1e-3) -> None:
+    def __init__(self, spec: BlockSpec, params: Params, p: float = 1e-3, *, idle_ratio: float = 1.0) -> None:
         if len(spec.lx) != 1:
             raise SourceCircuitError("one output only")
         if not params.latency:
             raise SourceCircuitError("the pre-merge decision needs at least one latency round")
-        self.eng = e = DeliveryEngine(spec, params, p)
+        self.eng = e = DeliveryEngine(spec, params, p, idle_ratio=idle_ratio)
         self.n, self.nd = e.tab.n, e.tab.nd
         self.R = params.rounds
         kinds = e.full.det_kind
