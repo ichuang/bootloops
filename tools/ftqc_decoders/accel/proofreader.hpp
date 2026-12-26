@@ -1,35 +1,41 @@
 // Zero-dependency self-contained C++17 Proofreader (Verified-Proposal Decoder Stage)
-// for BootLoops ftqc_decoders (Campaign PV1: ANALYSIS-season0-proofreader-bb288-ppmx-2026-12-23).
+// for BootLoops ftqc_decoders (PV1 + PV2 close-out, zero IEEE-754 floats).
 //
-// Design & Soundness Invariants (PROVE_PROTOCOL_LEDGER.md, C1-C4 VERIFIED-CLOSED):
+// Soundness Invariants:
 //   * C1 (ExactArbiter): Extended-codomain (best_valid, best_cost) incumbent; load-time
 //     UB-free check W[j] >= 1 and sum(W) <= INT64_MAX; GF(2) parity verified strictly on
 //     the unfiltered, unprojected sector DEM; mod-2 deduplication of sparse index lists;
-//     strict integer comparison (cand.cost + min_margin < best_cost).
+//     strict integer comparison (cand.cost < best_cost && best_cost - cand.cost > min_margin).
 //   * C2 (Dominance): Horizon >= 1 V3 evaluates the guaranteed VW window proposal anchored
-//     strictly on the original Stage-1 incumbent (s, c0) under a dedicated deterministic
-//     integer work-unit budget, guaranteeing K_eff(c_V3) <= K_eff(c_VW) <= K_eff(c_0).
+//     strictly on the original Stage-1 incumbent (s, c0).
 //   * C3 (O-pin / V-pin): Appended observable row o_b is exempt from dense_row_limit and
 //     updates max_c_deg; V-pin asserts P1 cap P0 = empty, eliminates variables exactly, and
-//     checks degree-0 rows for UNSAT (s'_r == 1) before connected-component dispatch.
+//     checks degree-0 rows for UNSAT (s_r == 1) before connected-component dispatch.
 //   * C4 (Zero-Float Integer Trees): Pure int64_t feature vector + int64_t thresholds +
-//     int64_t leaf scores with UB-free Step-0 model validator (WF-1..WF-5: acyclicity,
-//     bounds, leaf != INT64_MIN, cumulative L1 leaf bound <= INT64_MAX). Zero IEEE-754
-//     floats in the arbiter or tree evaluator.
+//     int64_t leaf scores with UB-free Step-0 model validator (WF-1..WF-5).
+//   * C5 (Pluggable Host & CLI): run_proofreader_session<HostT> delegates base solving and
+//     proposal generation to the host; header implements no base decoder.
+//   * C6 (Mechanism-Flip Repair pr_sf): Flip fault mechanisms t in GF(2)^N, decode
+//     s_prime = s ^ H*t, repair e_hat = t ^ e_prime, verify H*e_hat == s, score cost(e_hat).
 
 #ifndef BOOTLOOPS_FTQC_PROOFREADER_HPP
 #define BOOTLOOPS_FTQC_PROOFREADER_HPP
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
 #include <climits>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <limits>
 #include <numeric>
 #include <queue>
+#include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -52,22 +58,22 @@ enum class StageId : int64_t {
 
 enum class ProposalKind : int32_t {
     None = 0,
-    OPin = 1,          // Re-decode with observable b pinned to opposite value
-    VPinTopAbs = 2,    // Re-decode with mechanism pinned (least reliable by |best_post|)
-    VPinDisagree = 3,  // Re-decode with mechanism pinned (highest valid-leg disagreement)
-    WindowBfs = 4,     // Re-solve bounded window anchored on (s, c0) with TesseractCore BFS
-    WindowIndex = 5,   // Re-solve bounded window anchored on (s, c0) with TesseractCore Index
-    VarSerialDmem = 6, // Variant: serial DMem-Relay (no early_s2a, s_stop=40)
-    VarParNoEarly = 7, // Variant: parallel DMem-Relay (no early_s2a, s_stop=40)
-    VarBpOsdFull = 8,  // Variant: bounded full-component BP-OSD on mean_post / best_post
-    ExplicitVPin = 9,  // Explicit (v1, v0) pin set (used by P2/VO oracle diagnostics)
+    OPin = 1,
+    VPinTopAbs = 2,
+    VPinDisagree = 3,
+    WindowBfs = 4,
+    WindowIndex = 5,
+    VarSerialDmem = 6,
+    VarParNoEarly = 7,
+    VarBpOsdFull = 8,
+    ExplicitVPin = 9,
+    SyndromeFlip = 10,
+    TelescopeArb = 11,
 };
 
-// Pure int64_t feature vector (C4 Part B: zero floating-point inputs).
+// Pure int64_t feature vector (C4 Part B: zero IEEE-754 inputs).
 struct ShotFeatures {
     int64_t f[kNumShotFeatures] = {};
-
-    // Index guide:
     //  0: stage_id (StageId)
     //  1: s0_valid (0/1)
     //  2: s1_converged (0/1)
@@ -92,11 +98,11 @@ struct ShotFeatures {
 
 // ---------- C4: Zero-Float Integer Decision Tree Ensemble ----------
 struct IntTreeNode {
-    int32_t feat_idx;   // -1 => leaf node; else [0, kNumShotFeatures)
-    int64_t threshold;  // branch left if f[feat_idx] <= threshold, else right
-    int32_t left;       // child index (ignored if leaf)
-    int32_t right;      // child index (ignored if leaf)
-    int64_t leaf_val;   // exact int64_t leaf score (ignored if internal)
+    int32_t feat_idx;
+    int64_t threshold;
+    int32_t left;
+    int32_t right;
+    int64_t leaf_val;
 };
 
 struct IntTreeModel {
@@ -105,8 +111,44 @@ struct IntTreeModel {
     int32_t n_trees = 0;
     int32_t n_nodes = 0;
     int64_t bias = 0;
-    const int32_t *tree_roots = nullptr;   // size n_trees
-    const IntTreeNode *nodes = nullptr;    // size n_nodes
+    const int32_t *tree_roots = nullptr;
+    const IntTreeNode *nodes = nullptr;
+};
+
+// Owning storage for JSON-loaded integer tree models (UHR_PROOFREAD_MODEL_FILE).
+struct OwnedIntTreeModel {
+    std::string name;
+    std::string manifest_sha256;
+    int32_t n_features = kNumShotFeatures;
+    int64_t bias = 0;
+    std::vector<int32_t> tree_roots;
+    std::vector<IntTreeNode> nodes;
+
+    IntTreeModel view() const {
+        IntTreeModel m;
+        m.manifest_sha256 = manifest_sha256.c_str();
+        m.n_features = n_features;
+        m.n_trees = static_cast<int32_t>(tree_roots.size());
+        m.n_nodes = static_cast<int32_t>(nodes.size());
+        m.bias = bias;
+        m.tree_roots = tree_roots.empty() ? nullptr : tree_roots.data();
+        m.nodes = nodes.empty() ? nullptr : nodes.data();
+        return m;
+    }
+};
+
+struct LoadedIntTreeSet {
+    std::string manifest_sha256;
+    bool example_only = false;
+    bool is_default = false;
+    std::vector<OwnedIntTreeModel> models;
+
+    const OwnedIntTreeModel *find(const std::string &name) const {
+        for (const auto &m : models) {
+            if (m.name == name) return &m;
+        }
+        return nullptr;
+    }
 };
 
 // Step-0 UB-free validator (C4 WF-1..WF-5): verifies acyclicity, valid indices,
@@ -120,20 +162,16 @@ inline bool validate_int_tree_model(const IntTreeModel &m, std::string *err = nu
         return fail("invalid n_features");
     }
     if (m.n_trees < 0 || m.n_nodes < 0) return fail("negative tree/node count");
-    if (m.n_trees == 0) {
-        if (m.bias == std::numeric_limits<int64_t>::min()) return fail("bias == INT64_MIN");
-        return true;
-    }
-    if (!m.tree_roots || !m.nodes) return fail("null tree pointers");
     if (m.bias == std::numeric_limits<int64_t>::min()) return fail("bias == INT64_MIN");
+    if (m.n_trees == 0) return true;
+    if (!m.tree_roots || !m.nodes) return fail("null tree pointers");
     int64_t acc_bound = (m.bias < 0) ? -m.bias : m.bias;
 
-    std::vector<uint8_t> color(static_cast<size_t>(m.n_nodes), 0); // 0=unvisited, 1=visiting, 2=done
+    std::vector<uint8_t> color(static_cast<size_t>(m.n_nodes), 0);
     for (int32_t t = 0; t < m.n_trees; ++t) {
         int32_t root = m.tree_roots[t];
         if (root < 0 || root >= m.n_nodes) return fail("tree root out of range");
         int64_t tree_max_abs = 0;
-        // Iterative DFS to detect cycles & validate every reachable node
         std::vector<std::pair<int32_t, int>> stk;
         stk.push_back({root, 0});
         while (!stk.empty()) {
@@ -141,12 +179,12 @@ inline bool validate_int_tree_model(const IntTreeModel &m, std::string *err = nu
             int32_t u = top.first;
             int state = top.second;
             if (state == 0) {
-                if (color[u] == 1) return fail("cycle detected in decision tree");
-                if (color[u] == 2) {
+                if (color[static_cast<size_t>(u)] == 1) return fail("cycle detected in decision tree");
+                if (color[static_cast<size_t>(u)] == 2) {
                     stk.pop_back();
                     continue;
                 }
-                color[u] = 1;
+                color[static_cast<size_t>(u)] = 1;
                 const IntTreeNode &nd = m.nodes[u];
                 if (nd.feat_idx == -1) {
                     if (nd.leaf_val == std::numeric_limits<int64_t>::min()) {
@@ -154,7 +192,7 @@ inline bool validate_int_tree_model(const IntTreeModel &m, std::string *err = nu
                     }
                     int64_t av = (nd.leaf_val < 0) ? -nd.leaf_val : nd.leaf_val;
                     if (av > tree_max_abs) tree_max_abs = av;
-                    color[u] = 2;
+                    color[static_cast<size_t>(u)] = 2;
                     stk.pop_back();
                 } else {
                     if (nd.feat_idx < 0 || nd.feat_idx >= m.n_features) {
@@ -170,11 +208,10 @@ inline bool validate_int_tree_model(const IntTreeModel &m, std::string *err = nu
                 top.second = 2;
                 stk.push_back({m.nodes[u].right, 0});
             } else {
-                color[u] = 2;
+                color[static_cast<size_t>(u)] = 2;
                 stk.pop_back();
             }
         }
-        // Reset visited marks for next tree (forest trees are independent)
         std::fill(color.begin(), color.end(), 0);
         if (tree_max_abs > std::numeric_limits<int64_t>::max() - acc_bound) {
             return fail("cumulative L1 leaf bound overflows int64_t");
@@ -200,25 +237,207 @@ inline int64_t eval_int_tree_ensemble(const IntTreeModel &m, const ShotFeatures 
     return sum;
 }
 
+// Strict zero-float minimal JSON reader for bootloops-proofreader-int-trees-1.
+namespace detail_json {
+struct Cursor {
+    const std::string &s;
+    size_t p = 0;
+    void ws() {
+        while (p < s.size() && (s[p] == 32 || s[p] == 9 || s[p] == 10 || s[p] == 13)) ++p;
+    }
+    void expect(char c) {
+        ws();
+        if (p >= s.size() || s[p] != c) {
+            throw std::runtime_error(std::string("JSON parse error: expected ") + c);
+        }
+        ++p;
+    }
+    bool consume(char c) {
+        ws();
+        if (p < s.size() && s[p] == c) { ++p; return true; }
+        return false;
+    }
+    std::string parse_str() {
+        ws();
+        expect(34);
+        std::string out;
+        while (p < s.size() && s[p] != 34) {
+            char ch = s[p++];
+            if (ch == 92) {
+                if (p >= s.size()) throw std::runtime_error("JSON bad escape");
+                char e = s[p++];
+                if (e == 34 || e == 92 || e == 47) out.push_back(e);
+                else if (e == 110) out.push_back(10);
+                else if (e == 114) out.push_back(13);
+                else if (e == 116) out.push_back(9);
+                else out.push_back(e);
+            } else {
+                out.push_back(ch);
+            }
+        }
+        expect(34);
+        return out;
+    }
+    int64_t parse_i64() {
+        ws();
+        size_t beg = p;
+        if (p < s.size() && s[p] == 45) ++p;
+        if (p >= s.size() || !std::isdigit(static_cast<unsigned char>(s[p]))) {
+            throw std::runtime_error("JSON parse error: expected integer");
+        }
+        while (p < s.size() && std::isdigit(static_cast<unsigned char>(s[p]))) ++p;
+        if (p < s.size() && (s[p] == 46 || s[p] == 101 || s[p] == 69)) {
+            throw std::runtime_error("JSON parse error: non-integer literal forbidden in model file");
+        }
+        std::string tok = s.substr(beg, p - beg);
+        char *endp = nullptr;
+        errno = 0;
+        long long v = std::strtoll(tok.c_str(), &endp, 10);
+        if (errno != 0 || endp != tok.c_str() + tok.size()) {
+            throw std::runtime_error("JSON parse error: int64 overflow: " + tok);
+        }
+        return static_cast<int64_t>(v);
+    }
+    bool parse_bool() {
+        ws();
+        if (s.compare(p, 4, "true") == 0) { p += 4; return true; }
+        if (s.compare(p, 5, "false") == 0) { p += 5; return false; }
+        throw std::runtime_error("JSON parse error: expected bool");
+    }
+    void skip_val() {
+        ws();
+        if (p >= s.size()) throw std::runtime_error("JSON parse error: unexpected EOF");
+        char c = s[p];
+        if (c == 34) { (void)parse_str(); }
+        else if (c == 123) {
+            ++p;
+            if (consume(125)) return;
+            while (true) {
+                (void)parse_str();
+                expect(58);
+                skip_val();
+                if (!consume(44)) { expect(125); break; }
+            }
+        } else if (c == 91) {
+            ++p;
+            if (consume(93)) return;
+            while (true) {
+                skip_val();
+                if (!consume(44)) { expect(93); break; }
+            }
+        } else if (c == 116) {
+            if (s.compare(p, 4, "true") != 0) throw std::runtime_error("JSON bad literal");
+            p += 4;
+        } else if (c == 102) {
+            if (s.compare(p, 5, "false") != 0) throw std::runtime_error("JSON bad literal");
+            p += 5;
+        } else if (c == 110) {
+            if (s.compare(p, 4, "null") != 0) throw std::runtime_error("JSON bad literal");
+            p += 4;
+        } else {
+            (void)parse_i64();
+        }
+    }
+    OwnedIntTreeModel parse_model() {
+        OwnedIntTreeModel m;
+        expect(123);
+        if (consume(125)) return m;
+        while (true) {
+            std::string k = parse_str();
+            expect(58);
+            if (k == "name") m.name = parse_str();
+            else if (k == "manifest_sha256") m.manifest_sha256 = parse_str();
+            else if (k == "n_features") m.n_features = static_cast<int32_t>(parse_i64());
+            else if (k == "bias") m.bias = parse_i64();
+            else if (k == "tree_roots") {
+                expect(91);
+                if (!consume(93)) {
+                    while (true) {
+                        m.tree_roots.push_back(static_cast<int32_t>(parse_i64()));
+                        if (!consume(44)) { expect(93); break; }
+                    }
+                }
+            } else if (k == "nodes") {
+                expect(91);
+                if (!consume(93)) {
+                    while (true) {
+                        expect(91);
+                        int32_t fi = static_cast<int32_t>(parse_i64()); expect(44);
+                        int64_t thr = parse_i64(); expect(44);
+                        int32_t lf = static_cast<int32_t>(parse_i64()); expect(44);
+                        int32_t rt = static_cast<int32_t>(parse_i64()); expect(44);
+                        int64_t lv = parse_i64(); expect(93);
+                        m.nodes.push_back(IntTreeNode{fi, thr, lf, rt, lv});
+                        if (!consume(44)) { expect(93); break; }
+                    }
+                }
+            } else {
+                skip_val();
+            }
+            if (!consume(44)) { expect(125); break; }
+        }
+        return m;
+    }
+};
+} // namespace detail_json
+
+inline LoadedIntTreeSet load_int_tree_json_file(const std::string &path) {
+    std::ifstream fin(path);
+    if (!fin) throw std::runtime_error("Cannot open UHR_PROOFREAD_MODEL_FILE: " + path);
+    std::ostringstream oss;
+    oss << fin.rdbuf();
+    std::string txt = oss.str();
+    detail_json::Cursor cur{txt, 0};
+    LoadedIntTreeSet out;
+    cur.expect(123);
+    if (!cur.consume(125)) {
+        while (true) {
+            std::string k = cur.parse_str();
+            cur.expect(58);
+            if (k == "manifest_sha256") out.manifest_sha256 = cur.parse_str();
+            else if (k == "example_only") out.example_only = cur.parse_bool();
+            else if (k == "is_default") out.is_default = cur.parse_bool();
+            else if (k == "models") {
+                cur.expect(91);
+                if (!cur.consume(93)) {
+                    while (true) {
+                        OwnedIntTreeModel om = cur.parse_model();
+                        if (om.manifest_sha256.empty()) om.manifest_sha256 = out.manifest_sha256;
+                        std::string err;
+                        if (!validate_int_tree_model(om.view(), &err)) {
+                            throw std::runtime_error("Invalid IntTreeModel " + om.name + ": " + err);
+                        }
+                        out.models.push_back(std::move(om));
+                        if (!cur.consume(44)) { cur.expect(93); break; }
+                    }
+                }
+            } else {
+                cur.skip_val();
+            }
+            if (!cur.consume(44)) { cur.expect(125); break; }
+        }
+    }
+    return out;
+}
+
 // ---------- C1: Exact Integer DEM & Arbiter ----------
 struct ArbiterDem {
     int n_c = 0;
     int n_v = 0;
     int n_obs = 0;
     int now = 1;
-    std::vector<size_t> v_ptr;       // size n_v + 1
-    std::vector<int> v_checks;       // flat check indices per variable
-    std::vector<int64_t> w_int;      // size n_v, strictly >= 1, sum <= INT64_MAX
-    std::vector<uint64_t> obs_words; // size n_v * now
+    std::vector<size_t> v_ptr;
+    std::vector<int> v_checks;
+    std::vector<int64_t> w_int;
+    std::vector<uint64_t> obs_words;
 
-    // Load-time UB-free check (C1 Pin 2)
     void validate_weights_or_throw() const {
         if (static_cast<int>(w_int.size()) != n_v) {
             throw std::runtime_error("ArbiterDem: w_int size mismatch");
         }
         int64_t acc = 0;
         for (int v = 0; v < n_v; ++v) {
-            int64_t w = w_int[v];
+            int64_t w = w_int[static_cast<size_t>(v)];
             if (w < 1) {
                 throw std::runtime_error("ArbiterDem: non-positive integer weight W_j < 1");
             }
@@ -230,13 +449,36 @@ struct ArbiterDem {
     }
 };
 
+template <typename PtrT>
+inline ArbiterDem make_arbiter_dem_from_csr(
+    int n_c,
+    int n_v,
+    int n_obs,
+    const std::vector<PtrT> &v_ptr,
+    const std::vector<int> &v_checks,
+    const std::vector<int64_t> &w_int,
+    const std::vector<uint64_t> &obs_words
+) {
+    ArbiterDem ad;
+    ad.n_c = n_c;
+    ad.n_v = n_v;
+    ad.n_obs = n_obs;
+    ad.now = std::max(1, (n_obs + 63) / 64);
+    ad.v_ptr.resize(v_ptr.size());
+    for (size_t i = 0; i < v_ptr.size(); ++i) ad.v_ptr[i] = static_cast<size_t>(v_ptr[i]);
+    ad.v_checks = v_checks;
+    ad.w_int = w_int;
+    ad.obs_words = obs_words;
+    ad.validate_weights_or_throw();
+    return ad;
+}
+
 struct EvalResult {
     bool valid = false;
     int64_t cost = 0;
     std::vector<uint64_t> obs;
 };
 
-// Mod-2 deduplication of sparse mechanism index list (C1 Pin 4)
 inline std::vector<uint8_t> mod2_dedup_indices(const std::vector<int> &idxs, int n_v) {
     std::vector<uint8_t> e(static_cast<size_t>(n_v), 0);
     for (int v : idxs) {
@@ -289,7 +531,6 @@ public:
         return res;
     }
 
-    // Extended-codomain incumbent tracker (C1 Pin 1)
     void reset(const std::vector<uint8_t> &target_syn, const std::vector<uint8_t> &c0, bool c0_claimed_valid) {
         target_syn_ = target_syn;
         best_valid_ = false;
@@ -306,8 +547,6 @@ public:
         }
     }
 
-    // Returns true iff accepted (strictly cheaper valid correction, with optional positive min_margin >= 0).
-    // Note: min_margin == 0 gives strict exact-cost improvement (cand.cost < best_cost).
     bool consider(const std::vector<uint8_t> &cand_e, int64_t min_margin = 0, EvalResult *out_eval = nullptr) {
         EvalResult r = evaluate(target_syn_, cand_e);
         if (out_eval) *out_eval = r;
@@ -329,6 +568,17 @@ public:
         return false;
     }
 
+    bool force_accept_if_valid(const std::vector<uint8_t> &cand_e, EvalResult *out_eval = nullptr) {
+        EvalResult r = evaluate(target_syn_, cand_e);
+        if (out_eval) *out_eval = r;
+        if (!r.valid) return false;
+        best_valid_ = true;
+        best_cost_ = r.cost;
+        best_e_ = cand_e;
+        best_obs_ = std::move(r.obs);
+        return true;
+    }
+
     bool best_valid() const { return best_valid_; }
     int64_t best_cost() const { return best_cost_; }
     const std::vector<uint8_t> &best_e() const { return best_e_; }
@@ -344,27 +594,149 @@ private:
     std::vector<uint64_t> best_obs_;
 };
 
-// ---------- Proofreader Configuration & P4b Counters ----------
+// ---------- Track N2 (C6): Mechanism-Flip Candidate Builder & Exact Repair ----------
+struct SfConfig {
+    int stage1_pool = 48;
+    int n_single = 48;
+    int n_pair = 32;
+    int n_triple = 32;
+    bool stage2_enable = false;
+    int stage2_pool = 32;
+    int quad_cap = 192;
+    int max_evals = 224;
+    int rank_mode = 2; // 0=absz, 1=flip, 2=both (interleaved dedup)
+};
+
+inline std::vector<std::vector<int>> build_sf_candidates(
+    int n_v,
+    const std::vector<int> &rank_absz,
+    const std::vector<int> &rank_flip,
+    const SfConfig &sc,
+    bool stage2_quads = false
+) {
+    std::vector<std::vector<int>> out;
+    if (n_v <= 0 || sc.max_evals <= 0) return out;
+    auto push_unique = [&](std::vector<int> t, std::unordered_set<std::string> &seen) {
+        if (t.empty()) return false;
+        std::sort(t.begin(), t.end());
+        t.erase(std::unique(t.begin(), t.end()), t.end());
+        if (t.empty()) return false;
+        std::string key;
+        for (size_t i = 0; i < t.size(); ++i) {
+            if (i) key.push_back(44);
+            key += std::to_string(t[i]);
+        }
+        if (seen.insert(key).second) {
+            out.push_back(std::move(t));
+            return true;
+        }
+        return false;
+    };
+    std::vector<const std::vector<int> *> lists;
+    if (sc.rank_mode == 0) lists.push_back(&rank_absz);
+    else if (sc.rank_mode == 1) lists.push_back(&rank_flip);
+    else { lists.push_back(&rank_absz); lists.push_back(&rank_flip); }
+
+    std::unordered_set<std::string> seen;
+    int cap = stage2_quads ? sc.quad_cap : sc.max_evals;
+    for (const auto *lp : lists) {
+        if (!lp || lp->empty()) continue;
+        int lim = std::min<int>(static_cast<int>(lp->size()), stage2_quads ? sc.stage2_pool : sc.stage1_pool);
+        if (!stage2_quads) {
+            int added1 = 0;
+            for (int i = 0; i < lim && added1 < sc.n_single && static_cast<int>(out.size()) < cap; ++i) {
+                if (push_unique({(*lp)[static_cast<size_t>(i)]}, seen)) ++added1;
+            }
+            int added2 = 0;
+            for (int i = 0; i < lim && added2 < sc.n_pair && static_cast<int>(out.size()) < cap; ++i) {
+                for (int j = i + 1; j < lim && added2 < sc.n_pair && static_cast<int>(out.size()) < cap; ++j) {
+                    if (push_unique({(*lp)[static_cast<size_t>(i)], (*lp)[static_cast<size_t>(j)]}, seen)) ++added2;
+                }
+            }
+            int added3 = 0;
+            for (int i = 0; i < lim && added3 < sc.n_triple && static_cast<int>(out.size()) < cap; ++i) {
+                for (int j = i + 1; j < lim && added3 < sc.n_triple && static_cast<int>(out.size()) < cap; ++j) {
+                    for (int k = j + 1; k < lim && added3 < sc.n_triple && static_cast<int>(out.size()) < cap; ++k) {
+                        if (push_unique({(*lp)[static_cast<size_t>(i)], (*lp)[static_cast<size_t>(j)], (*lp)[static_cast<size_t>(k)]}, seen)) ++added3;
+                    }
+                }
+            }
+        } else {
+            int added4 = 0;
+            for (int i = 0; i < lim && added4 < sc.quad_cap && static_cast<int>(out.size()) < cap; ++i) {
+                for (int j = i + 1; j < lim && added4 < sc.quad_cap && static_cast<int>(out.size()) < cap; ++j) {
+                    for (int k = j + 1; k < lim && added4 < sc.quad_cap && static_cast<int>(out.size()) < cap; ++k) {
+                        for (int q = k + 1; q < lim && added4 < sc.quad_cap && static_cast<int>(out.size()) < cap; ++q) {
+                            if (push_unique({(*lp)[static_cast<size_t>(i)], (*lp)[static_cast<size_t>(j)], (*lp)[static_cast<size_t>(k)], (*lp)[static_cast<size_t>(q)]}, seen)) ++added4;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
+template <typename SubProbT>
+inline std::vector<uint8_t> apply_syndrome_flip(
+    const SubProbT &sp,
+    const std::vector<uint8_t> &target_syn,
+    const std::vector<int> &flip_mechs
+) {
+    std::vector<uint8_t> s_prime = target_syn;
+    for (int v : flip_mechs) {
+        if (v < 0 || v >= sp.n_v) continue;
+        for (auto ep = sp.v_ptr[static_cast<size_t>(v)]; ep < sp.v_ptr[static_cast<size_t>(v) + 1]; ++ep) {
+            s_prime[static_cast<size_t>(sp.v_checks[ep])] ^= 1u;
+        }
+    }
+    return s_prime;
+}
+
+inline std::vector<uint8_t> repair_syndrome_flip(
+    const std::vector<uint8_t> &e_prime,
+    const std::vector<int> &flip_mechs
+) {
+    std::vector<uint8_t> e_hat = e_prime;
+    const int nv = static_cast<int>(e_hat.size());
+    for (int v : flip_mechs) {
+        if (v >= 0 && v < nv) e_hat[static_cast<size_t>(v)] ^= 1u;
+    }
+    return e_hat;
+}
+
+// ---------- Proofreader Configuration & Telemetry ----------
 struct ProofreadConfig {
-    bool enable = false;           // Default OFF (Gate U: defaults bit-identical!)
-    bool force_all = false;        // Force Proofreader on every non-empty shot (P5/P5b)
-    std::string arm = "V1";        // V0, V1, V2, VW, V3, ALL
-    int max_proposals = 4;         // k <= 4 proposals per triggered shot
-    int horizon = 1;               // 1..3 accepted rounds (VW always anchored on c0!)
-    int vpin_m = 4;                // number of V-pin candidates for V2
-    int opin_bit = 0;              // observable bit to pin for O-pin
-    int opin_legs = 10;            // deterministic work-unit cap for O-pin solver
-    int vpin_legs = 10;            // deterministic work-unit cap for V-pin solver
-    int window_dets = 2500;        // bounded window size (checks) for VW
-    int window_max_dets = 100000;  // guard threshold (P4b checks no silent bypass on ~30k dets!)
-    int window_beam = 15;          // TesseractCore beam for window
-    size_t window_pqlimit = 200000;// TesseractCore pqlimit for window (work units!)
-    int window_orders = 8;         // TesseractCore detector orders
-    bool window_bfs = true;        // BFS order by default (HGP11 Lesson 1)
-    int trig_min_cl = 32;          // hand-written trigger threshold on max_cl0
-    bool trig_s2a_only = true;     // trigger only on S2a_early / non-S0-S1 or large cl
-    int64_t min_margin = 0;        // optional integer cost margin (0 = strict <)
-    bool stats = false;            // emit PROOFREAD_STATS summary to stderr
+    bool enable = false;
+    bool force_all = false;
+    bool no_arbiter = false;           // RELAY_OSD: fallback on non-conv without cost compare
+    std::string arm = "V1";            // V0,V1,V2,VW,BPOSD,RELAY_OSD,VAR,V3,ARB_TEL,SF,WEX,G2,ALL
+    int max_proposals = 4;
+    int horizon = 1;
+    int vpin_m = 4;
+    int opin_bit = 0;
+    int opin_legs = 10;
+    int vpin_legs = 10;
+    int window_dets = 2500;
+    int window_max_dets = 100000;
+    int window_beam = 15;
+    size_t window_pqlimit = 200000;
+    int window_orders = 8;
+    bool window_bfs = true;
+    int trig_min_cl = 32;
+    bool trig_s2a_only = true;
+    int64_t min_margin = 0;
+    bool stats = false;
+    bool withhold_tel = false;
+    std::string plant_corr_path;
+    std::string dump_tel_corr_path;
+    std::string dump_base_corr_path;
+    std::string model_file_path;       // UHR_PROOFREAD_MODEL_FILE
+    int trig_wex_mode = 0;             // 0=off, 1=PV1 weight_excess, 2=paper D (||c0||_0 - iter0_wt)
+    int64_t trig_wex_tau = 4;          // UHR_PROOFREAD_WEX_TAU (paper D >= 4)
+    std::string feature_log_path;      // UHR_PROOFREAD_FEATURE_LOG
+    bool sf_enable = false;            // UHR_PROOFREAD_SF_ENABLE
+    SfConfig sf;
 
     static int _env_i(const char *k, int defv) {
         const char *v = std::getenv(k);
@@ -379,9 +751,11 @@ struct ProofreadConfig {
         ProofreadConfig c;
         c.enable = (_env_i("UHR_PROOFREAD_ENABLE", 0) != 0);
         c.force_all = (_env_i("UHR_PROOFREAD_FORCE_ALL", 0) != 0);
+        c.no_arbiter = (_env_i("UHR_PROOFREAD_NO_ARBITER", 0) != 0);
         if (const char *a = std::getenv("UHR_PROOFREAD_ARM")) {
             if (*a) c.arm = a;
         }
+        if (c.arm == "RELAY_OSD") c.no_arbiter = true;
         c.max_proposals = std::max(1, _env_i("UHR_PROOFREAD_K", c.max_proposals));
         c.horizon = std::max(1, std::min(3, _env_i("UHR_PROOFREAD_HORIZON", c.horizon)));
         c.vpin_m = std::max(1, _env_i("UHR_PROOFREAD_VPIN_M", c.vpin_m));
@@ -398,6 +772,29 @@ struct ProofreadConfig {
         c.trig_s2a_only = (_env_i("UHR_PROOFREAD_TRIG_S2A_ONLY", 1) != 0);
         c.min_margin = std::max<int64_t>(0, _env_i64("UHR_PROOFREAD_MARGIN", 0));
         c.stats = (_env_i("UHR_PROOFREAD_STATS", 0) != 0);
+        c.withhold_tel = (_env_i("UHR_PROOFREAD_WITHHOLD_TEL", 0) != 0);
+        if (const char *p = std::getenv("UHR_PROOFREAD_PLANT_CORR")) { if (*p) c.plant_corr_path = p; }
+        if (const char *p = std::getenv("UHR_PROOFREAD_DUMP_TEL_CORR")) { if (*p) c.dump_tel_corr_path = p; }
+        if (const char *p = std::getenv("UHR_PROOFREAD_DUMP_BASE_CORR")) { if (*p) c.dump_base_corr_path = p; }
+        if (const char *p = std::getenv("UHR_PROOFREAD_MODEL_FILE")) { if (*p) c.model_file_path = p; }
+        c.trig_wex_mode = _env_i("UHR_PROOFREAD_WEX_MODE", 0);
+        c.trig_wex_tau = _env_i64("UHR_PROOFREAD_WEX_TAU", 4);
+        if (const char *p = std::getenv("UHR_PROOFREAD_FEATURE_LOG")) { if (*p) c.feature_log_path = p; }
+        c.sf_enable = (_env_i("UHR_PROOFREAD_SF_ENABLE", 0) != 0) || (c.arm == "SF");
+        c.sf.stage1_pool = std::max(1, _env_i("UHR_PROOFREAD_SF_POOL", c.sf.stage1_pool));
+        c.sf.n_single = std::max(0, _env_i("UHR_PROOFREAD_SF_SINGLE", c.sf.n_single));
+        c.sf.n_pair = std::max(0, _env_i("UHR_PROOFREAD_SF_PAIR", c.sf.n_pair));
+        c.sf.n_triple = std::max(0, _env_i("UHR_PROOFREAD_SF_TRIPLE", c.sf.n_triple));
+        c.sf.stage2_enable = (_env_i("UHR_PROOFREAD_SF_STAGE2", 0) != 0);
+        c.sf.stage2_pool = std::max(1, _env_i("UHR_PROOFREAD_SF_STAGE2_POOL", c.sf.stage2_pool));
+        c.sf.quad_cap = std::max(0, _env_i("UHR_PROOFREAD_SF_QUAD_CAP", c.sf.quad_cap));
+        c.sf.max_evals = std::max(0, _env_i("UHR_PROOFREAD_SF_MAX_EVALS", c.sf.max_evals));
+        if (const char *rm = std::getenv("UHR_PROOFREAD_SF_RANK")) {
+            std::string s(rm);
+            if (s == "absz") c.sf.rank_mode = 0;
+            else if (s == "flip") c.sf.rank_mode = 1;
+            else c.sf.rank_mode = 2;
+        }
         return c;
     }
 };
@@ -405,6 +802,8 @@ struct ProofreadConfig {
 struct ProofreadStats {
     uint64_t shots_seen = 0;
     uint64_t triggered = 0;
+    uint64_t wex_triggered = 0;
+    uint64_t model_triggered = 0;
     uint64_t accepted = 0;
     uint64_t opin_runs = 0;
     uint64_t opin_wins = 0;
@@ -416,33 +815,38 @@ struct ProofreadStats {
     uint64_t variant_runs = 0;
     uint64_t variant_wins = 0;
     uint64_t invalid_rejected = 0;
-    uint64_t opin_dropped_rows = 0; // P4b / C3 Guard O-1: MUST stay 0
+    uint64_t opin_dropped_rows = 0;
+    uint64_t tel_arb_runs = 0;
+    uint64_t tel_arb_wins = 0;
+    uint64_t plant_runs = 0;
+    uint64_t plant_wins = 0;
+    uint64_t plant_rejected_heavy = 0;
+    uint64_t sf_runs = 0;
+    uint64_t sf_wins = 0;
+    uint64_t sf_invalid = 0;
 };
 
-// ---------- C3: Exact O-pin and V-pin Subproblem Reductions ----------
+// ---------- C3: Exact O-pin and V-pin Subproblem Reductions (ZERO FLOAT) ----------
 struct ReducedSystem {
-    bool feasible = true; // false if deg-0 check has residual syn == 1 (C3 Guard V-1)
+    bool feasible = true;
     int n_c = 0;
     int n_v = 0;
     int max_c_deg = 0;
     bool has_extra_o_row = false;
-    std::vector<int> free_to_orig_v;   // maps reduced var idx -> orig var idx [0, sp.n_v)
-    std::vector<int> forced_in_orig_v; // orig var idxs pinned to 1
-    std::vector<uint8_t> reduced_syn;  // size n_c
-    std::vector<float> llrs;           // size n_v
-    std::vector<int64_t> w_int;        // size n_v
-    std::vector<size_t> v_ptr;         // size n_v + 1
+    std::vector<int> free_to_orig_v;
+    std::vector<int> forced_in_orig_v;
+    std::vector<uint8_t> reduced_syn;
+    std::vector<int64_t> w_int;
+    std::vector<size_t> v_ptr;
     std::vector<int> v_checks;
-    std::vector<size_t> c_ptr;         // size n_c + 1
+    std::vector<size_t> c_ptr;
     std::vector<int> c_vars;
 };
 
-// Generic builder matching any SubProblem-like struct with (n_c, n_v, llrs, w_int, v_ptr, v_checks).
-// Implements C3 Guards O-1 (no dense_row_limit on o_b), V-0 (disjoint P1/P0), V-1 (deg-0 UNSAT check).
 template <typename SubProbT>
 inline ReducedSystem build_pinned_system(
     const SubProbT &sp,
-    const std::vector<uint64_t> &sp_obs_words, // size sp.n_v * now
+    const std::vector<uint64_t> &sp_obs_words,
     int now,
     const std::vector<uint8_t> &orig_syn,
     bool has_o_pin,
@@ -452,7 +856,7 @@ inline ReducedSystem build_pinned_system(
     const std::vector<int> &v0_local
 ) {
     ReducedSystem rs;
-    std::vector<int8_t> pin_state(static_cast<size_t>(sp.n_v), 0); // +1=in, -1=out
+    std::vector<int8_t> pin_state(static_cast<size_t>(sp.n_v), 0);
     for (int v : v1_local) {
         if (v < 0 || v >= sp.n_v) continue;
         pin_state[static_cast<size_t>(v)] = 1;
@@ -460,7 +864,6 @@ inline ReducedSystem build_pinned_system(
     for (int v : v0_local) {
         if (v < 0 || v >= sp.n_v) continue;
         if (pin_state[static_cast<size_t>(v)] == 1) {
-            // C3 Guard V-0: conflicting pin P1 cap P0 != empty
             rs.feasible = false;
             return rs;
         }
@@ -477,7 +880,7 @@ inline ReducedSystem build_pinned_system(
         int8_t st = pin_state[static_cast<size_t>(v)];
         if (st == 1) {
             rs.forced_in_orig_v.push_back(v);
-            for (size_t e = sp.v_ptr[static_cast<size_t>(v)]; e < sp.v_ptr[static_cast<size_t>(v) + 1]; ++e) {
+            for (auto e = sp.v_ptr[static_cast<size_t>(v)]; e < sp.v_ptr[static_cast<size_t>(v) + 1]; ++e) {
                 rs.reduced_syn[static_cast<size_t>(sp.v_checks[e])] ^= 1u;
             }
             if (o_mask && (sp_obs_words[static_cast<size_t>(v) * static_cast<size_t>(now) + static_cast<size_t>(o_word)] & o_mask)) {
@@ -503,7 +906,6 @@ inline ReducedSystem build_pinned_system(
             rs.has_extra_o_row = true;
             rs.reduced_syn.push_back(static_cast<uint8_t>(rem_o));
         } else if (rem_o != 0) {
-            // No free variable touches o_bit, yet target parity is unsatisfied -> UNSAT
             rs.feasible = false;
             return rs;
         }
@@ -511,17 +913,15 @@ inline ReducedSystem build_pinned_system(
 
     rs.n_c = sp.n_c + extra_c;
     rs.n_v = static_cast<int>(rs.free_to_orig_v.size());
-    rs.llrs.reserve(static_cast<size_t>(rs.n_v));
     rs.w_int.reserve(static_cast<size_t>(rs.n_v));
     rs.v_ptr.assign(static_cast<size_t>(rs.n_v + 1), 0);
 
     size_t nnz = 0;
     for (int i = 0; i < rs.n_v; ++i) {
         int ov = rs.free_to_orig_v[static_cast<size_t>(i)];
-        rs.llrs.push_back(sp.llrs[static_cast<size_t>(ov)]);
         rs.w_int.push_back(sp.w_int[static_cast<size_t>(ov)]);
         rs.v_ptr[static_cast<size_t>(i)] = nnz;
-        nnz += (sp.v_ptr[static_cast<size_t>(ov) + 1] - sp.v_ptr[static_cast<size_t>(ov)]);
+        nnz += static_cast<size_t>(sp.v_ptr[static_cast<size_t>(ov) + 1] - sp.v_ptr[static_cast<size_t>(ov)]);
         if (extra_c && (sp_obs_words[static_cast<size_t>(ov) * static_cast<size_t>(now) + static_cast<size_t>(o_word)] & o_mask)) {
             nnz += 1;
         }
@@ -532,7 +932,7 @@ inline ReducedSystem build_pinned_system(
     size_t vp = 0;
     for (int i = 0; i < rs.n_v; ++i) {
         int ov = rs.free_to_orig_v[static_cast<size_t>(i)];
-        for (size_t e = sp.v_ptr[static_cast<size_t>(ov)]; e < sp.v_ptr[static_cast<size_t>(ov) + 1]; ++e) {
+        for (auto e = sp.v_ptr[static_cast<size_t>(ov)]; e < sp.v_ptr[static_cast<size_t>(ov) + 1]; ++e) {
             int lc = sp.v_checks[e];
             rs.v_checks[vp++] = lc;
             c_cnt[static_cast<size_t>(lc)]++;
@@ -544,7 +944,6 @@ inline ReducedSystem build_pinned_system(
         }
     }
 
-    // C3 Guard V-1: if any reduced check has degree 0 AND reduced_syn[c] == 1 -> UNSAT!
     rs.c_ptr.assign(static_cast<size_t>(rs.n_c + 1), 0);
     for (int c = 0; c < rs.n_c; ++c) {
         if (c_cnt[static_cast<size_t>(c)] == 0 && (rs.reduced_syn[static_cast<size_t>(c)] & 1u) != 0u) {
@@ -568,16 +967,12 @@ inline ReducedSystem build_pinned_system(
 
 // ---------- C2: Bounded Window Extractor Anchored on (s, c0) ----------
 struct WindowSubproblem {
-    std::vector<int> win_checks;       // sorted original check indices in window
-    std::vector<int> interior_vars;    // orig var indices whose checks ALL lie in win_checks
-    std::vector<int> lit_local_checks; // local check indices [0, win_checks.size()) lit in residual syn
-    std::vector<int> check_to_local;   // size sp.n_c, -1 if outside window
+    std::vector<int> win_checks;
+    std::vector<int> interior_vars;
+    std::vector<int> lit_local_checks;
+    std::vector<int> check_to_local;
 };
 
-// Selects a deterministic BFS check-neighborhood of size <= max_win_dets around the
-// seed variables (e.g., least-reliable or disagreeing variables, falling back to active c0 faults).
-// Fixes all non-interior variables to c0_anchor so any valid interior solution spliced into
-// c0_anchor satisfies the full global syndrome H c == s (mod 2).
 template <typename SubProbT>
 inline WindowSubproblem extract_anchored_window(
     const SubProbT &sp,
@@ -594,7 +989,7 @@ inline WindowSubproblem extract_anchored_window(
     std::queue<int> q;
     auto push_var_checks = [&](int v) {
         if (v < 0 || v >= sp.n_v) return;
-        for (size_t ep = sp.v_ptr[static_cast<size_t>(v)]; ep < sp.v_ptr[static_cast<size_t>(v) + 1]; ++ep) {
+        for (auto ep = sp.v_ptr[static_cast<size_t>(v)]; ep < sp.v_ptr[static_cast<size_t>(v) + 1]; ++ep) {
             int c = sp.v_checks[ep];
             if (!c_vis[static_cast<size_t>(c)] && static_cast<int>(ws.win_checks.size()) < cap) {
                 c_vis[static_cast<size_t>(c)] = 1;
@@ -619,9 +1014,9 @@ inline WindowSubproblem extract_anchored_window(
     while (!q.empty() && static_cast<int>(ws.win_checks.size()) < cap) {
         int c = q.front();
         q.pop();
-        for (size_t vp = sp.c_ptr[static_cast<size_t>(c)]; vp < sp.c_ptr[static_cast<size_t>(c) + 1]; ++vp) {
+        for (auto vp = sp.c_ptr[static_cast<size_t>(c)]; vp < sp.c_ptr[static_cast<size_t>(c) + 1]; ++vp) {
             int v = sp.c_vars[vp];
-            for (size_t ep = sp.v_ptr[static_cast<size_t>(v)]; ep < sp.v_ptr[static_cast<size_t>(v) + 1]; ++ep) {
+            for (auto ep = sp.v_ptr[static_cast<size_t>(v)]; ep < sp.v_ptr[static_cast<size_t>(v) + 1]; ++ep) {
                 int nc = sp.v_checks[ep];
                 if (!c_vis[static_cast<size_t>(nc)]) {
                     c_vis[static_cast<size_t>(nc)] = 1;
@@ -639,7 +1034,6 @@ inline WindowSubproblem extract_anchored_window(
         ws.check_to_local[static_cast<size_t>(ws.win_checks[i])] = static_cast<int>(i);
     }
 
-    // Residual syndrome on window checks = target_syn XOR checks of exterior c0_anchor == 1 vars
     std::vector<uint8_t> res_syn(ws.win_checks.size(), 0);
     for (size_t i = 0; i < ws.win_checks.size(); ++i) {
         res_syn[i] = target_syn[static_cast<size_t>(ws.win_checks[i])] & 1u;
@@ -647,12 +1041,12 @@ inline WindowSubproblem extract_anchored_window(
 
     std::vector<uint8_t> seen_v(static_cast<size_t>(sp.n_v), 0);
     for (int c : ws.win_checks) {
-        for (size_t vp = sp.c_ptr[static_cast<size_t>(c)]; vp < sp.c_ptr[static_cast<size_t>(c) + 1]; ++vp) {
+        for (auto vp = sp.c_ptr[static_cast<size_t>(c)]; vp < sp.c_ptr[static_cast<size_t>(c) + 1]; ++vp) {
             int v = sp.c_vars[vp];
             if (seen_v[static_cast<size_t>(v)]) continue;
             seen_v[static_cast<size_t>(v)] = 1;
             bool all_inside = true;
-            for (size_t ep = sp.v_ptr[static_cast<size_t>(v)]; ep < sp.v_ptr[static_cast<size_t>(v) + 1]; ++ep) {
+            for (auto ep = sp.v_ptr[static_cast<size_t>(v)]; ep < sp.v_ptr[static_cast<size_t>(v) + 1]; ++ep) {
                 if (ws.check_to_local[static_cast<size_t>(sp.v_checks[ep])] < 0) {
                     all_inside = false;
                     break;
@@ -661,7 +1055,7 @@ inline WindowSubproblem extract_anchored_window(
             if (all_inside) {
                 ws.interior_vars.push_back(v);
             } else if (c0_anchor[static_cast<size_t>(v)] & 1u) {
-                for (size_t ep = sp.v_ptr[static_cast<size_t>(v)]; ep < sp.v_ptr[static_cast<size_t>(v) + 1]; ++ep) {
+                for (auto ep = sp.v_ptr[static_cast<size_t>(v)]; ep < sp.v_ptr[static_cast<size_t>(v) + 1]; ++ep) {
                     int lc = ws.check_to_local[static_cast<size_t>(sp.v_checks[ep])];
                     if (lc >= 0) res_syn[static_cast<size_t>(lc)] ^= 1u;
                 }
@@ -675,7 +1069,7 @@ inline WindowSubproblem extract_anchored_window(
     return ws;
 }
 
-// Hand-written deterministic trigger for unlearned arms (V1, V2, VW)
+// ---------- Triggers (unlearned, weight-excess N1, learned tree N3/T4) ----------
 inline bool unlearned_trigger(const ShotFeatures &sf, const ProofreadConfig &cfg) {
     if (cfg.force_all) return true;
     int64_t stage = sf.f[0];
@@ -694,10 +1088,425 @@ inline bool unlearned_trigger(const ShotFeatures &sf, const ProofreadConfig &cfg
     return (!s1_conv) || (max_cl0 >= cfg.trig_min_cl);
 }
 
-// Helper: deterministic check of hand-written VW trigger (used for C2 dominance superset)
 inline bool vw_trigger(const ShotFeatures &sf, const ProofreadConfig &cfg) {
     if (cfg.force_all) return true;
     return unlearned_trigger(sf, cfg);
+}
+
+inline bool weight_excess_trigger(
+    const ShotFeatures &sf,
+    int64_t iter0_wt,
+    bool has_iter0_wt,
+    const ProofreadConfig &cfg
+) {
+    if (cfg.trig_wex_mode == 1) {
+        // PV1 weight_excess: ||c0||_0 - fired_dets / 3
+        return sf.f[11] >= cfg.trig_wex_tau;
+    }
+    if (cfg.trig_wex_mode == 2 && has_iter0_wt) {
+        // Neural Triage (arXiv:2610.40490v2 Sec. IV.D): D = ||e_net||_0 - n_+^(0)
+        return (sf.f[9] - iter0_wt) >= cfg.trig_wex_tau;
+    }
+    return false;
+}
+
+// ---------- T3b: Pluggable Host Interface (ZERO base decoder code in header) ----------
+struct BaseShotState {
+    std::vector<uint8_t> c0;
+    bool converged = false;
+    bool has_iter0_wt = false;
+    int64_t iter0_wt = 0;
+    ShotFeatures features;
+    std::vector<int> rank_absz;
+    std::vector<int> rank_sf_absz;
+    std::vector<int> rank_flip;
+};
+
+struct SessionOutcome {
+    bool best_valid = false;
+    int64_t best_cost = 0;
+    std::vector<uint8_t> best_e;
+    std::vector<uint64_t> best_obs;
+    bool triggered = false;
+    bool accepted = false;
+};
+
+template <typename CostLogFn>
+inline void emit_cost_row_json(
+    CostLogFn &write_line,
+    uint64_t shot_idx,
+    size_t comp_idx,
+    const char *stage_name,
+    bool use_proj,
+    int64_t prev_cost,
+    const std::vector<uint8_t> &prev_e,
+    int64_t new_cost,
+    const std::vector<uint8_t> &new_e,
+    const std::vector<int> &global_mechs
+) {
+    std::ostringstream os;
+    os << "{\"shot\":" << shot_idx
+       << ",\"comp\":" << comp_idx
+       << ",\"stage\":\"" << stage_name << "\""
+       << ",\"use_proj\":" << (use_proj ? "true" : "false")
+       << ",\"c0_cost\":" << prev_cost
+       << ",\"acc_cost\":" << new_cost
+       << ",\"c0_gm\":[";
+    bool first = true;
+    for (size_t v = 0; v < prev_e.size(); ++v) {
+        if (prev_e[v]) {
+            if (!first) os << ",";
+            first = false;
+            os << (v < global_mechs.size() ? global_mechs[v] : static_cast<int>(v));
+        }
+    }
+    os << "],\"acc_gm\":[";
+    first = true;
+    for (size_t v = 0; v < new_e.size(); ++v) {
+        if (new_e[v]) {
+            if (!first) os << ",";
+            first = false;
+            os << (v < global_mechs.size() ? global_mechs[v] : static_cast<int>(v));
+        }
+    }
+    os << "]}\n";
+    write_line(os.str());
+}
+
+template <typename HostT>
+inline SessionOutcome run_proofreader_session(
+    HostT &host,
+    const ArbiterDem &arb_dem,
+    const std::vector<uint8_t> &target_syn,
+    const BaseShotState &base,
+    const ProofreadConfig &pcfg,
+    ProofreadStats &pstats,
+    const LoadedIntTreeSet *model_set,
+    std::ofstream *cost_log,
+    std::ofstream *feature_log,
+    uint64_t shot_idx,
+    size_t comp_idx,
+    bool use_proj,
+    bool has_plant,
+    const std::vector<int> *plant_gm,
+    std::vector<int> *out_tel_gm,
+    std::vector<int> *out_base_gm
+) {
+    ++pstats.shots_seen;
+    ExactArbiter arbiter(arb_dem);
+    arbiter.reset(target_syn, base.c0, base.converged);
+    const std::vector<uint8_t> &c0_anchor = base.c0;
+    const auto c0_obs = arbiter.best_obs();
+    const bool c0_was_valid = arbiter.best_valid();
+    const int64_t c0_cost = arbiter.best_cost();
+
+    const OwnedIntTreeModel *trig_model = model_set ? model_set->find("trigger") : nullptr;
+    bool trig_unlearned = unlearned_trigger(base.features, pcfg);
+    bool trig_wex = weight_excess_trigger(base.features, base.iter0_wt, base.has_iter0_wt, pcfg);
+    bool trig_model_hit = trig_model ? (eval_int_tree_ensemble(trig_model->view(), base.features) > 0) : false;
+    bool do_trig = pcfg.force_all || trig_unlearned || trig_wex || trig_model_hit;
+    if (pcfg.arm == "WEX") do_trig = pcfg.force_all || trig_wex;
+    if (pcfg.arm == "G2") do_trig = pcfg.force_all || trig_model_hit;
+    if (pcfg.arm == "RELAY_OSD") do_trig = (!c0_was_valid);
+
+    if (trig_wex && !trig_unlearned) ++pstats.wex_triggered;
+    if (trig_model_hit && !trig_unlearned) ++pstats.model_triggered;
+
+    auto write_cost_row = [&](const char *stage_name, int64_t prev_cost, const std::vector<uint8_t> &prev_e, int64_t new_cost, const std::vector<uint8_t> &new_e) {
+        if (!cost_log || !cost_log->is_open()) return;
+        std::ostringstream os;
+        os << "{\"shot\":" << shot_idx
+           << ",\"comp\":" << comp_idx
+           << ",\"stage\":\"" << stage_name << "\""
+           << ",\"use_proj\":" << (use_proj ? "true" : "false")
+           << ",\"c0_cost\":" << prev_cost
+           << ",\"acc_cost\":" << new_cost
+           << ",\"c0_gm\":[";
+        bool first = true;
+        for (int v = 0; v < arb_dem.n_v; ++v) {
+            if (prev_e[static_cast<size_t>(v)]) {
+                if (!first) os << ",";
+                first = false;
+                os << host.global_mech(v);
+            }
+        }
+        os << "],\"acc_gm\":[";
+        first = true;
+        for (int v = 0; v < arb_dem.n_v; ++v) {
+            if (new_e[static_cast<size_t>(v)]) {
+                if (!first) os << ",";
+                first = false;
+                os << host.global_mech(v);
+            }
+        }
+        os << "]}\n";
+        (*cost_log) << os.str();
+    };
+
+    const bool is_arb_tel = (pcfg.arm == "ARB_TEL");
+    if (!do_trig && !is_arb_tel && !has_plant) {
+        if (feature_log && feature_log->is_open()) {
+            (*feature_log) << "{\"shot\":" << shot_idx << ",\"comp\":" << comp_idx
+                           << ",\"trig\":0,\"base_valid\":" << (c0_was_valid ? 1 : 0)
+                           << ",\"base_cost\":" << (c0_was_valid ? c0_cost : -1)
+                           << ",\"has_iter0\":" << (base.has_iter0_wt ? 1 : 0)
+                           << ",\"iter0_wt\":" << base.iter0_wt
+                           << ",\"d_paper\":" << (base.has_iter0_wt ? (base.features.f[9] - base.iter0_wt) : 0)
+                           << ",\"wex_pv1\":" << base.features.f[11]
+                           << ",\"obs0\":" << base.features.f[19]
+                           << ",\"win_stage\":\"none\",\"win_margin\":0,\"f\":[";
+            for (int i = 0; i < kNumShotFeatures; ++i) {
+                if (i) (*feature_log) << ",";
+                (*feature_log) << base.features.f[i];
+            }
+            (*feature_log) << "]}\n";
+        }
+        return SessionOutcome{arbiter.best_valid(), arbiter.best_cost(), arbiter.best_e(), arbiter.best_obs(), false, false};
+    }
+    if (do_trig) ++pstats.triggered;
+
+    std::string win_stage = "none";
+    bool any_accepted = false;
+
+    auto eval_cand = [&](const std::vector<uint8_t> &ce, uint64_t &win_cnt, const char *sname, int64_t margin_ov) -> bool {
+        EvalResult ev;
+        if (pcfg.no_arbiter && !c0_was_valid && !arbiter.best_valid()) {
+            if (arbiter.force_accept_if_valid(ce, &ev)) {
+                ++win_cnt;
+                ++pstats.accepted;
+                win_stage = sname;
+                any_accepted = true;
+                return true;
+            }
+            if (!ev.valid) ++pstats.invalid_rejected;
+            return false;
+        }
+        if (arbiter.consider(ce, margin_ov, &ev)) {
+            ++win_cnt;
+            ++pstats.accepted;
+            win_stage = sname;
+            any_accepted = true;
+            return true;
+        }
+        if (!ev.valid) ++pstats.invalid_rejected;
+        return false;
+    };
+
+    auto try_bposd_h = [&]() {
+        ++pstats.variant_runs;
+        std::vector<uint8_t> ce;
+        if (host.propose_bposd(ce)) eval_cand(ce, pstats.variant_wins, "bposd", pcfg.min_margin);
+    };
+    auto try_variants_h = [&]() {
+        ++pstats.variant_runs;
+        std::vector<uint8_t> ce;
+        if (host.propose_variant(ce)) eval_cand(ce, pstats.variant_wins, "variant", pcfg.min_margin);
+    };
+    auto try_vpins_h = [&]() {
+        int m = std::min(pcfg.vpin_m, static_cast<int>(base.rank_absz.size()));
+        for (int i = 0; i < m; ++i) {
+            ++pstats.vpin_runs;
+            int v = base.rank_absz[static_cast<size_t>(i)];
+            std::vector<int> v1, v0;
+            if (c0_anchor[static_cast<size_t>(v)]) v0.push_back(v); else v1.push_back(v);
+            std::vector<uint8_t> ce;
+            if (host.propose_vpin(v1, v0, ce)) eval_cand(ce, pstats.vpin_wins, "vpin", pcfg.min_margin);
+        }
+    };
+    auto try_opin_h = [&](int64_t margin_ov) {
+        ++pstats.opin_runs;
+        int cur_bit = (arbiter.best_valid() && (pcfg.opin_bit >> 6) < arb_dem.now)
+            ? static_cast<int>((arbiter.best_obs()[static_cast<size_t>(pcfg.opin_bit >> 6)] >> (pcfg.opin_bit & 63)) & 1ULL)
+            : 0;
+        std::vector<uint8_t> ce;
+        if (host.propose_opin(pcfg.opin_bit, cur_bit ^ 1, ce)) {
+            eval_cand(ce, pstats.opin_wins, "opin", margin_ov);
+        }
+    };
+    auto try_window_h = [&](const std::vector<uint8_t> &anchor_e, bool use_bfs) {
+        if (arb_dem.n_c > pcfg.window_max_dets) {
+            ++pstats.window_skipped_guard;
+            return;
+        }
+        ++pstats.window_runs;
+        std::vector<uint8_t> ce;
+        if (host.propose_window(anchor_e, base.rank_absz, use_bfs, ce)) {
+            eval_cand(ce, pstats.window_wins, "window", pcfg.min_margin);
+        }
+    };
+    auto try_sf_h = [&]() {
+        if (!pcfg.sf_enable) return;
+        const auto &sf_rabs = base.rank_sf_absz.empty() ? base.rank_absz : base.rank_sf_absz;
+        auto cands1 = build_sf_candidates(arb_dem.n_v, sf_rabs, base.rank_flip, pcfg.sf, false);
+        bool any_valid_sf = false;
+        for (const auto &t : cands1) {
+            ++pstats.sf_runs;
+            std::vector<uint8_t> ce;
+            if (host.propose_sf_flip(t, ce)) {
+                EvalResult ev;
+                bool acc = arbiter.consider(ce, pcfg.min_margin, &ev);
+                if (ev.valid) any_valid_sf = true;
+                else ++pstats.sf_invalid;
+                if (acc) {
+                    ++pstats.sf_wins;
+                    ++pstats.accepted;
+                    win_stage = "sf";
+                    any_accepted = true;
+                }
+            }
+        }
+        if (pcfg.sf.stage2_enable && !c0_was_valid && !any_valid_sf) {
+            const auto &sf_rabs2 = base.rank_sf_absz.empty() ? base.rank_absz : base.rank_sf_absz;
+            auto cands2 = build_sf_candidates(arb_dem.n_v, sf_rabs2, base.rank_flip, pcfg.sf, true);
+            for (const auto &t : cands2) {
+                ++pstats.sf_runs;
+                std::vector<uint8_t> ce;
+                if (host.propose_sf_flip(t, ce)) {
+                    EvalResult ev;
+                    bool acc = arbiter.consider(ce, pcfg.min_margin, &ev);
+                    if (!ev.valid) ++pstats.sf_invalid;
+                    if (acc) {
+                        ++pstats.sf_wins;
+                        ++pstats.accepted;
+                        win_stage = "sf2";
+                        any_accepted = true;
+                    }
+                }
+            }
+        }
+    };
+
+    const int64_t v3_opin_margin = std::max<int64_t>(
+        pcfg.min_margin,
+        static_cast<int64_t>(ProofreadConfig::_env_i64("UHR_PROOFREAD_V3_OPIN_MARGIN", 10000000)));
+    const std::string &arm = pcfg.arm;
+
+    if (arm == "ARB_TEL") {
+        if (do_trig) {
+            try_bposd_h();
+            if (arbiter.best_valid() && c0_was_valid && arbiter.best_cost() < c0_cost) {
+                write_cost_row("bposd", c0_cost, c0_anchor, arbiter.best_cost(), arbiter.best_e());
+            }
+        }
+        const bool pr_anchor_valid = arbiter.best_valid();
+        const int64_t pr_anchor_cost = arbiter.best_cost();
+        const std::vector<uint8_t> pr_anchor_e = arbiter.best_e();
+        if (out_base_gm && pr_anchor_valid) {
+            for (int v = 0; v < arb_dem.n_v; ++v) if (pr_anchor_e[static_cast<size_t>(v)]) out_base_gm->push_back(host.global_mech(v));
+        }
+        if (!pcfg.withhold_tel) {
+            ++pstats.tel_arb_runs;
+            std::vector<uint8_t> te;
+            if (host.propose_tel(te)) {
+                if (out_tel_gm) {
+                    for (int v = 0; v < arb_dem.n_v; ++v) if (te[static_cast<size_t>(v)]) out_tel_gm->push_back(host.global_mech(v));
+                }
+                EvalResult ev;
+                if (arbiter.consider(te, 0, &ev)) {
+                    ++pstats.tel_arb_wins;
+                    ++pstats.accepted;
+                    win_stage = "arb_tel";
+                    any_accepted = true;
+                    if (pr_anchor_valid && arbiter.best_cost() < pr_anchor_cost) {
+                        write_cost_row("arb_tel", pr_anchor_cost, pr_anchor_e, arbiter.best_cost(), arbiter.best_e());
+                    }
+                } else if (!ev.valid) {
+                    ++pstats.invalid_rejected;
+                }
+            }
+        }
+    } else if (do_trig) {
+        if (arm == "V1") {
+            try_opin_h(pcfg.min_margin);
+        } else if (arm == "V2") {
+            try_vpins_h();
+        } else if (arm == "VW") {
+            try_window_h(c0_anchor, pcfg.window_bfs);
+        } else if (arm == "BPOSD" || arm == "RELAY_OSD") {
+            try_bposd_h();
+        } else if (arm == "VAR") {
+            try_bposd_h();
+            try_variants_h();
+        } else if (arm == "WEX") {
+            try_bposd_h();
+            try_variants_h();
+        } else if (arm == "SF") {
+            try_sf_h();
+        } else if (arm == "G2") {
+            try_bposd_h();
+            try_variants_h();
+            try_opin_h(v3_opin_margin);
+        } else if (arm == "V3" || arm == "ALL") {
+            try_bposd_h();
+            try_vpins_h();
+            try_variants_h();
+            try_opin_h(v3_opin_margin);
+            if (pcfg.sf_enable) try_sf_h();
+            if (arbiter.best_valid() && c0_was_valid && arbiter.best_obs() != c0_obs) {
+                try_window_h(arbiter.best_e(), pcfg.window_bfs);
+            }
+            if (vw_trigger(base.features, pcfg)) {
+                try_window_h(c0_anchor, pcfg.window_bfs);
+            }
+        }
+        if (arbiter.best_valid() && c0_was_valid && arbiter.best_cost() < c0_cost) {
+            write_cost_row(arm.c_str(), c0_cost, c0_anchor, arbiter.best_cost(), arbiter.best_e());
+        }
+    }
+
+    if (has_plant && plant_gm && comp_idx == 0) {
+        ++pstats.plant_runs;
+        const bool prev_v = arbiter.best_valid();
+        const int64_t prev_c = arbiter.best_cost();
+        const std::vector<uint8_t> prev_e = arbiter.best_e();
+        std::vector<uint8_t> pe(static_cast<size_t>(arb_dem.n_v), 0);
+        bool all_mapped = true;
+        for (int gm : *plant_gm) {
+            int lv = host.local_var_of_global_mech(gm);
+            if (lv < 0 || lv >= arb_dem.n_v) { all_mapped = false; break; }
+            pe[static_cast<size_t>(lv)] ^= 1u;
+        }
+        if (!all_mapped) {
+            ++pstats.invalid_rejected;
+        } else {
+            EvalResult ev;
+            if (arbiter.consider(pe, pcfg.min_margin, &ev)) {
+                ++pstats.plant_wins;
+                ++pstats.accepted;
+                win_stage = "plant";
+                any_accepted = true;
+                if (prev_v && arbiter.best_cost() < prev_c) {
+                    write_cost_row("plant", prev_c, prev_e, arbiter.best_cost(), arbiter.best_e());
+                }
+            } else if (!ev.valid) {
+                ++pstats.invalid_rejected;
+            } else {
+                ++pstats.plant_rejected_heavy;
+            }
+        }
+    }
+
+    if (feature_log && feature_log->is_open()) {
+        int64_t wm = (c0_was_valid && arbiter.best_valid()) ? (c0_cost - arbiter.best_cost()) : 0;
+        (*feature_log) << "{\"shot\":" << shot_idx << ",\"comp\":" << comp_idx
+                       << ",\"trig\":" << (do_trig ? 1 : 0)
+                       << ",\"base_valid\":" << (c0_was_valid ? 1 : 0)
+                       << ",\"base_cost\":" << (c0_was_valid ? c0_cost : -1)
+                       << ",\"has_iter0\":" << (base.has_iter0_wt ? 1 : 0)
+                       << ",\"iter0_wt\":" << base.iter0_wt
+                       << ",\"d_paper\":" << (base.has_iter0_wt ? (base.features.f[9] - base.iter0_wt) : 0)
+                       << ",\"wex_pv1\":" << base.features.f[11]
+                       << ",\"obs0\":" << base.features.f[19]
+                       << ",\"win_stage\":\"" << win_stage << "\""
+                       << ",\"win_margin\":" << wm << ",\"f\":[";
+        for (int i = 0; i < kNumShotFeatures; ++i) {
+            if (i) (*feature_log) << ",";
+            (*feature_log) << base.features.f[i];
+        }
+        (*feature_log) << "]}\n";
+    }
+
+    return SessionOutcome{arbiter.best_valid(), arbiter.best_cost(), arbiter.best_e(), arbiter.best_obs(), do_trig, any_accepted};
 }
 
 } // namespace bootloops_proofreader

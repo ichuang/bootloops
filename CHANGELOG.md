@@ -479,3 +479,10 @@ The license changes are listed under Changed above.
 - **2026-12-20 (`ftqc_priced_cards`):** Added zero-float `timeline_relifter.py` (coupled EDF factory-cap scheduler, 2-pass backward right-shift buffer minimizer, and `FastTimelineModel` exact C2v2 evaluator) plus `timeline_relifter_test.py` (P0-P2, P7).
 
 - **2026-12-24 (`ftqc_cards.uhr`, `ftqc_cards.hgp`, `ftqc_decoders` — HGP10):** Added `hgp_spec.py`, `circuit_diff.py`, `hgp_circuit_profiles.py`, `idle_aware_scheduler.py`, WalkSAT parity-repair compressor and symmetric ordering in `schedules.py`, `axis="X"` and `round_layers_override` in `competition_export.py`, `t_paths_override`/`cycles_override` order preservation in `extractor_builder.py`, `css_sector_split.py`, `decoder_loss_report.py`, `wave2_candidates.py`, `run_wave2_decoder.py`, and bit-exact pow2/fast-s1 upgrades in `accel/relay_bp_exact.cpp` (rebased onto `6a2115f` consolidation layout).
+
+## 2026-12-26 — PV2 Proofreader close-out (`ftqc_decoders`)
+- Merged `ARB_TEL` (`c904a95`) default OFF (~2.5x sequential cost), `UHR_TEL_EXACT_COMPAT`, `UHR_TELE_SEED`, and `RELAY_OSD` (`no_arbiter`).
+- Added pluggable zero-float `run_proofreader_session<HostT>` (`proofreader.hpp`) with Host #1 `hybrid_card_decoder.cpp` and Host #2 `relay_bp_exact.cpp` (`--proofread-arm`).
+- Added host-agnostic `accel/proofreader_cli.cpp`, `ExactArbiterPy` + `verify_cost_log` + `audit_generation_hygiene` (P17) in `proofreader.py`, and `python3 -m ftqc_decoders proofread`.
+- Added Track N1 weight-excess trigger (`WEX_MODE=1/2`), Track N2 mechanism-flip proposer (`SF`, exact repair `e_hat = t ^ e_prime`), and `UHR_PROOFREAD_MODEL_FILE` JSON tree loader.
+- Shipped `v3_on_px1` under `tools/ftqc_decoders/examples/proofreader/` as worked example only (`is_default: false`); updated `README.md`, `GUIDE.md`, `catalog.json`, `FTQC.md`.

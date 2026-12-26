@@ -46,7 +46,8 @@
     "uhr-ftqc-physical-v2": "verify.py in a checkout of the card competition",
     "lppm-factory-dag-v1": "verify.py in a checkout of the card competition",
     "hgp1-canonical-cert-v1": "no verifier",
-    "hgp1-three-zone-memory-v1": "no verifier"
+    "hgp1-three-zone-memory-v1": "no verifier",
+    "hgp10-a3-idle-schedule-1": "no verifier"
    },
    "guide": "tools/ftqc_cards/GUIDE.md",
    "only_parts": true,
@@ -111,7 +112,13 @@
     "ftqc_decoders-receipt-1": "python3 -m ftqc verify",
     "ftqc_decoders-cluster-shard-1": "no verifier",
     "ftqc_decoders-cluster-orbit-shard-1": "no verifier",
-    "ftqc_decoders-orbit-accel-spec-1": "no verifier"
+    "ftqc_decoders-orbit-accel-spec-1": "no verifier",
+    "ftqc-gate-d-report-1": "no verifier",
+    "hgp10-decoder-loss-bracket-1": "no verifier",
+    "ftqc_exact_symmetric_pp_sat-1": "no verifier",
+    "ftqc-low-weight-probes-p18-1": "no verifier",
+    "bootloops-proofreader-int-trees-1": "python3 -m ftqc_decoders proofread --eval-model",
+    "hgp10-gate-gb-wave2-1": "no verifier"
    },
    "guide": "tools/ftqc_decoders/GUIDE.md"
   },
@@ -136,13 +143,13 @@
    "schemas": {},
    "guide": "tools/ftqc_experimental/GUIDE.md"
   },
-    "ftqc_lp_extractor": {
-    "layer": 3,
-    "status": "core",
-    "purpose": "ZZJX canonical lifted-product extractors, Fiedler-boosted seed surgery gadgets, bridged/parallel pairs, and cycle-ordered interleaved Def. C.5 Stim circuit compiler.",
-    "use_when": "Measuring arbitrary canonical logical Pauli products on symmetric canonical LP codes (Toy, T1, T2, T3, T4) with exact soundness certificates and free-contract Stim circuits.",
-    "schemas": {},
-    "guide": "tools/ftqc_lp_extractor/GUIDE.md"
+  "ftqc_lp_extractor": {
+   "layer": 3,
+   "status": "core",
+   "purpose": "ZZJX canonical lifted-product extractors, Fiedler-boosted seed surgery gadgets, bridged/parallel pairs, and cycle-ordered interleaved Def. C.5 Stim circuit compiler.",
+   "use_when": "Measuring arbitrary canonical logical Pauli products on symmetric canonical LP codes (Toy, T1, T2, T3, T4) with exact soundness certificates and free-contract Stim circuits.",
+   "schemas": {},
+   "guide": "tools/ftqc_lp_extractor/GUIDE.md"
   },
   "ftqc_extractors": {
    "layer": 3,
@@ -327,7 +334,9 @@
  "accepted_gaps": [
   "concat-card-receipt-v1",
   "concat-peierls-witness-v1",
+  "ftqc-gate-d-report-1",
   "ftqc-golay-carry-repair-1",
+  "ftqc-low-weight-probes-p18-1",
   "ftqc-magic-delivery-1",
   "ftqc-magic-ppr-1",
   "ftqc_aft-placed-2",
@@ -340,6 +349,7 @@
   "ftqc_decoders-orbit-accel-spec-1",
   "ftqc_distance-export-1",
   "ftqc_distance-shard-1",
+  "ftqc_exact_symmetric_pp_sat-1",
   "ftqc_extractors-addressable-surgery-1",
   "ftqc_faults-zx-contract-1",
   "ftqc_gadgets-conv-magic-bridge-1",
@@ -359,6 +369,9 @@
   "ftqc_uncompute-dag-1",
   "hgp1-canonical-cert-v1",
   "hgp1-three-zone-memory-v1",
+  "hgp10-a3-idle-schedule-1",
+  "hgp10-decoder-loss-bracket-1",
+  "hgp10-gate-gb-wave2-1",
   "qedist-circuit-model-1",
   "rs-concat-card-receipt-v1",
   "runway-square-mesh-1",
