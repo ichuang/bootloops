@@ -57,13 +57,8 @@ struct Ball {
 // Cache is owned by one run; no state is shared between threads. Once full,
 // unseen values are computed directly. Precision is part of the cache key.
 using TanhCache = std::unordered_map<uint64_t, std::unique_ptr<Ball>>;
-// Only reuse an answer when the complete Arb enclosure is identical. This
-// preserves the precision escalation and the endpoint-rounding decision.
 struct SpWorkspace {
-    struct Rounded { Ball input; slong precision = 0; int32_t value = 0; };
-    static constexpr size_t rounded_capacity = 64;
-    std::unique_ptr<Rounded[]> rounded{new Rounded[rounded_capacity]};
-    size_t rounded_size = 0, rounded_next = 0, capacity = 0;
+    size_t capacity = 0;
     std::unique_ptr<Ball[]> factors, prefix, suffix;
     void reserve(size_t n) {
         if (n <= capacity) return;
@@ -107,24 +102,12 @@ inline std::vector<int32_t> sp_all(const std::vector<int32_t>& vals, TanhCache& 
         for (size_t i = 0; i < n; ++i) if (!done[i]) {
             arb_mul(prod.v, prefix[i].v, suffix[i+1].v, prec);
             if (!arb_lt(prod.v, one.v)) continue;
-            bool cached = false;
-            for (size_t k = 0; k < work.rounded_size; ++k) {
-                if (work.rounded[k].precision == prec && arb_equal(prod.v, work.rounded[k].input.v)) {
-                    result[i] = work.rounded[k].value;
-                    done[i] = 1; --remaining; cached = true; break;
-                }
-            }
-            if (cached) continue;
             arb_atanh(y.v, prod.v, prec); arb_mul_2exp_si(y.v, y.v, 17);
             arb_get_interval_arf(lo, hi, y.v, prec);
             arf_get_fmpz(a, lo, ARF_RND_NEAR); arf_get_fmpz(b, hi, ARF_RND_NEAR);
             if (fmpz_equal(a,b)) {
                 result[i] = fmpz_cmp_si(a, limit) >= 0 ? limit : static_cast<int32_t>(fmpz_get_si(a));
                 done[i] = 1; --remaining;
-                auto& entry = work.rounded[work.rounded_next];
-                arb_set(entry.input.v, prod.v); entry.precision = prec; entry.value = result[i];
-                work.rounded_next = (work.rounded_next + 1) % SpWorkspace::rounded_capacity;
-                work.rounded_size = std::min(work.rounded_size + 1, SpWorkspace::rounded_capacity);
             }
         }
     }
