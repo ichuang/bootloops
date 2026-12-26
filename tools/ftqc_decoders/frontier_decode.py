@@ -91,8 +91,20 @@ def _merge(maps, bits, offset):
                      for k in ranked[:2]])
 
 
+def _overlap(pair):
+    checked = 0
+    for rows, _ in pair:
+        for row in rows.values():
+            lo, hi = _bounds(row, None)
+            left, right = _bounds(row, 64)
+            if hi < left or right < lo:
+                raise ArithmeticError("fixed and Arb retained masses are disjoint")
+            checked += 1
+    return checked
+
+
 def search(columns, syndrome, *, guided=False, blocks=None, offset=0, cap=8192,
-           window=13, precision=None, escalate=True, engine=bp, runner=sweep, attempts=2, static_cache=None):
+           window=13, precision=None, escalate=True, engine=bp, runner=sweep, attempts=2, static_cache=None, audit=False, retain=False):
     """Search a single model. The caller handles fallback to original priors."""
     _validate(columns)
     if type(syndrome) is not int or syndrome < 0 or syndrome.bit_length() > 65536:
@@ -114,10 +126,14 @@ def search(columns, syndrome, *, guided=False, blocks=None, offset=0, cap=8192,
     for attempt in range(attempts):
         while True:
             pair = [runner(columns, syndrome, order, table, cap=cap, window=window,
-                          precision=precision) for order, table in zip(orders, tables)]
+                          precision=(precision or 64) if audit else precision) for order, table in zip(orders, tables)]
             result = _merge([row for row, _ in pair], precision, offset)
             history.append(dict(window=window, cap=cap, precision=precision,
                                 directions=[stats for _, stats in pair]))
+            if audit:
+                history[-1]["overlap_checks"] = _overlap(pair)
+            if retain:
+                result["retained"] = sorted({k ^ offset for rows, _ in pair for k in rows})
             if result["label"] is None or result["settled"] or not escalate or precision == 4096:
                 break
             precision = 64 if precision is None else min(4096, 2 * precision)
@@ -187,7 +203,7 @@ class Decoder:
             raise ValueError("verified split has no observable sector")
         self.models = models
 
-    def decode(self, syndrome, arm="fr_plain", precision=None):
+    def decode(self, syndrome, arm="fr_plain", precision=None, *, audit=False, retain=False):
         from .frontier import exact
         from .frontier_sectors import stage1, stage2
         if type(syndrome) is not int or syndrome < 0 or syndrome.bit_length() > self.m:
@@ -206,7 +222,7 @@ class Decoder:
         results = []
         for i, original, indices, blocks in self.models:
             options = dict(guided=arm != "fr_plain", blocks=blocks, runner=self.runner,
-                           engine=self.engine, precision=precision, static_cache=self.static_cache)
+                           engine=self.engine, precision=precision, static_cache=self.static_cache, audit=audit, retain=retain)
             if arm == "fr_guided":
                 gate = stage1(self.linked, syndrome, target=i, engine=self.engine, exchange=self.exchange)
                 if gate["accepted"]:
