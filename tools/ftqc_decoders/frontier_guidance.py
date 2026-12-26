@@ -165,11 +165,25 @@ def transfer_priors(priors, groups, posteriors, *, quantize=True):
         if posterior is None:
             continue
         q = _prob(posterior)
-        p_odd = odd_parity(priors[i] for i in group)
+        factors = tuple(1 - 2 * priors[i] for i in group)
+        product = Fraction(1)
+        zero_count = 0
+        for factor in factors:
+            if factor == 0:
+                zero_count += 1
+            else:
+                product *= factor
+        p_odd = (1 - (product if zero_count == 0 else Fraction(0))) / 2
         if p_odd in (0, 1):
             continue
-        for i in group:
-            other = odd_parity(priors[k] for k in group if k != i)
+        for i, factor in zip(group, factors):
+            if zero_count == 0:
+                other_product = product / factor
+            elif zero_count == 1 and factor == 0:
+                other_product = product
+            else:
+                other_product = Fraction(0)
+            other = (1 - other_product) / 2
             out[i] = priors[i] * (q * (1-other) / p_odd + (1-q) * other / (1-p_odd))
     if not quantize:
         return tuple(out)

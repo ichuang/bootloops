@@ -61,3 +61,17 @@ class GuidanceTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TransferReference(unittest.TestCase):
+    def test_product_exclusion(self):
+        from itertools import product
+        for priors in product((F(0), F(1, 4), F(1, 2), F(3, 4), F(1)), repeat=3):
+            total = odd_parity(priors)
+            for q in (F(0), F(1, 3), F(1)):
+                expected = list(priors)
+                if total not in (0, 1):
+                    for i, p in enumerate(priors):
+                        rest = odd_parity(priors[:i] + priors[i+1:])
+                        expected[i] = p * (q*(1-rest)/total + (1-q)*rest/(1-total))
+                self.assertEqual(tuple(expected), transfer_priors(priors, [(2, 0, 1)], [q], quantize=False))
