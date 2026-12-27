@@ -33,28 +33,28 @@ def _place(q, offset, dual):
             else half * 72 + cell(a + i, b + j))
 
 
-def _validate(layers, rows):
+def _validate(layers, rows, *, data=DATA, starts=(X, Z), width=WIDTH):
     for layer in layers:
         used = [q for op in layer for q in op[1:]]
-        if len(used) != len(set(used)) or any(q < 0 or q >= WIDTH for q in used):
+        if len(used) != len(set(used)) or any(q < 0 or q >= width for q in used):
             raise ValueError("wire collision or out-of-range wire")
     if any(parity(a, b) for a in rows[0] for b in rows[1]):
         raise ValueError("merged checks do not commute")
-    if DATA - len(echelon(rows[0])) - len(echelon(rows[1])) != 10:
+    if len(echelon(rows[0])) + len(echelon(rows[1])) != 170:
         raise ValueError("unexpected merged code dimension")
     cnots = [(op[1], op[2]) for layer in reversed(layers)
              for op in layer if op[0] == "CX"]
     for d, checks in enumerate(rows):
-        start = (X, Z)[d]
+        start = starts[d]
         tests = [1 << (start + k) for k in range(len(checks))]
-        tests += list(kernel(rows[1 - d], DATA))
+        tests += list(kernel(rows[1 - d], data))
         masks = [sum(((r >> q) & 1) << k for k, r in enumerate(tests))
-                 for q in range(WIDTH)]
+                 for q in range(width)]
         for c, t in cnots:
             if d:
                 c, t = t, c
             masks[t] ^= masks[c]
-        for q in range(WIDTH):
+        for q in range(width):
             if start <= q < start + len(checks):
                 continue
             expected = sum(((r >> q) & 1) << k
@@ -128,4 +128,63 @@ def cycle(z_offset, x_offset, rounds=1, *, include_idles=True):
             used = {q for op in layer for q in op[1:]}
             layer.extend(("I", q) for q in range(WIDTH) if q not in used)
     _validate(layers, rows)
+    return [list(layer) for _ in range(rounds) for layer in layers]
+
+# One CNOT per listed edge. Rows are ticks 7 through 12 and columns
+# are the seven cycle meters. Negative indices indicate no interaction.
+_SPLIT = ((6, 15, 4, 16, 0, 3, 2),
+          (2, 5, 9, 6, 4, 0, 3),
+          (11, 14, 1, 7, 8, 9, 5),
+          (12, 3, 10, 11, 15, 14, 7),
+          (-1, -1, 11, 1, 16, 17, 8),
+          (-1, -1, -1, -1, -1, -1, 13))
+
+
+def direct_cycle(z_offset, x_offset, rounds=1, *, include_idles=True):
+    """Joint parity with X on wire 180 and Z on 181, with split monitors.
+
+    Each meter block has 92 wires (X starts at 182, Z at 274). Indices
+    73..84 give the port product. Indices 85..91 check the edge cycles.
+    The caller supplies the encoded states, external seeds and edge
+    preparations and performs the final split, readout and corrections.
+    Returns a Clifford circuit fragment, without noise or certification.
+    """
+    if type(rounds) is not int or rounds < 1:
+        raise ValueError("rounds must be a positive integer")
+    old = cycle(z_offset, x_offset, include_idles=False)
+
+    def wire(q):
+        return q if q < DATA else q + (2 if q < Z else 9)
+
+    layers = [[("CX", wire(op[1]), wire(op[2])) for op in layer if op[0] == "CX"]
+              for layer in old]
+    starts = (182, 274)
+    rows = []
+    for d, start in enumerate(starts):
+        # Each original meter couples only to data. Rebuild its support
+        # from those incidences so the extra interactions are validated.
+        checks = [0] * 92
+        for layer in old:
+            for op in layer:
+                if op[0] == "CX" and (X, Z)[d] <= op[1+d] < (Z, WIDTH)[d]:
+                    checks[op[1+d] - (X, Z)[d]] ^= 1 << op[2-d]
+        seed, meter = 180 + d, start + 73
+        tick = next(t for t in range(1, 13) if all(meter not in op[1:] for op in layers[t]))
+        layers[tick].append(("CX", seed, meter) if d else ("CX", meter, seed))
+        checks[73] ^= 1 << seed
+        for t, edges in enumerate(_SPLIT, 7):
+            for j, edge in enumerate(edges):
+                if edge < 0:
+                    continue
+                q, m = 144 + 18*d + edge, start + 85 + j
+                layers[t].append(("CX", q, m) if d else ("CX", m, q))
+                checks[85+j] ^= 1 << q
+        rows.append(checks)
+    layers[0] = [("RX" if q < 274 else "R", q) for q in range(182, 366)]
+    layers[-1] = [("MX" if q < 274 else "M", q) for q in range(182, 366)]
+    if include_idles:
+        for layer in layers:
+            used = {q for op in layer for q in op[1:]}
+            layer.extend(("I", q) for q in range(366) if q not in used)
+    _validate(layers, rows, data=182, starts=starts, width=366)
     return [list(layer) for _ in range(rounds) for layer in layers]
