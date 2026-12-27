@@ -5,6 +5,7 @@
 #include <flint/arb.h>
 #include <flint/arf.h>
 #include <iostream>
+#include <iomanip>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -33,7 +34,10 @@ static bool zero(const Q& a) { return fmpq_is_zero(a.v); }
 static bool one(const Q& a) { return fmpq_is_one(a.v); }
 static Q read_probability() {
     std::string n, d;
-    if (!(std::cin >> n >> d)) throw std::runtime_error("missing probability");
+    // At most 1234 decimal digits in a 4096-bit component.
+    if (!(std::cin >> std::setw(1235) >> n) || n.size() > 1234 ||
+        !(std::cin >> std::setw(1235) >> d) || d.size() > 1234)
+        throw std::runtime_error("missing or oversized probability");
     Q q;
     if (fmpz_set_str(fmpq_numref(q.v), n.c_str(), 10) ||
         fmpz_set_str(fmpq_denref(q.v), d.c_str(), 10) ||
@@ -46,7 +50,8 @@ static Q read_probability() {
 }
 static size_t read_size(size_t maximum) {
     std::string s;
-    if (!(std::cin >> s) || s.empty()) throw std::runtime_error("missing size");
+    if (!(std::cin >> std::setw(8) >> s) || s.size() > 7)
+        throw std::runtime_error("missing or oversized size");
     size_t value = 0;
     for (char c : s) {
         if (c < '0' || c > '9' || static_cast<size_t>(c - '0') > maximum ||

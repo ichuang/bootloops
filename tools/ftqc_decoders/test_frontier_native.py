@@ -104,3 +104,27 @@ class NativeTest(TestCase):
                     expected = sweep(columns, high, order, tables, cap=cap)
                     actual = native(os.environ["GFI_BINARY"], columns, high, order, tables, cap=cap)
                     self.assertEqual(actual, expected)
+
+    @skipUnless(os.getenv("GFI_BINARY"), "requires native sweep")
+    def test_wire_bounds(self):
+        import subprocess
+        high = 1 << 65535
+        columns = [(high, 1 << 63, F(1, (1 << 4096)-1))]
+        order = [0]
+        tables = suffix(columns, order)
+        self.assertEqual(native(os.environ["GFI_BINARY"], columns, high, order, tables),
+                         sweep(columns, high, order, tables))
+        for wire in ("0"*100000 + " 0 1 1 0 0", "0 " + "0"*100000 + " 1 1 0 0",
+                     "1 0 1 1 0 0 0 0 0 " + "0"*1234 + "1 0",
+                     "1 0 1 1 0 2 1 0 1 2 1 1 0 0"):
+            p = subprocess.run([os.environ["GFI_BINARY"]], input=wire, text=True, capture_output=True)
+            self.assertEqual(p.returncode, 1)
+            self.assertEqual(p.stdout, "")
+
+    @skipUnless(os.getenv("GFI_TRANSFER"), "requires native transfer")
+    def test_transfer_wire_bounds(self):
+        import subprocess
+        for wire in ("0"*100000 + " 0 0", "1 0 0 0 " + "0"*1234 + "1"):
+            p = subprocess.run([os.environ["GFI_TRANSFER"]], input=wire, text=True, capture_output=True)
+            self.assertEqual(p.returncode, 1)
+            self.assertEqual(p.stdout, "")

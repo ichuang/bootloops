@@ -1,6 +1,7 @@
 #include "frontier_mass.hpp"
 #include <algorithm>
 #include <iostream>
+#include <iomanip>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -29,7 +30,15 @@ static cpp_int integer(const std::string& s, bool nonnegative = true) {
     }
     return s[0] == '-' ? -v : v;
 }
-static std::string token() { std::string s; if (!(std::cin >> s)) throw std::runtime_error("unexpected end of input"); return s; }
+// 65536 bits need at most 19729 decimal digits. Read a sentinel
+// character past the allowed width so an overlong field cannot split.
+static std::string token(int limit = 19730) {
+    std::string s;
+    if (!(std::cin >> std::setw(limit + 1) >> s)) throw std::runtime_error("unexpected end of input");
+    if (s.size() > static_cast<size_t>(limit)) throw std::runtime_error("oversized integer token");
+    return s;
+}
+static cpp_int probability_part() { return integer(token(1234)); }
 static cpp_int readint(bool nonnegative = true) { return integer(token(), nonnegative); }
 static unsigned size_limit(const cpp_int& x, unsigned max) {
     if (x < 0 || x > max) throw std::runtime_error("integer out of range");
@@ -149,15 +158,15 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
     std::uint64_t incidences = 0;
     std::vector<std::map<cpp_int, std::pair<cpp_int, cpp_int>>> guides(mode == 2 ? n : 0);
     for (auto& col : columns) {
-        col.h = readint(); col.label = readint(); col.n = readint(); col.d = readint();
+        col.h = readint(); col.label = readint(); col.n = probability_part(); col.d = probability_part();
         if (!fits(col.h, 65536) || !fits(col.label, 64) || !fits(col.n, 4096) || !fits(col.d, 4096) || col.d == 0 || col.n > col.d) throw std::runtime_error("invalid column");
         cpp_int h = col.h; while (h != 0) { h &= h-1; if (++incidences > (1U << 24)) throw std::runtime_error("too many incidences"); }
         unsigned count = size_limit(readint(), 65536);
         for (unsigned j = 0; j < count; ++j) {
             cpp_int mask = readint();
             if (mode == 2) {
-                cpp_int qn = readint(), qd = readint();
-                if (!fits(mask,65536) || !fits(qd,4096) || qn>qd ||
+                cpp_int qn = probability_part(), qd = probability_part();
+                if (mask == 0 || !fits(mask,65536) || qd == 0 || !fits(qd,4096) || qn>qd ||
                     !guides[&col - columns.data()].emplace(mask, std::make_pair(qn,qd)).second)
                     throw std::runtime_error("invalid guide entry");
                 continue;
@@ -288,9 +297,8 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
 }
 int main() {
     try {
-        std::string first;
-        while (std::cin >> first) {
-            unsigned n = size_limit(integer(first), 1U << 20);
+        while (std::cin >> std::ws && std::cin.peek() != std::char_traits<char>::eof()) {
+            unsigned n = size_limit(integer(token(7)), 1U << 20);
             cpp_int syndrome = readint(); if (!fits(syndrome,65536)) throw std::runtime_error("invalid syndrome");
             unsigned cap = size_limit(readint(), 16384), window = size_limit(readint(), 0xffffffffU), precision = size_limit(readint(), 4096), guided = size_limit(readint(),2);
             if (!cap || (precision && precision < 64)) throw std::runtime_error("invalid settings");
