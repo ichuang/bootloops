@@ -710,7 +710,7 @@ struct ProofreadConfig {
     bool enable = false;
     bool force_all = false;
     bool no_arbiter = false;           // RELAY_OSD: fallback on non-conv without cost compare
-    std::string arm = "V1";            // V0,V1,V2,VW,BPOSD,RELAY_OSD,VAR,V3,ARB_TEL,SF,WEX,G2,ALL
+    std::string arm = "V1";            // V0,V1,V2,VW,BPOSD,RELAY_OSD,VAR,V3,ARB_TEL,ARB_MULTI,SF,WEX,G2,ALL
     int max_proposals = 4;
     int horizon = 1;
     int vpin_m = 4;
@@ -737,6 +737,19 @@ struct ProofreadConfig {
     std::string feature_log_path;      // UHR_PROOFREAD_FEATURE_LOG
     bool sf_enable = false;            // UHR_PROOFREAD_SF_ENABLE
     SfConfig sf;
+    bool concurrent = true;
+    std::vector<std::string> proposers;
+    bool prop_bposd = false;
+    bool prop_tel = false;
+    bool prop_relay = false;
+    bool prop_relay_serial = false;
+    int arb_relay_n_legs = 1201;
+    int arb_relay_s_stop = 40;
+    int arb_relay_bp_iters = 60;
+    int arb_relay_s1_damp_milli = 850;
+    int arb_relay_alpha_milli = 1000;
+    int arb_relay_early_s2a = 0;
+    int arb_relay_osd_cand = 64;
 
     static int _env_i(const char *k, int defv) {
         const char *v = std::getenv(k);
@@ -795,6 +808,44 @@ struct ProofreadConfig {
             else if (s == "flip") c.sf.rank_mode = 1;
             else c.sf.rank_mode = 2;
         }
+        c.concurrent = (_env_i("UHR_PROOFREAD_CONCURRENT", 1) != 0);
+        c.arb_relay_n_legs = std::max(1, _env_i("UHR_ARB_RELAY_N_LEGS", c.arb_relay_n_legs));
+        c.arb_relay_s_stop = std::max(1, _env_i("UHR_ARB_RELAY_S_STOP", c.arb_relay_s_stop));
+        c.arb_relay_bp_iters = std::max(1, _env_i("UHR_ARB_RELAY_BP_ITERS", c.arb_relay_bp_iters));
+        c.arb_relay_s1_damp_milli = std::max(1, std::min(1000, _env_i("UHR_ARB_RELAY_S1_DAMP_MILLI", c.arb_relay_s1_damp_milli)));
+        c.arb_relay_alpha_milli = std::max(1, std::min(1000, _env_i("UHR_ARB_RELAY_ALPHA_MILLI", c.arb_relay_alpha_milli)));
+        c.arb_relay_early_s2a = (_env_i("UHR_ARB_RELAY_EARLY_S2A", c.arb_relay_early_s2a) != 0) ? 1 : 0;
+        c.arb_relay_osd_cand = std::max(0, _env_i("UHR_ARB_RELAY_OSD_CAND", c.arb_relay_osd_cand));
+        const char *prop_env = std::getenv("UHR_PROOFREAD_PROPOSERS");
+        if (prop_env && *prop_env) {
+            std::string raw(prop_env);
+            size_t pos = 0;
+            while (pos < raw.size()) {
+                size_t comma = raw.find(',', pos);
+                std::string tok = (comma == std::string::npos) ? raw.substr(pos) : raw.substr(pos, comma - pos);
+                while (!tok.empty() && tok.front() == ' ') tok.erase(tok.begin());
+                while (!tok.empty() && tok.back() == ' ') tok.pop_back();
+                if (!tok.empty()) {
+                    c.proposers.push_back(tok);
+                    if (tok == "bposd") c.prop_bposd = true;
+                    else if (tok == "tel") c.prop_tel = true;
+                    else if (tok == "relay") c.prop_relay = true;
+                    else if (tok == "relay_serial") c.prop_relay_serial = true;
+                    else throw std::runtime_error("Unknown proposer in UHR_PROOFREAD_PROPOSERS: " + tok);
+                }
+                if (comma == std::string::npos) break;
+                pos = comma + 1;
+            }
+        } else if (c.arm == "ARB_TEL") {
+            c.proposers = {"bposd", "tel"};
+            c.prop_bposd = true;
+            c.prop_tel = true;
+        } else if (c.arm == "ARB_MULTI") {
+            c.proposers = {"bposd", "tel", "relay"};
+            c.prop_bposd = true;
+            c.prop_tel = true;
+            c.prop_relay = true;
+        }
         return c;
     }
 };
@@ -818,6 +869,8 @@ struct ProofreadStats {
     uint64_t opin_dropped_rows = 0;
     uint64_t tel_arb_runs = 0;
     uint64_t tel_arb_wins = 0;
+    uint64_t relay_arb_runs = 0;
+    uint64_t relay_arb_wins = 0;
     uint64_t plant_runs = 0;
     uint64_t plant_wins = 0;
     uint64_t plant_rejected_heavy = 0;
@@ -1122,6 +1175,12 @@ struct BaseShotState {
     std::vector<int> rank_flip;
 };
 
+struct NamedProposal {
+    int kind = 0; // 1=tel, 2=relay, 3=relay_serial
+    bool ok = false;
+    std::vector<uint8_t> best_e;
+};
+
 struct SessionOutcome {
     bool best_valid = false;
     int64_t best_cost = 0;
@@ -1190,7 +1249,8 @@ inline SessionOutcome run_proofreader_session(
     bool has_plant,
     const std::vector<int> *plant_gm,
     std::vector<int> *out_tel_gm,
-    std::vector<int> *out_base_gm
+    std::vector<int> *out_base_gm,
+    const std::vector<NamedProposal> *precomputed_props = nullptr
 ) {
     ++pstats.shots_seen;
     ExactArbiter arbiter(arb_dem);
@@ -1243,8 +1303,8 @@ inline SessionOutcome run_proofreader_session(
         (*cost_log) << os.str();
     };
 
-    const bool is_arb_tel = (pcfg.arm == "ARB_TEL");
-    if (!do_trig && !is_arb_tel && !has_plant) {
+    const bool is_arb_mode = (pcfg.arm == "ARB_TEL" || pcfg.arm == "ARB_MULTI");
+    if (!do_trig && !is_arb_mode && !has_plant) {
         if (feature_log && feature_log->is_open()) {
             (*feature_log) << "{\"shot\":" << shot_idx << ",\"comp\":" << comp_idx
                            << ",\"trig\":0,\"base_valid\":" << (c0_was_valid ? 1 : 0)
@@ -1381,38 +1441,62 @@ inline SessionOutcome run_proofreader_session(
         static_cast<int64_t>(ProofreadConfig::_env_i64("UHR_PROOFREAD_V3_OPIN_MARGIN", 10000000)));
     const std::string &arm = pcfg.arm;
 
-    if (arm == "ARB_TEL") {
-        if (do_trig) {
+    auto consider_named_prop = [&](int kind, bool prop_ok, const std::vector<uint8_t> &prop_e) {
+        const char *sname = (kind == 1) ? "arb_tel" : ((kind == 2) ? "arb_relay" : "arb_relay_serial");
+        if (kind == 1) ++pstats.tel_arb_runs;
+        else ++pstats.relay_arb_runs;
+        if (!prop_ok) return;
+        if (kind == 1 && out_tel_gm) {
+            for (int v = 0; v < arb_dem.n_v; ++v) if (prop_e[static_cast<size_t>(v)]) out_tel_gm->push_back(host.global_mech(v));
+        }
+        const bool prev_v = arbiter.best_valid();
+        const int64_t prev_c = arbiter.best_cost();
+        const std::vector<uint8_t> prev_e = arbiter.best_e();
+        EvalResult ev;
+        if (arbiter.consider(prop_e, 0, &ev)) {
+            if (kind == 1) ++pstats.tel_arb_wins;
+            else ++pstats.relay_arb_wins;
+            ++pstats.accepted;
+            win_stage = sname;
+            any_accepted = true;
+            if (prev_v && arbiter.best_cost() < prev_c) {
+                write_cost_row(sname, prev_c, prev_e, arbiter.best_cost(), arbiter.best_e());
+            }
+        } else if (!ev.valid) {
+            ++pstats.invalid_rejected;
+        }
+    };
+
+    if (is_arb_mode) {
+        if (pcfg.prop_bposd && do_trig) {
             try_bposd_h();
             if (arbiter.best_valid() && c0_was_valid && arbiter.best_cost() < c0_cost) {
                 write_cost_row("bposd", c0_cost, c0_anchor, arbiter.best_cost(), arbiter.best_e());
             }
         }
-        const bool pr_anchor_valid = arbiter.best_valid();
-        const int64_t pr_anchor_cost = arbiter.best_cost();
-        const std::vector<uint8_t> pr_anchor_e = arbiter.best_e();
-        if (out_base_gm && pr_anchor_valid) {
-            for (int v = 0; v < arb_dem.n_v; ++v) if (pr_anchor_e[static_cast<size_t>(v)]) out_base_gm->push_back(host.global_mech(v));
+        if (out_base_gm && arbiter.best_valid()) {
+            const auto &ae = arbiter.best_e();
+            for (int v = 0; v < arb_dem.n_v; ++v) if (ae[static_cast<size_t>(v)]) out_base_gm->push_back(host.global_mech(v));
         }
-        if (!pcfg.withhold_tel) {
-            ++pstats.tel_arb_runs;
-            std::vector<uint8_t> te;
-            if (host.propose_tel(te)) {
-                if (out_tel_gm) {
-                    for (int v = 0; v < arb_dem.n_v; ++v) if (te[static_cast<size_t>(v)]) out_tel_gm->push_back(host.global_mech(v));
-                }
-                EvalResult ev;
-                if (arbiter.consider(te, 0, &ev)) {
-                    ++pstats.tel_arb_wins;
-                    ++pstats.accepted;
-                    win_stage = "arb_tel";
-                    any_accepted = true;
-                    if (pr_anchor_valid && arbiter.best_cost() < pr_anchor_cost) {
-                        write_cost_row("arb_tel", pr_anchor_cost, pr_anchor_e, arbiter.best_cost(), arbiter.best_e());
-                    }
-                } else if (!ev.valid) {
-                    ++pstats.invalid_rejected;
-                }
+        if (precomputed_props) {
+            for (const auto &np : *precomputed_props) {
+                consider_named_prop(np.kind, np.ok, np.best_e);
+            }
+        } else {
+            if (pcfg.prop_tel && !pcfg.withhold_tel) {
+                std::vector<uint8_t> te;
+                bool ok = host.propose_tel(te);
+                consider_named_prop(1, ok, te);
+            }
+            if (pcfg.prop_relay) {
+                std::vector<uint8_t> re;
+                bool ok = host.propose_relay(false, re);
+                consider_named_prop(2, ok, re);
+            }
+            if (pcfg.prop_relay_serial) {
+                std::vector<uint8_t> re;
+                bool ok = host.propose_relay(true, re);
+                consider_named_prop(3, ok, re);
             }
         }
     } else if (do_trig) {

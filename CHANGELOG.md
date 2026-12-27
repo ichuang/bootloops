@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (feat/pp576-inblock-measurement-w2, 2026-12-27)
+
+### Added
+- `tools/ftqc_cards/uhr/css_surgery.py`: Rule-4 T6 general CSS single-product ancilla surgery (`synthesize_zheng_v3`, `synthesize_chord_single_product`), Heisenberg parity verifier (`verify_single_round_schedule`), PySAT interleaved scheduler (`solve_interleaved_css_schedule`), and P17/T7 Stim builder (`build_interleaved_surgery_stim`).
+- `tools/ftqc_cards/uhr/tests/test_css_surgery.py`: Steane Z/X round-trips, broken-schedule negative controls, PP576 footprint regression, and zero-float/zero-div AST checks.
+- `tools/ftqc_cards/uhr/examples/pp576_zw4_r16_demo.py`: T10 worked example demonstrating `css_surgery`.
+
+### Changed
+- `tools/ftqc_decoders/accel/{Makefile,proofreader.hpp,hybrid_card_decoder.cpp}` and `tools/ftqc_decoders/proofreader.py`: T5 concurrent multi-proposer `ARB_MULTI` arbiter (`ProposerWorkerPool`, `-pthread`, `propose_relay`, deterministic consideration order), rebased cleanly onto `06a2060` while preserving `RELAY_OSD` (`e7c525e`) and reusing PV2's `verify_cost_log` / `build_projected_dem_exact`.
+
 ## Unreleased (feat/sd-i10-contract, 2026-12-26)
 
 ### Added

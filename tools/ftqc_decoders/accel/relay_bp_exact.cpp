@@ -1384,6 +1384,7 @@ struct RelayExactHost {
     bool propose_window(const std::vector<uint8_t> &, const std::vector<int> &, bool, std::vector<uint8_t> &) {
         return false; // TesseractCore is not part of zero-float relay_bp_exact
     }
+    bool propose_relay(bool, std::vector<uint8_t> &) { return false; }
     bool propose_tel(std::vector<uint8_t> &) {
         return false;
     }

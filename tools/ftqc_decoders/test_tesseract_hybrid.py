@@ -85,7 +85,7 @@ class TestTesseractHybrid(unittest.TestCase):
             check=True,
         )
         subprocess.run(
-            ["g++", "-O2", "-ffp-contract=off", "-std=c++17", "-Wall", "-Wextra",
+            ["g++", "-O2", "-ffp-contract=off", "-std=c++17", "-pthread", "-Wall", "-Wextra",
              str(ACCEL_DIR / "hybrid_card_decoder.cpp"), "-o", str(cls.hyb_bin)],
             check=True,
         )

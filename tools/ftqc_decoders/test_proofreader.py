@@ -69,7 +69,7 @@ class TestProofreader(unittest.TestCase):
         cls.tmp_root = Path(tempfile.mkdtemp(prefix="bl_pr_test_"))
         cls.hyb_bin = cls.tmp_root / "hybrid_card_decoder"
         subprocess.run(
-            ["g++", "-O2", "-ffp-contract=off", "-std=c++17", "-Wall", "-Wextra",
+            ["g++", "-O2", "-ffp-contract=off", "-std=c++17", "-pthread", "-Wall", "-Wextra",
              str(ACCEL_DIR / "hybrid_card_decoder.cpp"), "-o", str(cls.hyb_bin)],
             check=True,
         )
@@ -278,7 +278,7 @@ int main() {{
 """
         cpp_path.write_text(cpp_src, encoding="utf-8")
         subprocess.run(
-            ["g++", "-O2", "-ffp-contract=off", "-std=c++17", "-Wall", "-Wextra",
+            ["g++", "-O2", "-ffp-contract=off", "-std=c++17", "-pthread", "-Wall", "-Wextra",
              f"-I{ACCEL_DIR}", f"-I{self.tmp_root}", str(cpp_path), "-o", str(bin_path)],
             check=True,
         )
@@ -292,6 +292,24 @@ int main() {{
         ok2, bad2 = audit_training_seeds_no_holdout([2600000, 2660000, 2729999])
         self.assertFalse(ok2)
         self.assertEqual(bad2, [2660000, 2729999])
+
+
+    def test_pp4_t5_arb_multi_env_and_preset(self) -> None:
+        from tools.ftqc_decoders import proofreader as pr_mod
+        env = pr_mod.arbiter_env(
+            arm=pr_mod.ARB_MULTI_ARM,
+            concurrent=True,
+            proposers=("bposd", "tel", "relay"),
+            arb_relay_n_legs=200,
+            arb_relay_s_stop=20,
+            arb_relay_bp_iters=40,
+            arb_relay_s1_damp_milli=700,
+        )
+        self.assertEqual(env["UHR_PROOFREAD_ARM"], "ARB_MULTI")
+        self.assertEqual(env["UHR_PROOFREAD_PROPOSERS"], "bposd,tel,relay")
+        self.assertEqual(env["UHR_ARB_RELAY_N_LEGS"], "200")
+        self.assertEqual(env["UHR_ARB_RELAY_S1_DAMP_MILLI"], "700")
+        self.assertIn("arb_multi", pr_mod.PROOFREAD_PRESETS)
 
 
 if __name__ == "__main__":

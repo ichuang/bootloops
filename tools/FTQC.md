@@ -36,6 +36,7 @@ something else, what its output means, and what to check before you believe it.
 | check that a gadget with its decoder is fault tolerant for every encoded input | `ftqc_gadgets` | [guide](ftqc_gadgets/GUIDE.md) |
 | check a logical measurement, lattice surgery or an extractor attached to a memory | `ftqc_extractors` | [guide](ftqc_extractors/GUIDE.md) |
 | design a measurement gadget inside a bivariate bicycle code block, such as the gross code | `ftqc_extractors` (`inblock`) | [guide](ftqc_extractors/GUIDE.md) |
+| build a degree-capped single-product CSS surgery gadget on a general CSS code (and run a concurrent multi-proposer arbiter `ARB_MULTI`), including the `PP576` worked example | `ftqc_cards.uhr.css_surgery`, `ftqc_decoders.proofreader` | [UHR guide](ftqc_cards/uhr/GUIDE.md), [demo](ftqc_cards/uhr/examples/pp576_zw4_r16_demo.py), [decoder guide](ftqc_decoders/GUIDE.md) |
 | construct ZZJX canonical lifted-product extractors over `R_l` with Lemma D.7 soundness and Theorem 20 rewiring | `ftqc_lp_extractor` | [README](ftqc_lp_extractor/README.md) |
 | get a non-Clifford gate on a high-rate block by code symmetry, injection or transversal CCZ | `ftqc_uhr_gadgets` | [guide](ftqc_uhr_gadgets/GUIDE.md) |
 | **Magic states** | | |
@@ -376,3 +377,5 @@ MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
 code written by Claude (Anthropic) under his supervision. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+- **PP4 Wave 2 (2026-12-27):** `ftqc_cards.uhr.css_surgery` (degree-capped `zheng_v3` and `chord` single-product surgery, PySAT interleaved scheduling, P17/T7 Stim emitter; worked example `tools/ftqc_cards/uhr/examples/pp576_zw4_r16_demo.py`) and `ftqc_decoders` concurrent `ARB_MULTI` proposer pool (reusing PV2 `ExactArbiter` and `verify_cost_log`).

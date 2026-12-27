@@ -456,6 +456,7 @@ def audit_training_seeds_no_holdout(
 import re as _re
 
 ARB_TEL_ARM = "ARB_TEL"
+ARB_MULTI_ARM = "ARB_MULTI"
 BPOSD_ARM = "BPOSD"
 RELAY_OSD_ARM = "RELAY_OSD"
 SF_ARM = "SF"
@@ -472,6 +473,7 @@ SUPPORTED_ARMS: Tuple[str, ...] = (
     "VAR",
     "V3",
     "ARB_TEL",
+    "ARB_MULTI",
     "SF",
     "WEX",
     "G2",
@@ -498,6 +500,15 @@ PROOFREAD_PRESETS: Dict[str, Dict[str, str]] = {
     "arb_tel": {
         "UHR_PROOFREAD_ENABLE": "1",
         "UHR_PROOFREAD_ARM": "ARB_TEL",
+        "UHR_PROOFREAD_TRIG_S2A_ONLY": "1",
+        "UHR_PROOFREAD_TRIG_MIN_CL": "32",
+        "UHR_HYBRID_WINDOW": "0",
+    },
+    "arb_multi": {
+        "UHR_PROOFREAD_ENABLE": "1",
+        "UHR_PROOFREAD_ARM": "ARB_MULTI",
+        "UHR_PROOFREAD_CONCURRENT": "1",
+        "UHR_PROOFREAD_PROPOSERS": "bposd,tel,relay",
         "UHR_PROOFREAD_TRIG_S2A_ONLY": "1",
         "UHR_PROOFREAD_TRIG_MIN_CL": "32",
         "UHR_HYBRID_WINDOW": "0",
@@ -551,6 +562,15 @@ def arbiter_env(
     sf_max_evals: int = 224,
     no_arbiter: bool = False,
     stats: bool = True,
+    concurrent: bool = True,
+    proposers: Sequence[str] | None = None,
+    arb_relay_n_legs: int | None = None,
+    arb_relay_s_stop: int | None = None,
+    arb_relay_bp_iters: int | None = None,
+    arb_relay_s1_damp_milli: int | None = None,
+    arb_relay_alpha_milli: int | None = None,
+    arb_relay_early_s2a: int | None = None,
+    arb_relay_osd_cand: int | None = None,
 ) -> Dict[str, str]:
     """Return zero-float environment overrides for any Proofreader arm."""
     if arm not in SUPPORTED_ARMS:
@@ -581,6 +601,21 @@ def arbiter_env(
         env["UHR_PROOFREAD_SF_MAX_EVALS"] = str(int(sf_max_evals))
     if no_arbiter or arm == RELAY_OSD_ARM:
         env["UHR_PROOFREAD_NO_ARBITER"] = "1"
+    if not concurrent:
+        env["UHR_PROOFREAD_CONCURRENT"] = "0"
+    if proposers is not None:
+        env["UHR_PROOFREAD_PROPOSERS"] = ",".join(str(p) for p in proposers)
+    for key, val in (
+        ("UHR_ARB_RELAY_N_LEGS", arb_relay_n_legs),
+        ("UHR_ARB_RELAY_S_STOP", arb_relay_s_stop),
+        ("UHR_ARB_RELAY_BP_ITERS", arb_relay_bp_iters),
+        ("UHR_ARB_RELAY_S1_DAMP_MILLI", arb_relay_s1_damp_milli),
+        ("UHR_ARB_RELAY_ALPHA_MILLI", arb_relay_alpha_milli),
+        ("UHR_ARB_RELAY_EARLY_S2A", arb_relay_early_s2a),
+        ("UHR_ARB_RELAY_OSD_CAND", arb_relay_osd_cand),
+    ):
+        if val is not None:
+            env[key] = str(int(val))
     return env
 
 

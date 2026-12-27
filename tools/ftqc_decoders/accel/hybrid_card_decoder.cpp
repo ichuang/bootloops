@@ -31,6 +31,9 @@
 //   Strictly stateless and deterministic per shot (E07).
 
 #include <algorithm>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -3862,6 +3865,32 @@ struct HybridCardHost {
         out_e = tmp_wb.best_e;
         return true;
     }
+    bool propose_relay(bool force_serial, std::vector<uint8_t> &out_e) {
+        (void)force_serial;
+        SolverOptions ro;
+        ro.seed = opts.seed;
+        ro.s0_iters = 80;
+        ro.bp_iters = std::max(1, pcfg.arb_relay_bp_iters);
+        ro.n_legs = std::max(1, pcfg.arb_relay_n_legs);
+        ro.s_stop = std::max(1, pcfg.arb_relay_s_stop);
+        ro.alpha_nms = static_cast<float>(pcfg.arb_relay_alpha_milli) * 0.001f;
+        ro.s1_damp = static_cast<float>(pcfg.arb_relay_s1_damp_milli) * 0.001f;
+        ro.gamma0 = 0.10f;
+        ro.gamma_min = -0.14f;
+        ro.gamma_max = 0.76f;
+        ro.use_dmem = true;
+        ro.dmem_parallel = false;
+        ro.early_s2a = (pcfg.arb_relay_early_s2a != 0);
+        ro.s0_early = true;
+        ro.osd_cs_cand = std::max(0, pcfg.arb_relay_osd_cand);
+        ro.hybrid_enable = false;
+        ro.hybrid_window = 0;
+        ro.stats = false;
+        tmp_wb.track_features = false;
+        if (!solve_component_telescope(sp, target_syn, ro, tmp_wb)) return false;
+        out_e = tmp_wb.best_e;
+        return true;
+    }
     bool propose_sf_flip(const std::vector<int> &flip_mechs, std::vector<uint8_t> &out_e) {
         auto s_prime = bootloops_proofreader::apply_syndrome_flip(sp, target_syn, flip_mechs);
         SolverOptions fopts = opts;
@@ -3872,6 +3901,128 @@ struct HybridCardHost {
         out_e = bootloops_proofreader::repair_syndrome_flip(tmp_wb.best_e, flip_mechs);
         return true;
     }
+};
+
+// ---------- PP4 T5: Persistent Concurrent Multi-Proposer Worker Pool ----------
+struct ProposerJob {
+    int kind = 0; // 1=tel, 2=relay, 3=relay_serial
+    const SubProblem *sp = nullptr;
+    const std::vector<uint8_t> *target_syn = nullptr;
+    SolverOptions opts;
+    bootloops_proofreader::NamedProposal res;
+};
+
+inline SolverOptions make_tel_proposer_opts(uint64_t seed) {
+    SolverOptions t;
+    t.seed = seed;
+    t.hybrid_enable = false;
+    t.hybrid_window = 0;
+    t.stats = false;
+    t.tel_exact_compat = true;
+    return t;
+}
+
+inline SolverOptions make_relay_proposer_opts(uint64_t seed, const bootloops_proofreader::ProofreadConfig &pcfg) {
+    SolverOptions r;
+    r.seed = seed;
+    r.s0_iters = 80;
+    r.bp_iters = std::max(1, pcfg.arb_relay_bp_iters);
+    r.n_legs = std::max(1, pcfg.arb_relay_n_legs);
+    r.s_stop = std::max(1, pcfg.arb_relay_s_stop);
+    r.alpha_nms = static_cast<float>(pcfg.arb_relay_alpha_milli) * 0.001f;
+    r.s1_damp = static_cast<float>(pcfg.arb_relay_s1_damp_milli) * 0.001f;
+    r.gamma0 = 0.10f;
+    r.gamma_min = -0.14f;
+    r.gamma_max = 0.76f;
+    r.use_dmem = true;
+    r.dmem_parallel = false;
+    r.early_s2a = (pcfg.arb_relay_early_s2a != 0);
+    r.s0_early = true;
+    r.osd_cs_cand = std::max(0, pcfg.arb_relay_osd_cand);
+    r.hybrid_enable = false;
+    r.hybrid_window = 0;
+    r.stats = false;
+    return r;
+}
+
+class ProposerWorkerPool {
+public:
+    explicit ProposerWorkerPool(size_t n_workers) {
+        workers_.reserve(n_workers);
+        jobs_.resize(n_workers);
+        for (size_t i = 0; i < n_workers; ++i) {
+            workers_.emplace_back([this, i]() { worker_loop(i); });
+        }
+    }
+    ~ProposerWorkerPool() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            stop_ = true;
+            ++gen_;
+        }
+        cv_start_.notify_all();
+        for (auto &th : workers_) if (th.joinable()) th.join();
+    }
+    void dispatch(const std::vector<ProposerJob> &reqs) {
+        std::lock_guard<std::mutex> lk(mu_);
+        active_count_ = reqs.size();
+        for (size_t i = 0; i < active_count_; ++i) {
+            jobs_[i] = reqs[i];
+            jobs_[i].res.kind = reqs[i].kind;
+            jobs_[i].res.ok = false;
+            jobs_[i].res.best_e.clear();
+        }
+        pending_ = active_count_;
+        ++gen_;
+        cv_start_.notify_all();
+    }
+    void wait(std::vector<bootloops_proofreader::NamedProposal> &out) {
+        std::unique_lock<std::mutex> lk(mu_);
+        cv_done_.wait(lk, [this]() { return pending_ == 0; });
+        out.resize(active_count_);
+        for (size_t i = 0; i < active_count_; ++i) out[i] = std::move(jobs_[i].res);
+    }
+
+private:
+    void worker_loop(size_t idx) {
+        SolverWorkspace local_wb;
+        local_wb.track_features = false;
+        uint64_t seen_gen = 0;
+        for (;;) {
+            ProposerJob jb;
+            {
+                std::unique_lock<std::mutex> lk(mu_);
+                cv_start_.wait(lk, [this, seen_gen]() { return gen_ != seen_gen; });
+                seen_gen = gen_;
+                if (stop_) return;
+                if (idx >= active_count_) continue;
+                jb = jobs_[idx];
+            }
+            bool ok = false;
+            try {
+                ok = solve_component_telescope(*jb.sp, *jb.target_syn, jb.opts, local_wb);
+            } catch (...) {
+                ok = false;
+            }
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                jobs_[idx].res.kind = jb.kind;
+                jobs_[idx].res.ok = ok;
+                if (ok) jobs_[idx].res.best_e = local_wb.best_e;
+                else jobs_[idx].res.best_e.clear();
+                if (--pending_ == 0) cv_done_.notify_one();
+            }
+        }
+    }
+    std::vector<std::thread> workers_;
+    std::vector<ProposerJob> jobs_;
+    std::mutex mu_;
+    std::condition_variable cv_start_;
+    std::condition_variable cv_done_;
+    uint64_t gen_ = 0;
+    size_t active_count_ = 0;
+    size_t pending_ = 0;
+    bool stop_ = false;
 };
 
 inline bootloops_proofreader::ShotFeatures extract_full_shot_features(
@@ -3951,7 +4102,8 @@ inline void run_proofreader_stage(
     bool has_plant = false,
     const std::vector<int> *plant_gm = nullptr,
     std::vector<int> *out_tel_gm = nullptr,
-    std::vector<int> *out_base_gm = nullptr
+    std::vector<int> *out_base_gm = nullptr,
+    const std::vector<bootloops_proofreader::NamedProposal> *precomputed_props = nullptr
 ) {
     bootloops_proofreader::BaseShotState base;
     base.c0 = wb.best_e;
@@ -3994,7 +4146,7 @@ inline void run_proofreader_stage(
     auto out = bootloops_proofreader::run_proofreader_session(
         host, arb_dem, target_syn, base, pcfg, pstats, model_set,
         cost_log, feature_log, shot_idx, comp_idx, use_proj,
-        has_plant, plant_gm, out_tel_gm, out_base_gm);
+        has_plant, plant_gm, out_tel_gm, out_base_gm, precomputed_props);
     solved = out.best_valid; // C5 ERR-5: never leave solved=true on invalid c0
     if (out.best_valid) {
         wb.best_e = std::move(out.best_e);
@@ -4183,6 +4335,17 @@ int main(int argc, char **argv) {
                 pr_arb_dems.push_back(make_arbiter_dem_for_sp(sp, *active_dem));
             }
         }
+        const bool pr_is_arb = pr_cfg.enable && (pr_cfg.arm == "ARB_TEL" || pr_cfg.arm == "ARB_MULTI");
+        std::vector<int> extra_prop_kinds;
+        if (pr_is_arb) {
+            if (pr_cfg.prop_tel && !pr_cfg.withhold_tel) extra_prop_kinds.push_back(1);
+            if (pr_cfg.prop_relay) extra_prop_kinds.push_back(2);
+            if (pr_cfg.prop_relay_serial) extra_prop_kinds.push_back(3);
+        }
+        std::unique_ptr<ProposerWorkerPool> prop_pool;
+        if (pr_is_arb && pr_cfg.concurrent && !extra_prop_kinds.empty()) {
+            prop_pool = std::make_unique<ProposerWorkerPool>(extra_prop_kinds.size());
+        }
         SolverWorkspace wb;
         wb.track_features = pr_cfg.enable;
         wb.syn_mask.assign(use_mwpm ? 0 : active_dem->n_dets, 0);
@@ -4294,7 +4457,23 @@ int main(int argc, char **argv) {
                         if (b) sp_any = true;
                     }
                     if (!sp_any) continue;
+                    std::vector<bootloops_proofreader::NamedProposal> conc_props;
+                    const bool use_pool_here = (prop_pool && pr_is_arb && ci < pr_arb_dems.size());
+                    if (use_pool_here) {
+                        std::vector<ProposerJob> reqs;
+                        reqs.reserve(extra_prop_kinds.size());
+                        for (int pk : extra_prop_kinds) {
+                            ProposerJob jb;
+                            jb.kind = pk;
+                            jb.sp = &sp;
+                            jb.target_syn = &wb.local_syn;
+                            jb.opts = (pk == 1) ? make_tel_proposer_opts(opts.seed) : make_relay_proposer_opts(opts.seed, pr_cfg);
+                            reqs.push_back(std::move(jb));
+                        }
+                        prop_pool->dispatch(reqs);
+                    }
                     bool solved = solve_component_telescope(sp, wb.local_syn, opts, wb);
+                    if (use_pool_here) prop_pool->wait(conc_props);
                     if (pr_cfg.enable && ci < pr_arb_dems.size()) {
                         run_proofreader_stage(
                             sp, *active_dem, pr_arb_dems[ci], wb.local_syn, opts, pr_cfg, wb, solved, pr_stats,
@@ -4304,7 +4483,8 @@ int main(int argc, char **argv) {
                             wb.stat_shots > 0 ? wb.stat_shots - 1 : 0, ci, use_proj,
                             shot_has_plant, shot_has_plant ? &shot_plant_gm : nullptr,
                             dump_tel_log.is_open() ? &shot_tel_gm : nullptr,
-                            dump_base_log.is_open() ? &shot_base_gm : nullptr);
+                            dump_base_log.is_open() ? &shot_base_gm : nullptr,
+                            use_pool_here ? &conc_props : nullptr);
                     }
                     if (!wb.last_bp_conv) proj_any_nonconv = true;
                     if (wb.last_s2c_fired) proj_any_s2c = true;
@@ -4644,6 +4824,8 @@ int main(int argc, char **argv) {
                       << " model_trig=" << pr_stats.model_triggered
                       << " tel_arb_runs=" << pr_stats.tel_arb_runs
                       << " tel_arb_wins=" << pr_stats.tel_arb_wins
+                      << " relay_arb_runs=" << pr_stats.relay_arb_runs
+                      << " relay_arb_wins=" << pr_stats.relay_arb_wins
                       << " plant_runs=" << pr_stats.plant_runs
                       << " plant_wins=" << pr_stats.plant_wins
                       << " plant_rej_heavy=" << pr_stats.plant_rejected_heavy
