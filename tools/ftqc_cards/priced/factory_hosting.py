@@ -1141,11 +1141,19 @@ def compile_and_price_hosted_factory(
     p_acc_distill: Optional[Fraction] = None,
     eps_distill: Optional[Fraction] = None,
     error_formula: str = "claim03r_inline",
+    reserve_retries: bool = False,
+    ports_per_block: int = 1,
 ) -> Dict[str, Any]:
     """Compile a packed factory onto host blocks and compute exact zero-float physical costs.
 
     Parameters
     ----------
+    reserve_retries:
+        Reserve r_inj serial attempts for each input in each allocation wave.
+        False preserves the original one-attempt timing convention.
+    ports_per_block:
+        Concurrent independent ports per block. The caller supplies incremental
+        footprint per port and must establish physical co-schedulability.
     max_blocks_m:
         Maximum blocks a single `PPM_X` may span directly (`2` under Season 0 high-rate rules;
         `None` for unlimited in F4 or `surface` `k = 1` control).
@@ -1155,6 +1163,12 @@ def compile_and_price_hosted_factory(
     allow_multi_block_decomp:
         When False and any PPM spans `> max_blocks_m` blocks, raises `ValueError` (Control P3).
     """
+    if type(ports_per_block) is not int or ports_per_block < 1:
+        raise ValueError("ports_per_block must be a positive integer")
+    if (reserve_retries or ports_per_block != 1) and is_surface_k1_control:
+        raise ValueError("use the surface referee and explicit capacity check")
+    if ports_per_block != 1 and not reserve_retries:
+        raise ValueError("parallel injection must reserve retries")
     if concurrency_c < 1:
         raise ValueError(f"concurrency_c must be >= 1, got {concurrency_c}")
     if max_blocks_m is not None and max_blocks_m < 1:
@@ -1285,15 +1299,20 @@ def compile_and_price_hosted_factory(
             total_ticks = t1
 
         if raw_t_by_blk:
-            # Each block receiving r_b raw T states is busy for r_b * t_inj ticks;
-            # distinct blocks inject in parallel using 1 injection channel (f_inj) per active block.
-            max_inj_ticks = max(raw_t_by_blk.values()) * t_inj
-            n_inj_ch = len(raw_t_by_blk)
+            # An output stays on its assigned port through its retry budget.
+            # Ports are additional physical resources above the memory block.
+            runs = r_inj if reserve_retries else 1
+            if reserve_retries and (runs < 1 or t_inj <= 0 or f_inj < 0 or not 0 < p_acc_inj <= 1):
+                raise ValueError("invalid injection reservation")
+            local_ticks = {b: _ceil_div(count, ports_per_block) * runs * t_inj
+                           for b, count in raw_t_by_blk.items()}
+            max_inj_ticks = max(local_ticks.values())
+            n_inj_ch = sum(min(ports_per_block, count) for count in raw_t_by_blk.values())
             if n_inj_ch * f_inj > peak_extra_q:
                 peak_extra_q = n_inj_ch * f_inj
             t0 = total_ticks
-            for b, cnt_b in raw_t_by_blk.items():
-                block_busy_intervals[b].append((t0, t0 + cnt_b * t_inj))
+            for b, ticks in local_ticks.items():
+                block_busy_intervals[b].append((t0, t0 + ticks))
             total_ticks = t0 + max_inj_ticks
 
         # 2. PPM phase: separate in-block (span == 1) and multi-block (span >= 2)
@@ -2653,3 +2672,36 @@ def reprice_census_with_overrides(
     }
     assert_no_floats(out)
     return out
+
+
+def required_factory_box(*, ceiling_qt: Fraction, target_error: Fraction,
+                         qubits: int, ticks: int, outputs: int, p_distill: Fraction,
+                         eps_distill: Fraction, other_error: Fraction, measurements: int,
+                         raw_inputs: int, retries: int, injection_acceptance: Fraction) -> Dict[str, Any]:
+    '''Intersect the time and error constraints for a fixed candidate schedule.
+
+    The measurement bound applies uniformly to the specified measurement calls.
+    Other error includes memory, IO, delivery and non-swept Clifford terms.
+    Return a negative margin for an infeasible corner, never clip it to zero.
+    '''
+    if any(type(x) is not int or x < 1 for x in (qubits, ticks, outputs, retries)):
+        raise ValueError("invalid schedule dimensions")
+    if any(type(x) is not int or x < 0 for x in (measurements, raw_inputs)):
+        raise ValueError("invalid operation count")
+    if any(not isinstance(x, Fraction) or not 0 <= x <= 1 for x in
+           (p_distill, eps_distill, other_error, injection_acceptance, target_error)):
+        raise ValueError("invalid exact probability")
+    if not isinstance(ceiling_qt, Fraction) or ceiling_qt <= 0 or not p_distill or not injection_acceptance:
+        raise ValueError("invalid price or acceptance")
+    exhaustion = raw_inputs * (1 - injection_acceptance) ** retries
+    fixed = other_error + exhaustion
+    acceptance_needed = _frac_div(Fraction(qubits * ticks, outputs), ceiling_qt)
+    by_time = p_distill - acceptance_needed - fixed
+    by_error = (target_error - eps_distill) * p_distill - fixed
+    margin = min(by_time, by_error)
+    return dict(feasible_at_zero_measurement_error=margin >= 0,
+                exhaustion=exhaustion, min_acceptance=acceptance_needed,
+                margin_time=by_time, margin_error=by_error,
+                max_measurement_error=min(Fraction(1), _frac_div(margin, Fraction(measurements)))
+                if measurements else None,
+                max_ticks_at_zero_measurement_error=(ceiling_qt * outputs * (p_distill - fixed)) // qubits)

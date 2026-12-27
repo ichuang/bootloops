@@ -460,3 +460,14 @@ root.
 - `t_schedule.py`: couples two HGP blocks with verified cat-state meters.
 - `t_source.py`: single-site injection with all-plus postselection.
 - `t_verify.py`: distance evidence for the T output and both readout arms.
+
+## Simultaneous gross measurements
+
+Use gross_dual.cycle((6, 2), (8, 2)) to generate one 14-tick
+round on 350 wires. The two arguments select the translated Z and
+reflected X supports. direct_cycle adds two external seeds and
+redundant cycle meters, for 366 wires. Both routines include idle
+locations by default. They check the ideal extraction layer only.
+Supply preparation, split, readout, feed-forward and the noise model
+separately. Run python3 -m unittest ftqc_extractors.test_gross_dual
+from tools to check placement, scheduling and explicit waits.

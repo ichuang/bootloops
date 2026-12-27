@@ -11,6 +11,12 @@
 - `tools/ftqc_cards/priced/gross_card_builder.py`: added `contract` parameter (`"free"` or `"free_i10"`) to `export_gross_card`.
 - `tools/ftqc_cards/uhr/competition_export.py`: enabled `"free_i10"` alongside `"free"` in `SUPPORTED_FREE_CONTRACTS`.
 
+## Unreleased (2026-12-26)
+
+- High-rate factory hosting can reserve all retries per injection port. The exact budget helper reports the remaining measurement error and time margins for a fixed schedule.
+
+- Sampled transversal delivery and joint source ports accept an idle probability ratio. The default keeps uniform noise. Both matchers use the same profile as the sampled source.
+
 ## Unreleased (feat/inblock-t-source, 2026-12-26)
 
 ### Added
