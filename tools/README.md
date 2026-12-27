@@ -145,7 +145,8 @@ Do not edit it by hand.
 | `ftqc_lppm/reference/` | Reference arithmetic circuits and the simulator that checks them ([guide](ftqc_lppm/reference/GUIDE.md)) | selftest |
 | `ftqc_magic/` | Exact distance, acceptance, output error and active-qubit count of magic-state factories, cultivation checks and pipelines. ([guide](ftqc_magic/GUIDE.md)) | selftest |
 | `ftqc_magic/transversal/` | Code screen, exact fault evaluator and encoders for blocks with one physical T layer ([guide](ftqc_magic/GUIDE.md#physical-transversal-t-sources)) | selftest |
-| `ftqc_magic/transversal_delivery/` | Surgery of transversal-T blocks into surface patches, exact per shot and sampled | selftest |
+| `ftqc_magic/transversal_delivery/` | Surgery of transversal-T blocks into surface patches with configurable idle noise in sampled delivery | selftest |
+| `ftqc_magic/transversal_merge/` | Merge of a delivered patch into a next stage: hand-off circuits, joint sampling of source and merge, and the class gap of a merge into a qLDPC block | selftest |
 | `ftqc_non_css/` | Distance proofs and logical failure bounds for codes that are not CSS and for long codes of rate near one half. ([guide](ftqc_non_css/GUIDE.md)) | selftest |
 | `ftqc_uhr_gadgets/` | Interleaved schedules, code symmetries, girth bounds and CCZ factories for ultra-high-rate CSS blocks. ([guide](ftqc_uhr_gadgets/GUIDE.md)) | selftest |
 | `ftqc_uncompute/` | Logical proofs that measurement-based uncomputation, spooky pebbling, masking and wide arithmetic are correct on all inputs and outcomes. ([guide](ftqc_uncompute/GUIDE.md)) | selftest |
@@ -191,3 +192,4 @@ to be edited — the selftests check the pins first and refuse to run on a modif
 tree.
 
 - **PP4 Wave 1 (`feat/pp576-inblock-measurement`, 2026-12-26):** T1 named `PP576` schedules (`ftqc_cards/uhr/schedules.py`), T2 configurable `idle_ratio` & `SD_I10_CONTRACT_ID` (`circuit_ir.py`, `competition_export.py`), T3 `ftqc_decoders/low_weight_probes.py`, T4 Gate D classifier (`decoder_loss_report.py`), T7 Control P17 export check (`competition_export.py`), T8 census override/budget-grid re-pricing (`ftqc_cards/priced/factory_hosting.py`), T9 `find_min_support_logical_product` (`ftqc_codes/orbit_minweight.py`). Battery: `ftqc_cards/uhr/pp4_wave1`.
+- **PP4 Wave 2 (`feat/pp576-inblock-measurement-w2`, 2026-12-27):** T5 concurrent multi-proposer `ARB_MULTI` arbiter (`ftqc_decoders/accel/{Makefile,proofreader.hpp,hybrid_card_decoder.cpp}`, `ftqc_decoders/proofreader.py`, reusing PV2's exact-DEM verifier), T6 Rule-4 general CSS single-product surgery builder (`ftqc_cards/uhr/css_surgery.py`), T10 worked example (`ftqc_cards/uhr/examples/pp576_zw4_r16_demo.py`). Battery: `ftqc_cards/uhr/pp4_wave2`.

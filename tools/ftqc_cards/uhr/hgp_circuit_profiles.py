@@ -20,35 +20,13 @@ from typing import Any
 
 from .hgp_spec import load_hgp_extractor_spec, load_measurement_schedule
 
-NOISE_PROFILES: dict[str, dict[str, Any]] = {
-    "paper_2606_03507": {
-        "idle_ratio": Fraction(1, 10),
-        "noiseless_prep": True,
-        "noiseless_readout": True,
-        "legacy_idle_mode": "paper",
-        "description": "arXiv:2606.03507v2 App. G noise model: gates/prep/meas p, idle p/10",
-    },
-    "contract_v2": {
-        "idle_ratio": Fraction(1, 1),
-        "noiseless_prep": True,
-        "noiseless_readout": True,
-        "legacy_idle_mode": "contract",
-        "description": "Season 0 contract v2 noise model: gates/prep/meas p, idle p on all live qubits",
-    },
-}
-
-
-def get_noise_profile(name: str) -> dict[str, Any]:
-    if name not in NOISE_PROFILES:
-        raise ValueError(f"Unknown noise profile {name!r}; expected one of {sorted(NOISE_PROFILES)}")
-    return dict(NOISE_PROFILES[name])
-
-
-def profile_p_and_idle(profile_name: str, p: Fraction) -> tuple[Fraction, Fraction]:
-    prof = get_noise_profile(profile_name)
-    if not isinstance(p, Fraction):
-        p = Fraction(str(p))
-    return p, p * prof["idle_ratio"]
+from ftqc_cards.noise_profiles import (  # noqa: F401
+    CONTRACT_TO_PROFILE,
+    NOISE_PROFILES,
+    contract_name_to_profile,
+    get_noise_profile,
+    profile_p_and_idle,
+)
 
 
 def build_hgp_memory_circuit_profile(

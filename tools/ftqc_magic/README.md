@@ -7,7 +7,7 @@ standard model (independent input errors, ideal Clifford checks); cultivation
 on its final check subcircuit with an ideal encoded input. All arithmetic is
 exact (Z[ω₈], Z[√2], Q(√2), GF(2^s), rationals), with outward-rounded
 decimals. The `transversal_*` modules, which write no receipt, evaluate noisy circuits
-with one physical T layer; three of them sample with floats. CaDiCaL (LRAT proofs) and Stim (cross-checks) are optional.
+with one physical T layer; those that sample use floats, and so does `merge_gap.py`. CaDiCaL (LRAT proofs) and Stim (cross-checks) are optional.
 
 ## Quickstart
 
@@ -53,7 +53,7 @@ python3 -m ftqc_magic suggest --target T --p 1/1000 --infidelity 1/10000000000
 | Open-boundary mid-circuit escape postselection & Caliper worst-case soft-gap verifier | `caliper.py` | [Mehta et al. 2026](https://arxiv.org/abs/2610.06828) |
 | Single-shot 3D tricycle $\to$ 4D quadcycle qLDPC `CCZ` factories & AOD shuttle budgets | `qldpc_factory.py` | [Menon et al. 2026](https://arxiv.org/abs/2610.10731) |
 | Litinski asymmetric sizing, Gidney–Fowler `C2T` catalysis, & pipeline composer | `pipeline.py`, `bridges/` | [Gidney & Fowler 2019](https://arxiv.org/abs/1812.01238) · [Litinski 2019](https://arxiv.org/abs/1905.06903) |
-| Physical transversal-T blocks: code screen, exact fault evaluator for one T tick, encoders, surgery into rotated patches | `transversal_block.py`, `transversal_source.py`, `transversal_encoders.py`, `transversal_delivery.py`, `transversal_multi.py` ([guide](GUIDE.md#physical-transversal-t-sources)) | [arXiv:2606.16199](https://arxiv.org/abs/2606.16199) · [arXiv:2612.37575](https://arxiv.org/abs/2612.37575) · [arXiv:2410.07327](https://arxiv.org/abs/2410.07327) |
+| Physical transversal-T blocks: code screen, exact fault evaluator for one T tick, encoders, surgery into rotated patches, merge of a patch into a next stage | `transversal_block.py`, `transversal_source.py`, `transversal_encoders.py`, `transversal_delivery.py`, `transversal_multi.py`, `transversal_handoff.py`, `transversal_joint.py`, `merge_gap.py` ([guide](GUIDE.md#physical-transversal-t-sources)) | [arXiv:2606.16199](https://arxiv.org/abs/2606.16199) · [arXiv:2612.37575](https://arxiv.org/abs/2612.37575) · [arXiv:2410.07327](https://arxiv.org/abs/2410.07327) |
 
 See [GUIDE.md](GUIDE.md) for subcommands, the receipt schema, the correlation and catalysis hazards, the known gaps (including the heuristic surface-code error and the cultivation escape gap) and the bibliography, and [../FTQC.md](../FTQC.md) for how `ftqc_magic` connects to `ftqc_codes`, `ftqc_faults`, `ftqc_decoders`, `ftqc_extractors`, `ftqc_compose`, and `ftqc_uncompute`.
 

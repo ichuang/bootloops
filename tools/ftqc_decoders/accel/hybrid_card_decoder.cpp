@@ -31,6 +31,9 @@
 //   Strictly stateless and deterministic per shot (E07).
 
 #include <algorithm>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 #include <cctype>
 #include <chrono>
 #include <cmath>
@@ -117,6 +120,7 @@ struct SolverOptions {
     bool s0_early = false;
     bool use_dmem = false;
     bool dmem_parallel = true;
+    bool tel_exact_compat = false;
     bool stats = false;
     bool hybrid_enable = true;
     bool hybrid_force_all = false;
@@ -235,6 +239,8 @@ struct SolverOptions {
         o.s0_early = (env_int("UHR_TELE_S0_EARLY", o.s0_early ? 1 : 0) != 0);
         o.use_dmem = (env_int("UHR_TELE_DMEM", o.use_dmem ? 1 : 0) != 0);
         o.dmem_parallel = (env_int("UHR_TELE_PAR", o.dmem_parallel ? 1 : 0) != 0);
+        o.tel_exact_compat = (env_int("UHR_TEL_EXACT_COMPAT", 0) != 0);
+        if (const char *sv = std::getenv("UHR_TELE_SEED")) { if (*sv) o.seed = std::strtoull(sv, nullptr, 10); }
         o.stats = (env_int("UHR_TELE_STATS", 0) != 0);
         o.hybrid_enable = (env_int("UHR_HYBRID_DISABLE", o.hybrid_enable ? 0 : 1) == 0);
         o.hybrid_force_all = (env_int("UHR_HYBRID_FORCE_ALL", 0) != 0);
@@ -1852,6 +1858,23 @@ struct SolverWorkspace {
     std::vector<int> last_unsat_checks;
     int last_max_cl0 = 0;
     int64_t last_stage_id = 0;
+    bool track_features = false;
+    bool is_s0_leg = false;
+    bool feat_s0_valid = false;
+    bool feat_s1_conv = false;
+    bool feat_s3_improved = false;
+    int feat_n_valid_legs = 0;
+    int feat_n_legs_run = 0;
+    int feat_max_cl0 = 0;
+    int feat_min_unsat = 0;
+    int64_t feat_stage_id = 8;
+    std::vector<int64_t> feat_leg_costs;
+    std::vector<int> feat_leg_votes;
+    bool has_iter0_wt = false;
+    int64_t iter0_wt = 0;
+    std::vector<float> post_iter0;
+    std::vector<int> flip_counts;
+    std::vector<uint8_t> prev_hard_e;
     uint64_t stat_hy_unproj = 0;
     uint64_t stat_hy_disagree = 0;
     uint64_t stat_hy_ts = 0;
@@ -2408,7 +2431,28 @@ inline bool solve_component_telescope(
     for (int c = 0; c < nc; ++c) {
         if (target_syn[c]) ++init_unsat;
     }
-    if (init_unsat == 0) return true;
+    if (wb.track_features) {
+        wb.feat_stage_id = 8;
+        wb.feat_s0_valid = false;
+        wb.feat_s1_conv = false;
+        wb.feat_s3_improved = false;
+        wb.feat_n_valid_legs = 0;
+        wb.feat_n_legs_run = 0;
+        wb.feat_max_cl0 = 0;
+        wb.feat_min_unsat = init_unsat;
+        wb.feat_leg_costs.clear();
+        wb.feat_leg_votes.assign(nv, 0);
+        wb.has_iter0_wt = false;
+        wb.iter0_wt = 0;
+        wb.post_iter0.clear();
+        wb.flip_counts.assign(nv, 0);
+        wb.prev_hard_e.assign(nv, 0);
+        wb.is_s0_leg = false;
+    }
+    if (init_unsat == 0) {
+        if (wb.track_features) wb.feat_stage_id = 0;
+        return true;
+    }
 
     const size_t nnz = sp.v_checks.size();
     wb.c2v.assign(nnz, 0.0f);
@@ -2513,10 +2557,34 @@ inline bool solve_component_telescope(
                 }
                 ++post_samples;
             }
+            if (wb.track_features) {
+                if (wb.is_s0_leg && it == 0) {
+                    int64_t iw = 0;
+                    wb.post_iter0 = wb.post;
+                    for (int v = 0; v < nv; ++v) {
+                        uint8_t b = (wb.post[v] < 0.0f) ? 1u : 0u;
+                        wb.prev_hard_e[v] = b;
+                        iw += b;
+                    }
+                    wb.iter0_wt = iw;
+                    wb.has_iter0_wt = true;
+                } else {
+                    for (int v = 0; v < nv; ++v) {
+                        uint8_t b = (wb.post[v] < 0.0f) ? 1u : 0u;
+                        if (b != wb.prev_hard_e[v]) { wb.flip_counts[v] += 1; wb.prev_hard_e[v] = b; }
+                    }
+                }
+            }
             double c_cost = 0.0;
             int unsat = 0, wt = 0;
             if (eval_syndrome_sparse(wb.post, c_cost, unsat, wt)) {
                 leg_valid = true;
+                if (wb.track_features) {
+                    int64_t lc = 0;
+                    for (int v : wb.active_vars) { wb.feat_leg_votes[v] += 1; lc += sp.w_int[v]; }
+                    wb.feat_leg_costs.push_back(lc);
+                    wb.feat_stage_id = wb.is_s0_leg ? 2 : 3;
+                }
                 if (!best_valid || c_cost < best_cost) {
                     best_valid = true;
                     best_cost = c_cost;
@@ -2527,6 +2595,7 @@ inline bool solve_component_telescope(
                 break;
             } else if (!best_valid && unsat < min_unsat) {
                 min_unsat = unsat;
+                if (wb.track_features) wb.feat_min_unsat = min_unsat;
                 wb.best_post = wb.post;
                 commit_active_to_best_e();
             }
@@ -2610,10 +2679,34 @@ inline bool solve_component_telescope(
                 }
                 ++post_samples;
             }
+            if (wb.track_features) {
+                if (wb.is_s0_leg && it == 0) {
+                    int64_t iw = 0;
+                    wb.post_iter0 = wb.post;
+                    for (int v = 0; v < nv; ++v) {
+                        uint8_t b = (wb.post[v] < 0.0f) ? 1u : 0u;
+                        wb.prev_hard_e[v] = b;
+                        iw += b;
+                    }
+                    wb.iter0_wt = iw;
+                    wb.has_iter0_wt = true;
+                } else {
+                    for (int v = 0; v < nv; ++v) {
+                        uint8_t b = (wb.post[v] < 0.0f) ? 1u : 0u;
+                        if (b != wb.prev_hard_e[v]) { wb.flip_counts[v] += 1; wb.prev_hard_e[v] = b; }
+                    }
+                }
+            }
             double c_cost = 0.0;
             int unsat = 0, wt = 0;
             if (eval_syndrome_sparse(wb.post, c_cost, unsat, wt)) {
                 leg_valid = true;
+                if (wb.track_features) {
+                    int64_t lc = 0;
+                    for (int v : wb.active_vars) { wb.feat_leg_votes[v] += 1; lc += sp.w_int[v]; }
+                    wb.feat_leg_costs.push_back(lc);
+                    wb.feat_stage_id = wb.is_s0_leg ? 2 : 3;
+                }
                 if (!best_valid || c_cost < best_cost) {
                     best_valid = true;
                     best_cost = c_cost;
@@ -2624,6 +2717,7 @@ inline bool solve_component_telescope(
                 break;
             } else if (!best_valid && unsat < min_unsat) {
                 min_unsat = unsat;
+                if (wb.track_features) wb.feat_min_unsat = min_unsat;
                 wb.best_post = wb.post;
                 commit_active_to_best_e();
             }
@@ -2697,10 +2791,34 @@ inline bool solve_component_telescope(
                 }
                 ++post_samples;
             }
+            if (wb.track_features) {
+                if (wb.is_s0_leg && it == 0) {
+                    int64_t iw = 0;
+                    wb.post_iter0 = wb.post;
+                    for (int v = 0; v < nv; ++v) {
+                        uint8_t b = (wb.post[v] < 0.0f) ? 1u : 0u;
+                        wb.prev_hard_e[v] = b;
+                        iw += b;
+                    }
+                    wb.iter0_wt = iw;
+                    wb.has_iter0_wt = true;
+                } else {
+                    for (int v = 0; v < nv; ++v) {
+                        uint8_t b = (wb.post[v] < 0.0f) ? 1u : 0u;
+                        if (b != wb.prev_hard_e[v]) { wb.flip_counts[v] += 1; wb.prev_hard_e[v] = b; }
+                    }
+                }
+            }
             double c_cost = 0.0;
             int unsat = 0, wt = 0;
             if (eval_syndrome_sparse(wb.post, c_cost, unsat, wt)) {
                 leg_valid = true;
+                if (wb.track_features) {
+                    int64_t lc = 0;
+                    for (int v : wb.active_vars) { wb.feat_leg_votes[v] += 1; lc += sp.w_int[v]; }
+                    wb.feat_leg_costs.push_back(lc);
+                    wb.feat_stage_id = wb.is_s0_leg ? 2 : 3;
+                }
                 if (!best_valid || c_cost < best_cost) {
                     best_valid = true;
                     best_cost = c_cost;
@@ -2711,6 +2829,7 @@ inline bool solve_component_telescope(
                 break;
             } else if (!best_valid && unsat < min_unsat) {
                 min_unsat = unsat;
+                if (wb.track_features) wb.feat_min_unsat = min_unsat;
                 wb.best_post = wb.post;
                 commit_active_to_best_e();
             }
@@ -2741,6 +2860,7 @@ inline bool solve_component_telescope(
     // Stage S0: Fast Serial NMS (default) or DMem-Relay Leg 0 (when use_dmem=true)
     wb.eff_llr = sp.llrs;
     wb.prev_post = sp.llrs;
+    wb.is_s0_leg = true;
     {
         auto t0 = opts.stats ? Clock::now() : Clock::time_point{};
         bool s0_valid = false;
@@ -2759,14 +2879,22 @@ inline bool solve_component_telescope(
             wb.prev_post = wb.post;
         }
         if (opts.stats) wb.stat_t_bp += std::chrono::duration<double>(Clock::now() - t0).count();
+        wb.is_s0_leg = false;
+        if (wb.track_features) {
+            wb.feat_s0_valid = s0_valid;
+            wb.feat_n_legs_run = 1;
+            wb.feat_min_unsat = min_unsat;
+        }
         if (s0_valid) {
             ++n_valid_legs;
             ++wb.stat_s0_hits;
             wb.last_bp_conv = true;
+            if (wb.track_features) { wb.feat_n_valid_legs = n_valid_legs; wb.feat_stage_id = 2; }
         }
         if (best_valid && (opts.s0_early || n_valid_legs >= opts.s_stop || s0_wt <= 1)) {
             if (opts.use_bnb && run_s3_cluster_bnb(sp, target_syn, wb.best_post, opts.bnb_max_vars, wb.best_e, best_cost)) {
                 ++wb.stat_s3_improved;
+                if (wb.track_features) wb.feat_s3_improved = true;
             }
             return true;
         }
@@ -2972,6 +3100,7 @@ inline bool solve_component_telescope(
         wb.stat_max_cl = std::max(wb.stat_max_cl, out_max_cl);
         wb.last_max_cl = std::max(wb.last_max_cl, out_max_cl);
         wb.last_max_cl0 = std::max(wb.last_max_cl0, out_max_cl);
+        if (wb.track_features) wb.feat_max_cl0 = std::max(wb.feat_max_cl0, out_max_cl);
         return true;
     };
 
@@ -3009,6 +3138,7 @@ inline bool solve_component_telescope(
                 ++wb.stat_s2a_fast_exit;
                 ++wb.stat_s2_hits;
                 wb.last_s2_used = true;
+                if (wb.track_features) { wb.feat_max_cl0 = max_cl0; wb.feat_stage_id = 4; }
                 if (opts.hybrid_window > 0) {
                     wb.last_unsat_checks.clear();
                     std::vector<uint8_t> rsyn = target_syn;
@@ -3035,13 +3165,14 @@ inline bool solve_component_telescope(
     for (int r = 1; r < legs; ++r) {
         if (s1_converged && n_valid_legs >= opts.s_stop) break;
         wb.last_legs_used = r;
+        if (wb.track_features) wb.feat_n_legs_run = r + 1;
         const uint64_t leg_mix = opts.seed ^ (static_cast<uint64_t>(r) * 0x9e3779b97f4a7c15ULL);
         bool leg_valid = false;
         int leg_wt = nv + 1;
         if (opts.use_dmem) {
             for (int v = 0; v < nv; ++v) {
                 double u = u01_from_u64(splitmix64(leg_mix ^ static_cast<uint64_t>(v + 1)));
-                leg_gammas[v] = opts.gamma_min + (opts.gamma_max - opts.gamma_min) * static_cast<float>(u);
+                leg_gammas[v] = opts.tel_exact_compat ? static_cast<float>(-0.25 + 0.90 * u) : (opts.gamma_min + (opts.gamma_max - opts.gamma_min) * static_cast<float>(u));
             }
             auto res1 = opts.dmem_parallel
                 ? run_parallel_dmem_leg(opts.bp_iters, !s1_converged)
@@ -3051,7 +3182,7 @@ inline bool solve_component_telescope(
         } else {
             for (int v = 0; v < nv; ++v) {
                 double u = u01_from_u64(splitmix64(leg_mix ^ static_cast<uint64_t>(v + 1)));
-                float g = opts.gamma_min + (opts.gamma_max - opts.gamma_min) * static_cast<float>(u);
+                float g = opts.tel_exact_compat ? static_cast<float>(-0.25 + 0.90 * u) : (opts.gamma_min + (opts.gamma_max - opts.gamma_min) * static_cast<float>(u));
                 float pv = wb.prev_post[v];
                 if (pv > 24.0f) pv = 24.0f;
                 else if (pv < -24.0f) pv = -24.0f;
@@ -3079,6 +3210,7 @@ inline bool solve_component_telescope(
     // Run S2a/S2b/S2c on hard shots (when S1 did not converge, or if early_s2a had large cluster)
     if (s1_converged) {
         wb.last_bp_conv = true;
+        if (wb.track_features) { wb.feat_s1_conv = true; wb.feat_n_valid_legs = n_valid_legs; }
     }
     if (!s1_converged) {
         wb.last_s2_used = true;
@@ -3100,6 +3232,7 @@ inline bool solve_component_telescope(
                     best_valid = true;
                     best_cost = cand_c;
                     wb.best_e = std::move(cand_e);
+                    if (wb.track_features) wb.feat_stage_id = 5;
                 }
             }
         }
@@ -3109,6 +3242,7 @@ inline bool solve_component_telescope(
                     best_valid = true;
                     best_cost = cand_c;
                     wb.best_e = std::move(cand_e);
+                    if (wb.track_features) wb.feat_stage_id = 6;
                 }
             }
         }
@@ -3126,6 +3260,7 @@ inline bool solve_component_telescope(
                     best_valid = true;
                     best_cost = cand_c;
                     wb.best_e = std::move(cand_e);
+                    if (wb.track_features) wb.feat_stage_id = 6;
                 }
             }
         }
@@ -3140,6 +3275,7 @@ inline bool solve_component_telescope(
                     best_valid = true;
                     best_cost = cand_c;
                     wb.best_e = std::move(cand_e);
+                    if (wb.track_features) wb.feat_stage_id = 7;
                 }
             }
             if (best_valid && run_s2a_uf_lsd(sp.llrs, std::max(opts.osd_cs_cand, 96), cand_e, cand_c, tmp_mcl)) {
@@ -3552,16 +3688,18 @@ inline bootloops_proofreader::ArbiterDem make_arbiter_dem_for_sp(
     return ad;
 }
 
-inline SubProblem subproblem_from_reduced(const bootloops_proofreader::ReducedSystem &rs) {
+inline SubProblem subproblem_from_reduced(const bootloops_proofreader::ReducedSystem &rs, const SubProblem &orig_sp) {
     SubProblem psp;
     psp.n_c = rs.n_c;
     psp.n_v = rs.n_v;
     psp.max_c_deg = rs.max_c_deg;
-    psp.llrs = rs.llrs;
+    psp.llrs.resize(static_cast<size_t>(rs.n_v));
     psp.w_int = rs.w_int;
     psp.exact_probs.resize(static_cast<size_t>(rs.n_v));
     for (int i = 0; i < rs.n_v; ++i) {
-        double lv = static_cast<double>(rs.llrs[static_cast<size_t>(i)]);
+        int ov = rs.free_to_orig_v[static_cast<size_t>(i)];
+        psp.llrs[static_cast<size_t>(i)] = orig_sp.llrs[static_cast<size_t>(ov)];
+        double lv = static_cast<double>(psp.llrs[static_cast<size_t>(i)]);
         psp.exact_probs[static_cast<size_t>(i)] = 1.0 / (1.0 + std::exp(lv));
     }
     psp.v_ptr = rs.v_ptr;
@@ -3646,6 +3784,305 @@ inline bool run_window_tesseract_proposal(
     }
 }
 
+struct HybridCardHost {
+    const SubProblem &sp;
+    const SparseDem &active_dem;
+    const bootloops_proofreader::ArbiterDem &arb_dem;
+    const std::vector<uint8_t> &target_syn;
+    const SolverOptions &opts;
+    const bootloops_proofreader::ProofreadConfig &pcfg;
+    SolverWorkspace tmp_wb;
+
+    int global_mech(int lv) const { return sp.global_mechs[static_cast<size_t>(lv)]; }
+    int local_var_of_global_mech(int gm) const {
+        for (int v = 0; v < sp.n_v; ++v) if (sp.global_mechs[v] == gm) return v;
+        return -1;
+    }
+    bool propose_bposd(std::vector<uint8_t> &out_e) {
+        SolverOptions bopts = opts;
+        bopts.use_dmem = false;
+        bopts.early_s2a = true;
+        bopts.n_legs = 4;
+        bopts.osd_cs_cand = std::max(opts.osd_cs_cand, 64);
+        tmp_wb.track_features = false;
+        if (!solve_component_telescope(sp, target_syn, bopts, tmp_wb)) return false;
+        out_e = tmp_wb.best_e;
+        return true;
+    }
+    bool propose_variant(std::vector<uint8_t> &out_e) {
+        SolverOptions vopts = opts;
+        vopts.early_s2a = false;
+        vopts.dmem_parallel = false;
+        vopts.n_legs = std::max(opts.n_legs, 24);
+        vopts.s_stop = std::max(opts.s_stop, 4);
+        tmp_wb.track_features = false;
+        if (!solve_component_telescope(sp, target_syn, vopts, tmp_wb)) return false;
+        out_e = tmp_wb.best_e;
+        return true;
+    }
+    bool propose_vpin(const std::vector<int> &v1, const std::vector<int> &v0, std::vector<uint8_t> &out_e) {
+        auto rs = bootloops_proofreader::build_pinned_system(
+            sp, arb_dem.obs_words, arb_dem.now, target_syn, false, 0, 0, v1, v0);
+        if (!rs.feasible) return false;
+        SubProblem psp = subproblem_from_reduced(rs, sp);
+        SolverOptions popts = opts;
+        popts.n_legs = std::min(opts.n_legs, pcfg.vpin_legs);
+        popts.early_s2a = true;
+        tmp_wb.track_features = false;
+        if (!solve_component_telescope(psp, rs.reduced_syn, popts, tmp_wb)) return false;
+        out_e.assign(static_cast<size_t>(sp.n_v), 0);
+        for (int ov : rs.forced_in_orig_v) out_e[ov] = 1;
+        for (int j = 0; j < psp.n_v; ++j) if (tmp_wb.best_e[j]) out_e[rs.free_to_orig_v[j]] = 1;
+        return true;
+    }
+    bool propose_opin(int o_bit, int o_target, std::vector<uint8_t> &out_e) {
+        auto rs = bootloops_proofreader::build_pinned_system(
+            sp, arb_dem.obs_words, arb_dem.now, target_syn, true, o_bit, o_target, {}, {});
+        if (!rs.feasible) return false;
+        SubProblem psp = subproblem_from_reduced(rs, sp);
+        SolverOptions popts = opts;
+        popts.n_legs = std::min(opts.n_legs, pcfg.opin_legs);
+        popts.early_s2a = true;
+        tmp_wb.track_features = false;
+        if (!solve_component_telescope(psp, rs.reduced_syn, popts, tmp_wb)) return false;
+        out_e.assign(static_cast<size_t>(sp.n_v), 0);
+        for (int ov : rs.forced_in_orig_v) out_e[ov] = 1;
+        for (int i = 0; i < psp.n_v; ++i) if (tmp_wb.best_e[i]) out_e[rs.free_to_orig_v[i]] = 1;
+        return true;
+    }
+    bool propose_window(const std::vector<uint8_t> &anchor_e, const std::vector<int> &seed_vars, bool use_bfs, std::vector<uint8_t> &out_e) {
+        return run_window_tesseract_proposal(sp, active_dem, target_syn, anchor_e, seed_vars, pcfg, use_bfs, out_e);
+    }
+    bool propose_tel(std::vector<uint8_t> &out_e) {
+        SolverOptions tel_opts;
+        tel_opts.seed = opts.seed;
+        tel_opts.hybrid_enable = false;
+        tel_opts.hybrid_window = 0;
+        tel_opts.stats = false;
+        tel_opts.tel_exact_compat = true;
+        tmp_wb.track_features = false;
+        if (!solve_component_telescope(sp, target_syn, tel_opts, tmp_wb)) return false;
+        out_e = tmp_wb.best_e;
+        return true;
+    }
+    bool propose_relay(bool force_serial, std::vector<uint8_t> &out_e) {
+        (void)force_serial;
+        SolverOptions ro;
+        ro.seed = opts.seed;
+        ro.s0_iters = 80;
+        ro.bp_iters = std::max(1, pcfg.arb_relay_bp_iters);
+        ro.n_legs = std::max(1, pcfg.arb_relay_n_legs);
+        ro.s_stop = std::max(1, pcfg.arb_relay_s_stop);
+        ro.alpha_nms = static_cast<float>(pcfg.arb_relay_alpha_milli) * 0.001f;
+        ro.s1_damp = static_cast<float>(pcfg.arb_relay_s1_damp_milli) * 0.001f;
+        ro.gamma0 = 0.10f;
+        ro.gamma_min = -0.14f;
+        ro.gamma_max = 0.76f;
+        ro.use_dmem = true;
+        ro.dmem_parallel = false;
+        ro.early_s2a = (pcfg.arb_relay_early_s2a != 0);
+        ro.s0_early = true;
+        ro.osd_cs_cand = std::max(0, pcfg.arb_relay_osd_cand);
+        ro.hybrid_enable = false;
+        ro.hybrid_window = 0;
+        ro.stats = false;
+        tmp_wb.track_features = false;
+        if (!solve_component_telescope(sp, target_syn, ro, tmp_wb)) return false;
+        out_e = tmp_wb.best_e;
+        return true;
+    }
+    bool propose_sf_flip(const std::vector<int> &flip_mechs, std::vector<uint8_t> &out_e) {
+        auto s_prime = bootloops_proofreader::apply_syndrome_flip(sp, target_syn, flip_mechs);
+        SolverOptions fopts = opts;
+        fopts.s_stop = std::min(opts.s_stop, 4);
+        fopts.n_legs = std::min(opts.n_legs, 16);
+        tmp_wb.track_features = false;
+        if (!solve_component_telescope(sp, s_prime, fopts, tmp_wb)) return false;
+        out_e = bootloops_proofreader::repair_syndrome_flip(tmp_wb.best_e, flip_mechs);
+        return true;
+    }
+};
+
+// ---------- PP4 T5: Persistent Concurrent Multi-Proposer Worker Pool ----------
+struct ProposerJob {
+    int kind = 0; // 1=tel, 2=relay, 3=relay_serial
+    const SubProblem *sp = nullptr;
+    const std::vector<uint8_t> *target_syn = nullptr;
+    SolverOptions opts;
+    bootloops_proofreader::NamedProposal res;
+};
+
+inline SolverOptions make_tel_proposer_opts(uint64_t seed) {
+    SolverOptions t;
+    t.seed = seed;
+    t.hybrid_enable = false;
+    t.hybrid_window = 0;
+    t.stats = false;
+    t.tel_exact_compat = true;
+    return t;
+}
+
+inline SolverOptions make_relay_proposer_opts(uint64_t seed, const bootloops_proofreader::ProofreadConfig &pcfg) {
+    SolverOptions r;
+    r.seed = seed;
+    r.s0_iters = 80;
+    r.bp_iters = std::max(1, pcfg.arb_relay_bp_iters);
+    r.n_legs = std::max(1, pcfg.arb_relay_n_legs);
+    r.s_stop = std::max(1, pcfg.arb_relay_s_stop);
+    r.alpha_nms = static_cast<float>(pcfg.arb_relay_alpha_milli) * 0.001f;
+    r.s1_damp = static_cast<float>(pcfg.arb_relay_s1_damp_milli) * 0.001f;
+    r.gamma0 = 0.10f;
+    r.gamma_min = -0.14f;
+    r.gamma_max = 0.76f;
+    r.use_dmem = true;
+    r.dmem_parallel = false;
+    r.early_s2a = (pcfg.arb_relay_early_s2a != 0);
+    r.s0_early = true;
+    r.osd_cs_cand = std::max(0, pcfg.arb_relay_osd_cand);
+    r.hybrid_enable = false;
+    r.hybrid_window = 0;
+    r.stats = false;
+    return r;
+}
+
+class ProposerWorkerPool {
+public:
+    explicit ProposerWorkerPool(size_t n_workers) {
+        workers_.reserve(n_workers);
+        jobs_.resize(n_workers);
+        for (size_t i = 0; i < n_workers; ++i) {
+            workers_.emplace_back([this, i]() { worker_loop(i); });
+        }
+    }
+    ~ProposerWorkerPool() {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            stop_ = true;
+            ++gen_;
+        }
+        cv_start_.notify_all();
+        for (auto &th : workers_) if (th.joinable()) th.join();
+    }
+    void dispatch(const std::vector<ProposerJob> &reqs) {
+        std::lock_guard<std::mutex> lk(mu_);
+        active_count_ = reqs.size();
+        for (size_t i = 0; i < active_count_; ++i) {
+            jobs_[i] = reqs[i];
+            jobs_[i].res.kind = reqs[i].kind;
+            jobs_[i].res.ok = false;
+            jobs_[i].res.best_e.clear();
+        }
+        pending_ = active_count_;
+        ++gen_;
+        cv_start_.notify_all();
+    }
+    void wait(std::vector<bootloops_proofreader::NamedProposal> &out) {
+        std::unique_lock<std::mutex> lk(mu_);
+        cv_done_.wait(lk, [this]() { return pending_ == 0; });
+        out.resize(active_count_);
+        for (size_t i = 0; i < active_count_; ++i) out[i] = std::move(jobs_[i].res);
+    }
+
+private:
+    void worker_loop(size_t idx) {
+        SolverWorkspace local_wb;
+        local_wb.track_features = false;
+        uint64_t seen_gen = 0;
+        for (;;) {
+            ProposerJob jb;
+            {
+                std::unique_lock<std::mutex> lk(mu_);
+                cv_start_.wait(lk, [this, seen_gen]() { return gen_ != seen_gen; });
+                seen_gen = gen_;
+                if (stop_) return;
+                if (idx >= active_count_) continue;
+                jb = jobs_[idx];
+            }
+            bool ok = false;
+            try {
+                ok = solve_component_telescope(*jb.sp, *jb.target_syn, jb.opts, local_wb);
+            } catch (...) {
+                ok = false;
+            }
+            {
+                std::lock_guard<std::mutex> lk(mu_);
+                jobs_[idx].res.kind = jb.kind;
+                jobs_[idx].res.ok = ok;
+                if (ok) jobs_[idx].res.best_e = local_wb.best_e;
+                else jobs_[idx].res.best_e.clear();
+                if (--pending_ == 0) cv_done_.notify_one();
+            }
+        }
+    }
+    std::vector<std::thread> workers_;
+    std::vector<ProposerJob> jobs_;
+    std::mutex mu_;
+    std::condition_variable cv_start_;
+    std::condition_variable cv_done_;
+    uint64_t gen_ = 0;
+    size_t active_count_ = 0;
+    size_t pending_ = 0;
+    bool stop_ = false;
+};
+
+inline bootloops_proofreader::ShotFeatures extract_full_shot_features(
+    const SubProblem &sp,
+    const std::vector<uint8_t> &target_syn,
+    const std::vector<uint8_t> &c0,
+    const bootloops_proofreader::ExactArbiter &arb0,
+    const SolverWorkspace &wb,
+    bool base_solved
+) {
+    bootloops_proofreader::ShotFeatures sf;
+    int fired = 0, f_e = 0, f_m = 0, f_l = 0;
+    const int t1 = sp.n_c / 3;
+    const int t2 = (2 * sp.n_c) / 3;
+    for (int c = 0; c < sp.n_c; ++c) {
+        if (target_syn[c]) {
+            ++fired;
+            if (c < t1) ++f_e;
+            else if (c < t2) ++f_m;
+            else ++f_l;
+        }
+    }
+    int c0_wt = 0;
+    for (int v = 0; v < sp.n_v; ++v) if (c0[v]) ++c0_wt;
+
+    std::vector<int64_t> lc = wb.feat_leg_costs;
+    std::sort(lc.begin(), lc.end());
+    lc.erase(std::unique(lc.begin(), lc.end()), lc.end());
+
+    int n_dis = 0;
+    if (wb.feat_n_valid_legs > 1 && static_cast<int>(wb.feat_leg_votes.size()) == sp.n_v) {
+        for (int v = 0; v < sp.n_v; ++v) {
+            int k = wb.feat_leg_votes[v];
+            if (k > 0 && k < wb.feat_n_valid_legs) ++n_dis;
+        }
+    }
+    int64_t c0_cost = arb0.best_valid() ? arb0.best_cost() : -1;
+    sf.f[0] = (base_solved && wb.feat_stage_id == 8) ? (wb.last_bp_conv ? 3 : 5) : wb.feat_stage_id;
+    sf.f[1] = wb.feat_s0_valid ? 1 : 0;
+    sf.f[2] = wb.last_bp_conv ? 1 : 0;
+    sf.f[3] = wb.feat_s3_improved ? 1 : 0;
+    sf.f[4] = wb.feat_n_valid_legs;
+    sf.f[5] = wb.feat_n_legs_run;
+    sf.f[6] = wb.feat_max_cl0;
+    sf.f[7] = wb.feat_min_unsat;
+    sf.f[8] = fired;
+    sf.f[9] = c0_wt;
+    sf.f[10] = (c0_cost >= 0) ? (c0_cost / 1000) : -1;
+    sf.f[11] = c0_wt - (fired / 3);
+    sf.f[12] = static_cast<int64_t>(lc.size());
+    sf.f[13] = (lc.size() >= 2) ? ((lc[1] - lc[0]) / 1000) : -1;
+    sf.f[14] = (!lc.empty() && c0_cost >= 0) ? ((lc[0] - c0_cost) / 1000) : 0;
+    sf.f[15] = n_dis;
+    sf.f[16] = f_e;
+    sf.f[17] = f_m;
+    sf.f[18] = f_l;
+    sf.f[19] = (arb0.best_valid() && !arb0.best_obs().empty()) ? static_cast<int64_t>(arb0.best_obs()[0] & 1ULL) : 0;
+    return sf;
+}
+
 inline void run_proofreader_stage(
     const SubProblem &sp,
     const SparseDem &active_dem,
@@ -3656,209 +4093,63 @@ inline void run_proofreader_stage(
     SolverWorkspace &wb,
     bool &solved,
     bootloops_proofreader::ProofreadStats &pstats,
+    const bootloops_proofreader::LoadedIntTreeSet *model_set = nullptr,
     std::ofstream *cost_log = nullptr,
+    std::ofstream *feature_log = nullptr,
     uint64_t shot_idx = 0,
     size_t comp_idx = 0,
-    bool use_proj = false
+    bool use_proj = false,
+    bool has_plant = false,
+    const std::vector<int> *plant_gm = nullptr,
+    std::vector<int> *out_tel_gm = nullptr,
+    std::vector<int> *out_base_gm = nullptr,
+    const std::vector<bootloops_proofreader::NamedProposal> *precomputed_props = nullptr
 ) {
-    ++pstats.shots_seen;
-    bootloops_proofreader::ExactArbiter arbiter(arb_dem);
-    const std::vector<uint8_t> c0_anchor = wb.best_e;
-    const std::vector<float> post0 = wb.best_post;
-    arbiter.reset(target_syn, c0_anchor, solved);
+    bootloops_proofreader::BaseShotState base;
+    base.c0 = wb.best_e;
+    base.converged = solved;
+    base.has_iter0_wt = wb.has_iter0_wt;
+    base.iter0_wt = wb.iter0_wt;
 
-    bootloops_proofreader::ShotFeatures sf;
-    int fired = 0;
-    for (int c = 0; c < sp.n_c; ++c) if (target_syn[c]) ++fired;
-    int c0_wt = 0;
-    for (int v = 0; v < sp.n_v; ++v) if (c0_anchor[v]) ++c0_wt;
-    sf.f[0] = solved ? (wb.last_bp_conv ? 3 : 4) : 8;
-    sf.f[1] = wb.last_bp_conv ? 1 : 0;
-    sf.f[2] = wb.last_bp_conv ? 1 : 0;
-    sf.f[6] = wb.last_max_cl0;
-    sf.f[8] = fired;
-    sf.f[9] = c0_wt;
-    sf.f[10] = arbiter.best_valid() ? (arbiter.best_cost() / 1000) : -1;
-    sf.f[11] = c0_wt - (fired / 3);
-    sf.f[19] = (arbiter.best_valid() && !arbiter.best_obs().empty()) ? static_cast<int64_t>(arbiter.best_obs()[0] & 1ULL) : 0;
+    bootloops_proofreader::ExactArbiter arb0(arb_dem);
+    arb0.reset(target_syn, base.c0, base.converged);
+    base.features = extract_full_shot_features(sp, target_syn, base.c0, arb0, wb, base.converged);
 
-    bool do_trig = pcfg.force_all || bootloops_proofreader::unlearned_trigger(sf, pcfg);
-    if (!do_trig) return;
-    ++pstats.triggered;
-
-    // Least reliable variables by |best_post| (for V-pin & window anchoring)
-    std::vector<int> ord_abs(static_cast<size_t>(sp.n_v));
-    std::iota(ord_abs.begin(), ord_abs.end(), 0);
-    int k_top = std::min(std::max(pcfg.vpin_m, 16), sp.n_v);
-    std::partial_sort(ord_abs.begin(), ord_abs.begin() + k_top, ord_abs.end(), [&](int a, int b) {
-        float aa = std::fabs(post0[a]), bb = std::fabs(post0[b]);
+    int k_top = std::min(std::max({pcfg.vpin_m, pcfg.sf.stage1_pool, pcfg.sf.stage2_pool, 16}), sp.n_v);
+    base.rank_absz.resize(static_cast<size_t>(sp.n_v));
+    std::iota(base.rank_absz.begin(), base.rank_absz.end(), 0);
+    std::partial_sort(base.rank_absz.begin(), base.rank_absz.begin() + k_top, base.rank_absz.end(), [&](int a, int b) {
+        float aa = std::fabs(wb.best_post[a]), bb = std::fabs(wb.best_post[b]);
         return (aa != bb) ? (aa < bb) : (a < b);
     });
-    ord_abs.resize(static_cast<size_t>(k_top));
+    base.rank_absz.resize(static_cast<size_t>(k_top));
+    const std::vector<float> &sf_src = (wb.post_iter0.size() == static_cast<size_t>(sp.n_v)) ? wb.post_iter0 : wb.best_post;
+    base.rank_sf_absz.resize(static_cast<size_t>(sp.n_v));
+    std::iota(base.rank_sf_absz.begin(), base.rank_sf_absz.end(), 0);
+    std::partial_sort(base.rank_sf_absz.begin(), base.rank_sf_absz.begin() + k_top, base.rank_sf_absz.end(), [&](int a, int b) {
+        float aa = std::fabs(sf_src[a]), bb = std::fabs(sf_src[b]);
+        return (aa != bb) ? (aa < bb) : (a < b);
+    });
+    base.rank_sf_absz.resize(static_cast<size_t>(k_top));
 
-    SolverWorkspace tmp_wb;
-    auto eval_candidate = [&](const std::vector<uint8_t> &ce, uint64_t &win_cnt) {
-        bootloops_proofreader::EvalResult ev;
-        if (arbiter.consider(ce, pcfg.min_margin, &ev)) {
-            ++win_cnt;
-            ++pstats.accepted;
-        } else if (!ev.valid) {
-            ++pstats.invalid_rejected;
-        }
-    };
-
-    auto try_opin = [&](int64_t margin_override) {
-        ++pstats.opin_runs;
-        int cur_bit = (arbiter.best_valid() && (pcfg.opin_bit >> 6) < arb_dem.now)
-            ? static_cast<int>((arbiter.best_obs()[pcfg.opin_bit >> 6] >> (pcfg.opin_bit & 63)) & 1ULL)
-            : 0;
-        int target_bit = cur_bit ^ 1;
-        auto rs = bootloops_proofreader::build_pinned_system(
-            sp, arb_dem.obs_words, arb_dem.now, target_syn,
-            true, pcfg.opin_bit, target_bit, {}, {});
-        if (!rs.feasible) return;
-        SubProblem psp = subproblem_from_reduced(rs);
-        SolverOptions popts = opts;
-        popts.n_legs = std::min(opts.n_legs, pcfg.opin_legs);
-        popts.early_s2a = true;
-        if (solve_component_telescope(psp, rs.reduced_syn, popts, tmp_wb)) {
-            std::vector<uint8_t> ce(static_cast<size_t>(sp.n_v), 0);
-            for (int ov : rs.forced_in_orig_v) ce[ov] = 1;
-            for (int i = 0; i < psp.n_v; ++i) if (tmp_wb.best_e[i]) ce[rs.free_to_orig_v[i]] = 1;
-            bootloops_proofreader::EvalResult ev;
-            if (arbiter.consider(ce, margin_override, &ev)) {
-                ++pstats.opin_wins;
-                ++pstats.accepted;
-            } else if (!ev.valid) {
-                ++pstats.invalid_rejected;
-            }
-        }
-    };
-
-    auto try_vpins = [&]() {
-        int m = std::min(pcfg.vpin_m, static_cast<int>(ord_abs.size()));
-        for (int i = 0; i < m; ++i) {
-            ++pstats.vpin_runs;
-            int v = ord_abs[static_cast<size_t>(i)];
-            std::vector<int> v1, v0;
-            if (c0_anchor[v]) v0.push_back(v); else v1.push_back(v);
-            auto rs = bootloops_proofreader::build_pinned_system(
-                sp, arb_dem.obs_words, arb_dem.now, target_syn,
-                false, 0, 0, v1, v0);
-            if (!rs.feasible) continue;
-            SubProblem psp = subproblem_from_reduced(rs);
-            SolverOptions popts = opts;
-            popts.n_legs = std::min(opts.n_legs, pcfg.vpin_legs);
-            popts.early_s2a = true;
-            if (solve_component_telescope(psp, rs.reduced_syn, popts, tmp_wb)) {
-                std::vector<uint8_t> ce(static_cast<size_t>(sp.n_v), 0);
-                for (int ov : rs.forced_in_orig_v) ce[ov] = 1;
-                for (int j = 0; j < psp.n_v; ++j) if (tmp_wb.best_e[j]) ce[rs.free_to_orig_v[j]] = 1;
-                eval_candidate(ce, pstats.vpin_wins);
-            }
-        }
-    };
-
-    auto try_window_on = [&](const std::vector<uint8_t> &anchor_e, bool use_bfs) {
-        if (sp.n_c > pcfg.window_max_dets) {
-            ++pstats.window_skipped_guard;
-            return;
-        }
-        ++pstats.window_runs;
-        std::vector<uint8_t> ce;
-        if (run_window_tesseract_proposal(sp, active_dem, target_syn, anchor_e, ord_abs, pcfg, use_bfs, ce)) {
-            eval_candidate(ce, pstats.window_wins);
-        }
-    };
-
-    auto try_bposd = [&]() {
-        ++pstats.variant_runs;
-        SolverOptions bopts = opts;
-        bopts.use_dmem = false;
-        bopts.early_s2a = true;
-        bopts.n_legs = 4;
-        bopts.osd_cs_cand = std::max(opts.osd_cs_cand, 64);
-        if (solve_component_telescope(sp, target_syn, bopts, tmp_wb)) {
-            eval_candidate(tmp_wb.best_e, pstats.variant_wins);
-        }
-    };
-
-    auto try_variants = [&]() {
-        ++pstats.variant_runs;
-        SolverOptions vopts = opts;
-        vopts.early_s2a = false;
-        vopts.dmem_parallel = false;
-        vopts.n_legs = std::max(opts.n_legs, 24);
-        vopts.s_stop = std::max(opts.s_stop, 4);
-        if (solve_component_telescope(sp, target_syn, vopts, tmp_wb)) {
-            eval_candidate(tmp_wb.best_e, pstats.variant_wins);
-        }
-    };
-
-    const auto c0_obs = arbiter.best_obs();
-    const bool c0_was_valid = arbiter.best_valid();
-    const int64_t c0_cost = arbiter.best_cost();
-    const int64_t v3_opin_margin = std::max<int64_t>(
-        pcfg.min_margin,
-        static_cast<int64_t>(bootloops_proofreader::ProofreadConfig::_env_i64("UHR_PROOFREAD_V3_OPIN_MARGIN", 10000000)));
-
-    const std::string &arm = pcfg.arm;
-    if (arm == "V1") {
-        try_opin(pcfg.min_margin);
-    } else if (arm == "V2") {
-        try_vpins();
-    } else if (arm == "VW") {
-        try_window_on(c0_anchor, pcfg.window_bfs);
-    } else if (arm == "BPOSD") {
-        try_bposd();
-    } else if (arm == "VAR") {
-        try_bposd();
-        try_variants();
-    } else if (arm == "V3" || arm == "ALL") {
-        // Best-of-k portfolio: BP-OSD + V-pins + serial DMem-Relay + margin-guarded O-pin,
-        // symmetric horizon-2 window cleanup on any coset-flipping winner, and C2-guaranteed VW(s, c0).
-        try_bposd();
-        try_vpins();
-        try_variants();
-        try_opin(v3_opin_margin);
-        if (arbiter.best_valid() && c0_was_valid && arbiter.best_obs() != c0_obs) {
-            try_window_on(arbiter.best_e(), pcfg.window_bfs);
-        }
-        if (bootloops_proofreader::vw_trigger(sf, pcfg)) {
-            try_window_on(c0_anchor, pcfg.window_bfs);
-        }
+    if (static_cast<int>(wb.flip_counts.size()) == sp.n_v) {
+        base.rank_flip.resize(static_cast<size_t>(sp.n_v));
+        std::iota(base.rank_flip.begin(), base.rank_flip.end(), 0);
+        std::partial_sort(base.rank_flip.begin(), base.rank_flip.begin() + k_top, base.rank_flip.end(), [&](int a, int b) {
+            int fa = wb.flip_counts[a], fb = wb.flip_counts[b];
+            return (fa != fb) ? (fa > fb) : (a < b);
+        });
+        base.rank_flip.resize(static_cast<size_t>(k_top));
     }
 
-    if (arbiter.best_valid()) {
-        if (cost_log && cost_log->is_open() && c0_was_valid && arbiter.best_cost() < c0_cost) {
-            (*cost_log) << "{\"shot\":" << shot_idx
-                        << ",\"comp\":" << comp_idx
-                        << ",\"use_proj\":" << (use_proj ? "true" : "false")
-                        << ",\"c0_cost\":" << c0_cost
-                        << ",\"acc_cost\":" << arbiter.best_cost()
-                        << ",\"c0_gm\":[";
-            bool first = true;
-            for (int v = 0; v < sp.n_v; ++v) {
-                if (c0_anchor[v]) {
-                    if (!first) (*cost_log) << ",";
-                    first = false;
-                    (*cost_log) << sp.global_mechs[v];
-                }
-            }
-            (*cost_log) << "],\"acc_gm\":[";
-            first = true;
-            const auto &ae = arbiter.best_e();
-            for (int v = 0; v < sp.n_v; ++v) {
-                if (ae[v]) {
-                    if (!first) (*cost_log) << ",";
-                    first = false;
-                    (*cost_log) << sp.global_mechs[v];
-                }
-            }
-            (*cost_log) << "]}\n";
-        }
-        solved = true;
-        wb.best_e = arbiter.best_e();
+    HybridCardHost host{sp, active_dem, arb_dem, target_syn, opts, pcfg, {}};
+    auto out = bootloops_proofreader::run_proofreader_session(
+        host, arb_dem, target_syn, base, pcfg, pstats, model_set,
+        cost_log, feature_log, shot_idx, comp_idx, use_proj,
+        has_plant, plant_gm, out_tel_gm, out_base_gm, precomputed_props);
+    solved = out.best_valid; // C5 ERR-5: never leave solved=true on invalid c0
+    if (out.best_valid) {
+        wb.best_e = std::move(out.best_e);
     }
 }
 
@@ -4003,12 +4294,40 @@ int main(int argc, char **argv) {
 
         const bootloops_proofreader::ProofreadConfig pr_cfg = bootloops_proofreader::ProofreadConfig::from_env();
         bootloops_proofreader::ProofreadStats pr_stats;
+        bootloops_proofreader::LoadedIntTreeSet pr_model_set;
+        const bootloops_proofreader::LoadedIntTreeSet *pr_model_ptr = nullptr;
         std::ofstream pr_cost_log;
+        std::ofstream pr_feat_log;
+        std::ofstream dump_corr_log;
+        std::ofstream dump_tel_log;
+        std::ofstream dump_base_log;
+        std::ifstream plant_in;
+        if (const char *dcp = std::getenv("UHR_DUMP_CORR_PATH")) {
+            if (*dcp) dump_corr_log.open(dcp, std::ios::out | std::ios::trunc);
+        }
         if (pr_cfg.enable) {
+            if (!pr_cfg.model_file_path.empty()) {
+                pr_model_set = bootloops_proofreader::load_int_tree_json_file(pr_cfg.model_file_path);
+                pr_model_ptr = &pr_model_set;
+            }
             if (const char *clp = std::getenv("UHR_PROOFREAD_COST_LOG")) {
                 if (*clp) pr_cost_log.open(clp, std::ios::out | std::ios::trunc);
             }
+            if (!pr_cfg.feature_log_path.empty()) pr_feat_log.open(pr_cfg.feature_log_path, std::ios::out | std::ios::trunc);
+            if (!pr_cfg.dump_tel_corr_path.empty()) dump_tel_log.open(pr_cfg.dump_tel_corr_path, std::ios::out | std::ios::trunc);
+            if (!pr_cfg.dump_base_corr_path.empty()) dump_base_log.open(pr_cfg.dump_base_corr_path, std::ios::out | std::ios::trunc);
+            if (!pr_cfg.plant_corr_path.empty()) {
+                plant_in.open(pr_cfg.plant_corr_path);
+                if (!plant_in.is_open()) throw std::runtime_error("Cannot open UHR_PROOFREAD_PLANT_CORR");
+            }
         }
+        auto write_gm_line = [](std::ofstream &os, std::vector<int> &gms) {
+            if (!os.is_open()) return;
+            if (gms.empty()) { os << "-\n"; return; }
+            std::sort(gms.begin(), gms.end());
+            for (size_t i = 0; i < gms.size(); ++i) { if (i) os << ","; os << gms[i]; }
+            os << "\n";
+        };
         std::vector<bootloops_proofreader::ArbiterDem> pr_arb_dems;
         if (pr_cfg.enable && !use_mwpm) {
             pr_arb_dems.reserve(components.size());
@@ -4016,7 +4335,19 @@ int main(int argc, char **argv) {
                 pr_arb_dems.push_back(make_arbiter_dem_for_sp(sp, *active_dem));
             }
         }
+        const bool pr_is_arb = pr_cfg.enable && (pr_cfg.arm == "ARB_TEL" || pr_cfg.arm == "ARB_MULTI");
+        std::vector<int> extra_prop_kinds;
+        if (pr_is_arb) {
+            if (pr_cfg.prop_tel && !pr_cfg.withhold_tel) extra_prop_kinds.push_back(1);
+            if (pr_cfg.prop_relay) extra_prop_kinds.push_back(2);
+            if (pr_cfg.prop_relay_serial) extra_prop_kinds.push_back(3);
+        }
+        std::unique_ptr<ProposerWorkerPool> prop_pool;
+        if (pr_is_arb && pr_cfg.concurrent && !extra_prop_kinds.empty()) {
+            prop_pool = std::make_unique<ProposerWorkerPool>(extra_prop_kinds.size());
+        }
         SolverWorkspace wb;
+        wb.track_features = pr_cfg.enable;
         wb.syn_mask.assign(use_mwpm ? 0 : active_dem->n_dets, 0);
         std::vector<uint8_t> unproj_syn_mask(has_unproj_backup ? filtered.n_dets : 0, 0);
         std::vector<uint64_t> unproj_obs(now, 0ULL);
@@ -4033,9 +4364,34 @@ int main(int argc, char **argv) {
             }
             if (line.empty()) continue;
             ++wb.stat_shots;
+            bool shot_has_plant = false;
+            std::vector<int> shot_plant_gm;
+            if (plant_in.is_open()) {
+                std::string pline;
+                if (std::getline(plant_in, pline)) {
+                    while (!pline.empty() && (pline.back() == '\r' || pline.back() == ' ')) pline.pop_back();
+                    if (!pline.empty() && pline != "skip") {
+                        shot_has_plant = true;
+                        if (pline != "-" && !pline.empty()) {
+                            size_t pos = 0;
+                            while (pos < pline.size()) {
+                                size_t comma = pline.find(',', pos);
+                                std::string tok = (comma == std::string::npos) ? pline.substr(pos) : pline.substr(pos, comma - pos);
+                                if (!tok.empty()) shot_plant_gm.push_back(std::atoi(tok.c_str()));
+                                if (comma == std::string::npos) break;
+                                pos = comma + 1;
+                            }
+                        }
+                    }
+                }
+            }
+            std::vector<int> shot_final_gm, shot_tel_gm, shot_base_gm;
             parse_syndrome_line(line, n_det, syn_dets);
             if (syn_dets.empty()) {
                 ++wb.stat_empty;
+                if (dump_corr_log.is_open()) dump_corr_log << "-\n";
+                if (dump_tel_log.is_open()) dump_tel_log << "-\n";
+                if (dump_base_log.is_open()) dump_base_log << "-\n";
                 std::cout << "0\n";
                 continue;
             }
@@ -4044,6 +4400,9 @@ int main(int argc, char **argv) {
             int hit = raw_ms.find_mech(syn_dets.data(), syn_dets.size(), h64);
             if (hit >= 0) {
                 ++wb.stat_w1_hits;
+                if (dump_corr_log.is_open()) dump_corr_log << hit << '\n';
+                if (dump_tel_log.is_open()) dump_tel_log << hit << '\n';
+                if (dump_base_log.is_open()) dump_base_log << hit << '\n';
                 const uint64_t *ow = &raw_ms.obs_words[static_cast<size_t>(hit) * now];
                 std::cout << format_hex_obs(ow, now) << '\n';
                 continue;
@@ -4098,9 +4457,34 @@ int main(int argc, char **argv) {
                         if (b) sp_any = true;
                     }
                     if (!sp_any) continue;
+                    std::vector<bootloops_proofreader::NamedProposal> conc_props;
+                    const bool use_pool_here = (prop_pool && pr_is_arb && ci < pr_arb_dems.size());
+                    if (use_pool_here) {
+                        std::vector<ProposerJob> reqs;
+                        reqs.reserve(extra_prop_kinds.size());
+                        for (int pk : extra_prop_kinds) {
+                            ProposerJob jb;
+                            jb.kind = pk;
+                            jb.sp = &sp;
+                            jb.target_syn = &wb.local_syn;
+                            jb.opts = (pk == 1) ? make_tel_proposer_opts(opts.seed) : make_relay_proposer_opts(opts.seed, pr_cfg);
+                            reqs.push_back(std::move(jb));
+                        }
+                        prop_pool->dispatch(reqs);
+                    }
                     bool solved = solve_component_telescope(sp, wb.local_syn, opts, wb);
+                    if (use_pool_here) prop_pool->wait(conc_props);
                     if (pr_cfg.enable && ci < pr_arb_dems.size()) {
-                        run_proofreader_stage(sp, *active_dem, pr_arb_dems[ci], wb.local_syn, opts, pr_cfg, wb, solved, pr_stats, pr_cost_log.is_open() ? &pr_cost_log : nullptr, wb.stat_shots > 0 ? wb.stat_shots - 1 : 0, ci, use_proj);
+                        run_proofreader_stage(
+                            sp, *active_dem, pr_arb_dems[ci], wb.local_syn, opts, pr_cfg, wb, solved, pr_stats,
+                            pr_model_ptr,
+                            pr_cost_log.is_open() ? &pr_cost_log : nullptr,
+                            pr_feat_log.is_open() ? &pr_feat_log : nullptr,
+                            wb.stat_shots > 0 ? wb.stat_shots - 1 : 0, ci, use_proj,
+                            shot_has_plant, shot_has_plant ? &shot_plant_gm : nullptr,
+                            dump_tel_log.is_open() ? &shot_tel_gm : nullptr,
+                            dump_base_log.is_open() ? &shot_base_gm : nullptr,
+                            use_pool_here ? &conc_props : nullptr);
                     }
                     if (!wb.last_bp_conv) proj_any_nonconv = true;
                     if (wb.last_s2c_fired) proj_any_s2c = true;
@@ -4158,6 +4542,7 @@ int main(int argc, char **argv) {
                         for (int v = 0; v < sp.n_v; ++v) {
                             if (wb.best_e[v]) {
                                 int gm = sp.global_mechs[v];
+                                if (dump_corr_log.is_open()) shot_final_gm.push_back(gm);
                                 const uint64_t *ow = &active_dem->obs_words[static_cast<size_t>(gm) * now];
                                 for (int w = 0; w < now; ++w) obs_out[w] ^= ow[w];
                             }
@@ -4371,6 +4756,9 @@ int main(int argc, char **argv) {
                     }
                 }
             }
+            if (dump_corr_log.is_open()) write_gm_line(dump_corr_log, shot_final_gm);
+            if (dump_tel_log.is_open()) write_gm_line(dump_tel_log, shot_tel_gm);
+            if (dump_base_log.is_open()) write_gm_line(dump_base_log, shot_base_gm);
             mask_obs_words(obs_out.data(), n_obs, now);
             std::cout << format_hex_obs(obs_out.data(), now) << '\n';
         }
@@ -4431,7 +4819,19 @@ int main(int argc, char **argv) {
                       << " var_runs=" << pr_stats.variant_runs
                       << " var_wins=" << pr_stats.variant_wins
                       << " inv_rej=" << pr_stats.invalid_rejected
-                      << " opin_drop=" << pr_stats.opin_dropped_rows << "\n";
+                      << " opin_drop=" << pr_stats.opin_dropped_rows
+                      << " wex_trig=" << pr_stats.wex_triggered
+                      << " model_trig=" << pr_stats.model_triggered
+                      << " tel_arb_runs=" << pr_stats.tel_arb_runs
+                      << " tel_arb_wins=" << pr_stats.tel_arb_wins
+                      << " relay_arb_runs=" << pr_stats.relay_arb_runs
+                      << " relay_arb_wins=" << pr_stats.relay_arb_wins
+                      << " plant_runs=" << pr_stats.plant_runs
+                      << " plant_wins=" << pr_stats.plant_wins
+                      << " plant_rej_heavy=" << pr_stats.plant_rejected_heavy
+                      << " sf_runs=" << pr_stats.sf_runs
+                      << " sf_wins=" << pr_stats.sf_wins
+                      << " sf_inv=" << pr_stats.sf_invalid << "\n";
         }
         return 0;
     } catch (const std::exception &ex) {

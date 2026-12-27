@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased (feat/pp576-inblock-measurement-w2, 2026-12-27)
+
+### Added
+- `tools/ftqc_cards/uhr/css_surgery.py`: Rule-4 T6 general CSS single-product ancilla surgery (`synthesize_zheng_v3`, `synthesize_chord_single_product`), Heisenberg parity verifier (`verify_single_round_schedule`), PySAT interleaved scheduler (`solve_interleaved_css_schedule`), and P17/T7 Stim builder (`build_interleaved_surgery_stim`).
+- `tools/ftqc_cards/uhr/tests/test_css_surgery.py`: Steane Z/X round-trips, broken-schedule negative controls, PP576 footprint regression, and zero-float/zero-div AST checks.
+- `tools/ftqc_cards/uhr/examples/pp576_zw4_r16_demo.py`: T10 worked example demonstrating `css_surgery`.
+
+### Changed
+- `tools/ftqc_decoders/accel/{Makefile,proofreader.hpp,hybrid_card_decoder.cpp}` and `tools/ftqc_decoders/proofreader.py`: T5 concurrent multi-proposer `ARB_MULTI` arbiter (`ProposerWorkerPool`, `-pthread`, `propose_relay`, deterministic consideration order), rebased cleanly onto `06a2060` while preserving `RELAY_OSD` (`e7c525e`) and reusing PV2's `verify_cost_log` / `build_projected_dem_exact`.
+
+## Unreleased (feat/sd-i10-contract, 2026-12-26)
+
+### Added
+- `tools/ftqc_cards/noise_profiles.py`: shared zero-float named noise profiles (`paper_2606_03507`, `contract_v2`, `sd_i10`, `idle_zero`) and contract mapping (`CONTRACT_TO_PROFILE`, `contract_name_to_profile`, `profile_p_and_idle`).
+- `tools/ftqc_cards/uhr/tests/test_sd_i10_profiles.py`: unit tests covering shared profiles, zero-float/zero-div AST invariants, `ContractSpec.idle_ratio`, and `free_i10` exporters.
+
+### Changed
+- `tools/ftqc_cards/uhr/hgp_circuit_profiles.py`: re-exports shared profile table from `ftqc_cards.noise_profiles`.
+- `tools/ftqc_cards/priced/gross_card_builder.py`: added `contract` parameter (`"free"` or `"free_i10"`) to `export_gross_card`.
+- `tools/ftqc_cards/uhr/competition_export.py`: enabled `"free_i10"` alongside `"free"` in `SUPPORTED_FREE_CONTRACTS`.
+
+## Unreleased (2026-12-26)
+
+- High-rate factory hosting can reserve all retries per injection port. The exact budget helper reports the remaining measurement error and time margins for a fixed schedule.
+
+- Sampled transversal delivery and joint source ports accept an idle probability ratio. The default keeps uniform noise. Both matchers use the same profile as the sampled source.
+
+## Unreleased (feat/inblock-t-source, 2026-12-26)
+
+### Added
+- `tools/ftqc_magic/transversal_handoff.py`: delivery circuit followed by an explicit next stage (patch memory, or a merge into a noiseless second patch). Each kept shot is scored with all faults, with those before the cut and with those after it, so the error of adding the two rates can be measured. One output only.
+- `tools/ftqc_magic/transversal_joint.py`: two-stage sampling of a transversal-T source together with a Clifford stage that consumes its patch. The full fault label is handed on, and the class is evaluated after both stages and the decoder frame are combined.
+- `tools/ftqc_magic/merge_gap.py` and `merge_relay.cpp`: class gap of one observable for a merge of a surface patch into a qLDPC block, from relay belief propagation and matching. The gap is a difference of two upper bounds, not a bound. There is no fallback: a shot without a correction has gap -1.
+- Battery `ftqc_magic/transversal_merge`; paragraph "Merging the patch onward" in `tools/ftqc_magic/GUIDE.md`; entries in `catalog.json`, `FTQC.md` and `README.md`.
+
+### Changed
+- `tools/ftqc_magic/selftest.py`: leg `L0` treats the three new modules as sampling modules (floats allowed, no other module may import them).
+- The four example receipts of `ftqc_magic` are reissued because they bind the hash of the package sources. Only `source_sha256` changed.
+
 ## Unreleased (feat/pp576-inblock-measurement (Wave 1: T1-T4, T7-T9), 2026-12-26)
 
 ### Added
@@ -479,3 +518,10 @@ The license changes are listed under Changed above.
 - **2026-12-20 (`ftqc_priced_cards`):** Added zero-float `timeline_relifter.py` (coupled EDF factory-cap scheduler, 2-pass backward right-shift buffer minimizer, and `FastTimelineModel` exact C2v2 evaluator) plus `timeline_relifter_test.py` (P0-P2, P7).
 
 - **2026-12-24 (`ftqc_cards.uhr`, `ftqc_cards.hgp`, `ftqc_decoders` — HGP10):** Added `hgp_spec.py`, `circuit_diff.py`, `hgp_circuit_profiles.py`, `idle_aware_scheduler.py`, WalkSAT parity-repair compressor and symmetric ordering in `schedules.py`, `axis="X"` and `round_layers_override` in `competition_export.py`, `t_paths_override`/`cycles_override` order preservation in `extractor_builder.py`, `css_sector_split.py`, `decoder_loss_report.py`, `wave2_candidates.py`, `run_wave2_decoder.py`, and bit-exact pow2/fast-s1 upgrades in `accel/relay_bp_exact.cpp` (rebased onto `6a2115f` consolidation layout).
+
+## 2026-12-26 — PV2 Proofreader close-out (`ftqc_decoders`)
+- Merged `ARB_TEL` (`c904a95`) default OFF (~2.5x sequential cost), `UHR_TEL_EXACT_COMPAT`, `UHR_TELE_SEED`, and `RELAY_OSD` (`no_arbiter`).
+- Added pluggable zero-float `run_proofreader_session<HostT>` (`proofreader.hpp`) with Host #1 `hybrid_card_decoder.cpp` and Host #2 `relay_bp_exact.cpp` (`--proofread-arm`).
+- Added host-agnostic `accel/proofreader_cli.cpp`, `ExactArbiterPy` + `verify_cost_log` + `audit_generation_hygiene` (P17) in `proofreader.py`, and `python3 -m ftqc_decoders proofread`.
+- Added Track N1 weight-excess trigger (`WEX_MODE=1/2`), Track N2 mechanism-flip proposer (`SF`, exact repair `e_hat = t ^ e_prime`), and `UHR_PROOFREAD_MODEL_FILE` JSON tree loader.
+- Shipped `v3_on_px1` under `tools/ftqc_decoders/examples/proofreader/` as worked example only (`is_default: false`); updated `README.md`, `GUIDE.md`, `catalog.json`, `FTQC.md`.

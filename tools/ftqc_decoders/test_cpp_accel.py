@@ -66,6 +66,8 @@ class TestCppAccelerators(unittest.TestCase):
     def test_zero_float_cpp_sources(self):
         for path in (
             os.path.join(self.dec_dir, "orbit_cluster_enum.cpp"),
+            os.path.join(self.dec_dir, "relay_bp_exact.cpp"),
+            os.path.join(self.dec_dir, "proofreader.hpp"),
             os.path.join(self.omw_dir, "orbit_minweight_fast.cpp"),
         ):
             with open(path) as f:

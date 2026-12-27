@@ -53,6 +53,11 @@ python3 -m ftqc_decoders decode \
 | `matching_peierls` (non-backtracking walk sum with a Collatz–Wielandt spectral tail, for graphlike circuits) | `matching_peierls.py` | [Dennis et al. 2002](https://arxiv.org/abs/quant-ph/0110143) |
 | `stitched_peierls` (`hybrid_mwpm` on $\mathcal{E}_{\le 2} + \sum q_h$ and unsplit `hypergraph_mwd` on $G_{\text{mech}}^1$; forbids edge splitting `C61`) | `stitched_peierls.py` | Shalby et al. `2610.21357` · Kovalev & Pryadko `1208.2317` |
 | `cluster_cert` (exhaustive connected-cluster enumeration under a `localized` decoder, lattice-animal tail) | `cluster_cert.py` | [Kovalev & Pryadko 2013](https://arxiv.org/abs/1208.2317) · [Gottesman 2014](https://arxiv.org/abs/1310.2984) |
+| `relay_bp_exact` (exact-integer disordered-memory Relay-BP + GF(2) OSD-0/CS/E + Proofreader Host #2) | `accel/relay_bp_exact.cpp` (C++17, zero-float) | [Müller et al. 2025](https://arxiv.org/abs/2506.01779) |
+| `two_stage` (Relay-BP followed by ILP or OSD Stage 2) | `two_stage.py` (Python, exact) | [Müller et al. 2025](https://arxiv.org/abs/2506.01779) |
+| `open_ilp` (optional HiGHS / OR-Tools minimum-weight decoder) | `open_ilp.py` (Python, optional solver) | — |
+| `proofreader` (verified-proposal exact-integer cost arbiter, triggers, `pr_sf`, `int64` trees, pluggable Host #1 `hybrid_card_decoder` & Host #2 `relay_bp_exact`, standalone CLI) | `proofreader.py`, `accel/proofreader.hpp`, `accel/proofreader_cli.cpp` | PV1 · PP1–PP3 · PV2 |
+| `tanner_local`, `local_cluster_decoders`, `automorphisms`, `wave2_candidates`, `run_wave2_decoder`, `orbit_cluster_enum`, `tesseract_core_cli` | `tanner_local.py`, `local_cluster_decoders.py`, `automorphisms.py`, `wave2_candidates.py`, `run_wave2_decoder.py`, `accel/orbit_cluster_enum.cpp`, `accel/tesseract_core_cli.cpp` | Campaign utilities & C++17 accelerators |
 | `certify_radius`, `trapping_set`, `enclose_*`, & sibling bridges | `effective_distance.py`, `enclosures.py`, `bridges.py` | [Poulin & Chung 2008](https://arxiv.org/abs/0801.1241) · [Raveendran & Vasić 2021](https://arxiv.org/abs/2012.15297) · [Gottesman 2014](https://arxiv.org/abs/1310.2984) |
 
 The [joint carry decoder bound](CARRY_BOUND.md) certifies perfect minimum-weight CSS recovery for punctured Reed–Muller blocks sharing faulty coordinates. It includes coherent inter-block residuals and a composable local stochastic or independent-mark bound.
@@ -62,3 +67,11 @@ See [GUIDE.md](GUIDE.md) for full CLI options, receipt fields, operational-vs-po
 The [terminal decoder for binary functions of Pauli errors](../ftqc_experimental/gadgets/BCH_FUSED.md#terminal-error-correction) uses measured stabilizers, minimum-weight Golay/QR cosets and a verified full-rank binary system.
 
 The [four-carry decoder](../ftqc_experimental/compose/PACKED_FOUR_WINDOW.md) combines physical zero-bus readout with a Golay margin bound conditioned on the number of negative children.
+
+## Two Relay-BP Implementations & External Decoders Not Included
+
+Two distinct Relay-BP implementations live in `ftqc_decoders`:
+1. **Exact-integer Relay-BP** (`relay_bp.py` and `accel/relay_bp_exact.cpp`, bit-exact parity, zero IEEE-754 floats; supports Proofreader Host #2 via `--proofread-arm`).
+2. **Double/float card-decoder Relay-BP** (inside `accel/hybrid_card_decoder.cpp` stages S0–S3, supporting presets `dmem_relay_v1`, `dmem_relay_serial`, `dmem_relay_px1`, and Proofreader Host #1).
+
+External/campaign decoders studied in literature or separate repos (e.g., Guided Frontier) are **not included** in this package. See [GUIDE.md](GUIDE.md) for the complete decoder map, cascade diagram, all Proofreader arms, presets, and environment variables.

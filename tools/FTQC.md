@@ -36,11 +36,12 @@ something else, what its output means, and what to check before you believe it.
 | check that a gadget with its decoder is fault tolerant for every encoded input | `ftqc_gadgets` | [guide](ftqc_gadgets/GUIDE.md) |
 | check a logical measurement, lattice surgery or an extractor attached to a memory | `ftqc_extractors` | [guide](ftqc_extractors/GUIDE.md) |
 | design a measurement gadget inside a bivariate bicycle code block, such as the gross code | `ftqc_extractors` (`inblock`) | [guide](ftqc_extractors/GUIDE.md) |
+| build a degree-capped single-product CSS surgery gadget on a general CSS code (and run a concurrent multi-proposer arbiter `ARB_MULTI`), including the `PP576` worked example | `ftqc_cards.uhr.css_surgery`, `ftqc_decoders.proofreader` | [UHR guide](ftqc_cards/uhr/GUIDE.md), [demo](ftqc_cards/uhr/examples/pp576_zw4_r16_demo.py), [decoder guide](ftqc_decoders/GUIDE.md) |
 | construct ZZJX canonical lifted-product extractors over `R_l` with Lemma D.7 soundness and Theorem 20 rewiring | `ftqc_lp_extractor` | [README](ftqc_lp_extractor/README.md) |
 | get a non-Clifford gate on a high-rate block by code symmetry, injection or transversal CCZ | `ftqc_uhr_gadgets` | [guide](ftqc_uhr_gadgets/GUIDE.md) |
 | **Magic states** | | |
 | find the output error, acceptance rate and size of a distillation or cultivation protocol | `ftqc_magic` | [guide](ftqc_magic/GUIDE.md) |
-| find the error of a code block with one noisy layer of physical T gates, up to delivery into surface patches | `ftqc_magic` (`transversal_*`) | [guide](ftqc_magic/GUIDE.md#physical-transversal-t-sources) |
+| find the error of a code block with one noisy layer of physical T gates, up to delivery into surface patches and the merge that consumes a patch | `ftqc_magic` (`transversal_*`) | [guide](ftqc_magic/GUIDE.md#physical-transversal-t-sources) |
 | check a factory that borrows idle qubits or reuses a catalyst state | `ftqc_borrowed_id` | [guide](ftqc_borrowed_id/GUIDE.md) |
 | search for a factory, or compile one to a schedule of logical Pauli product measurements (L-PPM) | `ftqc_lppm` | [guide](ftqc_lppm/GUIDE.md) |
 | reduce the peak qubits or volume of an L-PPM schedule, or build a literature reference circuit for one | `ftqc_lppm` | [guide](ftqc_lppm/GUIDE.md) |
@@ -189,6 +190,7 @@ codes, versions, migration and rendering.
 | python3 -m ftqc verify (no --spec for a .kmx source) | `ftqc_uncompute-receipt-1` |
 | python3 -m ftqc_codes verify FILE | `ftqc_codes-construction-1` |
 | python3 -m ftqc_codes verify FILE --code SPEC | `ftqc_codes-action-1`, `ftqc_codes-basis-1` |
+| python3 -m ftqc_decoders proofread --eval-model | `bootloops-proofreader-int-trees-1` |
 | python3 -m ftqc_distance verify FILE | `ftqc_distance-cert-1` |
 | python3 -m ftqc_experimental.compose.packed_four_window --verify RECEIPT | `ftqc_packed_prepared_four_window-1` |
 | python3 -m ftqc_experimental.gadgets.crt_audit WIDTH PADDING_BITS --verify RECEIPT | `ftqc_crt_routes-1` |
@@ -203,7 +205,7 @@ codes, versions, migration and rendering.
 | verify.py in a checkout of the card competition | `lppm-factory-dag-v1`, `uhr-ftqc-physical-v2` |
 | verify_card.py in a checkout of the card competition | `uhr-ftqc-card-v1`, `uhr-ftqc-concat-card-v1`, `uhr-ftqc-concat-schedule-v1`, `uhr-ftqc-interface-v1` |
 | verify_factory.py in a checkout of the card competition | `uhr-ftqc-factory-card-v1` |
-| no verifier | `concat-card-receipt-v1`, `concat-peierls-witness-v1`, `ftqc-golay-carry-repair-1`, `ftqc-magic-delivery-1`, `ftqc-magic-ppr-1`, `ftqc_codes-hier-1`, `ftqc_codes-import-1`, `ftqc_compose-addressable-magic-t-1`, `ftqc_decoders-cluster-orbit-shard-1`, `ftqc_decoders-cluster-shard-1`, `ftqc_decoders-orbit-accel-spec-1`, `ftqc_distance-export-1`, `ftqc_distance-shard-1`, `ftqc_extractors-addressable-surgery-1`, `ftqc_faults-zx-contract-1`, `ftqc_gadgets-conv-magic-bridge-1`, `ftqc_inblock_magic-1`, `ftqc_inblock_magic-2`, `ftqc_non_css-stabilizer-1`, `ftqc_qasm_dag-1`, `ftqc_qldpc_factory-1`, `ftqc_transversal_ccz_witness-1`, `ftqc_uhr_card-1`, `ftqc_uhr_convolved_injection-1`, `ftqc_uhr_gadgets-receipt-1`, `ftqc_uhr_interleaved_schedule-1`, `ftqc_uhr_native_ccz_factory-1`, `ftqc_uhr_two_tier_factory-1`, `ftqc_uncompute-dag-1`, `hgp1-canonical-cert-v1`, `hgp1-three-zone-memory-v1`, `rs-concat-card-receipt-v1`, `runway-square-mesh-1`, `yoked2d-concat-card-receipt-v1` |
+| no verifier | `concat-card-receipt-v1`, `concat-peierls-witness-v1`, `ftqc-gate-d-report-1`, `ftqc-golay-carry-repair-1`, `ftqc-low-weight-probes-p18-1`, `ftqc-magic-delivery-1`, `ftqc-magic-ppr-1`, `ftqc_codes-hier-1`, `ftqc_codes-import-1`, `ftqc_compose-addressable-magic-t-1`, `ftqc_decoders-cluster-orbit-shard-1`, `ftqc_decoders-cluster-shard-1`, `ftqc_decoders-orbit-accel-spec-1`, `ftqc_distance-export-1`, `ftqc_distance-shard-1`, `ftqc_exact_symmetric_pp_sat-1`, `ftqc_extractors-addressable-surgery-1`, `ftqc_faults-zx-contract-1`, `ftqc_gadgets-conv-magic-bridge-1`, `ftqc_inblock_magic-1`, `ftqc_inblock_magic-2`, `ftqc_non_css-stabilizer-1`, `ftqc_qasm_dag-1`, `ftqc_qldpc_factory-1`, `ftqc_transversal_ccz_witness-1`, `ftqc_uhr_card-1`, `ftqc_uhr_convolved_injection-1`, `ftqc_uhr_gadgets-receipt-1`, `ftqc_uhr_interleaved_schedule-1`, `ftqc_uhr_native_ccz_factory-1`, `ftqc_uhr_two_tier_factory-1`, `ftqc_uncompute-dag-1`, `hgp1-canonical-cert-v1`, `hgp1-three-zone-memory-v1`, `hgp10-a3-idle-schedule-1`, `hgp10-decoder-loss-bracket-1`, `hgp10-gate-gb-wave2-1`, `rs-concat-card-receipt-v1`, `runway-square-mesh-1`, `yoked2d-concat-card-receipt-v1` |
 | no verifier (input file, checked by `ftqc.registry` when read) | `ftqc_registry-1` |
 | no verifier (input format) | `ftqc_codes-construction-spec-1`, `qedist-circuit-model-1` |
 | no verifier (named in the code, never written) | `ftqc_aft-placed-2` |
@@ -242,7 +244,7 @@ arithmetic competitions.
 | 3 | [`ftqc_extractors`](ftqc_extractors/GUIDE.md) | core | Logical measurements, surgery, logical T and injection on encoded memory, with static, phenomenological or circuit distance and a witness on failure. | A logical measurement, surgery schedule, T protocol or injection source on a high-rate block must be shown to work and to tolerate faults. |
 | 3 | [`ftqc_gadgets`](ftqc_gadgets/GUIDE.md) | core | Fault properties of Clifford gadgets, surgery instruments, staged gates and transfers acting on unknown encoded inputs, for a small number of faults. | A proof relies on a gate or error-correction property of a concrete circuit, or one gadget replaces another under noise. |
 | 3 | [`ftqc_lp_extractor`](ftqc_lp_extractor/GUIDE.md) | core | ZZJX canonical lifted-product extractors, Fiedler-boosted seed surgery gadgets, bridged/parallel pairs, and cycle-ordered interleaved Def. C.5 Stim circuit compiler. | Measuring arbitrary canonical logical Pauli products on symmetric canonical LP codes (Toy, T1, T2, T3, T4) with exact soundness certificates and free-contract Stim circuits. |
-| 3 | [`ftqc_magic`](ftqc_magic/GUIDE.md) | core | Exact distance, acceptance, output error and active-qubit count of magic-state factories, cultivation checks and pipelines. | A resource estimate depends on a factory or cultivation schedule, or on whether its outputs are independent. |
+| 3 | [`ftqc_magic`](ftqc_magic/GUIDE.md) | core | Exact distance, acceptance, output error and active-qubit count of magic-state factories, cultivation checks and pipelines. | A resource estimate depends on a factory or cultivation schedule, output independence or the idle noise of a sampled transversal source. |
 | 3 | [`ftqc_non_css`](ftqc_non_css/GUIDE.md) | companion | Distance proofs and logical failure bounds for codes that are not CSS and for long codes of rate near one half. | The code is not CSS, or cluster_cert in ftqc_decoders gives nothing useful at your error rate. |
 | 3 | [`ftqc_uhr_gadgets`](ftqc_uhr_gadgets/GUIDE.md) | companion | Interleaved schedules, code symmetries, girth bounds and CCZ factories for ultra-high-rate CSS blocks. | A non-Clifford gate or a shorter syndrome schedule is needed on an ultra-high-rate block and its window error rates are already certified. |
 | 3 | [`ftqc_uncompute`](ftqc_uncompute/GUIDE.md) | core | Logical proofs that measurement-based uncomputation, spooky pebbling, masking and wide arithmetic are correct on all inputs and outcomes. | An arithmetic circuit measures and resets scratch qubits with phase fix-ups, or a wide adder needs a proof. |
@@ -306,10 +308,10 @@ This runs them all:
 python3 run_selftests.py --timeout 900 ftqc ftqc_codes ftqc_distance ftqc_faults \
     ftqc_decoders ftqc_extractors ftqc_extractors/inblock ftqc_extractors/inblock/genecs \
     ftqc_extractors/lpu ftqc_gadgets ftqc_lp_extractor ftqc_magic ftqc_magic/transversal \
-    ftqc_magic/transversal_delivery ftqc_non_css ftqc_uhr_gadgets ftqc_uncompute \
-    ftqc_cards/hgp ftqc_cards/priced ftqc_cards/uhr ftqc_lppm/factories ftqc_lppm/msd \
-    ftqc_lppm/peak ftqc_lppm/reference ftqc_aft ftqc_borrowed_id ftqc_compose ftqc_lang \
-    ftqc_experimental
+    ftqc_magic/transversal_delivery ftqc_magic/transversal_merge ftqc_non_css ftqc_uhr_gadgets \
+    ftqc_uncompute ftqc_cards/hgp ftqc_cards/priced ftqc_cards/uhr ftqc_lppm/factories \
+    ftqc_lppm/msd ftqc_lppm/peak ftqc_lppm/reference ftqc_aft ftqc_borrowed_id ftqc_compose \
+    ftqc_lang ftqc_experimental
 ```
 
 <!-- catalog:batteries:end -->
@@ -375,3 +377,5 @@ MIT License. Copyright (c) 2026 Anthropic, PBC. Created by Matthew D. Schwartz;
 code written by Claude (Anthropic) under his supervision. Documentation is
 licensed CC BY 4.0. See LICENSE, LICENSE-CONTENT and NOTICE at the repository
 root.
+
+- **PP4 Wave 2 (2026-12-27):** `ftqc_cards.uhr.css_surgery` (degree-capped `zheng_v3` and `chord` single-product surgery, PySAT interleaved scheduling, P17/T7 Stim emitter; worked example `tools/ftqc_cards/uhr/examples/pp576_zw4_r16_demo.py`) and `ftqc_decoders` concurrent `ARB_MULTI` proposer pool (reusing PV2 `ExactArbiter` and `verify_cost_log`).
