@@ -241,9 +241,12 @@ not establish that a circuit attains it.
 - `selftest.py`: the acceptance battery.
 
 ## PP4 Wave 1 Extension: Overrides & Gadget Budget Grids (T8; 2026-12-26)
-- **What it does:** `reprice_census_with_overrides` and `evaluate_gadget_budget_grid` re-price an FH1 census list with host card overrides, selectable surface baseline cards (using that distance's actual `INJ` footprint when `"INJ"` is present in `baseline_override`), and `(footprint, duration)` break-even grids.
+- **What it does:** `ftqc_cards.priced.factory_hosting.reprice_census_with_overrides` and `evaluate_gadget_budget_grid` re-price a factory census list with host card overrides, selectable surface baseline overrides (using that distance's actual `INJ` footprint when `"INJ"` is present in `baseline_override`), and `(footprint, duration)` break-even grids.
+- **Required inputs & self-contained smoke test:** External FH1 census files (`f0_factory_list.json`, `f0_hosts.json`, `f2_packings.json`, `f3_distill_baselines.json`) live outside `bootloops/`. For standalone testing, use the shipped factory record `tools/ftqc_cards/priced/data/T1_15T_1T_d3.json.gz` with `pack_heuristic(hg, k)` and pass `comp_root=data_dir, msd_root=data_dir`. Call signature:
+  `reprice_census_with_overrides(label, entries, pack_by_id, distill_by_id, hosts_doc, host_override={...}, baseline_override={...}, baseline_card_id="surface_d19_free_measured", comp_root=..., msd_root=..., run_f4_grid=True, workers=1)`.
+- **Important dict-key caveat:** `reprice_factory_row_with_overrides` looks up baseline cards under the fixed keys `hosts["surface_d19"]`, `inj_boxes["surface_d19_inj"]`, and `pack_row["hosts"]["surface_d19"]`; setting `baseline_card_id` alone only updates output metadata. Always pass the replacement baseline primitives in `baseline_override` (including `"INJ"` when changing surface distance).
 - **When to reach for it:** Sweeping gadget budgets or comparing against alternative surface baseline distances (`d=11..19`). Zero IEEE-754 floats, zero `ast.Div`.
-- **Believe it when:** With empty overrides it reproduces FH1's 122/122 verdicts (`0` mismatches, P14), and `MEM` times 100 flips verdicts loudly.
+- **Believe it when:** With empty overrides it reproduces FH1's 122/122 verdicts (`0` mismatches, P14), and `MEM` times 100 flips `f3_meets_eff_meas_target` / legal-win verdicts loudly.
 
 ## `free_i10` Gross Card Export (2026-12-26)
 - `gross_card_builder.export_gross_card(..., contract="free_i10")` loads the `free/sd-i10` contract and tags the exported card with `contract="free_i10"`.

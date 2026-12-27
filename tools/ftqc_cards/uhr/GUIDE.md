@@ -138,9 +138,25 @@ ticks), satisfying `verify_card.py` cross-context equality checks.
 - `css_surgery.py`: degree-capped single-product CSS surgery (`zheng_v3`, `chord`), PySAT interleaved scheduling, and P17/T7 Stim emitter.
 
 ## PP4 Wave 1 Extensions (T1, T2, T7; 2026-12-26)
-- **Named schedules (T1):** `get_named_uhr_schedule("PP576", "l8_s09")` returns a verified copy of `l10_k00`, `l8_s09`, or `l8_s02`. Pass `schedule_name=` to `export_uhr_component_card` to rebuild PP3 circuits by name. Output: dict with `tick_plan`, `depth_cnots`, `ticks_per_round`, `d_window`. Believe it when: all four `l8_s09` `stim_sha256` and `dem_sha256` match PP3 `a1_winner_gate_s2.json`.
-- **Configurable idle noise (T2):** `ContractSpec(idle_ratio=Fraction(1, 10))` and `apply_contract_noise_to_stim(..., idle_ratio=...)` scale `DEPOLARIZE1` idle errors independently of gate/SPAM errors (`1` = `free`, `1/10` = `sd-i10`, `0` = zero-idle diagnostic). `write_sparse_v1_dem_json` merges DEM mechanisms with `Decimal` arithmetic. Believe it when: `idle_ratio=1` matches `free` digests bit-for-bit (P20) and `idle_ratio=1/10` matches an independent Stim builder mechanism-by-mechanism (P19).
-- **Export check (T7):** `assert_circuit_export_p17` rejects nonlocal final detectors and redundant observables (`ValueError` on failure), with P17a/P17b negative controls built in. Believe it when: clean passes and both synthetic corruptions raise/fail.
+- **Named schedules (T1):** Import `get_named_uhr_schedule` from `ftqc_cards.uhr.schedules` and `export_uhr_component_card` from `ftqc_cards.uhr.competition_export`. `get_named_uhr_schedule("PP576", "l8_s09")` returns a verified copy of `l10_k00`, `l8_s09`, or `l8_s02` (`tick_plan`, `depth_cnots`, `ticks_per_round`, `d_window`). Minimal `MEM_Z` rebuild recipe (returns in ~17 s with `include_ppm_in=False`, vs >2 min with `include_ppm_in=True`):
+  ```python
+  from fractions import Fraction
+  from pathlib import Path
+  import hashlib, stim
+  from ftqc_cards.uhr.competition_export import (
+      export_uhr_component_card, apply_contract_noise_to_stim,
+  )
+  export_uhr_component_card("PP576", Path("/tmp/pp576_l8_s09"), schedule_name="l8_s09", include_ppm_in=False)
+  raw = Path("/tmp/pp576_l8_s09/circuits/mem_z.stim").read_text()
+  # Exported files use custom 3-zone markers (#!REF_QUBITS, ZONE_ENCODE, ...);
+  # pass through apply_contract_noise_to_stim before calling stim.Circuit(...).
+  noisy = apply_contract_noise_to_stim(raw, p_gate=Fraction(1, 1000), idle_ratio=Fraction(1, 1))
+  stim_sha = hashlib.sha256(noisy.encode()).hexdigest()  # l8_s09 MEM_Z: 6ae4475d...
+  dem = stim.Circuit(noisy).detector_error_model(decompose_errors=False, allow_gauge_detectors=False)
+  ```
+  Note: `export_uhr_component_card` does not return `stim_sha256`/`dem_sha256` directly; hash the `apply_contract_noise_to_stim` output (and for `dem_sha256`, the canonical text or `sparse-v1` DEM matching the reference receipt).
+- **Configurable idle noise (T2):** `ContractSpec(idle_ratio=Fraction(1, 10))` and `apply_contract_noise_to_stim(..., idle_ratio=...)` scale `DEPOLARIZE1` idle errors independently of gate/SPAM errors (`1` = `free`, `1/10` = `sd-i10`, `0` = zero-idle diagnostic). `write_sparse_v1_dem_json` (in `ftqc_cards.uhr.competition_export`) merges DEM mechanisms with `Decimal` arithmetic; note it is pure Python and takes >2 min on full `1.68M`-error `PP576` DEMs (fast on smaller gadgets). Believe it when: `idle_ratio=1` matches `free` digests bit-for-bit (P20) and `idle_ratio=1/10` matches an independent Stim builder mechanism-by-mechanism (P19).
+- **Export check (T7):** `ftqc_cards.uhr.competition_export.assert_circuit_export_p17(stim_text, basis=..., n_final=..., flips_supp=..., expected_obs=..., run_neg_controls=True)` rejects nonlocal final detectors and redundant observables (`ValueError` or `pass=False`). **Caveat for single-observable (`k=1`) gadgets:** `build_interleaved_surgery_stim` populates `meta["flips_supp"]` strictly from `surv_flips_other` (omitting a flip vector for the measured ancilla observable `obs[0]`), and `_corrupt_redundant_observable` requires `>= 2` observables (`ValueError: Need >= 2 observables for P17b corruption`). For `k=1` circuits, supply a manual flip vector for `obs[0]` and pass `run_neg_controls=False`; for `k >= 2`, include the `obs[0]` flip vector alongside `meta["flips_supp"]` with `run_neg_controls=True`. Believe it when: clean passes and both synthetic corruptions raise/fail on `k >= 2`.
 
 ## Shared `sd_i10` Noise Profiles (2026-12-26)
 - Shared profile definitions live in `tools/ftqc_cards/noise_profiles.py` (`sd_i10`, `contract_v2`, `paper_2606_03507`, `idle_zero`) and are re-exported by `hgp_circuit_profiles.py`.

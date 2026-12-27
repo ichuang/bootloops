@@ -810,7 +810,20 @@ Test modules and `__init__.py` files are not listed.
 - `tests_wave2_gate_gb.py`: wave-2 Gate GB regression checks
 
 ## PP4 Wave 1 Extensions: Low-Weight Probes & Gate D (T3, T4; 2026-12-26)
-- **Low-weight fault probes (T3, `low_weight_probes.py`):** Draws deterministic weight-`w` mechanism subsets from a `sparse-v1` DEM, checks exact weight-`<= w` logical collisions via DFS or Gurobi (`MIPGap=0`), and runs CLI decoders (`<exe> <dem_path>`, `s:d1,d2` / `0` stdin). **Believe it when:** `selftest_p18()` passes clean and catches the planted weight-2 logical pair.
+- **Low-weight fault probes (T3, `low_weight_probes.py`):** Draws deterministic weight-`w` mechanism subsets from a `sparse-v1` DEM (exported via `ftqc_cards.uhr.competition_export.write_sparse_v1_dem_json`), checks exact weight-`<= w` logical collisions via `ExactLowWeightIndex` / `exact_check_weight_le_w_dfs` (or optional Gurobi `MIPGap=0`), and runs CLI decoders (`<exe> <dem_path>`, `s:d1,d2` / `0` stdin). Public entry points: `load_sparse_v1_dem`, `sample_weight_w_fault_sets`, `ExactLowWeightIndex`, `exact_check_weight_le_w_dfs`, `evaluate_cli_decoder_on_probes`, `summarize_first_failing_weight`, `selftest_p18`. Note: `ExactLowWeightIndex.check_weight_le_w` defaults to `gurobi_fallback_on_empty_syn=True` (pass `False` when `gurobipy` is absent and `max_weight >= 3`). Minimal example:
+  ```python
+  from ftqc_decoders.low_weight_probes import (
+      load_sparse_v1_dem, sample_weight_w_fault_sets,
+      ExactLowWeightIndex, summarize_first_failing_weight, selftest_p18,
+  )
+  assert selftest_p18()["pass"]
+  dem = load_sparse_v1_dem("gadget.dem.json")
+  idx = ExactLowWeightIndex(dem["mechanisms"])
+  probes = sample_weight_w_fault_sets(dem["mechanisms"], 2, 50, seed=7200002)
+  rows = [idx.check_weight_le_w(p["syn_dets"], p["obs_mask"], max_weight=2, gurobi_fallback_on_empty_syn=False) for p in probes]
+  print(summarize_first_failing_weight(rows))
+  ```
+  **Believe it when:** `selftest_p18()` passes clean and catches the planted weight-2 and weight-3 logical pairs.
 - **Gate D diagnosis (T4, `decoder_loss_report.py`):** `classify_gate_d_family` and `evaluate_gate_d` emit exact `IDLE_LIMITED`, `DECODER_LIMITED`, `FAULT_LIMITED`, `DISTANCE_CONTRADICTED` labels and `kill_k1_fired` with zero-float `Fraction`/integer rules.
 
 
