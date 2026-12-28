@@ -106,8 +106,8 @@
   "ftqc_decoders": {
    "layer": 2,
    "status": "core",
-   "purpose": "Decoders in exact arithmetic, with certificates of what they correct and upper bounds on logical error rates. Experimental Frontier sums logical class masses and encloses the contributions of retained paths.",
-   "use_when": "You need class masses for an ordered independent fault model, the radius a decoder really corrects, a fault set it gets wrong, or a logical error bound for a CSS memory. For codes that are not CSS use ftqc_non_css.",
+   "purpose": "Decoders in exact arithmetic, with certificates of what they correct and upper bounds on logical error rates. Experimental Frontier encloses retained logical-class mass; opt-in Ranger combines PX1 with flagged Frontier proposals.",
+   "use_when": "You need class masses for an ordered independent fault model, an experimental PX1/Frontier driver, a decoder radius, a fault set it gets wrong, or a logical error bound for a CSS memory. For codes that are not CSS use ftqc_non_css.",
    "schemas": {
     "ftqc_decoders-receipt-1": "python3 -m ftqc verify",
     "ftqc_decoders-cluster-shard-1": "no verifier",

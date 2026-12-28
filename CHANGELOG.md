@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased (Ranger)
+
+- Added the opt-in two-pass Ranger driver: a frozen PX1 trace trigger, guided Frontier proposals, projected correction validation, and cost or retained-mass arbitration. The driver requires a matching single-sector projection; unsupported PX1 backup decoding raises an error. It does not certify full-model optimality or a price card. The optional Frontier witness target requires FLINT 3.
+
 ## Unreleased (Guided Frontier)
 
 - Added the experimental `ftqc_decoders frontier` command, rational reference,

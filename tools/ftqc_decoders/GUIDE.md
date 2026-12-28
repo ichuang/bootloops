@@ -131,6 +131,92 @@ prediction. The Python Arb backend changes the FLINT precision context,
 so use independent processes for parallel decoding.
 
 
+## Experimental Ranger two-pass decoder
+
+Ranger is an opt-in, two-pass driver for one observable-relevant sector. It
+runs the `dmem_relay_px1` hybrid decoder on every syndrome, applies a frozen
+integer tree to PX1 trace features, and calls guided Frontier for flagged
+shots. PX1 keeps its configured Tesseract window. Ranger is not enabled by
+installing the package or by selecting an ordinary PX1 preset.
+
+For a flagged shot, Ranger validates the projected PX1 correction and the
+Frontier witness against the projected syndrome and raw observable label.
+In `cost` mode it accepts a witness only when its integer cost is strictly
+lower than PX1's. In `mass` mode it accepts only when the proposal's retained
+scored-class lower bound exceeds the base class's retained upper bound. The
+mass comparison sums the reported raw-class intervals after applying
+`combinations`, and uses the maximum of the two sweep-direction bounds.
+Absent retained classes contribute zero; overlapping intervals reject. A
+BP exit supplies no retained-mass comparison. These bounds describe only
+retained paths in the chosen model and do not bound discarded paths or prove
+that the proposal is the most probable class. `mass` mode is not a
+verified-lower-cost proposal rule.
+
+The driver currently requires one linked observable sector and matching
+projected columns. It raises an error if PX1 enters its unprojected backup;
+it does not silently substitute a projected correction. The cost check is
+for PX1's projected model, not an optimality certificate for the full detector
+error model. A malformed proposal is rejected and recorded as `invalid`; an
+unsupported setup or missing native transport is an error. `unsettled` is a
+Frontier margin diagnostic; it does not change arbitration and is `null` for
+BP exits. Ranger does not issue a certified price card or a general accuracy,
+latency, or logical-error guarantee.
+
+### Build and invoke
+
+Build the instrumented hybrid decoder and Frontier executables from the same
+checkout. The optional `frontier_witness` target requires FLINT 3 through
+`pkg-config`; `frontier_bp` and `frontier_transfer` supply the other native
+Frontier operations. The normal `all` target is unchanged.
+
+```sh
+make -C tools/ftqc_decoders/accel hybrid_card_decoder frontier_witness frontier_bp frontier_transfer
+PYTHONPATH=tools python3 -m ftqc_decoders.ranger INPUT.json \
+  --hybrid tools/ftqc_decoders/accel/hybrid_card_decoder --card CARD.json \
+  --witness tools/ftqc_decoders/accel/frontier_witness \
+  --bp tools/ftqc_decoders/accel/frontier_bp \
+  --transfer tools/ftqc_decoders/accel/frontier_transfer --mode cost > OUTPUT.json
+```
+
+Use `--mode mass` to request retained-mass arbitration; `cost` is the CLI
+default. `INPUT.json` is an object with these required fields:
+
+```json
+{
+  "detectors": 2,
+  "observables": 1,
+  "columns": [[1, 1, 1, 100], [2, 0, 1, 200]],
+  "syndromes": [1, 2],
+  "combinations": [[0]],
+  "projection": {"detectors": [0, 1], "mechanisms": [[4595120, [0], 1], [5293305, [1], 0]]}
+}
+```
+
+This illustrates the shape only; use a card, projection and native executables
+constructed for the same detector model. Each `columns` row is
+`[detector_mask, raw_observable_mask, prior_numerator, prior_denominator]`,
+with integer masks and an exact rational prior. Counts and syndrome bitmasks
+are nonnegative integers. Each `combinations` row lists raw observable bit
+indices XORed to produce one scored bit. `projection.detectors` lists original
+detector indices, and each projected `mechanisms` row is
+`[integer_cost, projected_detector_indices, raw_observable_mask]`, where the
+indices refer to positions in that detector list. Supply the actual PX1
+projected columns and integer costs, in PX1's order, for the exact card and
+build. The driver checks the projection against Frontier's linked model, but
+it does not construct or authenticate the projection from the card. A general
+projection-export command is not part of this interface. Do not substitute
+full-model columns, floating-point costs, or a different projection.
+
+The JSON output has `mode`, `shots`, and `invalid` (the number of rejected
+invalid proposals). Each shot includes `base_prediction`, `prediction`,
+`flag`, `proposal` (raw label or `null`), `accepted`, `invalid`, `unsettled`,
+`base_ns` and `ranger_ns`. Flagged shots also report `base_cost`, `stage`
+and `proposal_cost` (or `null` for an invalid witness). Timings are per-shot
+instrumentation and do not include all process startup, input/output and
+batch overhead; measure the full driver separately for end-to-end comparison.
+The programmatic `run(..., force=False)` and `run(..., force=True)` options
+are controls; the CLI uses the frozen trigger.
+
 ## Usage
 
 KIND: package (Python standard library for the default tier; no
@@ -801,6 +887,9 @@ Test modules and `__init__.py` files are not listed.
 
 - `frontier.py` implements exact joint class masses and sweep order.
 - `frontier_decode.py` dispatches the four Frontier arms.
+- `frontier_evidence.py` validates retained-path witnesses.
+- `ranger.py` runs PX1, guided Frontier and the arbiter.
+- `ranger_trigger.py` parses PX1 traces and evaluates the frozen trigger.
 - `frontier_guidance.py` computes belief messages and fault priors.
 - `frontier_native.py` connects Python to the native kernels.
 - `frontier_numeric.py` provides directed arithmetic and Arb contexts.
