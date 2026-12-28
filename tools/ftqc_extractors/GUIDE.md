@@ -423,6 +423,7 @@ root.
 - `gross.py`: the ideal unprimed logical Z measurement of BB144.
 - `gross_cycle.py`: gate layers for one extraction round of that measurement.
 - `gross_distance.py`: static distance receipts for the BB144 memory and merged code.
+- `gross_dual.py` builds simultaneous translated Z and reflected X check rounds for BB144.
 - `gross_noisy.py`: circuit distance of the noisy BB144 measurement.
 - `gross_probes.py`: the X and Z probe experiments used for that distance.
 - `import_injection.py`: regenerates published injection inputs from an upstream checkout.

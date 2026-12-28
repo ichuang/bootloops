@@ -4,13 +4,15 @@ from __future__ import annotations
 import json
 import sys
 from fractions import Fraction
+import os
 from pathlib import Path
 
 import stim
 
 TOOLS_DIR = Path(__file__).resolve().parents[2]
-COMP_DIR = Path("/home/ike/work/ibg2/competition")
-SCHED_T2 = Path("/home/ike/work/ibg2/schedules/T2_LP3x5_33_cyclic_compact.json")
+IBG2_ROOT = Path(os.environ.get("IBG2_ROOT", Path.home() / "work" / "ibg2"))
+COMP_DIR = IBG2_ROOT / "competition"
+SCHED_T2 = IBG2_ROOT / "schedules" / "T2_LP3x5_33_cyclic_compact.json"
 
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
