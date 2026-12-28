@@ -2,6 +2,50 @@
 
 Overview of the FTQC tools: [`../FTQC.md`](../FTQC.md).
 
+## Experimental Frontier CLI
+
+From the repository root, set `PYTHONPATH=tools` and run
+`python3 -m ftqc_decoders frontier INPUT.json [--arm fr_plain] [--precision BITS]`.
+For example, the input may be
+`{"columns": [[1, 1, "1/4"], [1, 0, "1/8"]], "detector_count": 1, "observable_count": 1, "syndrome": 1}`.
+Supply masks and counts as integers and exact priors as strings. Optional `--binary`, `--bp-binary` and `--transfer-binary` select native executables.
+Use `fr_exact` for an unpruned rational sweep on small inputs. The `fr_plain`
+arm scores residual checks separately. The `fr_guided_single` arm uses BP
+messages from outside each block. The `fr_guided` arm also uses a helper
+sector and can exit on a confident BP decision. It requires a verified split.
+A sweep encloses the joint mass of the retained paths under the indicated
+model. Pruning can remove the true winner. A settled interval only resolves
+the retained ranking. A BP exit carries no class-mass certificate. Arb
+escalation requires python-flint or a FLINT-enabled native binary. Native
+sum-product BP requires FLINT as well. `make -C tools/ftqc_decoders/accel frontier-test` discovers the
+Frontier battery; native test coverage requires `GFI_BINARY`, `GFI_BP`,
+`GFI_TRANSFER` and python-flint linked to the same FLINT version.
+
+The GFI surgery benchmark used 100,000 fresh shots on the 12-step gross
+X1 circuit at physical error probability 0.003. Single guidance failed
+584 times, full guidance 184 times and stock Relay 989 times. Full
+guidance took 11.765 seconds per shot versus 0.293 for stock Relay on
+the same host. The ratio from unrounded totals was 40.21, missing the
+target of parity. Frontier timing excludes construction. Relay timing
+includes batch process startup and I/O. These measurements at Frontier
+revision `baa4c35` are specific to this circuit, machine and configuration.
+The decoder accepts at most 64 observable bits. Avoid truncating wider
+logical labels, since that can hide errors.
+
+The initial sweep keeps at most 8192 states within 13 natural-log units
+of the best score. An empty result in both directions triggers a wider
+window of 22 and doubles the cap after truncation. The score uses
+integer log units of 2^-16. A key consists of the residual syndrome
+and accumulated logical label. Both directions combine by maximum
+for each label. A tie between lower bounds goes to the smaller label.
+Our choices for unresolved details include a deterministic block
+partition of at most four checks, ascending parent traversal and
+63-bit outward endpoints. Intervals for a model conditioned using BP
+refer only to that model. Consult `settled` before interpreting a
+prediction. The Python Arb backend changes the FLINT precision context,
+so use independent processes for parallel decoding.
+
+
 ## What it does
 
 `ftqc_decoders` measures what a decoder really corrects. A decoder that runs in polynomial time can fail on
@@ -848,7 +892,7 @@ Test modules and `__init__.py` files are not listed.
 | `proofreader` | `proofreader.py` (Python zero-float), `accel/proofreader.hpp` (C++17 zero-float), `accel/proofreader_cli.cpp` (C++17) | exact int64 | `sparse-v1` DEM + shots + cands | verified-proposal stage (default OFF) | presets: `off`, `bposd_default`, `relay_osd_fallback`, `arb_tel`, `v3_portfolio`, `wex_paper_d`, `sf_stage1`, `g2_learned` | PV1, PP1–PP3, PV2 |
 | `external:*` | `adapters/external_decoders.py`, `adapters/sinter_bridge.py` | external | `.dem` | external adapter | Tesseract, PyMatching, ldpc, Chromobius | baseline |
 | `orbit_cluster_enum` | `accel/orbit_cluster_enum.cpp` (C++17) | exact int (zero-float) | orbit spec | accelerator | cluster bounds | PP4 |
-| Not included | Guided Frontier, neural decoders (e.g. Hu et al., Bilgin et al. NNs) | — | — | external literature | studied in PV2 `READING_NOTES/` only; not shipped | — |
+| Not included | Neural decoders (e.g. Hu et al., Bilgin et al. NNs) | — | — | external literature | studied in PV2 `READING_NOTES/` only; not shipped | — |
 
 **Two Relay-BP Implementations:** `relay_bp.py` / `accel/relay_bp_exact.cpp` use exact integer fixed-point arithmetic (zero IEEE-754 floats), while `accel/hybrid_card_decoder.cpp` uses `float`/`double` message passing. Do not conflate them; PV2 measures both head-to-head (`relay` vs `relay_exact`).
 
