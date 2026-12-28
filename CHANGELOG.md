@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (Ranger)
+## Unreleased (Ranger and two-pass PX1)
+
+- Added the experimental native `dmem_relay_px1_two_pass` preset, sparse multiword input checks, opt-in per-shot timing and planted tests. Existing card wrappers need a rebuild and the new `px1_two_pass.hpp` header to select it.
 
 - Added the opt-in two-pass Ranger driver: a frozen PX1 trace trigger, guided Frontier proposals, projected correction validation, and cost or retained-mass arbitration. The driver requires a matching single-sector projection; unsupported PX1 backup decoding raises an error. It does not certify full-model optimality or a price card. The optional Frontier witness target requires FLINT 3.
 

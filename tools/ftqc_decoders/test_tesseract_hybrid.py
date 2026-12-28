@@ -539,7 +539,7 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
             (mdir / "hybrid_card_decoder.cpp").write_text(orig_hyb.replace(target, repl, 1), encoding="utf-8")
             mbin = mdir / "hyb"
             cp = subprocess.run(
-                ["g++", "-O2", "-ffp-contract=off", "-std=c++17", f"-I{mdir}", str(mdir / "hybrid_card_decoder.cpp"), "-o", str(mbin)],
+                ["g++", "-O2", "-ffp-contract=off", "-std=c++17", f"-I{mdir}", f"-I{ACCEL_DIR}", str(mdir / "hybrid_card_decoder.cpp"), "-o", str(mbin)],
                 capture_output=True, text=True,
             )
             if cp.returncode != 0:
@@ -637,7 +637,7 @@ def run_p9_mutation_audit(out_json: Path | None = None) -> dict:
                 (mdir / "hybrid_card_decoder.cpp").write_text(mut_src, encoding="utf-8")
                 (mdir / "tesseract_core.hpp").write_text(orig_hpp, encoding="utf-8")
                 mbin = mdir / "hyb"
-                cp = subprocess.run(["g++", "-O2", "-ffp-contract=off", "-std=c++17", str(mdir / "hybrid_card_decoder.cpp"), "-o", str(mbin)], capture_output=True, text=True)
+                cp = subprocess.run(["g++", "-O2", "-ffp-contract=off", "-std=c++17", f"-I{ACCEL_DIR}", str(mdir / "hybrid_card_decoder.cpp"), "-o", str(mbin)], capture_output=True, text=True)
                 if cp.returncode != 0:
                     killed, reason = True, "compile_fail"
                 else:
