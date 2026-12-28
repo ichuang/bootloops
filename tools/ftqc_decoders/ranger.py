@@ -155,7 +155,7 @@ def _base(syndromes, groups, hybrid, card):
     return zip(syndromes, labels, features, corrections, times)
 
 
-def run(syndromes, combinations, model, hybrid, card, factory, *, force=None, mode='cost'):
+def run(syndromes, combinations, model, hybrid, card, factory, *, force=None, mode='cost', record_paths=False):
     """Run one batch. factory builds a fresh witness-enabled guided Decoder."""
     _require(mode in ('cost', 'mass') and (force is None or type(force) is bool),
              'invalid Ranger options')
@@ -169,6 +169,10 @@ def run(syndromes, combinations, model, hybrid, card, factory, *, force=None, mo
         flag = trigger(features) if force is None else force
         row = dict(base_prediction=base, prediction=base, flag=flag, proposal=None,
                    accepted=False, invalid=False, unsettled=None, base_ns=elapsed)
+        if record_paths:
+            row['trigger_features'] = {key: features[key] for key in (
+                'class_cost_gap_min', 'minority_fraction_1000_max',
+                'legs_max', 'candidate_per_leg_1000')}
         if flag:
             ids = [] if corr == '-' else list(map(int, corr.split(',')))
             cost = projection.cost(ids, syn, base)
@@ -179,6 +183,12 @@ def run(syndromes, combinations, model, hybrid, card, factory, *, force=None, mo
             row.update(base_cost=cost, proposal=result['label'], stage=result['stage'],
                        unsettled=margin_flag(result))
             row.update(arbitrate(projection, syn, base, cost, result, order, combinations, mode))
+            if record_paths and not row['invalid']:
+                if result['stage'] != 'bp':
+                    row['top_lower'] = result['top'][0]['lower'] if result['top'] else None
+                    row['margin_lower'] = result['margin'][0] if result['top'] else None
+                row['base_indices'] = sorted(ids)
+                row['proposal_indices'] = sorted(order[i] for i in result['evidence']['witness']['columns'])
         row['ranger_ns'] = elapsed + (perf_counter_ns() - start)
         rows.append(row)
     return rows
