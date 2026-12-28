@@ -4,14 +4,16 @@ from __future__ import annotations
 import json
 import sys
 from fractions import Fraction
+import os
 from pathlib import Path
 
 import numpy as np
 import pytest
 import stim
 
-sys.path.insert(0, "/home/ike/work/ibg2/competition")
-sys.path.insert(0, "/home/ike/work/ibg2/scripts")
+IBG2_ROOT = Path(os.environ.get("IBG2_ROOT", Path.home() / "work" / "ibg2"))
+sys.path.insert(0, str(IBG2_ROOT / "competition"))
+sys.path.insert(0, str(IBG2_ROOT / "scripts"))
 
 from verify_card import load_contract
 from verifier.card_parser import parse_card_circuit
