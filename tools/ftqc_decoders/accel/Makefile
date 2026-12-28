@@ -7,12 +7,12 @@ orbit_cluster_enum: orbit_cluster_enum.cpp
 	$(CXX) $(CXXFLAGS) -o $@ $<
 
 clean:
-	rm -f orbit_cluster_enum relay_bp_exact hybrid_card_decoder tesseract_core_cli proofreader_cli frontier_exact frontier_bp frontier_arb frontier_transfer
+	rm -f orbit_cluster_enum relay_bp_exact hybrid_card_decoder tesseract_core_cli proofreader_cli frontier_exact frontier_bp frontier_arb frontier_transfer frontier_witness
 
 relay_bp_exact: relay_bp_exact.cpp proofreader.hpp
 	$(CXX) -O3 -ffp-contract=off -std=c++17 -Wall -Wextra -o $@ relay_bp_exact.cpp
 
-hybrid_card_decoder: hybrid_card_decoder.cpp tesseract_core.hpp proofreader.hpp
+hybrid_card_decoder: hybrid_card_decoder.cpp tesseract_core.hpp proofreader.hpp px1_two_pass.hpp
 	$(CXX) -O2 -ffp-contract=off -std=c++17 -pthread -Wall -Wextra -o $@ hybrid_card_decoder.cpp
 
 tesseract_core_cli: tesseract_core_cli.cpp tesseract_core.hpp
@@ -50,3 +50,7 @@ frontier-test:
 frontier_transfer: frontier_transfer.cpp
 	@$(PKG_CONFIG) --atleast-version=3 flint || { echo "FLINT 3 required" >&2; exit 2; }
 	$(CXX) $(CXXFLAGS) $$($(PKG_CONFIG) --cflags flint) -o $@ $< $$($(PKG_CONFIG) --libs flint)
+
+frontier_witness: frontier_exact.cpp frontier_mass.hpp frontier_suffix.hpp frontier_plain.hpp
+	@$(PKG_CONFIG) --atleast-version=3 flint || { echo "FLINT 3 not found via pkg-config" >&2; exit 2; }
+	$(CXX) $(CXXFLAGS) -DGFI_ARB -DRG1_WITNESS $$($(PKG_CONFIG) --cflags flint) -o $@ frontier_exact.cpp $$($(PKG_CONFIG) --libs flint)

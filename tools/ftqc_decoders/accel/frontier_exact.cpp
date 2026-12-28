@@ -6,12 +6,25 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
+#include <memory>
+#include <fstream>
+#include <cstdlib>
+#include <limits>
+#include <filesystem>
+#include <sstream>
+#include <fcntl.h>
+#include <unistd.h>
 
 using gfi::cpp_int;
 using Key = std::pair<cpp_int, cpp_int>;
 using Table = std::map<cpp_int, cpp_int>;
 struct Column { cpp_int h, label, n, d, close; std::map<cpp_int, Table> updates; };
 struct Value {
+#ifdef RG1_WITNESS
+    bool witness_valid = false;
+    int64_t witness_cost = 0;
+    std::shared_ptr<const std::vector<unsigned>> witness;
+#endif
     cpp_int estimate = 0;
     gfi::Mass mass;
 #ifdef GFI_ARB
@@ -148,6 +161,30 @@ static void add(Value& a, const Value& b, bool ball) {
 #include "frontier_plain.hpp"
 static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window, unsigned precision, unsigned mode) {
     bool guided = mode != 0;
+#ifdef RG1_WITNESS
+    const char *cost_path = std::getenv("RG1_WITNESS_COSTS");
+    const char *out_path = std::getenv("RG1_WITNESS_OUT");
+    if (!!cost_path != !!out_path) throw std::runtime_error("witness needs both side-file paths");
+    bool witness_mode = cost_path != nullptr;
+    std::vector<int64_t> witness_costs;
+    if (witness_mode) {
+        if (!guided || !*cost_path || !*out_path) throw std::runtime_error("witness requires guided mode and nonempty paths");
+        std::error_code ec;
+        if (std::string(cost_path) == out_path || std::filesystem::equivalent(cost_path, out_path, ec))
+            throw std::runtime_error("witness input and output must differ");
+        std::ifstream input(cost_path);
+        if (!input) throw std::runtime_error("cannot open witness costs");
+        std::string tok;
+        while (input >> tok) {
+            if (witness_costs.size() >= n || tok.size() > 20) throw std::runtime_error("invalid witness cost count or token");
+            cpp_int v = integer(tok, false);
+            if (v < std::numeric_limits<int64_t>::min() || v > std::numeric_limits<int64_t>::max())
+                throw std::runtime_error("witness cost out of range");
+            witness_costs.push_back(v.convert_to<int64_t>());
+        }
+        if (!input.eof() || witness_costs.size() != n) throw std::runtime_error("invalid witness cost file");
+    }
+#endif
 #ifndef GFI_ARB
     if (precision) throw std::runtime_error("Arb support not compiled");
 #else
@@ -203,7 +240,14 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
     for (auto it = columns.rbegin(); it != columns.rend(); ++it) { it->close = it->h & ~seen; seen |= it->h; }
     if (!guided && !ball && try_plain_fast(columns, syndrome, cap, window)) return;
     std::map<Key, Value> states;
-    if ((syndrome & ~seen) == 0) states.emplace(Key{syndrome,0}, weight(1,1,ball));
+    if ((syndrome & ~seen) == 0) {
+        Value initial = weight(1,1,ball);
+#ifdef RG1_WITNESS
+        initial.witness_valid = witness_mode;
+        if (witness_mode) initial.witness = std::make_shared<const std::vector<unsigned>>();
+#endif
+        states.emplace(Key{syndrome,0}, std::move(initial));
+    }
     std::map<cpp_int, Table> active;
     std::uint64_t transitions = 0, peak = 0, total = 0, processed = 0;
     bool truncated = false;
@@ -245,9 +289,33 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
                 if (!supported) continue;
                 Value child = multiply(parent.second, weights[bit], ball);
                 child.estimate = score;
+#ifdef RG1_WITNESS
+                if (witness_mode) {
+                    if (!parent.second.witness_valid) throw std::logic_error("missing parent witness");
+                    child.witness_valid = true;
+                    child.witness_cost = parent.second.witness_cost;
+                    child.witness = parent.second.witness;
+                    if (bit) {
+                        int64_t sum;
+                        if (__builtin_add_overflow(child.witness_cost, witness_costs[processed], &sum))
+                            throw std::runtime_error("witness cost overflow");
+                        child.witness_cost = sum;
+                        if (child.witness->size() >= 16384) throw std::runtime_error("witness path exceeds 16384 selected columns");
+                        auto next = std::make_shared<std::vector<unsigned>>(*child.witness);
+                        next->push_back(static_cast<unsigned>(processed));
+                        child.witness = std::move(next);
+                    }
+                }
+#endif
                 auto pos = children.try_emplace(std::move(key),std::move(child));
                 if (!pos.second) {
                     if (pos.first->second.estimate != score) throw std::logic_error("inconsistent score");
+#ifdef RG1_WITNESS
+                    if (witness_mode && child.witness_cost < pos.first->second.witness_cost) {
+                        pos.first->second.witness_cost = child.witness_cost;
+                        pos.first->second.witness = child.witness;
+                    }
+#endif
                     add(pos.first->second, child, ball);
                 }
             }
@@ -294,10 +362,42 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
 #endif
     }
     std::cout << '\n';
+#ifdef RG1_WITNESS
+    if (witness_mode) {
+        std::ostringstream out;
+        out << "RG1W 1 " << labels.size() << '\n';
+        for (const auto& item : labels) {
+            if (!item.second.witness_valid) throw std::logic_error("missing final witness");
+            const auto& path = *item.second.witness;
+            out << item.first << ' ' << item.second.witness_cost << ' ' << path.size();
+            for (auto i : path) out << ' ' << i;
+            out << '\n';
+        }
+        if (!out) throw std::runtime_error("witness formatting failed");
+        std::string data = out.str();
+        int fd = ::open(out_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0) throw std::runtime_error("cannot exclusively create witness output");
+        size_t written = 0;
+        while (written < data.size()) {
+            ssize_t count = ::write(fd, data.data() + written, data.size() - written);
+            if (count <= 0) { ::close(fd); throw std::runtime_error("witness output failed"); }
+            written += static_cast<size_t>(count);
+        }
+        if (::close(fd) != 0) throw std::runtime_error("witness output close failed");
+    }
+#endif
 }
 int main() {
     try {
+        #ifdef RG1_WITNESS
+        unsigned cases = 0;
+        #endif
         while (std::cin >> std::ws && std::cin.peek() != std::char_traits<char>::eof()) {
+#ifdef RG1_WITNESS
+            if ((std::getenv("RG1_WITNESS_COSTS") || std::getenv("RG1_WITNESS_OUT")) && cases)
+                throw std::runtime_error("witness mode supports one case per process");
+            ++cases;
+#endif
             unsigned n = size_limit(integer(token(7)), 1U << 20);
             cpp_int syndrome = readint(); if (!fits(syndrome,65536)) throw std::runtime_error("invalid syndrome");
             unsigned cap = size_limit(readint(), 16384), window = size_limit(readint(), 0xffffffffU), precision = size_limit(readint(), 4096), guided = size_limit(readint(),2);

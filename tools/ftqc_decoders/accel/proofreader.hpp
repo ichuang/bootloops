@@ -743,6 +743,7 @@ struct ProofreadConfig {
     bool prop_tel = false;
     bool prop_relay = false;
     bool prop_relay_serial = false;
+    bool prop_frontier_external = false;
     int arb_relay_n_legs = 1201;
     int arb_relay_s_stop = 40;
     int arb_relay_bp_iters = 60;
@@ -831,6 +832,12 @@ struct ProofreadConfig {
                     else if (tok == "tel") c.prop_tel = true;
                     else if (tok == "relay") c.prop_relay = true;
                     else if (tok == "relay_serial") c.prop_relay_serial = true;
+                    else if (tok == "frontier") {
+                        const char *trace = std::getenv("UHR_RANGER_TRACE");
+                        if (c.enable || !trace || std::string(trace) != "1")
+                            throw std::runtime_error("frontier is an external two-pass Ranger proposer only");
+                        c.prop_frontier_external = true;
+                    }
                     else throw std::runtime_error("Unknown proposer in UHR_PROOFREAD_PROPOSERS: " + tok);
                 }
                 if (comma == std::string::npos) break;
