@@ -1,6 +1,9 @@
 """Wire format for the integer Frontier sweep accelerator."""
 from dataclasses import dataclass
 import subprocess
+import os
+import tempfile
+from pathlib import Path
 from .frontier import _schedule, _bits
 from .frontier_numeric import Mass
 
@@ -68,10 +71,44 @@ def parse(line, precision):
                       columns=columns, truncated=bool(truncated))
 
 
-def native(binary, columns, syndrome, order, tables, *, cap=8192, window=13, precision=None):
+def native(binary, columns, syndrome, order, tables, *, cap=8192, window=13, precision=None, witness_costs=None):
     payload = encode(columns, syndrome, order, tables, cap=cap, window=window, precision=precision)
-    result = subprocess.run([binary], input=payload, text=True, check=True, capture_output=True)
-    return parse(result.stdout, precision)
+    if witness_costs is None:
+        result = subprocess.run([binary], input=payload, text=True, check=True, capture_output=True)
+        return parse(result.stdout, precision)
+    if len(witness_costs) != len(columns) or any(type(x) is not int or not -(1 << 63) <= x < (1 << 63) for x in witness_costs):
+        raise ValueError("invalid witness costs")
+    if not tables.guided:
+        raise ValueError("witness requires guided sweep")
+    with tempfile.TemporaryDirectory(prefix="frontier-witness-") as directory:
+        costs, output = Path(directory)/"costs", Path(directory)/"witness"
+        costs.write_text(" ".join(str(witness_costs[j]) for j in order) + "\n")
+        env = os.environ.copy()
+        env.update(RG1_WITNESS_COSTS=str(costs), RG1_WITNESS_OUT=str(output))
+        result = subprocess.run([binary], input=payload, text=True, check=True, capture_output=True, env=env)
+        if not output.is_file():
+            raise RuntimeError("native binary lacks witness support")
+        lines = output.read_text().splitlines()
+    rows, stats = parse(result.stdout, precision)
+    if not lines or lines[0] != f"RG1W 1 {len(rows)}" or len(lines) != len(rows) + 1:
+        raise ValueError("invalid witness header")
+    paths = {}
+    for line in lines[1:]:
+        values = list(map(int, line.split()))
+        if len(values) < 3:
+            raise ValueError("invalid witness row")
+        label, cost, count = values[:3]
+        positions = values[3:]
+        if label not in rows or label in paths or count != len(positions) or positions != sorted(set(positions)) or any(not 0 <= i < len(order) for i in positions):
+            raise ValueError("invalid witness path")
+        path = [order[i] for i in positions]
+        if sum(witness_costs[i] for i in path) != cost:
+            raise ValueError("invalid witness cost")
+        paths[label] = path
+    if set(paths) != set(rows):
+        raise ValueError("incomplete witnesses")
+    stats["_witness"] = paths
+    return rows, stats
 
 
 def native_bp(binary, columns, priors, syndrome, iterations, *, algorithm="sp", damping=(1, 1)):

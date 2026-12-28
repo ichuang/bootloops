@@ -104,7 +104,7 @@ def _overlap(pair):
 
 
 def search(columns, syndrome, *, guided=False, blocks=None, offset=0, cap=8192,
-           window=13, precision=None, escalate=True, engine=bp, runner=sweep, attempts=2, static_cache=None, audit=False, retain=False):
+           window=13, precision=None, escalate=True, engine=bp, runner=sweep, attempts=2, static_cache=None, audit=False, retain=False, evidence=None):
     """Search a single model. The caller handles fallback to original priors."""
     _validate(columns)
     if type(syndrome) is not int or syndrome < 0 or syndrome.bit_length() > 65536:
@@ -125,8 +125,16 @@ def search(columns, syndrome, *, guided=False, blocks=None, offset=0, cap=8192,
     history = []
     for attempt in range(attempts):
         while True:
-            pair = [runner(columns, syndrome, order, table, cap=cap, window=window,
-                          precision=(precision or 64) if audit else precision) for order, table in zip(orders, tables)]
+            if evidence is not None:
+                if not guided or not isinstance(runner, partial) or runner.func is not native:
+                    raise ValueError("evidence requires guided native sweep")
+                pair = [runner(columns, syndrome, order, table, cap=cap, window=window,
+                               precision=(precision or 64) if audit else precision,
+                               witness_costs=evidence['deltas']) for order, table in zip(orders, tables)]
+                paths = [stats.pop('_witness') for _, stats in pair]
+            else:
+                pair = [runner(columns, syndrome, order, table, cap=cap, window=window,
+                               precision=(precision or 64) if audit else precision) for order, table in zip(orders, tables)]
             result = _merge([row for row, _ in pair], precision, offset)
             history.append(dict(window=window, cap=cap, precision=precision,
                                 directions=[stats for _, stats in pair]))
@@ -134,6 +142,25 @@ def search(columns, syndrome, *, guided=False, blocks=None, offset=0, cap=8192,
                 history[-1]["overlap_checks"] = _overlap(pair)
             if retain:
                 result["retained"] = sorted({k ^ offset for rows, _ in pair for k in rows})
+            if evidence is not None:
+                from .frontier_evidence import interval, witness
+                mass_maps = [interval(rows, precision, offset) for rows, _ in pair]
+                labels = sorted(set().union(*(set(m) for m in mass_maps)))
+                masses = {str(k): [m.get(k) for m in mass_maps] for k in labels}
+                candidates = []
+                raw = result['label']
+                if raw is not None:
+                    for direction, path_map in enumerate(paths):
+                        if (raw ^ offset) not in path_map:
+                            continue
+                        transformed = set(path_map[raw ^ offset]) ^ set(evidence['complement'])
+                        candidate = witness(evidence['original'], evidence['syndrome'], evidence['weights'],
+                                            raw, sorted(transformed), f'sweep_{direction}')
+                        candidates.append(candidate)
+                if raw is not None and not candidates:
+                    raise ValueError('winning class has no retained witness')
+                result['evidence'] = {'witness': min(candidates, key=lambda x: (x['cost'], x['columns'])) if candidates else None,
+                                      'masses': masses}
             if result["label"] is None or result["settled"] or not escalate or precision == 4096:
                 break
             precision = 64 if precision is None else min(4096, 2 * precision)
@@ -203,11 +230,13 @@ class Decoder:
             raise ValueError("verified split has no observable sector")
         self.models = models
 
-    def decode(self, syndrome, arm="fr_plain", precision=None, *, audit=False, retain=False):
+    def decode(self, syndrome, arm="fr_plain", precision=None, *, audit=False, retain=False, evidence=None):
         from .frontier import exact
         from .frontier_sectors import stage1, stage2
         if type(syndrome) is not int or syndrome < 0 or syndrome.bit_length() > self.m:
             raise ValueError("invalid syndrome")
+        if evidence is not None and (arm != "fr_guided" or not isinstance(evidence, dict) or set(evidence) != {"weights"}):
+            raise ValueError("evidence requires fr_guided and static weights")
         if arm == "fr_exact":
             masses = exact(self.columns, syndrome)
             ranked = sorted(masses, key=lambda k: (-masses[k], k))
@@ -219,18 +248,40 @@ class Decoder:
             self._prepare()
         if arm == "fr_guided" and self.linked is None:
             raise ValueError("full guidance needs a verified two-sector split")
+        if evidence is not None and (len(self.models) != 1 or self.models[0][0] is None):
+            raise ValueError("evidence requires one observable sector")
         results = []
         for i, original, indices, blocks in self.models:
+            if evidence is not None:
+                weights = evidence['weights']
+                if not isinstance(weights, (list, tuple)) or len(weights) != len(original) or any(type(w) is not int or not 0 < w < (1 << 63) for w in weights):
+                    raise ValueError("invalid static weights")
+                original_syn = _project(syndrome, indices)
             options = dict(guided=arm != "fr_plain", blocks=blocks, runner=self.runner,
                            engine=self.engine, precision=precision, static_cache=self.static_cache, audit=audit, retain=retain)
             if arm == "fr_guided":
                 gate = stage1(self.linked, syndrome, target=i, engine=self.engine, exchange=self.exchange)
                 if gate["accepted"]:
-                    results.append(dict(stage="bp", model="conditioned", label=gate["label"],
-                                        settled=None, top=[], margin=None, history=[]))
+                    bp_result = dict(stage="bp", model="conditioned", label=gate["label"],
+                                     settled=None, top=[], margin=None, history=[])
+                    if evidence is not None:
+                        from .frontier_evidence import witness
+                        chosen = [j for j, bit in enumerate(gate['target']['decisions']) if bit]
+                        bp_result['evidence'] = {'witness': witness(original, original_syn, weights, gate['label'], chosen, 'bp'), 'masses': None}
+                    results.append(bp_result)
                     continue
                 updated = stage2(self.linked, syndrome, target=i, engine=self.engine, exchange=self.exchange)
                 cols = _local_model(updated, updated["priors"])
+                if evidence is not None:
+                    source = self.linked['sectors'][1-i]
+                    target = self.linked['sectors'][i]
+                    priors = self.exchange(source, target, self.linked['priors'], updated['helper']['posterior'])
+                    if len(priors) != len(cols) or any((1-p if p > Fraction(1, 2) else p) != q for p, q in zip(priors, updated['priors'])):
+                        raise ValueError('conditioned priors changed during evidence reconstruction')
+                    complement = [j for j, p in enumerate(priors) if p > Fraction(1, 2)]
+                    complement_set = set(complement)
+                    options['evidence'] = dict(weights=weights, original=original, syndrome=original_syn,
+                                               complement=complement, deltas=[-w if j in complement_set else w for j, w in enumerate(weights)])
                 result = search(cols, _project(updated["syndrome"], indices),
                                 offset=updated["label_offset"], **options)
                 result["model"] = "conditioned"
@@ -242,6 +293,11 @@ class Decoder:
             else:
                 prior_history = []
             cols, s, offset = _complement(original, _project(syndrome, indices))
+            if evidence is not None:
+                complement = [j for j, (_, _, p) in enumerate(original) if p > Fraction(1, 2)]
+                complement_set = set(complement)
+                options['evidence'] = dict(weights=weights, original=original, syndrome=original_syn,
+                                           complement=complement, deltas=[-w if j in complement_set else w for j, w in enumerate(weights)])
             result = search(cols, s, offset=offset, **options)
             result["history"] = prior_history + result["history"]
             result["model"] = "original"
