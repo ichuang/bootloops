@@ -78,7 +78,9 @@ circuits and running the first two batteries above does not.
 
 ## Modules
 
-The package has no modules of its own. The modules are listed in the subpackage guides:
+- `noise_profiles.py` defines named rational noise profiles shared by the card builders.
+
+The subpackage guides list the remaining modules.
 
 - [`uhr`](uhr/GUIDE.md#modules): code list, circuits, schedules, surgery, witness search, confidence bounds, export, decoders.
 - [`priced`](priced/GUIDE.md#modules): surface, gross-code and factory cards, program lifting, placement, rescheduling, what-if prices.
