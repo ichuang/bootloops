@@ -1859,6 +1859,8 @@ struct SolverWorkspace {
     int last_max_cl0 = 0;
     int64_t last_stage_id = 0;
     bool track_features = false;
+    bool ranger_trace = false;
+    const uint64_t *rg_obs = nullptr;
     bool is_s0_leg = false;
     bool feat_s0_valid = false;
     bool feat_s1_conv = false;
@@ -2583,6 +2585,11 @@ inline bool solve_component_telescope(
                     int64_t lc = 0;
                     for (int v : wb.active_vars) { wb.feat_leg_votes[v] += 1; lc += sp.w_int[v]; }
                     wb.feat_leg_costs.push_back(lc);
+                    if (wb.ranger_trace) {
+                        uint64_t cls = 0;
+                        for (int v : wb.active_vars) cls ^= wb.rg_obs[sp.global_mechs[v]];
+                        std::cerr << "RG valid " << wb.is_s0_leg << " " << lc << " " << cls << '\n';
+                    }
                     wb.feat_stage_id = wb.is_s0_leg ? 2 : 3;
                 }
                 if (!best_valid || c_cost < best_cost) {
@@ -2705,6 +2712,11 @@ inline bool solve_component_telescope(
                     int64_t lc = 0;
                     for (int v : wb.active_vars) { wb.feat_leg_votes[v] += 1; lc += sp.w_int[v]; }
                     wb.feat_leg_costs.push_back(lc);
+                    if (wb.ranger_trace) {
+                        uint64_t cls = 0;
+                        for (int v : wb.active_vars) cls ^= wb.rg_obs[sp.global_mechs[v]];
+                        std::cerr << "RG valid " << wb.is_s0_leg << " " << lc << " " << cls << '\n';
+                    }
                     wb.feat_stage_id = wb.is_s0_leg ? 2 : 3;
                 }
                 if (!best_valid || c_cost < best_cost) {
@@ -2817,6 +2829,11 @@ inline bool solve_component_telescope(
                     int64_t lc = 0;
                     for (int v : wb.active_vars) { wb.feat_leg_votes[v] += 1; lc += sp.w_int[v]; }
                     wb.feat_leg_costs.push_back(lc);
+                    if (wb.ranger_trace) {
+                        uint64_t cls = 0;
+                        for (int v : wb.active_vars) cls ^= wb.rg_obs[sp.global_mechs[v]];
+                        std::cerr << "RG valid " << wb.is_s0_leg << " " << lc << " " << cls << '\n';
+                    }
                     wb.feat_stage_id = wb.is_s0_leg ? 2 : 3;
                 }
                 if (!best_valid || c_cost < best_cost) {
@@ -4347,7 +4364,15 @@ int main(int argc, char **argv) {
             prop_pool = std::make_unique<ProposerWorkerPool>(extra_prop_kinds.size());
         }
         SolverWorkspace wb;
-        wb.track_features = pr_cfg.enable;
+        const char *ranger_env = std::getenv("UHR_RANGER_TRACE");
+        const bool ranger_trace = ranger_env && std::string(ranger_env) == "1";
+        if (ranger_env && *ranger_env && std::string(ranger_env) != "0" && !ranger_trace)
+            throw std::runtime_error("UHR_RANGER_TRACE must be 0 or 1");
+        if (ranger_trace && (pr_cfg.enable || now != 1 || !std::getenv("UHR_TELE_PRESET") ||
+                std::string(std::getenv("UHR_TELE_PRESET")) != "dmem_relay_px1"))
+            throw std::runtime_error("Ranger trace requires PX1, Proofreader off, and one observable word");
+        wb.ranger_trace = ranger_trace;
+        wb.track_features = pr_cfg.enable || ranger_trace;
         wb.syn_mask.assign(use_mwpm ? 0 : active_dem->n_dets, 0);
         std::vector<uint8_t> unproj_syn_mask(has_unproj_backup ? filtered.n_dets : 0, 0);
         std::vector<uint64_t> unproj_obs(now, 0ULL);
@@ -4364,6 +4389,18 @@ int main(int argc, char **argv) {
             }
             if (line.empty()) continue;
             ++wb.stat_shots;
+            struct RangerShotTimer {
+                bool enabled;
+                uint64_t shot;
+                std::chrono::steady_clock::time_point start;
+                ~RangerShotTimer() {
+                    if (enabled) std::cerr << "RG elapsed_ns " << shot << " "
+                        << std::chrono::duration_cast<std::chrono::nanoseconds>(
+                               std::chrono::steady_clock::now() - start).count() << '\n';
+                }
+            } ranger_timer{ranger_trace, wb.stat_shots, ranger_trace
+                ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}};
+            if (ranger_trace) std::cerr << "RG shot " << wb.stat_shots << '\n';
             bool shot_has_plant = false;
             std::vector<int> shot_plant_gm;
             if (plant_in.is_open()) {
@@ -4388,7 +4425,7 @@ int main(int argc, char **argv) {
             std::vector<int> shot_final_gm, shot_tel_gm, shot_base_gm;
             parse_syndrome_line(line, n_det, syn_dets);
             if (syn_dets.empty()) {
-                ++wb.stat_empty;
+                ++wb.stat_empty; if (ranger_trace) std::cerr << "RG empty\n";
                 if (dump_corr_log.is_open()) dump_corr_log << "-\n";
                 if (dump_tel_log.is_open()) dump_tel_log << "-\n";
                 if (dump_base_log.is_open()) dump_base_log << "-\n";
@@ -4399,7 +4436,7 @@ int main(int argc, char **argv) {
             uint64_t h64 = hash_ints(syn_dets.data(), syn_dets.size());
             int hit = raw_ms.find_mech(syn_dets.data(), syn_dets.size(), h64);
             if (hit >= 0) {
-                ++wb.stat_w1_hits;
+                ++wb.stat_w1_hits; if (ranger_trace) std::cerr << "RG w1_hits\n";
                 if (dump_corr_log.is_open()) dump_corr_log << hit << '\n';
                 if (dump_tel_log.is_open()) dump_tel_log << hit << '\n';
                 if (dump_base_log.is_open()) dump_base_log << hit << '\n';
@@ -4472,7 +4509,15 @@ int main(int argc, char **argv) {
                         }
                         prop_pool->dispatch(reqs);
                     }
+                    if (ranger_trace) {
+                        wb.rg_obs = active_dem->obs_words.data();
+                        std::cerr << "RG component primary " << ci << '\n';
+                    }
                     bool solved = solve_component_telescope(sp, wb.local_syn, opts, wb);
+                    if (ranger_trace) std::cerr << "RG result " << solved << " " << wb.last_bp_conv << " "
+                        << wb.last_legs_used << " " << wb.feat_stage_id << " " << wb.last_s2_used << " "
+                        << wb.last_s2c_fired << " " << wb.feat_leg_costs.size() << " "
+                        << wb.feat_min_unsat << " " << wb.last_max_cl << '\n';
                     if (use_pool_here) prop_pool->wait(conc_props);
                     if (pr_cfg.enable && ci < pr_arb_dems.size()) {
                         run_proofreader_stage(
@@ -4502,7 +4547,7 @@ int main(int argc, char **argv) {
                         } else {
                             fire_win = (!wb.last_bp_conv || wb.last_s2_used || wb.last_s2c_fired);
                         }
-                        if (fire_win) {
+                        if (fire_win) { if (ranger_trace) std::cerr << "RG window\n";
                             run_windowed_tesseract_stage(sp, *active_dem, n_obs, now, wb.local_syn, opts, wb);
                         }
                     }
@@ -4511,7 +4556,7 @@ int main(int argc, char **argv) {
                     if (!has_unproj_backup && opts.hybrid_enable && sp.n_c <= opts.hybrid_max_comp_dets &&
                         (opts.hybrid_force_all || (!wb.last_bp_conv && (wb.last_s2c_fired || !solved)))) {
                         auto t_hy0 = opts.stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
-                        ++wb.stat_hy_ts;
+                        ++wb.stat_hy_ts; if (ranger_trace) std::cerr << "RG direct\n";
                         double tel_cost = solved ? exact_cost_of(sp, wb.best_e) : bootloops_tesseract::INF_COST;
                         std::vector<int> lit_dets;
                         lit_dets.reserve(64);
@@ -4585,7 +4630,15 @@ int main(int argc, char **argv) {
                             if (b) sp_any = true;
                         }
                         if (!sp_any) continue;
-                        bool usolved = solve_component_telescope(usp, wb.local_syn, up_opts, wb);
+                        if (ranger_trace) {
+                        wb.rg_obs = filtered.obs_words.data();
+                        std::cerr << "RG component backup " << ci << '\n';
+                    }
+                    bool usolved = solve_component_telescope(usp, wb.local_syn, up_opts, wb);
+                    if (ranger_trace) std::cerr << "RG result " << usolved << " " << wb.last_bp_conv << " "
+                        << wb.last_legs_used << " " << wb.feat_stage_id << " " << wb.last_s2_used << " "
+                        << wb.last_s2c_fired << " " << wb.feat_leg_costs.size() << " "
+                        << wb.feat_min_unsat << " " << wb.last_max_cl << '\n';
                         comp_solved[ci] = usolved ? 1 : 0;
                         int comp_mcl = opts.hybrid_mcl_unproj_only ? wb.last_max_cl : std::max(proj_max_cl, wb.last_max_cl);
                         bool mcl_gate = (!opts.hybrid_mcl_only_nonconv || proj_any_nonconv);
@@ -4631,7 +4684,7 @@ int main(int argc, char **argv) {
                             bool run_ts_here = (usp.n_c <= opts.hybrid_max_comp_dets) &&
                                                (opts.hybrid_force_all || comp_nonconv[ci] || disagreed || proj_any_s2c);
                             if (run_ts_here) {
-                                ++wb.stat_hy_ts;
+                                ++wb.stat_hy_ts; if (ranger_trace) std::cerr << "RG direct\n";
                                 try {
                                     auto &tc = get_or_init_ts(ci);
                                     auto res = tc.decode(lit_dets, comp_cost[ci]);
@@ -4695,7 +4748,7 @@ int main(int argc, char **argv) {
                                         tc.config.num_det_orders = std::min(tc.detector_orders.size(),
                                                                             static_cast<size_t>(std::max(1, p2_ord)));
                                         tc.config.beam_climbing = opts.hybrid_p2_beam_climbing;
-                                        ++wb.stat_hy_ts_p2;
+                                        ++wb.stat_hy_ts_p2; if (ranger_trace) std::cerr << "RG widening\n";
                                         auto res2 = tc.decode(lit_dets, comp_cost[ci]);
                                         if (opts.hybrid_log_stage3) {
                                             std::cerr << "HY_S3_P2 shot=" << wb.stat_shots

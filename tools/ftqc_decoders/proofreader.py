@@ -482,6 +482,12 @@ SUPPORTED_ARMS: Tuple[str, ...] = (
 
 PROOFREAD_PRESETS: Dict[str, Dict[str, str]] = {
     "off": {"UHR_PROOFREAD_ENABLE": "0"},
+    "ranger": {
+        "UHR_TELE_PRESET": "dmem_relay_px1",
+        "UHR_PROOFREAD_ENABLE": "0",
+        "UHR_PROOFREAD_PROPOSERS": "frontier",
+        "UHR_RANGER_TRACE": "1",
+    },
     "bposd_default": {
         "UHR_PROOFREAD_ENABLE": "1",
         "UHR_PROOFREAD_ARM": "BPOSD",
