@@ -1029,6 +1029,16 @@ def leg_frontier() -> str:
     return "exact and guided class sums"
 
 
+def leg_ranger() -> str:
+    from ftqc_decoders.ranger import Projection, arbitrate
+    model = Projection(dict(detectors=[0], mechanisms=[[5, [0], 0], [3, [0], 1]]))
+    proposal = dict(label=1, evidence=dict(witness=dict(label=1, columns=[1], cost=3)))
+    row = arbitrate(model, 1, 0, model.cost([0], 1, 0), proposal, [0, 1], [[0]], "cost")
+    assert row["accepted"] and row["prediction"] == 1
+    assert not arbitrate(model, 1, 0, 3, proposal, [0, 1], [[0]], "cost")["accepted"]
+    return "strict projected correction arbitration"
+
+
 def run_all(argv: list[str] | None = None) -> int:
     args = argv if argv is not None else sys.argv[1:]
     if "--quick" in args:
@@ -1055,6 +1065,7 @@ def run_all(argv: list[str] | None = None) -> int:
         ("M1_M4_mutant_kills", leg_m1_m4_mutant_kills),
         ("L14_bernoulli_5rate_peierls", leg_l14_bernoulli_5rate_peierls),
         ("L16_frontier", leg_frontier),
+        ("L17_ranger", leg_ranger),
         ("L15_def003_006_008_regression", leg_l15_def003_006_008_regression),
     ]
 
