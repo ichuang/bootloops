@@ -24,8 +24,8 @@ def linked(a=A, b=B, label=LABEL):
     # Two independent zero-label copies give 7/32 > 5/24. Keeping just one
     # copy, dropping the syndrome offset, or dropping the label offset can
     # therefore change a prediction.
-    return card([[1/16, a, label], [1/8, a, 0], [1/8, a, 0],
-                 [1/16, b, 0], [1/4, a+b, label]], label.bit_length())
+    return card([['0.0625', a, label], ['0.125', a, 0], ['0.125', a, 0],
+                 ['0.0625', b, 0], ['0.25', a+b, label]], label.bit_length())
 
 
 def mask(ds):
@@ -99,7 +99,7 @@ class TwoPassTests(unittest.TestCase):
 
     def test_exact_half_and_complemented_helper(self):
         # The only possible parity for each pure group is its own syndrome.
-        model = card([[0.5,A,LABEL],[0.75,B,0]])
+        model = card([['0.5',A,LABEL],['0.75',B,0]])
         shots = [0, mask(A), mask(B), mask(A+B)]
         values, rows = self.decode(model,shots)
         self.assertEqual(values,[0,LABEL,0,LABEL])
@@ -107,20 +107,20 @@ class TwoPassTests(unittest.TestCase):
         self.assertTrue(all(r['half'] == r['helper_complemented'] == 1 for r in rows))
         # A shared p=1/2 mechanism requires a product excluding its zero factor.
         # Its probability conditioned on odd/even helper parity is 3/4 or 1/4.
-        model = card([[0,A,LABEL],[0.25,A,0],[0.25,B,0],[0.5,A+B,LABEL]])
+        model = card([[0,A,LABEL],['0.25',A,0],['0.25',B,0],['0.5',A+B,LABEL]])
         values, rows = self.decode(model,shots)
         self.assertEqual(values,[0,0,LABEL,LABEL])
         self.assertEqual([r['complemented'] for r in rows],[0,0,1,1])
         self.assertTrue(all(r['helper_half'] == 1 for r in rows))
 
     def test_invalid_layouts_and_correction_fallback(self):
-        for rows in ([[0.1,A,LABEL],[0.1,B,1]],
-                     [[0.1,A,LABEL],[0.1,B,0],[0.1,A+B,1]]):
+        for rows in ([['0.1',A,LABEL],['0.1',B,1]],
+                     [['0.1',A,LABEL],['0.1',B,0],['0.1',A+B,1]]):
             result = self.invoke(card(rows), [0])
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('two-pass', result.stderr)
             self.assertFalse(result.stdout)
-        model = card([[0.125,A,LABEL],[0,B,0]])
+        model = card([['0.125',A,LABEL],[0,B,0]])
         # A single A detector cannot be corrected by the A triple. The B
         # triple is structurally present but has zero probability.
         shots = [1, mask(B), mask(A+B)]
@@ -145,7 +145,7 @@ class TwoPassTests(unittest.TestCase):
         # Detector 1 has no weight-one lookup. Its syndrome is realizable by
         # the [0] and [0,1] pair, with identically zero observable.
         cols = [[0], [0,1], [1,2], [2,3], [3,4], [4], [0,1,2], [2,3,4]]
-        model = card([[0.01 if len(ds)<3 else 0.0025,ds,0] for ds in cols], 1, 5)
+        model = card([['0.01' if len(ds)<3 else '0.0025',ds,0] for ds in cols], 1, 5)
         shots = [0,1,2,2]
         for w in (0,5):
             settings = dict(UHR_PROOFREAD_ENABLE='1',UHR_PROOFREAD_ARM='BPOSD',
