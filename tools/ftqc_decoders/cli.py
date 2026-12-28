@@ -153,8 +153,11 @@ def main(argv: list[str] | None = None) -> int:
             def reject_float(token: str) -> None:
                 raise RefusalError("FLOAT-INPUT-REFUSED", f"Float literal {token} forbidden; quote exact priors")
 
-            raw = json.loads(args.input.read_text(encoding="utf-8"),
-                             parse_float=reject_float, parse_constant=reject_float)
+            try:
+                text = args.input.read_text(encoding="utf-8")
+            except OSError as exc:
+                raise RefusalError("FRONTIER-INPUT-UNAVAILABLE", str(exc)) from exc
+            raw = json.loads(text, parse_float=reject_float, parse_constant=reject_float)
             if not isinstance(raw, dict) or not isinstance(raw.get("columns"), list):
                 raise ValueError("input must be an object with a columns array")
             columns = []
@@ -163,7 +166,11 @@ def main(argv: list[str] | None = None) -> int:
                         or type(column[0]) is not int or type(column[1]) is not int
                         or not isinstance(column[2], str)):
                     raise ValueError("each column must be [detector mask, logical mask, exact prior string]")
-                columns.append((column[0], column[1], Fraction(column[2])))
+                try:
+                    prior = Fraction(column[2])
+                except ZeroDivisionError as exc:
+                    raise ValueError("prior denominator must be nonzero") from exc
+                columns.append((column[0], column[1], prior))
             for key in ("detector_count", "observable_count", "syndrome"):
                 if type(raw.get(key)) is not int:
                     raise ValueError(f"{key} must be an integer")
