@@ -21,6 +21,17 @@ sum-product BP requires FLINT as well. `make -C tools/ftqc_decoders/accel fronti
 Frontier battery; native test coverage requires `GFI_BINARY`, `GFI_BP`,
 `GFI_TRANSFER` and python-flint linked to the same FLINT version.
 
+The GFI surgery benchmark used 100,000 fresh shots on the 12-step gross
+X1 circuit at physical error probability 0.003. Single guidance failed
+584 times, full guidance 184 times and stock Relay 989 times. Full
+guidance took 11.765 seconds per shot versus 0.293 for stock Relay on
+the same host. The ratio from unrounded totals was 40.21, missing the
+target of parity. Frontier timing excludes construction. Relay timing
+includes batch process startup and I/O. These measurements at Frontier
+revision `baa4c35` are specific to this circuit, machine and configuration.
+The decoder accepts at most 64 observable bits. Avoid truncating wider
+logical labels, since that can hide errors.
+
 The initial sweep keeps at most 8192 states within 13 natural-log units
 of the best score. An empty result in both directions triggers a wider
 window of 22 and doubles the cap after truncation. The score uses
