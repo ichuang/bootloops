@@ -12,6 +12,8 @@
 #include "tesseract_core.hpp"
 #include "proofreader.hpp"
 #include <memory>
+#include <map>
+#include <set>
 //
 // Features:
 //   * Streaming sparse-v1 ("format": "sparse-v1") & legacy hex DEM.json parser.
@@ -195,7 +197,8 @@ struct SolverOptions {
                 o.dmem_parallel = false;
                 o.early_s2a = false;
                 o.hybrid_enable = false;
-            } else if (std::strcmp(preset, "dmem_relay_px1") == 0) {
+            } else if (std::strcmp(preset, "dmem_relay_px1") == 0 ||
+                       std::strcmp(preset, "dmem_relay_px1_two_pass") == 0) {
                 // PX1 frozen tuned preset (A5 + Windowed Tesseract W=4000 dual-mode safety net)
                 // Tuned strictly on seeds 2450000..2479999 (ANALYSIS-season0-bb288-ppmx-closure-2026-12-23)
                 o.s0_iters = 80;
@@ -585,7 +588,7 @@ public:
             }
         }
     }
-    double read_prob_token() {
+    double read_prob_token(bool strict = false) {
         skip_ws();
         char tok[128];
         size_t len = 0;
@@ -600,17 +603,26 @@ public:
                 if (c == ',' || c == ']' || std::isspace(c)) break;
             }
             if (len + 1 < sizeof(tok)) tok[len++] = static_cast<char>(c);
+            else if (strict) throw std::runtime_error("oversize two-pass probability token");
             get();
         }
         tok[len] = '\0';
+        auto parse = [&](const char *start) {
+            char *end;
+            double value = std::strtod(start, &end);
+            if (strict && (end == start || *end || !std::isfinite(value)))
+                throw std::runtime_error("invalid two-pass probability token");
+            return value;
+        };
         char *slash = std::strchr(tok, '/');
         if (slash) {
             *slash = '\0';
-            double num = std::strtod(tok, nullptr);
-            double den = std::strtod(slash + 1, nullptr);
+            double num = parse(tok);
+            double den = parse(slash + 1);
+            if (strict && den <= 0) throw std::runtime_error("invalid two-pass probability denominator");
             return (den > 0.0) ? (num / den) : 0.0;
         }
-        return std::strtod(tok, nullptr);
+        return parse(tok);
     }
 };
 
@@ -666,7 +678,7 @@ struct RawMechRec {
     std::vector<uint64_t> obs_dec;
 };
 
-inline MechStore load_dem_streaming(const std::string &path) {
+inline MechStore load_dem_streaming(const std::string &path, std::vector<RawMechRec> *original = nullptr) {
     // Pass 1: Read header keys cleanly; if mechanisms appear before num_detectors/num_observables
     // (non-standard order), buffer legacy hex strings and finalize in pass 2.
     BufferedReader br(path);
@@ -686,6 +698,23 @@ inline MechStore load_dem_streaming(const std::string &path) {
     bool deferred_mode = false;
 
     auto finalize_record = [&](double p, std::vector<int> &dt, std::vector<uint64_t> &ow) {
+        if (original) {
+            if (!(p >= 0 && p <= 1)) throw std::runtime_error("invalid two-pass mechanism probability");
+            for (int d : dt) if (d < 0 || d >= ms.n_det)
+                throw std::runtime_error("two-pass detector outside declared dimensions");
+            std::sort(dt.begin(), dt.end());
+            if (std::adjacent_find(dt.begin(), dt.end()) != dt.end())
+                throw std::runtime_error("duplicate detector in two-pass mechanism");
+            std::vector<uint64_t> label(ms.n_obs_words, 0);
+            for (size_t w = 0; w < ow.size(); ++w) {
+                if (w < label.size()) label[w] = ow[w];
+                else if (ow[w]) throw std::runtime_error("oversize two-pass observable");
+            }
+            auto masked = label;
+            mask_obs_words(masked.data(), ms.n_obs, ms.n_obs_words);
+            if (masked != label) throw std::runtime_error("oversize two-pass observable");
+            original->push_back({p, false, dt, {}, std::move(label)});
+        }
         if (p <= 0.0 || p >= 0.5) return;
         canonicalize_dets_toggle(dt, ms.n_det);
         if (dt.empty()) return;
@@ -695,7 +724,7 @@ inline MechStore load_dem_streaming(const std::string &path) {
 
     auto parse_mechanisms_array = [&]() {
         int c = br.get(); // '['
-        (void)c;
+        if (original && c != '[') throw std::runtime_error("invalid two-pass mechanism list");
         while (true) {
             br.skip_ws_comma();
             int nc = br.peek();
@@ -704,11 +733,12 @@ inline MechStore load_dem_streaming(const std::string &path) {
                 break;
             }
             if (nc != '[') {
+                if (original) throw std::runtime_error("invalid two-pass mechanism record");
                 br.read_json_value_skip();
                 continue;
             }
             br.get(); // '['
-            double p = br.read_prob_token();
+            double p = br.read_prob_token(original != nullptr);
             br.skip_ws_comma();
             int kind = br.peek();
             bool mech_sparse = (kind == '[');
@@ -729,23 +759,34 @@ inline MechStore load_dem_streaming(const std::string &path) {
                     int val = 0;
                     bool neg = false;
                     if (dc == '-') { neg = true; br.get(); dc = br.peek(); }
+                    if (original && (neg || !std::isdigit(dc)))
+                        throw std::runtime_error("invalid two-pass detector index");
                     while (dc >= '0' && dc <= '9') {
+                        if (original && val > (std::numeric_limits<int>::max()-(dc-'0'))/10)
+                            throw std::runtime_error("two-pass detector index overflow");
                         val = val * 10 + (dc - '0');
                         br.get();
                         dc = br.peek();
                     }
+                    if (original && dc != ',' && dc != ']' && !std::isspace(dc))
+                        throw std::runtime_error("invalid two-pass detector index");
                     if (!neg) dets_tmp.push_back(val);
                 }
                 br.skip_ws_comma();
                 // Parse obs integer (possibly > 64 bits if n_obs > 64)
                 std::fill(obs_tmp.begin(), obs_tmp.end(), 0ULL);
-                if (deferred_mode) obs_tmp.assign(4, 0ULL);
+                if (original) obs_tmp.assign(1, 0ULL);
+                else if (deferred_mode) obs_tmp.assign(4, 0ULL);
                 bool obs_quoted = (br.peek() == '"');
                 if (obs_quoted) br.get();
+                if (original && !std::isdigit(br.peek())) throw std::runtime_error("missing two-pass observable mask");
                 while (true) {
                     int oc = br.peek();
                     if (oc >= '0' && oc <= '9') {
-                        if (now == 1 && !deferred_mode) {
+                        if (original) {
+                            if (obs_tmp.back() > (UINT64_MAX - 9) / 10) obs_tmp.push_back(0);
+                            obs_mul10_add(obs_tmp, static_cast<uint32_t>(oc - '0'));
+                        } else if (now == 1 && !deferred_mode) {
                             obs_tmp[0] = obs_tmp[0] * 10ULL + static_cast<uint64_t>(oc - '0');
                         } else {
                             obs_mul10_add(obs_tmp, static_cast<uint32_t>(oc - '0'));
@@ -755,16 +796,23 @@ inline MechStore load_dem_streaming(const std::string &path) {
                         break;
                     }
                 }
+                if (original && !((obs_quoted && br.peek() == '"') || (!obs_quoted && (br.peek() == ']' || std::isspace(br.peek())))))
+                    throw std::runtime_error("invalid two-pass observable mask");
+                if (original && !deferred_mode && obs_tmp.size() < static_cast<size_t>(now)) obs_tmp.resize(now);
                 if (obs_quoted && br.peek() == '"') br.get();
-                while ((nc = br.get()) >= 0 && nc != ']') {}
+                if (original) {
+                    br.skip_ws();
+                    if (br.get() != ']') throw std::runtime_error("invalid two-pass mechanism record");
+                } else while ((nc = br.get()) >= 0 && nc != ']') {}
                 if (deferred_mode) {
-                    if (p > 0.0 && p < 0.5) {
+                    if (original || (p > 0.0 && p < 0.5)) {
                         deferred.push_back(RawMechRec{p, false, dets_tmp, "", obs_tmp});
                     }
                 } else {
                     finalize_record(p, dets_tmp, obs_tmp);
                 }
             } else {
+                if (original) throw std::runtime_error("two-pass requires sparse-v1 mechanisms");
                 // Legacy hex string mechanism
                 std::string hex;
                 if (kind == '"') {
@@ -774,7 +822,7 @@ inline MechStore load_dem_streaming(const std::string &path) {
                 }
                 while ((nc = br.get()) >= 0 && nc != ']') {}
                 if (deferred_mode) {
-                    if (p > 0.0 && p < 0.5) {
+                    if (original || (p > 0.0 && p < 0.5)) {
                         deferred.push_back(RawMechRec{p, true, {}, std::move(hex), {}});
                     }
                 } else {
@@ -844,8 +892,9 @@ inline MechStore load_dem_streaming(const std::string &path) {
                 parse_legacy_hex_mech(rec.hex_str, n_det, n_obs, now, dets_tmp, obs_tmp);
                 finalize_record(rec.p, dets_tmp, obs_tmp);
             } else {
+                if (original && rec.obs_dec.size() > obs_tmp.size()) obs_tmp.resize(rec.obs_dec.size());
                 std::fill(obs_tmp.begin(), obs_tmp.end(), 0ULL);
-                for (int w = 0; w < now && w < static_cast<int>(rec.obs_dec.size()); ++w) {
+                for (int w = 0; w < static_cast<int>(obs_tmp.size()) && w < static_cast<int>(rec.obs_dec.size()); ++w) {
                     obs_tmp[w] = rec.obs_dec[w];
                 }
                 finalize_record(rec.p, rec.dets, obs_tmp);
@@ -1728,15 +1777,17 @@ struct MwpmGraph {
         int to = 0;
         int64_t weight = 0;
         std::vector<uint64_t> obs_words;
+        int mech = -1;
     };
     int n_dets = 0;
     int n_obs_words = 1;
     std::vector<std::vector<AdjEdge>> adj;
     std::vector<int64_t> bnd_w;
+    std::vector<int> bnd_parent, bnd_mech;
     std::vector<std::vector<uint64_t>> bnd_obs;
 };
 
-inline MwpmGraph build_pure_mwpm_graph(const SparseDem &dem) {
+inline MwpmGraph build_pure_mwpm_graph(const SparseDem &dem, bool witness = false) {
     constexpr int64_t INF_EDGE = (1LL << 45);
     constexpr double SCALE = 10000.0;
     MwpmGraph g;
@@ -1749,6 +1800,7 @@ inline MwpmGraph build_pure_mwpm_graph(const SparseDem &dem) {
     struct EdgeAgg {
         double p = 0.0;
         double best_single_p = -1.0;
+        int mech = -1;
         std::vector<uint64_t> obs;
     };
     auto make_key = [](int a, int b) -> uint64_t {
@@ -1770,11 +1822,13 @@ inline MwpmGraph build_pure_mwpm_graph(const SparseDem &dem) {
         if (ea.obs.empty()) {
             ea.p = p;
             ea.best_single_p = p;
+            ea.mech = m;
             ea.obs.assign(ow, ow + now);
         } else {
             ea.p = ea.p + p - 2.0 * ea.p * p;
             if (p > ea.best_single_p || (p == ea.best_single_p && obs_less(ow, ea.obs.data(), now))) {
                 ea.best_single_p = p;
+                ea.mech = m;
                 ea.obs.assign(ow, ow + now);
             }
         }
@@ -1784,6 +1838,7 @@ inline MwpmGraph build_pure_mwpm_graph(const SparseDem &dem) {
     g.bnd_w.assign(nd, INF_EDGE);
     g.bnd_obs.assign(nd, std::vector<uint64_t>(now, 0ULL));
 
+    if (witness) { g.bnd_parent.assign(nd,-1); g.bnd_mech.assign(nd,-1); }
     for (const auto &kv : edge_map) {
         int u = static_cast<int>(kv.first >> 32);
         int v = static_cast<int>(kv.first & 0xFFFFFFFFULL);
@@ -1793,10 +1848,11 @@ inline MwpmGraph build_pure_mwpm_graph(const SparseDem &dem) {
             if (w < g.bnd_w[u]) {
                 g.bnd_w[u] = w;
                 g.bnd_obs[u] = kv.second.obs;
+                if (witness) g.bnd_mech[u] = kv.second.mech;
             }
         } else {
-            g.adj[u].push_back({v, w, kv.second.obs});
-            g.adj[v].push_back({u, w, kv.second.obs});
+            g.adj[u].push_back({v, w, kv.second.obs, kv.second.mech});
+            g.adj[v].push_back({u, w, kv.second.obs, kv.second.mech});
         }
     }
 
@@ -1814,6 +1870,7 @@ inline MwpmGraph build_pure_mwpm_graph(const SparseDem &dem) {
             int64_t ndist = dist + ed.weight;
             if (ndist < g.bnd_w[ed.to]) {
                 g.bnd_w[ed.to] = ndist;
+                if (witness) { g.bnd_parent[ed.to] = u; g.bnd_mech[ed.to] = ed.mech; }
                 for (int w = 0; w < now; ++w) g.bnd_obs[ed.to][w] = g.bnd_obs[u][w] ^ ed.obs_words[w];
                 pq.push({ndist, ed.to});
             }
@@ -1899,16 +1956,25 @@ inline void decode_shot_mwpm(
     const MwpmGraph &g,
     const std::vector<int> &defects,
     SolverWorkspace &wb,
-    std::vector<uint64_t> &obs_out
+    std::vector<uint64_t> &obs_out,
+    std::vector<int> *witness = nullptr
 ) {
     const int now = g.n_obs_words;
     obs_out.assign(now, 0ULL);
     const int c = static_cast<int>(defects.size());
+    auto boundary_path = [&](int d) {
+        if (!witness) return;
+        while (d >= 0 && g.bnd_mech[d] >= 0) {
+            witness->push_back(g.bnd_mech[d]);
+            d = g.bnd_parent[d];
+        }
+    };
     if (c == 0) return;
     constexpr int64_t INF_EDGE = (1LL << 45);
     if (c == 1) {
         int d = defects[0];
         if (g.bnd_w[d] < INF_EDGE) {
+            boundary_path(d);
             for (int w = 0; w < now; ++w) obs_out[w] ^= g.bnd_obs[d][w];
         }
         return;
@@ -1932,6 +1998,7 @@ inline void decode_shot_mwpm(
         int i = 0, j = 0;
         int64_t w = 0;
         std::vector<uint64_t> obs;
+        std::vector<int> path;
     };
     std::vector<PairEdge> pair_edges;
     std::vector<std::vector<int>> def_adj(c);
@@ -1964,15 +2031,17 @@ inline void decode_shot_mwpm(
                 if (d < bsum) {
                     std::vector<uint64_t> pobs(now, 0ULL);
                     int cur = u;
+                    std::vector<int> path;
                     while (wb.parent_det[cur] >= 0) {
                         int p = wb.parent_det[cur];
                         int ei = wb.parent_edge_idx[cur];
                         const auto &ew = g.adj[p][ei].obs_words;
+                        if (witness) path.push_back(g.adj[p][ei].mech);
                         for (int w = 0; w < now; ++w) pobs[w] ^= ew[w];
                         cur = p;
                     }
                     int eid = static_cast<int>(pair_edges.size());
-                    pair_edges.push_back({i, j, d, std::move(pobs)});
+                    pair_edges.push_back({i, j, d, std::move(pobs), std::move(path)});
                     def_adj[i].push_back(eid);
                     def_adj[j].push_back(eid);
                 }
@@ -2019,6 +2088,7 @@ inline void decode_shot_mwpm(
         if (s == 1) {
             int d_idx = defects[cl_nodes[0]];
             if (g.bnd_w[d_idx] < INF_EDGE) {
+                boundary_path(d_idx);
                 for (int w = 0; w < now; ++w) obs_out[w] ^= g.bnd_obs[d_idx][w];
             }
             continue;
@@ -2028,6 +2098,7 @@ inline void decode_shot_mwpm(
             for (int eid : def_adj[u]) {
                 const auto &pe = pair_edges[eid];
                 if ((pe.i == u && pe.j == v) || (pe.i == v && pe.j == u)) {
+                    if (witness) witness->insert(witness->end(), pe.path.begin(), pe.path.end());
                     for (int w = 0; w < now; ++w) obs_out[w] ^= pe.obs[w];
                     break;
                 }
@@ -2066,11 +2137,13 @@ inline void decode_shot_mwpm(
             if (ma >= s || ma < 0) {
                 int d_idx = defects[cl_nodes[a]];
                 if (g.bnd_w[d_idx] < INF_EDGE) {
+                    boundary_path(d_idx);
                     for (int w = 0; w < now; ++w) obs_out[w] ^= g.bnd_obs[d_idx][w];
                 }
             } else if (ma > a) {
                 auto it = best_ptr[a].find(ma);
                 if (it != best_ptr[a].end()) {
+                    if (witness) witness->insert(witness->end(), it->second->path.begin(), it->second->path.end());
                     for (int w = 0; w < now; ++w) obs_out[w] ^= it->second->obs[w];
                 }
             }
@@ -3809,6 +3882,7 @@ struct HybridCardHost {
     const SolverOptions &opts;
     const bootloops_proofreader::ProofreadConfig &pcfg;
     SolverWorkspace tmp_wb;
+    int *bposd_calls = nullptr;
 
     int global_mech(int lv) const { return sp.global_mechs[static_cast<size_t>(lv)]; }
     int local_var_of_global_mech(int gm) const {
@@ -3816,6 +3890,7 @@ struct HybridCardHost {
         return -1;
     }
     bool propose_bposd(std::vector<uint8_t> &out_e) {
+        if (bposd_calls) ++*bposd_calls;
         SolverOptions bopts = opts;
         bopts.use_dmem = false;
         bopts.early_s2a = true;
@@ -4120,7 +4195,8 @@ inline void run_proofreader_stage(
     const std::vector<int> *plant_gm = nullptr,
     std::vector<int> *out_tel_gm = nullptr,
     std::vector<int> *out_base_gm = nullptr,
-    const std::vector<bootloops_proofreader::NamedProposal> *precomputed_props = nullptr
+    const std::vector<bootloops_proofreader::NamedProposal> *precomputed_props = nullptr,
+    int *bposd_calls = nullptr
 ) {
     bootloops_proofreader::BaseShotState base;
     base.c0 = wb.best_e;
@@ -4159,7 +4235,7 @@ inline void run_proofreader_stage(
         base.rank_flip.resize(static_cast<size_t>(k_top));
     }
 
-    HybridCardHost host{sp, active_dem, arb_dem, target_syn, opts, pcfg, {}};
+    HybridCardHost host{sp, active_dem, arb_dem, target_syn, opts, pcfg, {}, bposd_calls};
     auto out = bootloops_proofreader::run_proofreader_session(
         host, arb_dem, target_syn, base, pcfg, pstats, model_set,
         cost_log, feature_log, shot_idx, comp_idx, use_proj,
@@ -4169,6 +4245,8 @@ inline void run_proofreader_stage(
         wb.best_e = std::move(out.best_e);
     }
 }
+
+#include "px1_two_pass.hpp"
 
 } // namespace
 
@@ -4183,7 +4261,16 @@ int main(int argc, char **argv) {
 
         const auto t_start = std::chrono::steady_clock::now();
         SolverOptions opts = SolverOptions::from_env();
-        MechStore raw_ms = load_dem_streaming(argv[1]);
+        const bool rg_timing = env_int("UHR_RG_TIMING",0) == 1;
+        const char *preset = std::getenv("UHR_TELE_PRESET");
+        const bool use_two_pass = preset && std::strcmp(preset,"dmem_relay_px1_two_pass") == 0;
+        std::vector<RawMechRec> original;
+        MechStore raw_ms = load_dem_streaming(argv[1], use_two_pass ? &original : nullptr);
+        std::unique_ptr<TwoPassPx1> two_pass;
+        if (use_two_pass) {
+            two_pass = std::make_unique<TwoPassPx1>(original,raw_ms.n_det,raw_ms.n_obs,opts);
+            std::vector<RawMechRec>().swap(original);
+        }
         const int n_det = raw_ms.n_det;
         const int n_obs = raw_ms.n_obs;
         const int now = raw_ms.n_obs_words;
@@ -4206,9 +4293,9 @@ int main(int argc, char **argv) {
         const SparseDem *active_dem = &filtered;
 
         if (use_mwpm) {
-            mwpm_graph = build_pure_mwpm_graph(filtered);
+            mwpm_graph = build_pure_mwpm_graph(filtered,rg_timing);
             // Release filtered arrays to keep RSS tiny
-            filtered = SparseDem{};
+            if (!rg_timing) filtered = SparseDem{};
         } else {
             if (opts.use_proj && build_projected_dem(filtered, proj_dem, proj_det_map)) {
                 use_proj = true;
@@ -4310,6 +4397,7 @@ int main(int argc, char **argv) {
         };
 
         const bootloops_proofreader::ProofreadConfig pr_cfg = bootloops_proofreader::ProofreadConfig::from_env();
+        if (two_pass && pr_cfg.enable) throw std::runtime_error("two-pass requires Proofreader off");
         bootloops_proofreader::ProofreadStats pr_stats;
         bootloops_proofreader::LoadedIntTreeSet pr_model_set;
         const bootloops_proofreader::LoadedIntTreeSet *pr_model_ptr = nullptr;
@@ -4320,6 +4408,7 @@ int main(int argc, char **argv) {
         std::ofstream dump_base_log;
         std::ifstream plant_in;
         if (const char *dcp = std::getenv("UHR_DUMP_CORR_PATH")) {
+            if (*dcp && two_pass) throw std::runtime_error("two-pass output is a sector prediction; no full-DEM correction dump");
             if (*dcp) dump_corr_log.open(dcp, std::ios::out | std::ios::trunc);
         }
         if (pr_cfg.enable) {
@@ -4382,6 +4471,8 @@ int main(int argc, char **argv) {
         active_defs.reserve(256);
         std::vector<uint64_t> obs_out(now, 0ULL);
 
+        if (rg_timing) std::cerr << "RG_INIT ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - t_start).count() << '\n';
         std::string line;
         while (std::getline(std::cin, line)) {
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
@@ -4389,6 +4480,28 @@ int main(int argc, char **argv) {
             }
             if (line.empty()) continue;
             ++wb.stat_shots;
+            RGShot rg;
+            struct Timing {
+                bool enabled;
+                const SolverWorkspace &wb;
+                RGShot &r;
+                uint64_t prev_win;
+                std::chrono::steady_clock::time_point start;
+                ~Timing() {
+                    if (!enabled) return;
+                    auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                        std::chrono::steady_clock::now()-start).count();
+                    std::cerr << "RG_SHOT shot=" << wb.stat_shots << " ns=" << ns
+                        << " window=" << (r.window + wb.stat_hy_w_calls - prev_win)
+                        << " proposer=" << r.proposer
+                        << " fallback=" << r.fallback << " helper_invalid=" << r.helper_invalid
+                        << " target_invalid=" << r.target_invalid << " half=" << r.half
+                        << " complemented=" << r.complemented << " helper_selected=" << r.helper_selected
+                        << " window_stage=" << r.window_stage << " helper_half=" << r.helper_half
+                        << " helper_complemented=" << r.helper_complemented << '\n';
+                }
+            } timing{rg_timing,wb,rg,wb.stat_hy_w_calls,
+                rg_timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}};
             struct RangerShotTimer {
                 bool enabled;
                 uint64_t shot;
@@ -4424,6 +4537,10 @@ int main(int argc, char **argv) {
             }
             std::vector<int> shot_final_gm, shot_tel_gm, shot_base_gm;
             parse_syndrome_line(line, n_det, syn_dets);
+            if (two_pass && two_pass->run(syn_dets,opts,rg,obs_out)) {
+                std::cout << format_hex_obs(obs_out.data(),now) << '\n';
+                continue;
+            }
             if (syn_dets.empty()) {
                 ++wb.stat_empty; if (ranger_trace) std::cerr << "RG empty\n";
                 if (dump_corr_log.is_open()) dump_corr_log << "-\n";
@@ -4454,7 +4571,12 @@ int main(int argc, char **argv) {
                     std::cout << "0\n";
                 } else {
                     ++wb.stat_mwpm_calls;
-                    decode_shot_mwpm(mwpm_graph, active_defs, wb, obs_out);
+                    decode_shot_mwpm(mwpm_graph, active_defs, wb, obs_out,rg_timing ? &shot_final_gm : nullptr);
+                    if (rg_timing) {
+                        std::vector<uint8_t> syn(n_det);
+                        for (int d : active_defs) syn[d] = 1;
+                        rg.target_invalid = !valid_correction(filtered,shot_final_gm,std::move(syn),obs_out);
+                    }
                     mask_obs_words(obs_out.data(), n_obs, now);
                     std::cout << format_hex_obs(obs_out.data(), now) << '\n';
                 }
@@ -4529,7 +4651,7 @@ int main(int argc, char **argv) {
                             shot_has_plant, shot_has_plant ? &shot_plant_gm : nullptr,
                             dump_tel_log.is_open() ? &shot_tel_gm : nullptr,
                             dump_base_log.is_open() ? &shot_base_gm : nullptr,
-                            use_pool_here ? &conc_props : nullptr);
+                            use_pool_here ? &conc_props : nullptr, rg_timing ? &rg.proposer : nullptr);
                     }
                     if (!wb.last_bp_conv) proj_any_nonconv = true;
                     if (wb.last_s2c_fired) proj_any_s2c = true;
@@ -4538,16 +4660,8 @@ int main(int argc, char **argv) {
 
                     // Windowed Tesseract local exact-cost polish (PX1 X2b; disabled unless UHR_HYBRID_WINDOW > 0)
                     if (solved && opts.hybrid_window > 0) {
-                        bool fire_win = false;
-                        if (opts.hybrid_window_trigger == 1 || opts.hybrid_force_all) {
-                            fire_win = true;
-                        } else if (opts.hybrid_window_trigger == 2) {
-                            fire_win = (!wb.last_bp_conv || wb.last_s2_used || wb.last_s2c_fired ||
-                                        wb.last_legs_used >= opts.hybrid_window_legs_thresh);
-                        } else {
-                            fire_win = (!wb.last_bp_conv || wb.last_s2_used || wb.last_s2c_fired);
-                        }
-                        if (fire_win) { if (ranger_trace) std::cerr << "RG window\n";
+                        if (px1_window_trigger(opts, wb)) { if (ranger_trace) std::cerr << "RG window\n";
+                            ++rg.window_stage;
                             run_windowed_tesseract_stage(sp, *active_dem, n_obs, now, wb.local_syn, opts, wb);
                         }
                     }
@@ -4587,13 +4701,15 @@ int main(int argc, char **argv) {
                         for (int v = 0; v < sp.n_v; ++v) {
                             if (wb.best_e[v]) {
                                 int gm = sp.global_mechs[v];
-                                if (dump_corr_log.is_open()) shot_final_gm.push_back(gm);
+                                if (dump_corr_log.is_open() || rg_timing) shot_final_gm.push_back(gm);
                                 const uint64_t *ow = &active_dem->obs_words[static_cast<size_t>(gm) * now];
                                 for (int w = 0; w < now; ++w) obs_out[w] ^= ow[w];
                             }
                         }
                     }
                 }
+
+                if (rg_timing) rg.target_invalid = !valid_correction(*active_dem,shot_final_gm,wb.syn_mask,obs_out);
 
                 // Stage 2 + Stage 3: On non-converged projected shot, run full Y-correlated Unprojected Telescope,
                 // and escalate to Unprojected TesseractCore ONLY if unprojected still fails BP, fires S2c, or disagrees!
