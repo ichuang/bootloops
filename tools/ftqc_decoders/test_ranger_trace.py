@@ -68,6 +68,17 @@ class RangerTraceTests(unittest.TestCase):
         self.assertEqual(len(corrections), 3)
         self.assertEqual(corrections[0], '-')
 
+    def test_frontier_hook_requires_external_trace_and_disabled_proofreader(self):
+        base = {k:v for k,v in os.environ.items() if not k.startswith('UHR_')}
+        base.update(UHR_TELE_PRESET='dmem_relay_px1', UHR_PROOFREAD_PROPOSERS='frontier')
+        for overrides in ({'UHR_PROOFREAD_ENABLE':'0'},
+                          {'UHR_PROOFREAD_ENABLE':'1', 'UHR_RANGER_TRACE':'1'}):
+            env = dict(base, **overrides)
+            proc = subprocess.run([str(self.binary), str(self.card)], input='2\n',
+                                  capture_output=True, text=True, env=env, timeout=20)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn('external two-pass', proc.stderr)
+
     def test_trace_off_preserves_answers_and_corrections(self):
         traced, traced_corr = self.decode(True)
         plain, plain_corr = self.decode(False)

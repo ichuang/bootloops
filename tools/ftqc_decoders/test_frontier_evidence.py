@@ -8,8 +8,9 @@ import shutil
 import subprocess
 
 from .frontier_decode import Decoder, search
-from .frontier_native import native
-from .frontier_evidence import witness
+from .frontier_native import native, guide_tables
+from .frontier_evidence import witness, interval
+from .frontier_numeric import Mass
 from . import frontier_sectors
 
 
@@ -88,6 +89,33 @@ class EvidenceTests(TestCase):
         result = search(columns, 1, guided=True, runner=self.runner, escalate=False, evidence=ev)
         self.assertEqual(result['evidence']['witness']['columns'], [1])
         self.assertEqual(result['evidence']['witness']['cost'], 3)
+
+    def test_interval_endpoints_and_direction_order(self):
+        rows = {0: (Mass((1, 0), (3, 0)),)}
+        self.assertEqual(interval(rows, None, 0)[0], {'lower':[1,1], 'upper':[3,1]})
+        first = {'lower':[1,3], 'upper':[1,2]}
+        second = {'lower':[2,3], 'upper':[3,4]}
+        ev = dict(weights=self.weights, original=self.columns, syndrome=1,
+                  complement=[], deltas=self.weights)
+        with mock.patch('ftqc_decoders.frontier_evidence.interval', side_effect=[{1:first}, {1:second}]):
+            result = search(self.columns, 1, guided=True, runner=self.runner,
+                            escalate=False, evidence=ev)
+        self.assertEqual(result['evidence']['masses']['1'], [first,second])
+
+    def test_transport_rejects_understated_native_cost(self):
+        from types import SimpleNamespace
+        columns = [(1,1,F(1,4))]
+        tables = guide_tables(columns, [0], [1], lambda j, mask: F(1,4))
+        def fake_run(*args, **kwargs):
+            Path(kwargs['env']['RG1_WITNESS_OUT']).write_text('RG1W 1 1\n1 6 1 0\n')
+            return SimpleNamespace(stdout='0 1 1 1 0 1 1 1 0 1 0\n')
+        with mock.patch('ftqc_decoders.frontier_native.subprocess.run', side_effect=fake_run):
+            with self.assertRaises(ValueError):
+                native(self.binary, columns, 1, [0], tables, witness_costs=[7])
+
+    def test_duplicate_evidence_indices_rejected(self):
+        with self.assertRaises(ValueError):
+            witness(self.columns, 0, self.weights, 0, [0,0], 'bad')
 
     def test_bad_evidence_rejected(self):
         with self.assertRaises(ValueError):

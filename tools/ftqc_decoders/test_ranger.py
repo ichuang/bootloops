@@ -32,6 +32,13 @@ class RangerTests(TestCase):
     def setUp(self):
         self.projection=ranger.Projection(MODEL)
 
+    def test_ranger_preset_external_proposer(self):
+        from .proofreader import PROOFREAD_PRESETS
+        preset = PROOFREAD_PRESETS['ranger']
+        self.assertEqual(preset['UHR_PROOFREAD_PROPOSERS'], 'frontier')
+        self.assertEqual(preset['UHR_PROOFREAD_ENABLE'], '0')
+        self.assertEqual(preset['UHR_RANGER_TRACE'], '1')
+
     def test_scored_observable_grouping(self):
         self.assertEqual(ranger._score(0b101, [[0,2],[1],[2]]), 0b100)
         self.assertEqual(ranger._score(0b011, [[0,1],[1]]), 0b10)
@@ -103,6 +110,12 @@ class RangerTests(TestCase):
             on=ranger.run([1],GROUPS,MODEL,'hybrid','card',factory,force=True)
         self.assertEqual((on[0]['flag'],on[0]['prediction'],on[0]['accepted']), (True,1,True))
         dec.decode.assert_called_once_with(1,'fr_guided',evidence={'weights':[10,3]})
+
+        f=trace_features(events([(10,0),(3,1)]), GROUPS)[0]
+        with mock.patch.object(ranger, '_base', return_value=[(1,0,f,'0',123)]):
+            row,=ranger.run([1],GROUPS,MODEL,'hybrid','card',factory,record_paths=True)
+        self.assertEqual((row['base_indices'], row['proposal_indices']), ([0],[1]))
+        self.assertEqual(row['trigger_features']['class_cost_gap_min'],7)
 
     def test_tree_threshold_equality(self):
         features={'class_cost_gap_min':8292816,'minority_fraction_1000_max':0,
