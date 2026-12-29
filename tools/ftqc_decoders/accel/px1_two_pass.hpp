@@ -332,8 +332,7 @@ public:
     }
 
     SectorAnswer run(const std::vector<int> &syndrome, const SolverOptions &opts, bool helper,
-                     RGShot &trace, std::vector<int> *witness = nullptr, bool *capped = nullptr,
-                     bool bypass_map = false) const {
+                     RGShot &trace, std::vector<int> *witness = nullptr, bool *capped = nullptr) const {
         SolverWorkspace wb;
         std::vector<uint8_t> syn = det_offset;
         for (int d : syndrome) if (sector.local[d] >= 0) syn[sector.local[d]] ^= 1;
@@ -342,7 +341,7 @@ public:
         SectorAnswer answer;
         answer.label.assign(label_offset.size(),0);
         if (!lit.empty()) {
-            int hit = bypass_map ? -1 : ms.find_mech(lit.data(),lit.size(),hash_ints(lit.data(),lit.size()));
+            int hit = ms.find_mech(lit.data(),lit.size(),hash_ints(lit.data(),lit.size()));
             if (hit >= 0) ids.push_back(hit);
             else if (mwpm) decode_shot_mwpm(graph,lit,wb,answer.label,&ids);
             else {

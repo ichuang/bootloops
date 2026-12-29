@@ -680,7 +680,8 @@ struct RawMechRec {
     std::vector<uint64_t> obs_dec;
 };
 
-inline MechStore load_dem_streaming(const std::string &path, std::vector<RawMechRec> *original = nullptr) {
+inline MechStore load_dem_streaming(const std::string &path, std::vector<RawMechRec> *original = nullptr,
+                                    bool preserve_stock_deferred_width = false) {
     // Pass 1: Read header keys cleanly; if mechanisms appear before num_detectors/num_observables
     // (non-standard order), buffer legacy hex strings and finalize in pass 2.
     BufferedReader br(path);
@@ -721,6 +722,11 @@ inline MechStore load_dem_streaming(const std::string &path, std::vector<RawMech
         canonicalize_dets_toggle(dt, ms.n_det);
         if (dt.empty()) return;
         mask_obs_words(ow.data(), ms.n_obs, ms.n_obs_words);
+        // Stock defers at most four words when dimensions follow the mechanism
+        // list. PBP3 retains every word above for the conditioned model, but
+        // its tier 0 must see the same labels as stock PX1.
+        if (preserve_stock_deferred_width && deferred_mode && ow.size() > 4)
+            std::fill(ow.begin()+4, ow.end(), 0);
         ms.upsert_map(dt, p, ow.data());
     };
 
@@ -2671,7 +2677,6 @@ inline bool solve_component_telescope(
             if (eval_syndrome_sparse(wb.post, c_cost, unsat, wt)) {
                 leg_valid = true;
                 record_pbp3_class();
-                if (wb.pbp3_obs) wb.pbp3_min_unsat = 0;
                 if (wb.track_features) {
                     int64_t lc = 0;
                     for (int v : wb.active_vars) { wb.feat_leg_votes[v] += 1; lc += sp.w_int[v]; }
@@ -2801,7 +2806,6 @@ inline bool solve_component_telescope(
             if (eval_syndrome_sparse(wb.post, c_cost, unsat, wt)) {
                 leg_valid = true;
                 record_pbp3_class();
-                if (wb.pbp3_obs) wb.pbp3_min_unsat = 0;
                 if (wb.track_features) {
                     int64_t lc = 0;
                     for (int v : wb.active_vars) { wb.feat_leg_votes[v] += 1; lc += sp.w_int[v]; }
@@ -2921,7 +2925,6 @@ inline bool solve_component_telescope(
             if (eval_syndrome_sparse(wb.post, c_cost, unsat, wt)) {
                 leg_valid = true;
                 record_pbp3_class();
-                if (wb.pbp3_obs) wb.pbp3_min_unsat = 0;
                 if (wb.track_features) {
                     int64_t lc = 0;
                     for (int v : wb.active_vars) { wb.feat_leg_votes[v] += 1; lc += sp.w_int[v]; }
@@ -4296,13 +4299,17 @@ int main(int argc, char **argv) {
         const char *preset = std::getenv("UHR_TELE_PRESET");
         const bool use_two_pass = preset && std::strcmp(preset,"dmem_relay_px1_two_pass") == 0;
         const bool use_pbp3 = preset && std::strcmp(preset,"pbp3") == 0;
+        const auto pbp3_options = use_pbp3 ? Pbp3Options::from_env() : Pbp3Options{};
+        const bool use_pbp3_two_pass = use_pbp3 && pbp3_options.tier1;
         std::vector<RawMechRec> original;
-        MechStore raw_ms = load_dem_streaming(argv[1], (use_two_pass || use_pbp3) ? &original : nullptr);
+        MechStore raw_ms = load_dem_streaming(argv[1],
+            (use_two_pass || use_pbp3_two_pass) ? &original : nullptr, use_pbp3_two_pass);
         std::unique_ptr<TwoPassPx1> two_pass;
         std::unique_ptr<Pbp3> pbp3;
         if (use_pbp3) {
             try {
-                pbp3 = std::make_unique<Pbp3>(std::move(original), raw_ms.n_det, raw_ms.n_obs, opts);
+                pbp3 = std::make_unique<Pbp3>(pbp3_options, std::move(original), raw_ms.n_det,
+                                              raw_ms.n_obs, opts);
             } catch (const TwoPassSectorError &error) {
                 throw std::runtime_error(std::string("PBP3_SECTOR_UNSUPPORTED: ") + error.what());
             }
@@ -4590,7 +4597,12 @@ int main(int argc, char **argv) {
             parse_syndrome_line(line, n_det, syn_dets);
             auto emit_pbp3 = [&](LabelWords label, const Pbp3CorrectionView &view) {
                 mask_obs_words(label.data(), n_obs, now);
-                auto prediction = pbp3->run(syn_dets, label, shot_final_gm, view, opts, pbp3_features, rg);
+                const auto *from_original = use_proj ? &orig_to_proj :
+                    (retained_det_map.empty() ? nullptr : &retained_det_map);
+                const Pbp3ProposerView proposer{*active_dem, components,
+                                                use_proj ? &proj_det_map : nullptr, from_original};
+                auto prediction = pbp3->run(syn_dets, label, shot_final_gm, view, proposer, opts,
+                                            pbp3_features, rg);
                 mask_obs_words(prediction.data(), n_obs, now);
                 std::cout << format_hex_obs(prediction.data(), now) << '\n';
             };

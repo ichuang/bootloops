@@ -65,6 +65,13 @@ struct Pbp3CorrectionView {
     const std::vector<int> *original_to_local = nullptr;
 };
 
+struct Pbp3ProposerView {
+    const SparseDem &dem;
+    const std::vector<SubProblem> &components;
+    const std::vector<int> *local_to_original;
+    const std::vector<int> *original_to_local;
+};
+
 struct Pbp3Candidate {
     LabelWords label;
     std::optional<std::vector<int>> groups, joint;
@@ -91,20 +98,19 @@ class Pbp3 {
 
     const Pbp3Options cfg;
     const int obs_words;
-    TwoPassPx1 two_pass;
+    std::unique_ptr<TwoPassPx1> two_pass;
     std::vector<RawMechRec> original;
     std::map<GroupKey, int> target_ids;
     std::vector<double> stock_priors;
     std::vector<int> pure_target, pure_helper, deterministic;
     std::vector<std::vector<MixedLift>> mixed;
-    std::unique_ptr<SectorPass> stock_target_pass;
     std::ofstream trace;
     uint64_t shots = 0, easy_count = 0, tier1_count = 0, agree_count = 0, tier2_count = 0,
              decisive_count = 0, tier3_count = 0, helper_invalid = 0, helper_capped = 0,
              target_invalid = 0, reused_graph = 0, chosen_two_pass = 0;
 
-    const LinkedSector &target() const { return two_pass.target_sector(); }
-    const LinkedSector &helper() const { return two_pass.helper_sector(); }
+    const LinkedSector &target() const { return two_pass->target_sector(); }
+    const LinkedSector &helper() const { return two_pass->helper_sector(); }
 
     static int residual_weight(const std::vector<int> &syndrome, const std::vector<int> &ids,
                                const Pbp3CorrectionView &view) {
@@ -257,6 +263,39 @@ class Pbp3 {
         if (witness.helper_valid) score_joint(c, syn, witness.helper_groups);
     }
 
+    Pbp3Candidate propose(const Pbp3ProposerView &view, const std::vector<int> &syn,
+                          const TwoPassWitness &witness, const SolverOptions &opts) const {
+        if (view.components.empty()) return {};
+        std::vector<uint8_t> active_syn(view.dem.n_dets);
+        for (int d : syn) {
+            if (view.original_to_local) d = (*view.original_to_local)[d];
+            if (d >= 0) active_syn[d] = 1;
+        }
+        SolverWorkspace wb;
+        std::vector<int> ids;
+        Pbp3Candidate c;
+        c.label.assign(obs_words, 0);
+        for (const auto &sp : view.components) {
+            std::vector<uint8_t> local_syn;
+            local_syn.reserve(sp.n_c);
+            for (int d : sp.global_dets) local_syn.push_back(active_syn[d]);
+            if (std::none_of(local_syn.begin(), local_syn.end(), [](uint8_t bit) { return bit != 0; })) continue;
+            if (!solve_component_telescope(sp, local_syn, opts, wb)) return {};
+            for (int v = 0; v < sp.n_v; ++v) {
+                if (!wb.best_e[v]) continue;
+                const int id = sp.global_mechs[v];
+                ids.push_back(id);
+                const uint64_t *words = view.dem.obs_words.data() + static_cast<size_t>(id)*obs_words;
+                for (int w = 0; w < obs_words; ++w) c.label[w] ^= words[w];
+            }
+        }
+        if (!valid_correction(view.dem, ids, std::move(active_syn), c.label)) return {};
+        c.groups = target_groups(ids, {view.dem.v_ptr, view.dem.v_checks, view.dem.obs_words,
+                                       view.local_to_original, view.original_to_local});
+        score(c, syn, witness);
+        return c;
+    }
+
     static void write_groups(std::ostream &out, const std::vector<int> &groups) {
         out << '[';
         bool first = true;
@@ -318,11 +357,13 @@ class Pbp3 {
     }
 
 public:
-    Pbp3(std::vector<RawMechRec> &&raw, int nd, int no, const SolverOptions &opts)
-        : cfg(Pbp3Options::from_env()), obs_words(std::max(1, (no+63)/64)),
-          two_pass(raw, nd, no, opts), original(std::move(raw)) {
-        if (cfg.tier3 && cfg.frontier_max_dets > 0 && nd <= cfg.frontier_max_dets)
-            throw std::runtime_error("PBP3_FRONTIER_UNAVAILABLE: fr_guided requires the Python Frontier decoder");
+    Pbp3(const Pbp3Options &config, std::vector<RawMechRec> &&raw, int nd, int no, const SolverOptions &opts)
+        : cfg(config), obs_words(std::max(1, (no+63)/64)), original(std::move(raw)) {
+        if (cfg.tier1) {
+            if (cfg.tier3 && cfg.frontier_max_dets > 0 && nd <= cfg.frontier_max_dets)
+                throw std::runtime_error("PBP3_FRONTIER_UNAVAILABLE: fr_guided requires the Python Frontier decoder");
+            two_pass = std::make_unique<TwoPassPx1>(original, nd, no, opts);
+        }
         if (!cfg.trace_path.empty()) {
             trace.open(cfg.trace_path);
             if (!trace) throw std::runtime_error("cannot open UHR_PBP3_TRACE_PATH");
@@ -334,15 +375,16 @@ public:
     bool track_classes() const { return trace.is_open() || (cfg.tier1 && cfg.easy_classes >= 0); }
 
     bool track_corrections() const {
-        return track_candidates() || (cfg.tier1 && cfg.easy_weight >= 0);
+        return trace.is_open() || track_candidates() || (cfg.tier1 && cfg.easy_weight >= 0);
     }
 
     bool track_candidates() const {
-        return trace.is_open() || (cfg.tier1 && (cfg.cost != Pbp3Options::Cost::Off || cfg.tier3));
+        return two_pass && (trace.is_open() || cfg.cost != Pbp3Options::Cost::Off || cfg.tier3);
     }
 
     LabelWords run(const std::vector<int> &syn, const LabelWords &stock_label, const std::vector<int> &stock_ids,
-                   const Pbp3CorrectionView &view, const SolverOptions &opts, Pbp3Features f, RGShot &rg) {
+                   const Pbp3CorrectionView &view, const Pbp3ProposerView &proposer,
+                   const SolverOptions &opts, Pbp3Features f, RGShot &rg) {
         ++shots;
         if (trace.is_open() || cfg.easy_weight >= 0) f.final_weight = residual_weight(syn, stock_ids, view);
         Pbp3Candidate stock, conditioned, bp, tel;
@@ -355,7 +397,7 @@ public:
         const Pbp3Candidate *best = &stock;
         if (cfg.tier1 && !easy) {
             ++tier1_count;
-            const bool ran = two_pass.run_incremental(syn, opts, rg, conditioned.label,
+            const bool ran = two_pass->run_incremental(syn, opts, rg, conditioned.label,
                                                       track_candidates() ? &witness : nullptr,
                                                       cfg.helper_legs, capped);
             helper_invalid += rg.helper_invalid;
@@ -386,23 +428,8 @@ public:
                     }
                     if (tier3) {
                         ++tier3_count;
-                        if (!stock_target_pass)
-                            stock_target_pass = std::make_unique<SectorPass>(target(), stock_priors, opts);
-                        auto propose = [&](Pbp3Candidate &c, const SolverOptions &proposer_opts) {
-                            RGShot ignored;
-                            std::vector<int> ids;
-                            auto result = stock_target_pass->run(syn, proposer_opts, false, ignored, &ids,
-                                                                 nullptr, true);
-                            if (!result.valid) return;
-                            c.label = std::move(result.label);
-                            c.groups = std::move(ids);
-                            score(c, syn, witness);
-                        };
-                        auto bopts = make_bposd_proposer_opts(opts);
-                        bopts.hybrid_window = 0;
-                        bopts.stats = false;
-                        propose(bp, bopts);
-                        propose(tel, make_tel_proposer_opts(opts.seed));
+                        bp = propose(proposer, syn, witness, make_bposd_proposer_opts(opts));
+                        tel = propose(proposer, syn, witness, make_tel_proposer_opts(opts.seed));
                         for (const Pbp3Candidate *c : {&conditioned, &bp, &tel}) {
                             const auto &cost = c->cost(cfg.cost), &current = best->cost(cfg.cost);
                             if (cost && (!current || *cost < *current)) best = c;
@@ -412,7 +439,7 @@ public:
             }
         }
         if (trace.is_open()) {
-            if (!stock.groups) {
+            if (two_pass && !stock.groups) {
                 stock.groups = target_groups(stock_ids, view);
                 score(stock, syn, witness);
             }
