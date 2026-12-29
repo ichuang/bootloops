@@ -119,6 +119,7 @@ struct SolverOptions {
     bool use_proj = true;
     bool use_bnb = true;
     bool use_rescue = true;
+    bool stop_at_leg_cap = false;
     bool early_s2a = true;
     bool s0_early = false;
     bool use_dmem = false;
@@ -3324,6 +3325,8 @@ inline bool solve_component_telescope(
         }
         if (s1_converged && (n_valid_legs >= opts.s_stop || leg_wt <= 1)) break;
     }
+
+    if (opts.stop_at_leg_cap && !wb.last_bp_conv && !s1_converged) return false;
 
     // Run S2a/S2b/S2c on hard shots (when S1 did not converge, or if early_s2a had large cluster)
     if (s1_converged) {

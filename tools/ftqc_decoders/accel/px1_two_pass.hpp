@@ -401,6 +401,18 @@ class TwoPassPx1 {
     std::vector<double> target_priors;
     std::unique_ptr<SectorPass> target_cache;
 
+    bool linked_helper_valid(const std::vector<int> &syndrome, const std::vector<uint8_t> &selected) const {
+        const auto &sector = sectors.second;
+        if (selected.size() != sector.columns.size()) return false;
+        std::vector<uint8_t> residual(sector.n_det);
+        for (int d : syndrome) if (sector.local[d] >= 0) residual[sector.local[d]] ^= 1;
+        for (size_t i = 0; i < selected.size(); ++i) {
+            if (selected[i] > 1) return false;
+            if (selected[i]) for (int d : sector.columns[i].dets) residual[d] ^= 1;
+        }
+        return std::none_of(residual.begin(), residual.end(), [](uint8_t bit) { return bit != 0; });
+    }
+
     double target_prior(size_t i, const std::vector<uint8_t> &selected) const {
         double product = 1;
         for (size_t j : sectors.first.columns[i].originals) {
@@ -474,18 +486,20 @@ public:
                          LabelWords &out, TwoPassWitness *witness, int helper_legs, bool &capped) {
         std::vector<int> selected;
         SolverOptions helper_opts = opts;
-        const bool cap_active = helper_legs > 0 && helper_legs < opts.n_legs + opts.rescue_legs;
-        if (cap_active) {
+        const bool cap_main_legs = helper_legs > 0 && helper_legs <= opts.n_legs;
+        if (helper_legs > 0) {
             helper_opts.n_legs = std::min(helper_legs, opts.n_legs);
             helper_opts.rescue_legs = std::min(opts.rescue_legs, helper_legs - helper_opts.n_legs);
+            helper_opts.stop_at_leg_cap = cap_main_legs;
         }
-        auto h = helper->run(syndrome, helper_opts, true, trace, &selected, cap_active ? &capped : nullptr);
+        auto h = helper->run(syndrome, helper_opts, true, trace, &selected, cap_main_legs ? &capped : nullptr);
+        const bool valid = h.valid && linked_helper_valid(syndrome, h.selected);
         if (witness) {
             witness->helper_groups = selected;
-            witness->helper_valid = h.valid;
+            witness->helper_valid = valid;
             witness->helper_capped = capped;
         }
-        if (!h.valid) {
+        if (!valid) {
             trace.fallback = 1;
             trace.helper_invalid = !capped;
             return false;

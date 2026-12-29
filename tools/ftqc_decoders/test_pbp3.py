@@ -121,6 +121,17 @@ class Pbp3Tests(unittest.TestCase):
         self.assertTrue(all(r["tier1"] and not r["helper_valid"] and not r["tier2"] for r in rows))
         self.assertTrue(all(r["helper_groups"] is None and r["two_pass_hex"] is None for r in rows))
 
+    def test_helper_leg_cap_returns_stock(self):
+        model = card([["0.125", A, LABEL], ["0.125", B, 0]])
+        # The helper has an active triple and no correction for a single bit.
+        # Its one BP leg exhausts the cap before OSD or the window can run.
+        shots = [mask([B[0]]), mask(A + B)]
+        stock, _ = self.decode(model, shots, STOCK)
+        pred, rows = self.decode(model, shots, HELPER_LEGS=1)
+        self.assertEqual(pred[0], stock[0])
+        self.assertEqual((rows[0]["tier1"], rows[0]["helper_capped"], rows[0]["helper_valid"]), (1, 1, 0))
+        self.assertEqual((rows[1]["helper_capped"], rows[1]["helper_valid"]), (0, 1))
+
     def test_easy_rule_and_tier3_activity_on_a_planted_disagreement(self):
         model = linked()
         y = mask(B)
