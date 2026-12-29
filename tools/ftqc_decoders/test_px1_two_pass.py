@@ -157,6 +157,67 @@ class TwoPassTests(unittest.TestCase):
             self.assertTrue(all(r['target_invalid'] == 0 for r in rows))
             self.assertEqual([r['window'] > 0 for r in rows],[False,False,bool(w),bool(w)])
 
+    def test_pbp3_default_conditioning_and_dirty_cache_parity(self):
+        # The helper parity changes the winning target label for the same
+        # target syndrome. The existing reference recomputes from scratch.
+        wide = LABEL | (1 << 267)
+        model = linked(label=wide)
+        x, y = mask(A), mask(B)
+        shots = [x, x, x ^ y, x ^ y, x, x]
+        oracle, original = self.decode(model, shots)
+        self.assertEqual(oracle, [0, 0, wide, wide, 0, 0])
+        self.assertTrue(all("two_pass_attempted" not in row for row in original))
+        actual, rows = self.decode(model, shots, preset="pbp3")
+        self.assertEqual(actual, oracle)
+        self.assertTrue(all(r["two_pass_attempted"] == 1 for r in rows))
+        self.assertEqual([r["target_graph_reused"] for r in rows], [0, 1, 0, 1, 0, 1])
+        self.assertEqual([r["target_graph_rebuilt"] for r in rows], [1, 0, 1, 0, 1, 0])
+
+    def test_pbp3_default_updates_weights_without_rebuilding(self):
+        # Distinct target supports allow the linked priors and offsets to
+        # change inside the same graph.
+        model = card([["0.1", A, LABEL], ["0.125", [0], 0], ["0.1", B, 0],
+                      ["0.25", [0] + B, 0]])
+        x, y = mask(A), mask(B)
+        for shots in ([0, y, x ^ 1, x ^ y, x, 1 ^ y, 0, y],
+                      [y, 0, 1 ^ y, x, x ^ y, x ^ 1, y, 0]):
+            expected, oracle = self.decode(model, shots)
+            actual, rows = self.decode(model, shots, preset="pbp3")
+            self.assertEqual(actual, expected)
+            self.assertEqual([r["complemented"] for r in rows],
+                             [r["complemented"] for r in oracle])
+            self.assertEqual([r["target_graph_reused"] for r in rows], [0] + [1] * 7)
+            self.assertEqual([r["target_graph_rebuilt"] for r in rows], [1] + [0] * 7)
+
+    def test_pbp3_default_helper_fallback_retains_cache_and_invalid_target(self):
+        model = card([["0.125", A, LABEL], [0, B, 0]])
+        shots = [mask(A), mask(B), 1, mask(A)]
+        expected, oracle = self.decode(model, shots)
+        actual, rows = self.decode(model, shots, preset="pbp3")
+        self.assertEqual(actual, expected)
+        self.assertEqual([r["target_graph_rebuilt"] for r in rows], [1, 0, 0, 0])
+        self.assertEqual([r["target_graph_reused"] for r in rows], [0, 0, 1, 1])
+        self.assertEqual([r["helper_invalid"] for r in rows], [0, 1, 0, 0])
+        self.assertEqual([r["fallback"] for r in rows], [0, 1, 0, 0])
+        self.assertEqual([r["target_invalid"] for r in rows],
+                         [r["target_invalid"] for r in oracle])
+        self.assertEqual(rows[2]["target_invalid"], 1)
+
+    def test_pbp3_default_small_model_and_pre_input_sector_refusal(self):
+        model = linked(label=1)
+        shots = [0, mask(B), mask(A+B)]
+        actual, rows = self.decode(model, shots, preset="pbp3")
+        self.assertEqual(actual, [0, 1, 1])
+        self.assertTrue(all(r["two_pass_attempted"] == 1 for r in rows))
+        helper = B + [6]
+        unsupported = card([["0.125", A, 1], ["0.125", helper, 0],
+                            ["0.125", A + helper, 2]], width=2, detectors=7)
+        base = self.invoke(unsupported, [])
+        cached = self.invoke(unsupported, [], preset="pbp3")
+        self.assertEqual((cached.returncode, cached.stdout), (1, ""))
+        self.assertEqual(cached.stderr, base.stderr)
+        self.assertEqual(cached.stderr.strip(), "ERROR: two-pass mixed mechanism lacks pure CSS lifts")
+
     def arb_two_pass_env(self, **overrides):
         from .proofreader import ARB_MULTI_ARM, arbiter_env
 

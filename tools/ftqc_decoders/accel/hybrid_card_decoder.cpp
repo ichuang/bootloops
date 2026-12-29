@@ -223,7 +223,8 @@ struct SolverOptions {
                 o.hybrid_enable = false;
             } else if (std::strcmp(preset, "dmem_relay_px1") == 0 ||
                        std::strcmp(preset, "dmem_relay_px1_two_pass") == 0 ||
-                       std::strcmp(preset, "pbp3") == 0) {
+                       std::strcmp(preset, "pbp3") == 0 ||
+                       std::strcmp(preset, "pbp3_research") == 0) {
                 o.set_px1_defaults();
             }
         }
@@ -4305,8 +4306,10 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
         SolverOptions opts = SolverOptions::from_env();
         const bool rg_timing = env_int("UHR_RG_TIMING",0) == 1;
         const char *preset = std::getenv("UHR_TELE_PRESET");
-        const bool use_two_pass = preset && std::strcmp(preset,"dmem_relay_px1_two_pass") == 0;
-        const bool use_pbp3 = preset && std::strcmp(preset,"pbp3") == 0;
+        const bool use_cached_two_pass = preset && std::strcmp(preset, "pbp3") == 0;
+        const bool use_two_pass = use_cached_two_pass ||
+            (preset && std::strcmp(preset, "dmem_relay_px1_two_pass") == 0);
+        const bool use_pbp3 = preset && std::strcmp(preset, "pbp3_research") == 0;
         const auto pbp3_options = use_pbp3 ? Pbp3Options::from_env() : Pbp3Options{};
         const bool use_pbp3_two_pass = use_pbp3 && pbp3_options.tier1;
         const auto pr_cfg = bootloops_proofreader::ProofreadConfig::from_env();
@@ -4577,6 +4580,8 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
                 RGShot &r;
                 uint64_t prev_win;
                 std::chrono::steady_clock::time_point start;
+                bool two_pass_attempted = false;
+                bool target_pass_ran = false;
                 ~Timing() {
                     if (!enabled) return;
                     auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -4589,6 +4594,11 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
                         << " complemented=" << r.complemented << " helper_selected=" << r.helper_selected
                         << " window_stage=" << r.window_stage << " helper_half=" << r.helper_half
                         << " helper_complemented=" << r.helper_complemented;
+                    if (two_pass_attempted) {
+                        std::cerr << " two_pass_attempted=1"
+                                  << " target_graph_reused=" << r.graph_reused
+                                  << " target_graph_rebuilt=" << (target_pass_ran && !r.graph_reused);
+                    }
                     if (r.trial_status) {
                         std::cerr << " trial_status=" << r.trial_status
                                   << " trial_offered=" << r.trial_offered
@@ -4648,9 +4658,20 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
                 mask_obs_words(prediction.data(), n_obs, now);
                 std::cout << format_hex_obs(prediction.data(), now) << '\n';
             };
-            if (two_pass && two_pass->run(syn_dets,opts,rg,obs_out)) {
-                std::cout << format_hex_obs(obs_out.data(),now) << '\n';
-                continue;
+            if (two_pass) {
+                bool target_pass_ran;
+                if (use_cached_two_pass) {
+                    bool capped = false;
+                    timing.two_pass_attempted = true;
+                    target_pass_ran = two_pass->run_incremental(syn_dets, opts, rg, obs_out, nullptr, 0, capped);
+                    timing.target_pass_ran = target_pass_ran;
+                } else {
+                    target_pass_ran = two_pass->run(syn_dets, opts, rg, obs_out);
+                }
+                if (target_pass_ran) {
+                    std::cout << format_hex_obs(obs_out.data(),now) << '\n';
+                    continue;
+                }
             }
             if (syn_dets.empty()) {
                 ++wb.stat_empty; if (ranger_trace) std::cerr << "RG empty\n";

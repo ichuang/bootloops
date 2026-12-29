@@ -1147,14 +1147,39 @@ matches the pinned O1 trial.
 | --- | --- | --- |
 | Proofreader BP (PV1) | `UHR_PROOFREAD_ENABLE=1` in the hybrid decoder | Local proposals with verified detector parity and integer cost |
 | Multi-proposer arbiter (PP4) | `UHR_PROOFREAD_ARM=ARB_MULTI` with Proofreader enabled | BP-OSD, Telescope and Relay proposals through the shared arbiter |
-| PBP3 (PV3) | `UHR_TELE_PRESET=pbp3` | Stock and conditioned PX1 followed by optional disagreement arbitration |
+| PBP3 release (PV3) | `UHR_TELE_PRESET=pbp3` | Cached two-pass PX1 |
+| PBP3 research (PV3) | `UHR_TELE_PRESET=pbp3_research` | Stock and conditioned PX1 with disagreement arbitration |
 
-Use PBP3 to compare joint and scored-sector corrections on a sparse
+The tiered candidate missed the prospective accuracy gate. The release
+preset `pbp3` therefore runs cached PX1-2P directly with an unlimited
+helper pass. It uses the same sparse model and hexadecimal shot output
+as `dmem_relay_px1_two_pass`, the uncached parity reference.
+
+```sh
+make -C tools/ftqc_decoders/accel hybrid_card_decoder
+UHR_TELE_PRESET=pbp3 tools/ftqc_decoders/accel/hybrid_card_decoder \
+  model.json < syndromes.txt
+```
+
+The target graph is reused when its support and weights permit an
+in-place update. Only priors touched by changes in helper parity are
+recomputed, preserving the original multiplication order. An invalid
+helper returns the established stock fallback. The target prediction
+follows the PX1-2P convention even when the target validity flag is
+clear. The existing strict sector checks run before input is consumed.
+With `UHR_RG_TIMING=1`, the public preset emits
+`two_pass_attempted`, `target_graph_reused` and
+`target_graph_rebuilt`. Both graph counters are zero when helper
+validation fails. The public preset uses the standard C++ build.
+
+### Tiered research profile
+
+Use `pbp3_research` to compare joint and scored-sector corrections on a sparse
 linked CSS model or to measure how often another pass earns its cost.
 Use the stock or two-pass preset as the reference decoder in paired
 checks on the same syndromes.
 
-The experimental `pbp3` preset starts with stock PX1. Tier 1 runs
+The experimental `pbp3_research` preset starts with stock PX1. Tier 1 runs
 the linked helper and conditioned target unless the configured easy
 rule returns the stock answer. Tier 2 compares verified integer
 costs on disagreements. Tier 3 consults another proposer when the
@@ -1168,11 +1193,11 @@ selects the verified candidate with the lowest target-sector integer
 cost. It retains the earlier candidate on a tie.
 
 For a large model, or a model outside Frontier's observable width,
-run the full profile through the native CLI.
+run the research profile through the native CLI.
 
 ```sh
 make -C tools/ftqc_decoders/accel hybrid_card_decoder
-UHR_TELE_PRESET=pbp3 tools/ftqc_decoders/accel/hybrid_card_decoder \
+UHR_TELE_PRESET=pbp3_research tools/ftqc_decoders/accel/hybrid_card_decoder \
   model.json < syndromes.txt
 ```
 
@@ -1251,8 +1276,10 @@ PYTHONPATH=tools python3 -m unittest \
   ftqc_decoders.test_pbp3 ftqc_decoders.test_px1_two_pass
 ```
 
-The controls exercise tier-off stock parity, unconditional two-pass
-parity across reordered shots, linked-graph reuse, planted repair
+The controls compare the public cached path with uncached PX1-2P
+across reordered and multiword shots and check the public activity,
+graph reuse and helper fallback counters. They also exercise research
+tier-off stock parity, linked-graph reuse, planted repair
 and regression decisions, helper validation and its leg cap, and
 tier activity on a planted disagreement. Set `PBP3_BINARY` and
 `TWO_PASS_BINARY` to reuse an existing hybrid binary.

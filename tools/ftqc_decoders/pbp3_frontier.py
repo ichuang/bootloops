@@ -70,7 +70,7 @@ def run(model, decoder_library, frontier_library, *, stock_on_unsupported_sector
     decode.restype = ctypes.c_int
     proposal = GuidedProposal(model, frontier_library)
     callback = PBP3_CALLBACK(proposal)
-    os.environ["UHR_TELE_PRESET"] = "pbp3"
+    os.environ["UHR_TELE_PRESET"] = "pbp3_research"
     status = decode(os.fsencode(model), callback)
     if proposal.error is not None:
         print(f"PBP3 Guided Frontier: {proposal.error}", file=sys.stderr)

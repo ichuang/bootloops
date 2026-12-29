@@ -9,6 +9,9 @@ import unittest
 from .test_px1_two_pass import A, B, LABEL, STOCK, TWO, card, linked, mask
 
 
+RESEARCH = "pbp3_research"
+
+
 class Pbp3Tests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -24,7 +27,7 @@ class Pbp3Tests(unittest.TestCase):
             subprocess.run(["g++", "-O2", "-ffp-contract=off", "-std=c++17", "-pthread",
                             str(source), "-o", str(cls.binary)], check=True)
 
-    def invoke(self, model, syndromes, preset="pbp3", **kwargs):
+    def invoke(self, model, syndromes, preset=RESEARCH, **kwargs):
         model_path = self.path / "model.json"
         trace_path = self.path / "trace.jsonl"
         trace_path.unlink(missing_ok=True)
@@ -38,12 +41,12 @@ class Pbp3Tests(unittest.TestCase):
         rows = [json.loads(line) for line in trace_path.read_text().splitlines()] if trace_path.exists() else []
         return raw, rows
 
-    def decode(self, model, syndromes, preset="pbp3", **kwargs):
+    def decode(self, model, syndromes, preset=RESEARCH, **kwargs):
         proc, rows = self.invoke(model, syndromes, preset, **kwargs)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         answers = [int(x, 16) for x in proc.stdout.splitlines()]
         self.assertEqual(len(answers), len(syndromes))
-        if preset == "pbp3":
+        if preset == RESEARCH:
             self.assertEqual([x["shot"] for x in rows], list(range(1, len(syndromes) + 1)))
             self.assertEqual([int(x["prediction_hex"], 16) for x in rows], answers)
         return answers, rows
