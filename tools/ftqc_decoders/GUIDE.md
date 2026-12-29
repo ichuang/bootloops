@@ -1035,6 +1035,41 @@ syndrome s -> [W1 exact MAP lookup] -> (hit) output obs
 - New env vars: `UHR_PROOFREAD_CONCURRENT` (default `1`), `UHR_PROOFREAD_PROPOSERS`, `UHR_ARB_RELAY_N_LEGS`, `UHR_ARB_RELAY_S_STOP`, `UHR_ARB_RELAY_BP_ITERS`, `UHR_ARB_RELAY_S1_DAMP_MILLI`, `UHR_ARB_RELAY_ALPHA_MILLI`, `UHR_ARB_RELAY_EARLY_S2A`, `UHR_ARB_RELAY_OSD_CAND`.
 - Python helper: `proofreader.ARB_MULTI_ARM`, `PROOFREAD_PRESETS["arb_multi"]`, and optional `concurrent` / `proposers` / `arb_relay_*` keyword arguments on `proofreader.arbiter_env(...)`.
 
+## Optional AVX2 check sweep
+
+For a native PX1 experiment on an x86 host, compile the existing launcher
+with the extra header beside it and a build flag from the BootLoops root.
+
+```sh
+g++ -O2 -ffp-contract=off -pthread -std=c++17 -DBOOTLOOPS_PX1_AVX2 \
+  tools/ftqc_decoders/accel/hybrid_card_decoder.cpp -o /tmp/px1-experiment
+PYTHONPATH=tools python3 -m unittest ftqc_decoders.test_px1_avx2
+```
+
+The default build stays scalar. The opt-in build checks CPU support at run
+time and uses the scalar loop on unsupported CPUs. Use GCC or Clang. Keep
+floating-point contraction off and avoid fast math. When staging a decoder,
+include `px1_avx2.hpp` in its source manifest and hash the build flags in
+the cache key. Changing this build requires new parity and timing checks.
+
+The sweep preserves check order. It processes eight messages within one
+check at a time, keeps two minima including ties and updates scalar tails.
+Repeated variable destinations within a row disable the vector path for
+the solve. Rows shorter than eight use scalar arithmetic. The two Relay-BP
+stages share this implementation. It changes no priors, helper caps,
+observable widths or arbitration rules. It cannot add missing sector lifts.
+
+Set `UHR_RG_TIMING=1` to obtain a final `SWIFTPX` line on stderr with
+the runtime backend, total vector groups attempted and alias fallback
+count. An available backend alone does not show activity. Inspect nonzero
+groups and compare complete predictions, iteration histories and timings
+on the same inputs. A pilot on one processor does not price other hosts.
+
+The compact check update and guard derive from the MIT-licensed DO5 SwiftPX
+research implementation, itself based on DO4 and DO3 and the serial sweep
+in BootLoops e0c8842731f1. See the repository LICENSE. The experimental
+build does not change the decoder receipt format.
+
 ## Two-pass PX1
 
 Use the checked-in Make target to build the hybrid binary and track

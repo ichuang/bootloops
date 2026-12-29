@@ -13,6 +13,12 @@ circuits, `cluster_cert` for qLDPC codes under a provably local decoder), and
 audits the output of external decoders such as Tesseract. Results are
 `ftqc_decoders-receipt-1` receipts.
 
+## Optional native acceleration
+
+The [AVX2 sweep](GUIDE.md#optional-avx2-check-sweep) processes independent
+destinations within each PX1 check. Build explicitly with
+`-DBOOTLOOPS_PX1_AVX2`. Verify scalar parity on each intended platform.
+
 ## Experimental Frontier decoder
 
 `python3 -m ftqc_decoders frontier INPUT.json` decodes the integer syndrome of

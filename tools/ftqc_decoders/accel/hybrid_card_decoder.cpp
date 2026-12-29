@@ -10,6 +10,10 @@
 //   upper-bound pruning f(n) >= C_tel and strict lower-exact-DEM-cost acceptance.
 
 #include "tesseract_core.hpp"
+#if defined(BOOTLOOPS_PX1_AVX2) && (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+#define BOOTLOOPS_PX1_VECTOR_ACTIVE
+#include "px1_avx2.hpp"
+#endif
 #include "proofreader.hpp"
 #include <memory>
 #include <map>
@@ -2721,6 +2725,12 @@ inline bool solve_component_telescope(
         leg_gammas.assign(nv, opts.gamma0);
         prev_lam.assign(nv, 0.0f);
     }
+#ifdef BOOTLOOPS_PX1_VECTOR_ACTIVE
+    px1_avx2::Count count_groups;
+    const bool vector_ok = px1_avx2::available() &&
+        px1_avx2::unique(nc, nv, sp.c_ptr.data(), sp.c_vars.data());
+    if (px1_avx2::available() && !vector_ok) ++px1_avx2::aliases;
+#endif
     auto run_serial_dmem_leg = [&](int iters, bool track_sum) -> std::pair<bool, int> {
         std::fill(wb.c2v.begin(), wb.c2v.end(), 0.0f);
         std::fill(prev_lam.begin(), prev_lam.end(), 0.0f);
@@ -2741,6 +2751,12 @@ inline bool solve_component_telescope(
                 wb.post[v] += (lam - prev_lam[v]);
                 prev_lam[v] = lam;
             }
+#ifdef BOOTLOOPS_PX1_VECTOR_ACTIVE
+            if (vector_ok) {
+                px1_avx2::sweep(nc, sp.c_ptr.data(), sp.c_vars.data(), target_syn.data(),
+                                wb.post.data(), wb.c2v.data(), rv, alpha, dmem_cap);
+            } else
+#endif
             for (int c = 0; c < nc; ++c) {
                 const size_t beg = sp.c_ptr[c];
                 const size_t end = sp.c_ptr[c + 1];
@@ -4295,6 +4311,9 @@ inline void run_proofreader_stage(
 
 static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback frontier) {
     try {
+#ifdef BOOTLOOPS_PX1_VECTOR_ACTIVE
+        px1_avx2::Report vector_report;
+#endif
         std::ios::sync_with_stdio(false);
         std::cin.tie(nullptr);
         if (argc < 2) {

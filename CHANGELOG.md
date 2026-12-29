@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased (PX1 vector experiment)
+
+- Added opt-in ordered AVX2 check updates to the native PX1 decoder.
+  The default scalar build is unchanged. Added differential tests for
+  message bytes, short rows, ties, saturation and destination aliases.
+
 ## Unreleased (PBP3, 2026-12-29)
 
 - Added the `pbp3` release preset for cached standalone two-pass PX1 on
