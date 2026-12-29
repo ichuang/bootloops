@@ -1113,21 +1113,37 @@ rule returns the stock answer. Tier 2 compares verified integer
 costs on disagreements. Tier 3 consults another proposer when the
 cost decision remains open.
 
-Set `UHR_PBP3_TIER1=0` to use the stock parsing and decoding path.
-`UHR_PBP3_EASY_LEGS`, `UHR_PBP3_EASY_CLASSES` and
-`UHR_PBP3_EASY_FINAL_WEIGHT` are inclusive upper limits. Each is
-disabled by default. `UHR_PBP3_HELPER_LEGS` bounds helper BP legs
-and returns stock when the capped helper cannot settle.
-`UHR_PBP3_COST` selects `off`, `target` or `joint`, with the
-minimum separation set by `UHR_PBP3_COST_MARGIN`.
-`UHR_PBP3_TIER3=1` turns on the third proposer. Cost selection and
-the third proposer are disabled by default.
+The candidate profile enables tiers 1 and 3. The three
+easy-shot limits default to `-1`, the helper leg cap defaults to
+`0` (unlimited), and `UHR_PBP3_COST=off` disables tier 2.
+On a raw disagreement, tier 3 runs the eligible proposer pool and
+selects the verified candidate with the lowest target-sector integer
+cost. It retains the earlier candidate on a tie.
+
+For a large model, or a model outside Frontier's observable width,
+run the full profile through the native CLI.
 
 ```sh
 make -C tools/ftqc_decoders/accel hybrid_card_decoder
 UHR_TELE_PRESET=pbp3 tools/ftqc_decoders/accel/hybrid_card_decoder \
   model.json < syndromes.txt
 ```
+
+For an eligible small model, use the exact driver below. The native
+CLI reports `PBP3_FRONTIER_UNAVAILABLE` for an eligible model if
+tier 3 requires an exact Frontier callback. An explicit
+`UHR_PBP3_FRONTIER_MAX_DETS=0` selects BP-OSD and Telescope instead,
+including on small synthetic models.
+
+Set `UHR_PBP3_TIER1=0` to use the stock parsing and decoding path.
+For the unconditional two-pass control, set `UHR_PBP3_TIER3=0` and
+keep the easy-shot limits at `-1` and the cost rule at `off`.
+`UHR_PBP3_EASY_LEGS`, `UHR_PBP3_EASY_CLASSES` and
+`UHR_PBP3_EASY_FINAL_WEIGHT` are inclusive upper limits when enabled.
+`UHR_PBP3_HELPER_LEGS` bounds helper BP legs and returns stock when
+the capped helper cannot settle. To enable a tier-2 decision, set
+`UHR_PBP3_COST` to `target` or `joint` and use
+`UHR_PBP3_COST_MARGIN` to set the minimum separation.
 
 Input uses the hybrid decoder’s sparse model and syndrome protocols.
 Each input syndrome produces one hexadecimal observable mask on stdout.
@@ -1156,8 +1172,7 @@ kernels run synchronously in one process.
 
 ```sh
 make -C tools/ftqc_decoders/accel frontier_library.so pbp3_library.so
-PYTHONPATH=tools UHR_PBP3_TIER3=1 UHR_PBP3_FRONTIER_MAX_DETS="$PBP3_DETECTOR_LIMIT" \
-  python3 -m ftqc_decoders.pbp3_frontier model.json \
+PYTHONPATH=tools python3 -m ftqc_decoders.pbp3_frontier model.json \
   --decoder-library tools/ftqc_decoders/accel/pbp3_library.so \
   --frontier-library tools/ftqc_decoders/accel/frontier_library.so < syndromes.txt
 ```
@@ -1171,12 +1186,12 @@ requires that any linked runtime be available at its declared load
 path. A source-card deployment requires native dependency provenance
 and cold/cache verification on each intended platform.
 
-A positive `UHR_PBP3_FRONTIER_MAX_DETS` makes an intact two-sector
-model eligible up to that detector count. The existing Frontier arm
-also requires at most 65,536 detectors, 1 to 64 observables and raw
-priors strictly between zero and one. Choose and validate the limit
-on the intended models and platforms. The default limit is zero.
-BP-OSD and Telescope serve larger and otherwise ineligible models.
+The candidate Frontier limit is 1,605 detectors. A positive
+`UHR_PBP3_FRONTIER_MAX_DETS` sets the eligibility ceiling for an intact
+two-sector model. The existing Frontier arm also requires at most
+65,536 detectors, 1 to 64 observables, and raw priors strictly between
+zero and one. BP-OSD and Telescope serve larger and otherwise
+ineligible models.
 The driver accepts `--stock-on-unsupported-sector` for the
 referee's model-level fallback and logs when it uses stock PX1.
 

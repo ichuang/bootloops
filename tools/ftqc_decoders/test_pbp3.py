@@ -63,7 +63,7 @@ class Pbp3Tests(unittest.TestCase):
         model = linked(label=LABEL | (1 << 267))
         shots = list(range(64))
         stock, _ = self.decode(model, shots, STOCK)
-        pred, rows = self.decode(model, shots, TIER1=0)
+        pred, rows = self.decode(model, shots, TIER1=0, TIER3=0, COST="off")
         self.assertEqual(pred, stock)
         self.assertTrue(all(not r["tier1"] and not r["tier2"] and not r["tier3"] for r in rows))
         # A deferred wide mask has the same truncated stock answer even when
@@ -86,7 +86,7 @@ class Pbp3Tests(unittest.TestCase):
         shots = [0, y, x ^ 1, x ^ y, x, 1 ^ y, 0, y]
         for order in (shots, list(reversed(shots))):
             first, _ = self.decode(model, order, TWO)
-            cached, rows = self.decode(model, order)
+            cached, rows = self.decode(model, order, TIER3=0, COST="off")
             self.assertEqual(cached, first)
             self.assertEqual(cached, [int(r["two_pass_hex"], 16) for r in rows])
             self.assertFalse(rows[0]["reused_graph"])
@@ -98,7 +98,7 @@ class Pbp3Tests(unittest.TestCase):
             model = linked()
             model["mechanisms"][1][0] = p
             model["mechanisms"][2][0] = p
-            pred, rows = self.decode(model, [helper_syndrome], COST="joint")
+            pred, rows = self.decode(model, [helper_syndrome], COST="joint", TIER3=0)
             self.assertEqual(pred, [expected])
             row = rows[0]
             self.assertEqual(int(row["stock_hex"], 16), 0)
@@ -144,6 +144,27 @@ class Pbp3Tests(unittest.TestCase):
         self.assertEqual((row["tier1"], row["tier2"], row["tier3"]), (1, 1, 1))
         self.assertIsNotNone(row["bposd_hex"])
         self.assertIsNotNone(row["telescope_hex"])
+
+    def test_default_tier3_arbitrates_the_verified_wide_label_pool(self):
+        model = linked()
+        pred, rows = self.decode(model, [mask(B)])
+        row = rows[0]
+        self.assertEqual((row["easy"], row["tier1"], row["tier2"], row["tier3"]), (0, 1, 0, 1))
+        self.assertEqual(row["helper_capped"], 0)
+        ordered = ("stock", "two_pass", "bposd", "telescope")
+        self.assertTrue(all(row[f"{name}_target_cost"] is not None for name in ordered))
+        winner = min(ordered, key=lambda name: row[f"{name}_target_cost"])
+        self.assertEqual(pred, [int(row[f"{winner}_hex"], 16)])
+
+    def test_default_small_model_requires_frontier_and_zero_limit_overrides_it(self):
+        model = linked(label=1)
+        strict, rows = self.invoke(model, [mask(B)])
+        self.assertEqual((strict.returncode, strict.stdout, rows), (1, "", []))
+        self.assertIn("PBP3_FRONTIER_UNAVAILABLE", strict.stderr)
+        _, rows = self.decode(model, [mask(B)], FRONTIER_MAX_DETS=0)
+        self.assertEqual((rows[0]["tier2"], rows[0]["tier3"]), (0, 1))
+        self.assertIsNotNone(rows[0]["bposd_hex"])
+        self.assertIsNotNone(rows[0]["telescope_hex"])
 
     def test_refuses_incompatible_models_before_reading_shots(self):
         model = card([["0.1", A, LABEL], ["0.1", B, 1]])

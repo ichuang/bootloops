@@ -4,9 +4,9 @@ using Pbp3FrontierCallback = int (*)(const int *, size_t, const int64_t *, size_
 
 struct Pbp3Options {
     enum class Cost { Off, Target, Joint };
-    bool tier1 = true, tier3 = false, stats = false;
+    bool tier1 = true, tier3 = true, stats = false;
     int easy_legs = -1, easy_classes = -1, easy_weight = -1;
-    int helper_legs = 0, frontier_max_dets = 0, margin = 0;
+    int helper_legs = 0, frontier_max_dets = 1605, margin = 0;
     Cost cost = Cost::Off;
     std::string trace_path;
 
@@ -24,13 +24,13 @@ struct Pbp3Options {
         Pbp3Options o;
         const int max = std::numeric_limits<int>::max();
         o.tier1 = number("UHR_PBP3_TIER1", 1, 0, 1);
-        o.tier3 = number("UHR_PBP3_TIER3", 0, 0, 1);
+        o.tier3 = number("UHR_PBP3_TIER3", 1, 0, 1);
         o.stats = number("UHR_PBP3_STATS", 0, 0, 1);
         o.easy_legs = number("UHR_PBP3_EASY_LEGS", -1, -1, max);
         o.easy_classes = number("UHR_PBP3_EASY_CLASSES", -1, -1, max);
         o.easy_weight = number("UHR_PBP3_EASY_FINAL_WEIGHT", -1, -1, max);
         o.helper_legs = number("UHR_PBP3_HELPER_LEGS", 0, 0, max);
-        o.frontier_max_dets = number("UHR_PBP3_FRONTIER_MAX_DETS", 0, 0, max);
+        o.frontier_max_dets = number("UHR_PBP3_FRONTIER_MAX_DETS", 1605, 0, max);
         o.margin = number("UHR_PBP3_COST_MARGIN", 0, 0, max);
         if (const char *value = std::getenv("UHR_PBP3_COST")) {
             const std::string mode(value);
@@ -481,8 +481,12 @@ public:
                             bp = propose(proposer, syn, witness, make_bposd_proposer_opts(opts));
                             tel = propose(proposer, syn, witness, make_tel_proposer_opts(opts.seed));
                         }
+                        // A disabled tier 2 performs no early cost decision.
+                        // The final pool still ranks the verified target witnesses.
+                        const auto pool_cost = cfg.cost == Pbp3Options::Cost::Off ?
+                            Pbp3Options::Cost::Target : cfg.cost;
                         for (const Pbp3Candidate *c : {&conditioned, &bp, &tel, &guided}) {
-                            const auto &cost = c->cost(cfg.cost), &current = best->cost(cfg.cost);
+                            const auto &cost = c->cost(pool_cost), &current = best->cost(pool_cost);
                             if (cost && (!current || *cost < *current)) best = c;
                         }
                     }

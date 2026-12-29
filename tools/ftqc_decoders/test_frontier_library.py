@@ -49,8 +49,7 @@ class FrontierLibraryTests(TestCase):
             model = Path(directory) / "model.json"
             trace = Path(directory) / "trace.jsonl"
             env = {k: v for k, v in os.environ.items() if not k.startswith("UHR_")}
-            env.update(UHR_PBP3_TIER3="1", UHR_PBP3_FRONTIER_MAX_DETS="6",
-                       UHR_PBP3_TRACE_PATH=str(trace))
+            env["UHR_PBP3_TRACE_PATH"] = str(trace)
             command = [sys.executable, "-m", "ftqc_decoders.pbp3_frontier", str(model),
                        "--decoder-library", PBP3_LIBRARY, "--frontier-library", GFI_LIBRARY]
             model.write_text(json.dumps(linked(label=1)))
@@ -61,7 +60,7 @@ class FrontierLibraryTests(TestCase):
             quiet, disagreement = map(json.loads, trace.read_text().splitlines())
             self.assertEqual(quiet["tier3"], 0)
             self.assertEqual((disagreement["stock_hex"], disagreement["two_pass_hex"]), ("0", "1"))
-            self.assertEqual(disagreement["tier3"], 1)
+            self.assertEqual((disagreement["tier2"], disagreement["tier3"]), (0, 1))
             self.assertIsNotNone(disagreement["frontier_target_groups"])
             self.assertIsNone(disagreement["bposd_hex"])
             self.assertIsNone(disagreement["telescope_hex"])

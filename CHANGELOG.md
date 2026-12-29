@@ -9,8 +9,10 @@
   reference presets.
 - Added an opt-in one-process Guided Frontier driver, using the existing
   exact Frontier engines through shared libraries. Its build requires Boost
-  headers and FLINT 3 with GMP and MPFR. The Frontier detector limit defaults
-  to zero. The driver carries no frozen threshold or certified performance.
+  headers and FLINT 3 with GMP and MPFR. The candidate profile enables
+  tiers 1 and 3, uses stock PX1 with an unlimited helper, and sends eligible
+  disagreements to Frontier up to 1,605 detectors. Larger models use BP-OSD
+  and Telescope. The profile has no certified performance result.
 - Registered the planted PBP3 tests in the decoder battery. Optional
   exact-library tests exercise kernel parity, Frontier admission and
   model-level stock fallback.
