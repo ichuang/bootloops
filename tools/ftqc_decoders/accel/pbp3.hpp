@@ -1,4 +1,7 @@
 // Included inside the hybrid decoder's private namespace, after px1_two_pass.hpp.
+// A negative count means no proposal (-1) or a backend failure (-2).
+using Pbp3FrontierCallback = int (*)(const int *, size_t, const int64_t *, size_t, int *, uint64_t *);
+
 struct Pbp3Options {
     enum class Cost { Off, Target, Joint };
     bool tier1 = true, tier3 = false, stats = false;
@@ -98,6 +101,9 @@ class Pbp3 {
 
     const Pbp3Options cfg;
     const int obs_words;
+    Pbp3FrontierCallback frontier = nullptr;
+    std::vector<int64_t> frontier_weights;
+    uint64_t frontier_count = 0, frontier_invalid_count = 0;
     std::unique_ptr<TwoPassPx1> two_pass;
     std::vector<RawMechRec> original;
     std::map<GroupKey, int> target_ids;
@@ -173,7 +179,10 @@ class Pbp3 {
                 target_of[j] = static_cast<int>(t);
                 product *= 1-2*original[j].p;
             }
-            stock_priors.push_back((1-product)/2);
+            const double prior = (1-product)/2;
+            stock_priors.push_back(prior);
+            if (frontier)
+                frontier_weights.push_back(std::max<int64_t>(1, std::llabs(pbp3_log_odds(prior))));
         }
         if (!trace.is_open() && cfg.cost != Pbp3Options::Cost::Joint) return;
         for (size_t h = 0; h < helper_columns.size(); ++h) {
@@ -296,6 +305,38 @@ class Pbp3 {
         return c;
     }
 
+    Pbp3Candidate propose_frontier(const std::vector<int> &syn, const TwoPassWitness &witness) {
+        ++frontier_count;
+        std::vector<int> selected(frontier_weights.size());
+        uint64_t label = 0;
+        const int n = frontier(syn.data(), syn.size(), frontier_weights.data(), frontier_weights.size(),
+                               selected.data(), &label);
+        if (n < -1) throw std::runtime_error("PBP3_FRONTIER_CALLBACK_FAILED");
+        if (n < 0) return {};
+        const bool shape_ok = static_cast<size_t>(n) <= selected.size();
+        if (!shape_ok) {
+            ++frontier_invalid_count;
+            return {};
+        }
+        selected.resize(static_cast<size_t>(n));
+        if (std::any_of(selected.begin(), selected.end(), [&](int i) {
+                return i < 0 || static_cast<size_t>(i) >= frontier_weights.size();
+            }) || !std::is_sorted(selected.begin(), selected.end()) ||
+            std::adjacent_find(selected.begin(), selected.end()) != selected.end()) {
+            ++frontier_invalid_count;
+            return {};
+        }
+        Pbp3Candidate c;
+        c.label = {label};
+        c.groups = std::move(selected);
+        score(c, syn, witness);
+        if (!c.groups) {
+            ++frontier_invalid_count;
+            return {};
+        }
+        return c;
+    }
+
     static void write_groups(std::ostream &out, const std::vector<int> &groups) {
         out << '[';
         bool first = true;
@@ -324,7 +365,7 @@ class Pbp3 {
 
     void write_trace(const Pbp3Features &f, const TwoPassWitness &w, const Pbp3Candidate &stock,
                      const Pbp3Candidate &conditioned, const Pbp3Candidate &bp, const Pbp3Candidate &tel,
-                     const LabelWords &prediction, bool easy, bool tier2, bool tier3) {
+                     const Pbp3Candidate &guided, const LabelWords &prediction, bool easy, bool tier2, bool tier3) {
         trace << "{\"shot\":" << shots << ",\"legs_max\":" << f.legs
               << ",\"component_class_count_max\":" << f.classes << ",\"unsatisfied_max\":" << f.unsatisfied
               << ",\"final_syndrome_weight\":" << f.final_weight << ",\"easy\":" << easy
@@ -352,17 +393,23 @@ class Pbp3 {
         candidate("two_pass", conditioned);
         candidate("bposd", bp);
         candidate("telescope", tel);
+        if (frontier) candidate("frontier", guided);
         trace << "}\n";
         if (!trace) throw std::runtime_error("could not write UHR_PBP3_TRACE_PATH");
     }
 
 public:
-    Pbp3(const Pbp3Options &config, std::vector<RawMechRec> &&raw, int nd, int no, const SolverOptions &opts)
+    Pbp3(const Pbp3Options &config, std::vector<RawMechRec> &&raw, int nd, int no, const SolverOptions &opts,
+         Pbp3FrontierCallback frontier_callback)
         : cfg(config), obs_words(std::max(1, (no+63)/64)), original(std::move(raw)) {
         if (cfg.tier1) {
-            if (cfg.tier3 && cfg.frontier_max_dets > 0 && nd <= cfg.frontier_max_dets)
-                throw std::runtime_error("PBP3_FRONTIER_UNAVAILABLE: fr_guided requires the Python Frontier decoder");
             two_pass = std::make_unique<TwoPassPx1>(original, nd, no, opts);
+            if (cfg.tier3 && nd > 0 && nd <= cfg.frontier_max_dets && nd <= 65536 && no > 0 && no <= 64 &&
+                std::all_of(original.begin(), original.end(), [](const RawMechRec &m) { return m.p > 0 && m.p < 1; })) {
+                if (!frontier_callback)
+                    throw std::runtime_error("PBP3_FRONTIER_UNAVAILABLE: use the opt-in native Frontier library");
+                frontier = frontier_callback;
+            }
         }
         if (!cfg.trace_path.empty()) {
             trace.open(cfg.trace_path);
@@ -387,7 +434,7 @@ public:
                    const SolverOptions &opts, Pbp3Features f, RGShot &rg) {
         ++shots;
         if (trace.is_open() || cfg.easy_weight >= 0) f.final_weight = residual_weight(syn, stock_ids, view);
-        Pbp3Candidate stock, conditioned, bp, tel;
+        Pbp3Candidate stock, conditioned, bp, tel, guided;
         stock.label = stock_label;
         const bool easy = cfg.tier1 && f.easy(cfg);
         easy_count += easy;
@@ -428,9 +475,13 @@ public:
                     }
                     if (tier3) {
                         ++tier3_count;
-                        bp = propose(proposer, syn, witness, make_bposd_proposer_opts(opts));
-                        tel = propose(proposer, syn, witness, make_tel_proposer_opts(opts.seed));
-                        for (const Pbp3Candidate *c : {&conditioned, &bp, &tel}) {
+                        if (frontier) {
+                            guided = propose_frontier(syn, witness);
+                        } else {
+                            bp = propose(proposer, syn, witness, make_bposd_proposer_opts(opts));
+                            tel = propose(proposer, syn, witness, make_tel_proposer_opts(opts.seed));
+                        }
+                        for (const Pbp3Candidate *c : {&conditioned, &bp, &tel, &guided}) {
                             const auto &cost = c->cost(cfg.cost), &current = best->cost(cfg.cost);
                             if (cost && (!current || *cost < *current)) best = c;
                         }
@@ -447,7 +498,7 @@ public:
                 conditioned.groups = witness.target_groups;
                 score(conditioned, syn, witness);
             }
-            write_trace(f, witness, stock, conditioned, bp, tel, best->label, easy, tier2, tier3);
+            write_trace(f, witness, stock, conditioned, bp, tel, guided, best->label, easy, tier2, tier3);
         }
         chosen_two_pass += best == &conditioned;
         return best->label;
@@ -461,7 +512,8 @@ public:
         if (!cfg.stats) return;
         out << "PBP3_STATS shots=" << shots << " easy=" << easy_count << " tier1=" << tier1_count
             << " agree=" << agree_count << " tier2=" << tier2_count << " decisive=" << decisive_count
-            << " tier3=" << tier3_count << " helper_invalid=" << helper_invalid << " helper_capped=" << helper_capped
+            << " tier3=" << tier3_count << " frontier=" << frontier_count
+            << " frontier_invalid=" << frontier_invalid_count << " helper_invalid=" << helper_invalid << " helper_capped=" << helper_capped
             << " target_invalid=" << target_invalid << " graph_reused=" << reused_graph
             << " chosen_two_pass=" << chosen_two_pass << '\n';
     }

@@ -74,22 +74,26 @@ def parse(line, precision):
 def native(binary, columns, syndrome, order, tables, *, cap=8192, window=13, precision=None, witness_costs=None):
     payload = encode(columns, syndrome, order, tables, cap=cap, window=window, precision=precision)
     if witness_costs is None:
-        result = subprocess.run([binary], input=payload, text=True, check=True, capture_output=True)
-        return parse(result.stdout, precision)
+        return parse(_invoke(binary, payload), precision)
     if len(witness_costs) != len(columns) or any(type(x) is not int or not -(1 << 63) <= x < (1 << 63) for x in witness_costs):
         raise ValueError("invalid witness costs")
     if not tables.guided:
         raise ValueError("witness requires guided sweep")
-    with tempfile.TemporaryDirectory(prefix="frontier-witness-") as directory:
-        costs, output = Path(directory)/"costs", Path(directory)/"witness"
-        costs.write_text(" ".join(str(witness_costs[j]) for j in order) + "\n")
-        env = os.environ.copy()
-        env.update(RG1_WITNESS_COSTS=str(costs), RG1_WITNESS_OUT=str(output))
-        result = subprocess.run([binary], input=payload, text=True, check=True, capture_output=True, env=env)
-        if not output.is_file():
-            raise RuntimeError("native binary lacks witness support")
-        lines = output.read_text().splitlines()
-    rows, stats = parse(result.stdout, precision)
+    cost_request = " ".join(str(witness_costs[j]) for j in order) + "\n"
+    if callable(binary):
+        reply, witness = binary(payload, cost_request)
+    else:
+        with tempfile.TemporaryDirectory(prefix="frontier-witness-") as directory:
+            costs, output = Path(directory)/"costs", Path(directory)/"witness"
+            costs.write_text(cost_request)
+            env = os.environ.copy()
+            env.update(RG1_WITNESS_COSTS=str(costs), RG1_WITNESS_OUT=str(output))
+            reply = _invoke(binary, payload, env=env)
+            if not output.is_file():
+                raise RuntimeError("native binary lacks witness support")
+            witness = output.read_text()
+    lines = witness.splitlines()
+    rows, stats = parse(reply, precision)
     if not lines or lines[0] != f"RG1W 1 {len(rows)}" or len(lines) != len(rows) + 1:
         raise ValueError("invalid witness header")
     paths = {}
@@ -111,6 +115,13 @@ def native(binary, columns, syndrome, order, tables, *, cap=8192, window=13, pre
     return rows, stats
 
 
+def _invoke(binary, payload, env=None):
+    if callable(binary):
+        return binary(payload)[0]
+    return subprocess.run([binary], input=payload, text=True, check=True,
+                          capture_output=True, env=env).stdout
+
+
 def native_bp(binary, columns, priors, syndrome, iterations, *, algorithm="sp", damping=(1, 1)):
     from .frontier_guidance import prior_llr
     if algorithm not in ("min_sum", "sp") or len(columns) != len(priors):
@@ -120,9 +131,7 @@ def native_bp(binary, columns, priors, syndrome, iterations, *, algorithm="sp", 
     args = [len(columns), len(syndrome), iterations, int(algorithm == "sp"), *damping, *syndrome]
     for col, p in zip(columns, priors):
         args.extend((prior_llr(p), len(col), *col))
-    result = subprocess.run([binary], input=" ".join(map(str, args)) + "\n",
-                            text=True, check=True, capture_output=True)
-    fields = list(map(int, result.stdout.split()))
+    fields = list(map(int, _invoke(binary, " ".join(map(str, args)) + "\n").split()))
     if len(fields) != 2 + len(columns) + sum(map(len, columns)):
         raise ValueError("invalid BP output size")
     values = iter(fields[2+len(columns):])
@@ -144,9 +153,7 @@ def native_transfer(binary, source, target, priors, beliefs):
         args.extend((q.numerator, q.denominator, len(group), *group))
     for group in target["groups"]:
         args.extend((len(group), *group))
-    result = subprocess.run([binary], input=" ".join(map(str, args)) + "\n",
-                            text=True, check=True, capture_output=True)
-    nums = list(map(int, result.stdout.split()))
+    nums = list(map(int, _invoke(binary, " ".join(map(str, args)) + "\n").split()))
     if len(nums) != len(target["groups"]) or any(not 0 <= n <= 1 << 48 for n in nums):
         raise ValueError("invalid transfer output")
     return tuple(Fraction(n, 1 << 48) for n in nums)

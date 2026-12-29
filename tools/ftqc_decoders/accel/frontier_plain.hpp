@@ -47,7 +47,7 @@ static int64_t scale(int64_t x) {
 }
 
 template <size_t N>
-static bool run(const std::vector<Column>& columns, const cpp_int& syndrome,
+static bool run(std::ostream &output, const std::vector<Column>& columns, const cpp_int& syndrome,
                 unsigned cap, unsigned window) {
     std::vector<Step> steps;
     steps.reserve(columns.size());
@@ -191,17 +191,17 @@ static bool run(const std::vector<Column>& columns, const cpp_int& syndrome,
     }
     std::map<uint64_t, gfi::Mass> labels;
     for (const auto& state : states) labels[state.key.label] = state.mass;
-    std::cout << transitions << ' ' << peak << ' ' << total << ' ' << processed << ' ' << (truncated ? 1 : 0) << ' ' << labels.size();
+    output << transitions << ' ' << peak << ' ' << total << ' ' << processed << ' ' << (truncated ? 1 : 0) << ' ' << labels.size();
     for (const auto& item : labels) {
         const auto& m = item.second;
-        std::cout << ' ' << item.first << ' ' << m.lower.m << ' ' << m.lower.e << ' ' << m.upper.m << ' ' << m.upper.e;
+        output << ' ' << item.first << ' ' << m.lower.m << ' ' << m.lower.e << ' ' << m.upper.m << ' ' << m.upper.e;
     }
-    std::cout << '\n';
+    output << '\n';
     return true;
 }
 } // namespace plain_fast
 
-static bool try_plain_fast(const std::vector<Column>& columns, const cpp_int& syndrome,
+static bool try_plain_fast(std::ostream &output, const std::vector<Column>& columns, const cpp_int& syndrome,
                            unsigned cap, unsigned window) {
     if (!fits(syndrome, 4096)) return false;
     unsigned bits = syndrome == 0 ? 0 : boost::multiprecision::msb(syndrome) + 1;
@@ -213,12 +213,12 @@ static bool try_plain_fast(const std::vector<Column>& columns, const cpp_int& sy
             if (u.first != 0) bits = std::max<unsigned>(bits, boost::multiprecision::msb(u.first) + 1);
         }
     }
-    if (bits <= 64) return plain_fast::run<1>(columns, syndrome, cap, window);
+    if (bits <= 64) return plain_fast::run<1>(output, columns, syndrome, cap, window);
 
-    if (bits <= 256) return plain_fast::run<4>(columns, syndrome, cap, window);
+    if (bits <= 256) return plain_fast::run<4>(output, columns, syndrome, cap, window);
 
-    if (bits <= 1024) return plain_fast::run<16>(columns, syndrome, cap, window);
-    if (bits <= 2048) return plain_fast::run<32>(columns, syndrome, cap, window);
-    return plain_fast::run<64>(columns, syndrome, cap, window);
+    if (bits <= 1024) return plain_fast::run<16>(output, columns, syndrome, cap, window);
+    if (bits <= 2048) return plain_fast::run<32>(output, columns, syndrome, cap, window);
+    return plain_fast::run<64>(output, columns, syndrome, cap, window);
 }
 #endif

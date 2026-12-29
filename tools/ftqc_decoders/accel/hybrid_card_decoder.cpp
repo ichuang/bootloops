@@ -4287,7 +4287,7 @@ inline void run_proofreader_stage(
 
 } // namespace
 
-int main(int argc, char **argv) {
+static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback frontier) {
     try {
         std::ios::sync_with_stdio(false);
         std::cin.tie(nullptr);
@@ -4312,9 +4312,10 @@ int main(int argc, char **argv) {
         if (use_pbp3) {
             try {
                 pbp3 = std::make_unique<Pbp3>(pbp3_options, std::move(original), raw_ms.n_det,
-                                              raw_ms.n_obs, opts);
+                                              raw_ms.n_obs, opts, frontier);
             } catch (const TwoPassSectorError &error) {
-                throw std::runtime_error(std::string("PBP3_SECTOR_UNSUPPORTED: ") + error.what());
+                std::cerr << "ERROR: PBP3_SECTOR_UNSUPPORTED: " << error.what() << '\n';
+                return frontier ? 3 : 1;
             }
         }
         const bool pbp3_collect = pbp3 && pbp3->track_corrections();
@@ -5099,3 +5100,14 @@ int main(int argc, char **argv) {
         return 1;
     }
 }
+
+#ifdef PBP3_LIBRARY
+extern "C" int pbp3_decode_model(const char *model, Pbp3FrontierCallback frontier) {
+    const char *argv[] = {"pbp3", model};
+    return hybrid_main(2, argv, frontier);
+}
+#else
+int main(int argc, char **argv) {
+    return hybrid_main(argc, argv, nullptr);
+}
+#endif

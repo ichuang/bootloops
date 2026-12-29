@@ -1091,3 +1091,62 @@ controls. Set `TWO_PASS_BINARY` to an absolute binary path to skip
 the test build. Replay a new wrapper in its intended card environment
 before using any reported performance. This preset has no price
 or certification attached.
+
+## PBP3
+
+The experimental `pbp3` preset starts with stock PX1. Tier 1 runs
+the linked helper and conditioned target unless the configured easy
+rule returns the stock answer. Tier 2 compares verified integer
+costs on disagreements. Tier 3 consults another proposer when the
+cost decision remains open.
+
+Set `UHR_PBP3_TIER1=0` to use the stock parsing and decoding path.
+`UHR_PBP3_EASY_LEGS`, `UHR_PBP3_EASY_CLASSES` and
+`UHR_PBP3_EASY_FINAL_WEIGHT` are inclusive upper limits. Each is
+disabled by default. `UHR_PBP3_HELPER_LEGS` bounds helper BP legs
+and returns stock when the capped helper cannot settle.
+`UHR_PBP3_COST` selects `off`, `target` or `joint`, with the
+minimum separation set by `UHR_PBP3_COST_MARGIN`.
+`UHR_PBP3_TIER3=1` turns on the third proposer. Cost selection and
+the third proposer are disabled by default.
+
+`UHR_PBP3_TRACE_PATH` records JSONL predictions, integer stock
+features, linked correction groups and verified joint witnesses.
+The joint construction pairs eligible mixed mechanisms by descending
+cost savings and uses pure lifts for the remaining groups. Its cost
+belongs to the emitted witness. `UHR_PBP3_STATS=1` reports tier
+activity and fallbacks.
+
+### Exact Guided Frontier in the same process
+
+The optional build uses Python's standard `ctypes` module and the
+existing exact Frontier engines. It shares the CLI versions'
+probability transfer, BP, sweep ranking, interval retries and
+retained-path verification. The PBP3 driver and the three Frontier
+kernels run synchronously in one process.
+
+```sh
+make -C tools/ftqc_decoders/accel frontier_library.so pbp3_library.so
+PYTHONPATH=tools UHR_PBP3_TIER3=1 UHR_PBP3_FRONTIER_MAX_DETS="$PBP3_DETECTOR_LIMIT" \
+  python3 -m ftqc_decoders.pbp3_frontier model.json \
+  --decoder-library tools/ftqc_decoders/accel/pbp3_library.so \
+  --frontier-library tools/ftqc_decoders/accel/frontier_library.so < syndromes.txt
+```
+
+Build the Frontier library using Boost headers and FLINT 3, with
+FLINT's GMP and MPFR dependencies. The target discovers FLINT through
+`pkg-config` by default. Use `GFI_CPPFLAGS` and `GFI_LDLIBS`
+for a prepared toolchain. The shared library must load with the
+target host's C and C++ runtimes. The referee's clean environment
+requires that any linked runtime be available at its declared load
+path. A source-card deployment requires native dependency provenance
+and cold/cache verification on each intended platform.
+
+A positive `UHR_PBP3_FRONTIER_MAX_DETS` makes an intact two-sector
+model eligible up to that detector count. The existing Frontier arm
+also requires at most 65,536 detectors, 1 to 64 observables and raw
+priors strictly between zero and one. Choose and validate the limit
+on the intended models and platforms. The default limit is zero.
+BP-OSD and Telescope serve larger and otherwise ineligible models.
+The driver accepts `--stock-on-unsupported-sector` for the
+referee's model-level fallback and logs when it uses stock PX1.
