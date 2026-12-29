@@ -743,6 +743,7 @@ struct ProofreadConfig {
     bool prop_tel = false;
     bool prop_relay = false;
     bool prop_relay_serial = false;
+    bool prop_px1_two_pass = false;
     bool prop_frontier_external = false;
     int arb_relay_n_legs = 1201;
     int arb_relay_s_stop = 40;
@@ -832,6 +833,7 @@ struct ProofreadConfig {
                     else if (tok == "tel") c.prop_tel = true;
                     else if (tok == "relay") c.prop_relay = true;
                     else if (tok == "relay_serial") c.prop_relay_serial = true;
+                    else if (tok == "px1_two_pass") c.prop_px1_two_pass = true;
                     else if (tok == "frontier") {
                         const char *trace = std::getenv("UHR_RANGER_TRACE");
                         if (c.enable || !trace || std::string(trace) != "1")
@@ -878,6 +880,8 @@ struct ProofreadStats {
     uint64_t tel_arb_wins = 0;
     uint64_t relay_arb_runs = 0;
     uint64_t relay_arb_wins = 0;
+    uint64_t trial_two_pass_offered = 0;
+    uint64_t trial_two_pass_wins = 0;
     uint64_t plant_runs = 0;
     uint64_t plant_wins = 0;
     uint64_t plant_rejected_heavy = 0;
@@ -1257,7 +1261,8 @@ inline SessionOutcome run_proofreader_session(
     const std::vector<int> *plant_gm,
     std::vector<int> *out_tel_gm,
     std::vector<int> *out_base_gm,
-    const std::vector<NamedProposal> *precomputed_props = nullptr
+    const std::vector<NamedProposal> *precomputed_props = nullptr,
+    const std::vector<uint8_t> *two_pass_proposal = nullptr
 ) {
     ++pstats.shots_seen;
     ExactArbiter arbiter(arb_dem);
@@ -1505,6 +1510,25 @@ inline SessionOutcome run_proofreader_session(
                 bool ok = host.propose_relay(true, re);
                 consider_named_prop(3, ok, re);
             }
+        }
+        // Consider the verified lift after the existing proposals. A tie keeps the incumbent.
+        if (two_pass_proposal) {
+            ++pstats.trial_two_pass_offered;
+            const int64_t previous_cost = arbiter.best_cost();
+            std::vector<uint8_t> previous_e;
+            if (cost_log && arbiter.best_valid()) previous_e = arbiter.best_e();
+            EvalResult checked;
+            if (arbiter.consider(*two_pass_proposal, 0, &checked)) {
+                ++pstats.trial_two_pass_wins;
+                ++pstats.accepted;
+                win_stage = "arb_px1_two_pass";
+                any_accepted = true;
+                if (!previous_e.empty())
+                    write_cost_row("arb_px1_two_pass", previous_cost, previous_e,
+                                   arbiter.best_cost(), arbiter.best_e());
+            }
+            if (!checked.valid)
+                throw std::runtime_error("B4_COMPONENT_INVARIANT: verified two-pass lift failed arbiter validation");
         }
     } else if (do_trig) {
         if (arm == "V1") {

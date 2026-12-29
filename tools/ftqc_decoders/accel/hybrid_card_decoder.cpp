@@ -167,6 +167,28 @@ struct SolverOptions {
     int hybrid_window_orders = 0;
     size_t hybrid_window_pqlimit = 0;
 
+    void set_px1_defaults() {
+        // PX1 frozen tuned preset (A5 + Windowed Tesseract W=4000 dual-mode safety net)
+        // Tuned strictly on seeds 2450000..2479999 (ANALYSIS-season0-bb288-ppmx-closure-2026-12-23)
+        s0_iters = 80;
+        bp_iters = 60;
+        n_legs = 1201;
+        s_stop = 40;
+        alpha_nms = 1.0f;
+        s1_damp = 0.85f;
+        gamma0 = 0.10f;
+        gamma_min = -0.14f;
+        gamma_max = 0.76f;
+        use_dmem = true;
+        dmem_parallel = false;
+        early_s2a = false;
+        s0_early = true;
+        hybrid_enable = false;
+        hybrid_window = 4000;
+        hybrid_window_mode = 2;
+        hybrid_window_trigger = 0;
+    }
+
     static SolverOptions from_env() {
         SolverOptions o;
         if (const char *preset = std::getenv("UHR_TELE_PRESET")) {
@@ -202,25 +224,7 @@ struct SolverOptions {
             } else if (std::strcmp(preset, "dmem_relay_px1") == 0 ||
                        std::strcmp(preset, "dmem_relay_px1_two_pass") == 0 ||
                        std::strcmp(preset, "pbp3") == 0) {
-                // PX1 frozen tuned preset (A5 + Windowed Tesseract W=4000 dual-mode safety net)
-                // Tuned strictly on seeds 2450000..2479999 (ANALYSIS-season0-bb288-ppmx-closure-2026-12-23)
-                o.s0_iters = 80;
-                o.bp_iters = 60;
-                o.n_legs = 1201;
-                o.s_stop = 40;
-                o.alpha_nms = 1.0f;
-                o.s1_damp = 0.85f;
-                o.gamma0 = 0.10f;
-                o.gamma_min = -0.14f;
-                o.gamma_max = 0.76f;
-                o.use_dmem = true;
-                o.dmem_parallel = false;
-                o.early_s2a = false;
-                o.s0_early = true;
-                o.hybrid_enable = false;
-                o.hybrid_window = 4000;
-                o.hybrid_window_mode = 2;
-                o.hybrid_window_trigger = 0;
+                o.set_px1_defaults();
             }
         }
         o.s0_iters = std::max(1, env_int("UHR_TELE_S0_ITERS", o.s0_iters));
@@ -724,8 +728,8 @@ inline MechStore load_dem_streaming(const std::string &path, std::vector<RawMech
         if (dt.empty()) return;
         mask_obs_words(ow.data(), ms.n_obs, ms.n_obs_words);
         // Stock defers at most four words when dimensions follow the mechanism
-        // list. PBP3 retains every word above for the conditioned model, but
-        // its tier 0 must see the same labels as stock PX1.
+        // list. The conditioned model retains every word above. The stock
+        // and arbiter paths must still see the same labels as stock PX1.
         if (preserve_stock_deferred_width && deferred_mode && ow.size() > 4)
             std::fill(ow.begin()+4, ow.end(), 0);
         ms.upsert_map(dt, p, ow.data());
@@ -4232,7 +4236,8 @@ inline void run_proofreader_stage(
     std::vector<int> *out_tel_gm = nullptr,
     std::vector<int> *out_base_gm = nullptr,
     const std::vector<bootloops_proofreader::NamedProposal> *precomputed_props = nullptr,
-    int *bposd_calls = nullptr
+    int *bposd_calls = nullptr,
+    const std::vector<uint8_t> *two_pass_proposal = nullptr
 ) {
     bootloops_proofreader::BaseShotState base;
     base.c0 = wb.best_e;
@@ -4275,7 +4280,7 @@ inline void run_proofreader_stage(
     auto out = bootloops_proofreader::run_proofreader_session(
         host, arb_dem, target_syn, base, pcfg, pstats, model_set,
         cost_log, feature_log, shot_idx, comp_idx, use_proj,
-        has_plant, plant_gm, out_tel_gm, out_base_gm, precomputed_props);
+        has_plant, plant_gm, out_tel_gm, out_base_gm, precomputed_props, two_pass_proposal);
     solved = out.best_valid; // C5 ERR-5: never leave solved=true on invalid c0
     if (out.best_valid) {
         wb.best_e = std::move(out.best_e);
@@ -4304,9 +4309,15 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
         const bool use_pbp3 = preset && std::strcmp(preset,"pbp3") == 0;
         const auto pbp3_options = use_pbp3 ? Pbp3Options::from_env() : Pbp3Options{};
         const bool use_pbp3_two_pass = use_pbp3 && pbp3_options.tier1;
+        const auto pr_cfg = bootloops_proofreader::ProofreadConfig::from_env();
+        const bool use_arb_two_pass = pr_cfg.prop_px1_two_pass;
+        if (use_arb_two_pass && (!pr_cfg.enable || pr_cfg.arm != "ARB_MULTI" || pr_cfg.no_arbiter ||
+                                 use_two_pass || use_pbp3 || opts.hybrid_enable || opts.hybrid_window))
+            throw std::runtime_error("B4_CONFIG_UNSUPPORTED: px1_two_pass requires ARB_MULTI with its arbiter enabled and the outer hybrid and window stages disabled");
         std::vector<RawMechRec> original;
         MechStore raw_ms = load_dem_streaming(argv[1],
-            (use_two_pass || use_pbp3_two_pass) ? &original : nullptr, use_pbp3_two_pass);
+            (use_two_pass || use_pbp3_two_pass || use_arb_two_pass) ? &original : nullptr,
+            use_pbp3_two_pass || use_arb_two_pass);
         std::unique_ptr<TwoPassPx1> two_pass;
         std::unique_ptr<Pbp3> pbp3;
         if (use_pbp3) {
@@ -4370,6 +4381,23 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
         if (pbp3_collect && !use_proj && dropped_rows > 0) {
             retained_det_map.resize(n_det);
             for (int d = 0; d < n_det; ++d) retained_det_map[d] = dense_row[d] ? -1 : d;
+        }
+
+        SolverOptions arb_two_pass_opts;
+        std::unique_ptr<TwoPassPx1> arb_two_pass;
+        std::unique_ptr<TwoPassArbiterLift> arb_two_pass_lift;
+        if (use_arb_two_pass) {
+            if (dropped_rows || use_mwpm)
+                throw std::runtime_error("B4_MODEL_UNSUPPORTED: px1_two_pass requires a component arbiter without dense-row filtering");
+            arb_two_pass_opts.set_px1_defaults();
+            try {
+                arb_two_pass = std::make_unique<TwoPassPx1>(original, n_det, n_obs, arb_two_pass_opts);
+            } catch (const TwoPassSectorError &error) {
+                throw std::runtime_error(std::string("B4_SECTOR_UNSUPPORTED: ") + error.what());
+            }
+            arb_two_pass_lift = std::make_unique<TwoPassArbiterLift>(
+                *arb_two_pass, original, *active_dem, orig_to_proj, use_proj);
+            std::vector<RawMechRec>().swap(original);
         }
 
         const auto t_loaded = std::chrono::steady_clock::now();
@@ -4455,7 +4483,6 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
             return tot;
         };
 
-        const bootloops_proofreader::ProofreadConfig pr_cfg = bootloops_proofreader::ProofreadConfig::from_env();
         if (pbp3 && pr_cfg.enable) throw std::runtime_error("PBP3 requires Proofreader off");
         if (two_pass && pr_cfg.enable) throw std::runtime_error("two-pass requires Proofreader off");
         bootloops_proofreader::ProofreadStats pr_stats;
@@ -4542,6 +4569,7 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
             if (line.empty()) continue;
             ++wb.stat_shots;
             RGShot rg;
+            if (use_arb_two_pass) rg.trial_status = "arb3_fast_path";
             Pbp3Features pbp3_features;
             struct Timing {
                 bool enabled;
@@ -4560,7 +4588,17 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
                         << " target_invalid=" << r.target_invalid << " half=" << r.half
                         << " complemented=" << r.complemented << " helper_selected=" << r.helper_selected
                         << " window_stage=" << r.window_stage << " helper_half=" << r.helper_half
-                        << " helper_complemented=" << r.helper_complemented << '\n';
+                        << " helper_complemented=" << r.helper_complemented;
+                    if (r.trial_status) {
+                        std::cerr << " trial_status=" << r.trial_status
+                                  << " trial_offered=" << r.trial_offered
+                                  << " trial_selected=" << r.trial_selected;
+                        if (!r.trial_prediction.empty())
+                            std::cerr << " trial_prediction="
+                                      << format_hex_obs(r.trial_prediction.data(),
+                                                        static_cast<int>(r.trial_prediction.size()));
+                    }
+                    std::cerr << '\n';
                 }
             } timing{rg_timing,wb,rg,wb.stat_hy_w_calls,
                 rg_timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}};
@@ -4682,6 +4720,10 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
             }
 
             if (any_lit) {
+                std::vector<uint8_t> arb_two_pass_active;
+                if (arb_two_pass_lift)
+                    rg.trial_status = arb_two_pass_lift->run(*arb_two_pass, arb_two_pass_opts,
+                        *active_dem, syn_dets, wb.syn_mask, rg, arb_two_pass_active);
                 const bool large_dem = (filtered.n_dets > 12000);
                 bool proj_any_nonconv = false;
                 bool proj_any_s2c = false;
@@ -4728,6 +4770,13 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
                         << wb.feat_min_unsat << " " << wb.last_max_cl << '\n';
                     if (use_pool_here) prop_pool->wait(conc_props);
                     if (pr_cfg.enable && ci < pr_arb_dems.size()) {
+                        std::vector<uint8_t> arb_two_pass_local;
+                        if (!arb_two_pass_active.empty()) {
+                            arb_two_pass_local.reserve(sp.n_v);
+                            for (int gm : sp.global_mechs) arb_two_pass_local.push_back(arb_two_pass_active[gm]);
+                        }
+                        const auto offers_before = pr_stats.trial_two_pass_offered;
+                        const auto wins_before = pr_stats.trial_two_pass_wins;
                         run_proofreader_stage(
                             sp, *active_dem, pr_arb_dems[ci], wb.local_syn, opts, pr_cfg, wb, solved, pr_stats,
                             pr_model_ptr,
@@ -4737,7 +4786,10 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
                             shot_has_plant, shot_has_plant ? &shot_plant_gm : nullptr,
                             dump_tel_log.is_open() ? &shot_tel_gm : nullptr,
                             dump_base_log.is_open() ? &shot_base_gm : nullptr,
-                            use_pool_here ? &conc_props : nullptr, rg_timing ? &rg.proposer : nullptr);
+                            use_pool_here ? &conc_props : nullptr, rg_timing ? &rg.proposer : nullptr,
+                            arb_two_pass_local.empty() ? nullptr : &arb_two_pass_local);
+                        rg.trial_offered += pr_stats.trial_two_pass_offered - offers_before;
+                        rg.trial_selected += pr_stats.trial_two_pass_wins - wins_before;
                     }
                     if (!wb.last_bp_conv) proj_any_nonconv = true;
                     if (wb.last_s2c_fired) proj_any_s2c = true;
@@ -4795,7 +4847,8 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
                     }
                 }
 
-                if (rg_timing) rg.target_invalid = !valid_correction(*active_dem,shot_final_gm,wb.syn_mask,obs_out);
+                if (rg_timing && !use_arb_two_pass)
+                    rg.target_invalid = !valid_correction(*active_dem,shot_final_gm,wb.syn_mask,obs_out);
 
                 // Stage 2 + Stage 3: On non-converged projected shot, run full Y-correlated Unprojected Telescope,
                 // and escalate to Unprojected TesseractCore ONLY if unprojected still fails BP, fires S2c, or disagrees!
@@ -5092,7 +5145,11 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
                       << " plant_rej_heavy=" << pr_stats.plant_rejected_heavy
                       << " sf_runs=" << pr_stats.sf_runs
                       << " sf_wins=" << pr_stats.sf_wins
-                      << " sf_inv=" << pr_stats.sf_invalid << "\n";
+                      << " sf_inv=" << pr_stats.sf_invalid;
+            if (use_arb_two_pass)
+                std::cerr << " trial_two_pass_offered=" << pr_stats.trial_two_pass_offered
+                          << " trial_two_pass_wins=" << pr_stats.trial_two_pass_wins;
+            std::cerr << '\n';
         }
         return 0;
     } catch (const std::exception &ex) {

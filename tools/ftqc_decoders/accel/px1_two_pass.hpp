@@ -185,6 +185,9 @@ struct RGShot {
     int window_stage = 0, window = 0, proposer = 0, fallback = 0, helper_invalid = 0, target_invalid = 0;
     int half = 0, complemented = 0, helper_selected = 0;
     int helper_half = 0, helper_complemented = 0;
+    const char *trial_status = nullptr;
+    LabelWords trial_prediction;
+    int trial_offered = 0, trial_selected = 0;
     bool graph_reused = false;
 };
 
@@ -459,8 +462,10 @@ public:
     const LinkedSector &target_sector() const { return sectors.first; }
     const LinkedSector &helper_sector() const { return sectors.second; }
 
-    bool run(const std::vector<int> &syndrome,const SolverOptions &opts,RGShot &trace,LabelWords &out) const {
-        auto h = helper->run(syndrome,opts,true,trace);
+    bool run(const std::vector<int> &syndrome, const SolverOptions &opts, RGShot &trace,
+             LabelWords &out, TwoPassWitness *witness = nullptr) const {
+        auto h = helper->run(syndrome, opts, true, trace, witness ? &witness->helper_groups : nullptr);
+        if (witness) witness->helper_valid = h.valid;
         if (!h.valid) {
             trace.helper_invalid = trace.fallback = 1;
             return false;
@@ -476,8 +481,10 @@ public:
             }
             tp.push_back((1-product)/2);
         }
-        auto a = SectorPass(sectors.first,tp,opts).run(syndrome,opts,false,trace);
+        auto a = SectorPass(sectors.first, tp, opts).run(
+            syndrome, opts, false, trace, witness ? &witness->target_groups : nullptr);
         trace.target_invalid = !a.valid;
+        if (witness) witness->target_valid = a.valid;
         out = std::move(a.label);
         return true;
     }
@@ -544,5 +551,106 @@ public:
         }
         out = std::move(a.label);
         return true;
+    }
+};
+
+// Verify a full witness using one original pure mechanism per selected
+// sector group, then map it to the exact columns used by unchanged arb3.
+class TwoPassArbiterLift {
+    struct Lift {
+        std::vector<int> full_dets;
+        LabelWords full_label;
+        int active_id = -1;  // -1 denotes an empty projection.
+        bool available = false;
+    };
+    std::vector<Lift> target, helper;
+    int n_det;
+
+public:
+    TwoPassArbiterLift(const TwoPassPx1 &decoder, const std::vector<RawMechRec> &original,
+                const SparseDem &active, const std::vector<int> &orig_to_proj, bool projected)
+        : n_det(static_cast<int>(orig_to_proj.size())) {
+        using Key = std::pair<std::vector<int>, LabelWords>;
+        std::map<Key, int> active_ids;
+        for (int id = 0; id < active.n_mechs; ++id) {
+            const auto checks = active.v_checks.begin();
+            const auto obs = active.obs_words.begin() + static_cast<size_t>(id) * active.n_obs_words;
+            active_ids.emplace(Key({checks + active.v_ptr[id], checks + active.v_ptr[id + 1]},
+                                   {obs, obs + active.n_obs_words}), id);
+        }
+
+        auto find_lifts = [&](const LinkedSector &sector, bool is_helper) {
+            std::vector<Lift> lifts;
+            lifts.reserve(sector.columns.size());
+            for (const auto &col : sector.columns) {
+                Lift lift;
+                double best_probability = 0;
+                for (size_t id : col.originals) {
+                    const auto &m = original[id];
+                    if (m.dets.size() != col.dets.size() || m.p <= best_probability) continue;
+                    lift.full_dets = m.dets;
+                    lift.full_label = m.obs_dec;
+                    best_probability = m.p;
+                }
+                if (best_probability > 0) {
+                    Key key;
+                    for (int d : lift.full_dets) {
+                        int a = projected ? orig_to_proj[d] : d;
+                        if (a >= 0) key.first.push_back(a);
+                    }
+                    key.second = is_helper ? LabelWords(active.n_obs_words, 0) : col.label;
+                    if (key.first.empty()) {
+                        lift.available = !label_nonzero(key.second);
+                    } else {
+                        auto it = active_ids.find(key);
+                        if (it != active_ids.end()) {
+                            lift.active_id = it->second;
+                            lift.available = true;
+                        }
+                    }
+                }
+                lifts.push_back(std::move(lift));
+            }
+            return lifts;
+        };
+        target = find_lifts(decoder.target_sector(), false);
+        helper = find_lifts(decoder.helper_sector(), true);
+    }
+
+    // Status is recorded once per shot; offered/accepted are arbiter component counts.
+    const char *run(const TwoPassPx1 &decoder, const SolverOptions &opts, const SparseDem &active,
+                    const std::vector<int> &syndrome, const std::vector<uint8_t> &active_syn,
+                    RGShot &trace, std::vector<uint8_t> &candidate) const {
+        LabelWords prediction;
+        TwoPassWitness witness;
+        if (!decoder.run(syndrome, opts, trace, prediction, &witness))
+            return "helper_invalid";
+        if (trace.target_invalid) return "target_invalid";
+
+        std::vector<uint8_t> full_residual(n_det, 0);
+        for (int d : syndrome) full_residual[d] ^= 1;
+        LabelWords full_label(prediction.size(), 0);
+        std::vector<int> active_ids;
+        auto apply_lifts = [&](const std::vector<Lift> &lifts, const std::vector<int> &groups) {
+            for (int i : groups) {
+                const auto &lift = lifts[i];
+                if (!lift.available) return false;
+                for (int d : lift.full_dets) full_residual[d] ^= 1;
+                for (size_t w = 0; w < full_label.size(); ++w) full_label[w] ^= lift.full_label[w];
+                if (lift.active_id >= 0) active_ids.push_back(lift.active_id);
+            }
+            return true;
+        };
+        if (!apply_lifts(target, witness.target_groups) || !apply_lifts(helper, witness.helper_groups))
+            return "missing_lift";
+        if (full_label != prediction ||
+            std::any_of(full_residual.begin(), full_residual.end(), [](uint8_t x) { return x != 0; }))
+            return "full_invalid";
+        if (!valid_correction(active, active_ids, active_syn, prediction))
+            return "active_invalid";
+        candidate.assign(active.n_mechs, 0);
+        for (int id : active_ids) candidate[id] ^= 1;
+        trace.trial_prediction = std::move(prediction);
+        return "verified";
     }
 };
