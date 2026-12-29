@@ -12,7 +12,7 @@ clean:
 relay_bp_exact: relay_bp_exact.cpp proofreader.hpp
 	$(CXX) -O3 -ffp-contract=off -std=c++17 -Wall -Wextra -o $@ relay_bp_exact.cpp
 
-hybrid_card_decoder: hybrid_card_decoder.cpp tesseract_core.hpp proofreader.hpp px1_two_pass.hpp
+hybrid_card_decoder: hybrid_card_decoder.cpp tesseract_core.hpp proofreader.hpp px1_two_pass.hpp pbp3.hpp
 	$(CXX) -O2 -ffp-contract=off -std=c++17 -pthread -Wall -Wextra -o $@ hybrid_card_decoder.cpp
 
 tesseract_core_cli: tesseract_core_cli.cpp tesseract_core.hpp
