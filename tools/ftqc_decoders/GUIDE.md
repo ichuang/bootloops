@@ -1094,6 +1094,53 @@ the test build. Replay a new wrapper in its intended card environment
 before using any reported performance. This preset has no price
 or certification attached.
 
+## PX1-2P as an Arbiter Multi proposer
+
+Append `px1_two_pass` to the proposer list of an existing `ARB_MULTI`
+configuration. For the PP576 arb3 configuration:
+
+```sh
+export UHR_TELE_PRESET=dmem_relay_px1
+export UHR_HYBRID_WINDOW=0
+export UHR_PROOFREAD_ENABLE=1
+export UHR_PROOFREAD_ARM=ARB_MULTI
+export UHR_PROOFREAD_PROPOSERS=bposd,tel,relay,px1_two_pass
+tools/ftqc_decoders/accel/hybrid_card_decoder model.json < syndromes.txt
+```
+
+Use the published tuning overrides when replaying a card. The Python
+`arbiter_env(arm="ARB_MULTI", proposers=("bposd", "tel", "relay", "px1_two_pass"))`
+helper sets the proposer environment. The nested solver uses the stock PX1
+solver and window settings. Disable the outer hybrid and window stages so
+the integer-cost arbiter determines each selected component correction.
+
+The proposer lifts both sector corrections to pure original mechanisms and
+checks detector and observable parity in the full and active models. The
+component arbiter compares the verified offer after its existing proposals.
+Equal cost keeps the incumbent. An invalid or missing lift leaves the
+current arbiter result available. The empty and single-mechanism fast
+paths can return before the proposer runs. A deferred observable beyond
+the stock loader's 256-bit limit is kept in the raw witness, where it
+must match the active model before becoming an offer.
+
+`UHR_RG_TIMING=1` emits `trial_status`, `trial_offered` and `trial_selected`
+in each `RG_SHOT` row. Counts are per component. `trial_prediction` is the
+standalone raw label of a verified full offer. The emitted answer combines
+the winning component labels. `UHR_PROOFREAD_COST_LOG` records strict
+improvements at stage `arb_px1_two_pass`. `UHR_PROOFREAD_STATS=1` shows the
+aggregate `trial_two_pass_offered` and `trial_two_pass_wins` counts.
+
+`B4_CONFIG_UNSUPPORTED`, `B4_MODEL_UNSUPPORTED` and
+`B4_SECTOR_UNSUPPORTED` diagnose incompatible configuration, active model
+or sector layout at startup, before the driver reads syndromes. The
+executable and sparse-card protocol are the ordinary hybrid decoder's.
+The default Arbiter Multi proposer list is `bposd,tel,relay`.
+
+Run `ftqc_decoders.test_px1_two_pass` to check multiword parity, a
+two-component tie, projected and missing lifts, and startup refusal.
+The archived PP576 replay also checks whether the accepted cost witness
+matches the pinned O1 trial.
+
 ## PBP3
 
 | Proofreader iteration | Entry point | What it evaluates |

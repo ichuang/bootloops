@@ -17,6 +17,10 @@
   exact-library tests exercise kernel parity, Frontier admission and
   model-level stock fallback.
 
+- Added the opt-in `px1_two_pass` proposer to the hybrid decoder’s
+  `ARB_MULTI` arm. It uses a verified pure lift and the existing integer-cost
+  arbiter. The default proposer list is unchanged.
+
 ## Unreleased (Ranger and two-pass PX1)
 
 - Added the experimental native `dmem_relay_px1_two_pass` preset, sparse multiword input checks, opt-in per-shot timing and planted tests. Existing card wrappers need a rebuild and the new `px1_two_pass.hpp` header to select it.

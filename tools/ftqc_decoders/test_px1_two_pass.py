@@ -157,6 +157,89 @@ class TwoPassTests(unittest.TestCase):
             self.assertTrue(all(r['target_invalid'] == 0 for r in rows))
             self.assertEqual([r['window'] > 0 for r in rows],[False,False,bool(w),bool(w)])
 
+    def arb_two_pass_env(self, **overrides):
+        from .proofreader import ARB_MULTI_ARM, arbiter_env
+
+        proposals = ("bposd", "tel", "relay", "px1_two_pass")
+        settings = arbiter_env(arm=ARB_MULTI_ARM, proposers=proposals)
+        settings["UHR_TELE_NO_PROJ"] = "1"
+        settings.update(overrides)
+        return settings
+
+    def arb_two_pass_shots(self, model, shots, settings):
+        result = self.invoke(model, shots, preset=STOCK, env_extra=settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [
+            dict(part.split("=", 1) for part in line.split()[1:])
+            for line in result.stderr.splitlines() if line.startswith("RG_SHOT ")
+        ]
+        self.assertEqual(len(rows), len(shots))
+        return result.stdout, rows
+
+    def test_arb_two_pass_wide_offer_ties_in_two_components(self):
+        model = card([["0.125", A, LABEL], ["0.125", B, 0]])
+        shots = [0, mask(A), mask(B), mask(A+B), 1, 1 << B[0]]
+        for concurrent in ("0", "1"):
+            with self.subTest(concurrent=concurrent):
+                settings = self.arb_two_pass_env(UHR_PROOFREAD_CONCURRENT=concurrent)
+                baseline = {**settings, "UHR_PROOFREAD_PROPOSERS": "bposd,tel,relay"}
+                stock, base_rows = self.arb_two_pass_shots(model, shots, baseline)
+                actual, rows = self.arb_two_pass_shots(model, shots, settings)
+                self.assertEqual([int(x, 16) for x in stock.splitlines()], [0, LABEL, 0, LABEL, 0, 0])
+                self.assertEqual(actual, stock)
+                self.assertTrue(all("trial_status" not in row for row in base_rows))
+                self.assertEqual([r["trial_status"] for r in rows], [
+                    "arb3_fast_path", "arb3_fast_path", "arb3_fast_path",
+                    "verified", "target_invalid", "helper_invalid",
+                ])
+                self.assertEqual([r["trial_offered"] for r in rows], ["0", "0", "0", "2", "0", "0"])
+                self.assertTrue(all(r["trial_selected"] == "0" for r in rows))
+                self.assertEqual([int(r["trial_prediction"], 16) for r in rows if "trial_prediction" in r],
+                                 [LABEL])
+
+    def test_arb_two_pass_complemented_helper_lift_depends_on_projection(self):
+        model = card([["0.125", A, LABEL], ["0.75", B, 0], ["0.1", [B[0]], 0]])
+        shots = [mask(A+B), mask(A+B) ^ (1 << B[0])]
+        settings = self.arb_two_pass_env()
+        unprojected, rows = self.arb_two_pass_shots(model, shots, settings)
+        self.assertTrue(all(r["trial_status"] == "missing_lift" for r in rows))
+        self.assertTrue(all(r["helper_complemented"] == "1" for r in rows))
+        self.assertTrue(all(r["trial_offered"] == "0" and "trial_prediction" not in r for r in rows))
+        projected, rows = self.arb_two_pass_shots(model, shots, {**settings, "UHR_TELE_NO_PROJ": "0"})
+        self.assertEqual(unprojected, projected)
+        self.assertEqual([int(x, 16) for x in projected.splitlines()], [LABEL, LABEL])
+        self.assertTrue(all(r["trial_status"] == "verified" and r["trial_offered"] == "1" for r in rows))
+        self.assertEqual([int(r["trial_prediction"], 16) for r in rows], [LABEL, LABEL])
+
+    def test_arb_two_pass_preserves_stock_deferred_mask_limit(self):
+        wide = LABEL | (1 << 267)
+        model = card([["0.125", A, wide], ["0.125", B, 0]], width=wide.bit_length())
+        shots = [mask(A), mask(A+B)]
+        settings = self.arb_two_pass_env()
+        baseline = {**settings, "UHR_PROOFREAD_PROPOSERS": "bposd,tel,relay"}
+        stock, _ = self.arb_two_pass_shots(model, shots, baseline)
+        actual, rows = self.arb_two_pass_shots(model, shots, settings)
+        self.assertEqual([int(x, 16) for x in stock.splitlines()], [LABEL, LABEL])
+        self.assertEqual(actual, stock)
+        self.assertEqual([r["trial_status"] for r in rows], ["arb3_fast_path", "missing_lift"])
+
+    def test_arb_two_pass_refuses_incompatible_configuration_and_models_at_load(self):
+        settings = self.arb_two_pass_env()
+        tests = (
+            (linked(), {**settings, "UHR_PROOFREAD_ARM": "ARB_TEL"}, "B4_CONFIG_UNSUPPORTED"),
+            (linked(), {**settings, "UHR_PROOFREAD_NO_ARBITER": "1"}, "B4_CONFIG_UNSUPPORTED"),
+            (linked(), {**settings, "UHR_HYBRID_WINDOW": "1"}, "B4_CONFIG_UNSUPPORTED"),
+            (card([["0.125", [0], 1], ["0.125", [1], 0]], 1, 2),
+             settings, "B4_MODEL_UNSUPPORTED"),
+            (card([["0.125", A, LABEL], ["0.125", B, 1]]), settings, "B4_SECTOR_UNSUPPORTED"),
+        )
+        for model, env, reason in tests:
+            with self.subTest(reason=reason):
+                result = self.invoke(model, [], preset=STOCK, env_extra=env)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertIn("ERROR: " + reason + ":", result.stderr)
+                self.assertNotIn("RG_SHOT ", result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()
