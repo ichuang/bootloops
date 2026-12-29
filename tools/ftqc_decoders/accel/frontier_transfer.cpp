@@ -1,3 +1,4 @@
+#include "frontier_streams.hpp"
 // C++17, FLINT 3.4. Batch S1 mechanism transfer, target regrouping and
 // round-to-nearest-even 2^-48 quantization. No BP or sector inference.
 #include <flint/fmpq.h>
@@ -32,11 +33,11 @@ static Q mul(const Q& a, const Q& b) { Q r; fmpq_mul(r.v, a.v, b.v); return r; }
 static Q divq(const Q& a, const Q& b) { Q r; fmpq_div(r.v, a.v, b.v); return r; }
 static bool zero(const Q& a) { return fmpq_is_zero(a.v); }
 static bool one(const Q& a) { return fmpq_is_one(a.v); }
-static Q read_probability() {
+static Q read_probability(std::istream &input) {
     std::string n, d;
     // At most 1234 decimal digits in a 4096-bit component.
-    if (!(std::cin >> std::setw(1235) >> n) || n.size() > 1234 ||
-        !(std::cin >> std::setw(1235) >> d) || d.size() > 1234)
+    if (!(input >> std::setw(1235) >> n) || n.size() > 1234 ||
+        !(input >> std::setw(1235) >> d) || d.size() > 1234)
         throw std::runtime_error("missing or oversized probability");
     Q q;
     if (fmpz_set_str(fmpq_numref(q.v), n.c_str(), 10) ||
@@ -48,9 +49,9 @@ static Q read_probability() {
     fmpq_canonicalise(q.v);
     return q;
 }
-static size_t read_size(size_t maximum) {
+static size_t read_size(std::istream &input, size_t maximum) {
     std::string s;
-    if (!(std::cin >> std::setw(8) >> s) || s.size() > 7)
+    if (!(input >> std::setw(8) >> s) || s.size() > 7)
         throw std::runtime_error("missing or oversized size");
     size_t value = 0;
     for (char c : s) {
@@ -62,12 +63,12 @@ static size_t read_size(size_t maximum) {
     }
     return value;
 }
-static std::vector<size_t> read_group(size_t n, std::vector<bool>& seen) {
-    size_t count = read_size(n);
+static std::vector<size_t> read_group(std::istream &input, size_t n, std::vector<bool>& seen) {
+    size_t count = read_size(input, n);
     std::vector<size_t> group;
     group.reserve(count);
     for (size_t k = 0; k < count; ++k) {
-        size_t i = read_size(n); // n itself is invalid, including when n is zero.
+        size_t i = read_size(input, n); // n itself is invalid, including when n is zero.
         if (i >= n || seen[i]) throw std::runtime_error("invalid or repeated index");
         seen[i] = true;
         group.push_back(i);
@@ -227,47 +228,53 @@ static bool fast_request(const std::vector<Q>& priors,
     }
     return true;
 }
+void gfi::run_transfer(std::istream &input, std::ostream &output) {
+    constexpr size_t max_columns = size_t(1) << 20;
+    while (input >> std::ws && input.peek() != std::char_traits<char>::eof()) {
+        size_t n = read_size(input, max_columns);
+        size_t ns = read_size(input, max_columns);
+        size_t nt = read_size(input, max_columns);
+        std::vector<Q> priors;
+        priors.reserve(n);
+        for (size_t i = 0; i < n; ++i) priors.push_back(read_probability(input));
+        std::vector<bool> seen_source(n, false), seen_target(n, false);
+        std::vector<Source> sources;
+        sources.reserve(ns);
+        for (size_t g = 0; g < ns; ++g) {
+            Source source;
+            source.q = read_probability(input);
+            source.group = read_group(input, n, seen_source);
+            sources.push_back(source);
+        }
+        std::vector<std::vector<size_t>> targets;
+        targets.reserve(nt);
+        for (size_t g = 0; g < nt; ++g)
+            targets.push_back(read_group(input, n, seen_target));
+        std::vector<std::string> result;
+        if (!fast_request(priors, sources, targets, result)) {
+            std::vector<Q> updated = priors;
+            for (const Source& source : sources)
+                transfer(priors, updated, source.group, source.q);
+            result.clear();
+            result.reserve(nt);
+            for (const auto& group : targets)
+                result.push_back(quantized(parity(updated, group)));
+        }
+        for (size_t g = 0; g < nt; ++g) {
+            if (g) output << ' ';
+            output << result[g];
+        }
+        output << '\n';
+    }
+}
+
+#ifndef GFI_LIBRARY
 int main() {
     try {
-        constexpr size_t max_columns = size_t(1) << 20;
-        while (std::cin >> std::ws && std::cin.peek() != std::char_traits<char>::eof()) {
-            size_t n = read_size(max_columns);
-            size_t ns = read_size(max_columns);
-            size_t nt = read_size(max_columns);
-            std::vector<Q> priors;
-            priors.reserve(n);
-            for (size_t i = 0; i < n; ++i) priors.push_back(read_probability());
-            std::vector<bool> seen_source(n, false), seen_target(n, false);
-            std::vector<Source> sources;
-            sources.reserve(ns);
-            for (size_t g = 0; g < ns; ++g) {
-                Source source;
-                source.q = read_probability();
-                source.group = read_group(n, seen_source);
-                sources.push_back(source);
-            }
-            std::vector<std::vector<size_t>> targets;
-            targets.reserve(nt);
-            for (size_t g = 0; g < nt; ++g)
-                targets.push_back(read_group(n, seen_target));
-            std::vector<std::string> result;
-            if (!fast_request(priors, sources, targets, result)) {
-                std::vector<Q> updated = priors;
-                for (const Source& source : sources)
-                    transfer(priors, updated, source.group, source.q);
-                result.clear();
-                result.reserve(nt);
-                for (const auto& group : targets)
-                    result.push_back(quantized(parity(updated, group)));
-            }
-            for (size_t g = 0; g < nt; ++g) {
-                if (g) std::cout << ' ';
-                std::cout << result[g];
-            }
-            std::cout << '\n';
-        }
+        gfi::run_transfer(std::cin, std::cout);
     } catch (const std::exception& e) {
         std::cerr << "invalid input: " << e.what() << '\n';
         return 1;
     }
 }
+#endif

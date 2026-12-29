@@ -1,4 +1,5 @@
 #include "frontier_mass.hpp"
+#include "frontier_streams.hpp"
 #include <algorithm>
 #include <iostream>
 #include <iomanip>
@@ -45,14 +46,14 @@ static cpp_int integer(const std::string& s, bool nonnegative = true) {
 }
 // 65536 bits need at most 19729 decimal digits. Read a sentinel
 // character past the allowed width so an overlong field cannot split.
-static std::string token(int limit = 19730) {
+static std::string token(std::istream &input, int limit = 19730) {
     std::string s;
-    if (!(std::cin >> std::setw(limit + 1) >> s)) throw std::runtime_error("unexpected end of input");
+    if (!(input >> std::setw(limit + 1) >> s)) throw std::runtime_error("unexpected end of input");
     if (s.size() > static_cast<size_t>(limit)) throw std::runtime_error("oversized integer token");
     return s;
 }
-static cpp_int probability_part() { return integer(token(1234)); }
-static cpp_int readint(bool nonnegative = true) { return integer(token(), nonnegative); }
+static cpp_int probability_part(std::istream &input) { return integer(token(input, 1234)); }
+static cpp_int readint(std::istream &input, bool nonnegative = true) { return integer(token(input), nonnegative); }
 static unsigned size_limit(const cpp_int& x, unsigned max) {
     if (x < 0 || x > max) throw std::runtime_error("integer out of range");
     return x.convert_to<unsigned>();
@@ -159,31 +160,28 @@ static void add(Value& a, const Value& b, bool ball) {
 #endif
 }
 #include "frontier_plain.hpp"
-static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window, unsigned precision, unsigned mode) {
+static void run_case(std::istream &input, std::ostream &output, unsigned n, cpp_int syndrome,
+                     unsigned cap, unsigned window, unsigned precision, unsigned mode,
+                     std::istream *costs, std::ostream *witness) {
     bool guided = mode != 0;
 #ifdef RG1_WITNESS
-    const char *cost_path = std::getenv("RG1_WITNESS_COSTS");
-    const char *out_path = std::getenv("RG1_WITNESS_OUT");
-    if (!!cost_path != !!out_path) throw std::runtime_error("witness needs both side-file paths");
-    bool witness_mode = cost_path != nullptr;
+    bool witness_mode = costs != nullptr;
     std::vector<int64_t> witness_costs;
     if (witness_mode) {
-        if (!guided || !*cost_path || !*out_path) throw std::runtime_error("witness requires guided mode and nonempty paths");
-        std::error_code ec;
-        if (std::string(cost_path) == out_path || std::filesystem::equivalent(cost_path, out_path, ec))
-            throw std::runtime_error("witness input and output must differ");
-        std::ifstream input(cost_path);
-        if (!input) throw std::runtime_error("cannot open witness costs");
+        if (!guided) throw std::runtime_error("witness requires guided mode");
         std::string tok;
-        while (input >> tok) {
+        while (*costs >> tok) {
             if (witness_costs.size() >= n || tok.size() > 20) throw std::runtime_error("invalid witness cost count or token");
             cpp_int v = integer(tok, false);
             if (v < std::numeric_limits<int64_t>::min() || v > std::numeric_limits<int64_t>::max())
                 throw std::runtime_error("witness cost out of range");
             witness_costs.push_back(v.convert_to<int64_t>());
         }
-        if (!input.eof() || witness_costs.size() != n) throw std::runtime_error("invalid witness cost file");
+        if (!costs->eof() || witness_costs.size() != n) throw std::runtime_error("invalid witness cost file");
     }
+#else
+    (void)costs;
+    (void)witness;
 #endif
 #ifndef GFI_ARB
     if (precision) throw std::runtime_error("Arb support not compiled");
@@ -195,26 +193,26 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
     std::uint64_t incidences = 0;
     std::vector<std::map<cpp_int, std::pair<cpp_int, cpp_int>>> guides(mode == 2 ? n : 0);
     for (auto& col : columns) {
-        col.h = readint(); col.label = readint(); col.n = probability_part(); col.d = probability_part();
+        col.h = readint(input); col.label = readint(input); col.n = probability_part(input); col.d = probability_part(input);
         if (!fits(col.h, 65536) || !fits(col.label, 64) || !fits(col.n, 4096) || !fits(col.d, 4096) || col.d == 0 || col.n > col.d) throw std::runtime_error("invalid column");
         cpp_int h = col.h; while (h != 0) { h &= h-1; if (++incidences > (1U << 24)) throw std::runtime_error("too many incidences"); }
-        unsigned count = size_limit(readint(), 65536);
+        unsigned count = size_limit(readint(input), 65536);
         for (unsigned j = 0; j < count; ++j) {
-            cpp_int mask = readint();
+            cpp_int mask = readint(input);
             if (mode == 2) {
-                cpp_int qn = probability_part(), qd = probability_part();
+                cpp_int qn = probability_part(input), qd = probability_part(input);
                 if (mask == 0 || !fits(mask,65536) || qd == 0 || !fits(qd,4096) || qn>qd ||
                     !guides[&col - columns.data()].emplace(mask, std::make_pair(qn,qd)).second)
                     throw std::runtime_error("invalid guide entry");
                 continue;
             }
-            unsigned k = size_limit(readint(), 16);
+            unsigned k = size_limit(readint(input), 16);
             if (mask == 0 || !fits(mask,65536) || (mask & col.h) == 0) throw std::runtime_error("invalid update mask");
             cpp_int t = mask; unsigned pop = 0; while (t != 0) { t &= t-1; ++pop; }
             if (pop > 4 || (!guided && pop != 1)) throw std::runtime_error("invalid block");
             Table table;
             for (unsigned z = 0; z < k; ++z) {
-                cpp_int pattern = readint(), score = readint(false);
+                cpp_int pattern = readint(input), score = readint(input, false);
                 if ((pattern & mask) != pattern || !table.emplace(pattern, score).second) throw std::runtime_error("invalid pattern");
             }
             if (!col.updates.emplace(mask, std::move(table)).second) throw std::runtime_error("duplicate update");
@@ -238,7 +236,7 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
     }
     cpp_int seen = 0;
     for (auto it = columns.rbegin(); it != columns.rend(); ++it) { it->close = it->h & ~seen; seen |= it->h; }
-    if (!guided && !ball && try_plain_fast(columns, syndrome, cap, window)) return;
+    if (!guided && !ball && try_plain_fast(output, columns, syndrome, cap, window)) return;
     std::map<Key, Value> states;
     if ((syndrome & ~seen) == 0) {
         Value initial = weight(1,1,ball);
@@ -353,18 +351,18 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
     }
     std::map<cpp_int, Value> labels;
     for (auto& state : states) labels[state.first.second] = std::move(state.second);
-    std::cout << transitions << ' ' << peak << ' ' << total << ' ' << processed << ' ' << (truncated ? 1 : 0) << ' ' << labels.size();
+    output << transitions << ' ' << peak << ' ' << total << ' ' << processed << ' ' << (truncated ? 1 : 0) << ' ' << labels.size();
     for (const auto& item : labels) {
         const auto& m = item.second.mass;
-        std::cout << ' ' << item.first << ' ' << m.lower.m << ' ' << m.lower.e << ' ' << m.upper.m << ' ' << m.upper.e;
+        output << ' ' << item.first << ' ' << m.lower.m << ' ' << m.lower.e << ' ' << m.upper.m << ' ' << m.upper.e;
 #ifdef GFI_ARB
-        if (ball) { auto raw = item.second.ball.raw(); std::cout << ' ' << raw.midpoint.m << ' ' << raw.midpoint.e << ' ' << raw.radius.m << ' ' << raw.radius.e; }
+        if (ball) { auto raw = item.second.ball.raw(); output << ' ' << raw.midpoint.m << ' ' << raw.midpoint.e << ' ' << raw.radius.m << ' ' << raw.radius.e; }
 #endif
     }
-    std::cout << '\n';
+    output << '\n';
 #ifdef RG1_WITNESS
     if (witness_mode) {
-        std::ostringstream out;
+        auto &out = *witness;
         out << "RG1W 1 " << labels.size() << '\n';
         for (const auto& item : labels) {
             if (!item.second.witness_valid) throw std::logic_error("missing final witness");
@@ -374,36 +372,67 @@ static void run_case(unsigned n, cpp_int syndrome, unsigned cap, unsigned window
             out << '\n';
         }
         if (!out) throw std::runtime_error("witness formatting failed");
-        std::string data = out.str();
-        int fd = ::open(out_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-        if (fd < 0) throw std::runtime_error("cannot exclusively create witness output");
-        size_t written = 0;
-        while (written < data.size()) {
-            ssize_t count = ::write(fd, data.data() + written, data.size() - written);
-            if (count <= 0) { ::close(fd); throw std::runtime_error("witness output failed"); }
-            written += static_cast<size_t>(count);
-        }
-        if (::close(fd) != 0) throw std::runtime_error("witness output close failed");
     }
 #endif
 }
+
+void gfi::run_sweep(std::istream &input, std::ostream &output, std::istream *costs,
+                    std::ostream *witness) {
+    if (!!costs != !!witness) throw std::runtime_error("witness requires cost and output streams");
+#ifndef RG1_WITNESS
+    if (costs) throw std::runtime_error("witness support not compiled");
+#endif
+    bool first = true;
+    while (input >> std::ws && input.peek() != std::char_traits<char>::eof()) {
+        if (costs && !first) throw std::runtime_error("witness mode supports one case per call");
+        first = false;
+        const unsigned n = size_limit(integer(token(input, 7)), 1U << 20);
+        const cpp_int syndrome = readint(input);
+        if (!fits(syndrome,65536)) throw std::runtime_error("invalid syndrome");
+        const unsigned cap = size_limit(readint(input), 16384);
+        const unsigned window = size_limit(readint(input), 0xffffffffU);
+        const unsigned precision = size_limit(readint(input), 4096);
+        const unsigned guided = size_limit(readint(input), 2);
+        if (!cap || (precision && precision < 64)) throw std::runtime_error("invalid settings");
+        run_case(input, output, n, syndrome, cap, window, precision, guided, costs, witness);
+    }
+    if (!input.eof()) throw std::runtime_error("input error");
+}
+
+#ifndef GFI_LIBRARY
 int main() {
     try {
-        #ifdef RG1_WITNESS
-        unsigned cases = 0;
-        #endif
-        while (std::cin >> std::ws && std::cin.peek() != std::char_traits<char>::eof()) {
 #ifdef RG1_WITNESS
-            if ((std::getenv("RG1_WITNESS_COSTS") || std::getenv("RG1_WITNESS_OUT")) && cases)
-                throw std::runtime_error("witness mode supports one case per process");
-            ++cases;
-#endif
-            unsigned n = size_limit(integer(token(7)), 1U << 20);
-            cpp_int syndrome = readint(); if (!fits(syndrome,65536)) throw std::runtime_error("invalid syndrome");
-            unsigned cap = size_limit(readint(), 16384), window = size_limit(readint(), 0xffffffffU), precision = size_limit(readint(), 4096), guided = size_limit(readint(),2);
-            if (!cap || (precision && precision < 64)) throw std::runtime_error("invalid settings");
-            run_case(n, syndrome, cap, window, precision, guided);
+        const char *cost_path = std::getenv("RG1_WITNESS_COSTS");
+        const char *out_path = std::getenv("RG1_WITNESS_OUT");
+        if (!!cost_path != !!out_path) throw std::runtime_error("witness needs both side-file paths");
+        if (cost_path) {
+            if (std::cin >> std::ws && std::cin.peek() == std::char_traits<char>::eof()) return 0;
+            if (!*cost_path || !*out_path) throw std::runtime_error("witness requires nonempty paths");
+            std::error_code ec;
+            if (std::string(cost_path) == out_path || std::filesystem::equivalent(cost_path, out_path, ec))
+                throw std::runtime_error("witness input and output must differ");
+            std::ifstream costs(cost_path);
+            if (!costs) throw std::runtime_error("cannot open witness costs");
+            std::ostringstream witness;
+            gfi::run_sweep(std::cin, std::cout, &costs, &witness);
+            const std::string data = witness.str();
+            int fd = ::open(out_path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+            if (fd < 0) throw std::runtime_error("cannot exclusively create witness output");
+            size_t written = 0;
+            while (written < data.size()) {
+                ssize_t count = ::write(fd, data.data() + written, data.size() - written);
+                if (count <= 0) { ::close(fd); throw std::runtime_error("witness output failed"); }
+                written += static_cast<size_t>(count);
+            }
+            if (::close(fd) != 0) throw std::runtime_error("witness output close failed");
+            return 0;
         }
-        if (!std::cin.eof()) throw std::runtime_error("input error");
-    } catch (const std::exception& e) { std::cerr << "frontier_exact: " << e.what() << '\n'; return 1; }
+#endif
+        gfi::run_sweep(std::cin, std::cout);
+    } catch (const std::exception& e) {
+        std::cerr << "frontier_exact: " << e.what() << '\n';
+        return 1;
+    }
 }
+#endif

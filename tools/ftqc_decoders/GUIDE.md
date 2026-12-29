@@ -892,6 +892,8 @@ Test modules and `__init__.py` files are not listed.
 - `ranger_trigger.py` parses PX1 traces and evaluates the frozen trigger.
 - `frontier_guidance.py` computes belief messages and fault priors.
 - `frontier_native.py` connects Python to the native kernels.
+- `frontier_library.py` loads the optional exact Frontier shared library.
+- `pbp3_frontier.py` runs PBP3 and the exact Guided Frontier proposer in one process.
 - `frontier_numeric.py` provides directed arithmetic and Arb contexts.
 - `frontier_search.py` selects retained states and compares class intervals.
 - `frontier_sectors.py` preserves fault identities across linked sectors.
@@ -1035,8 +1037,8 @@ syndrome s -> [W1 exact MAP lookup] -> (hit) output obs
 
 ## Two-pass PX1
 
-Build the hybrid binary with its three local headers, including
-`px1_two_pass.hpp`. This opt-in experimental preset uses the same
+Use the checked-in Make target to build the hybrid binary and track
+its local headers. This opt-in experimental preset uses the same
 sparse decoder interface as PX1. Keep the original mechanism
 probabilities, detector lists and observable masks in their original
 order. A projection made before launch may discard the helper links.
@@ -1091,3 +1093,209 @@ controls. Set `TWO_PASS_BINARY` to an absolute binary path to skip
 the test build. Replay a new wrapper in its intended card environment
 before using any reported performance. This preset has no price
 or certification attached.
+
+## PX1-2P as an Arbiter Multi proposer
+
+Append `px1_two_pass` to the proposer list of an existing `ARB_MULTI`
+configuration. For the PP576 arb3 configuration:
+
+```sh
+export UHR_TELE_PRESET=dmem_relay_px1
+export UHR_HYBRID_WINDOW=0
+export UHR_PROOFREAD_ENABLE=1
+export UHR_PROOFREAD_ARM=ARB_MULTI
+export UHR_PROOFREAD_PROPOSERS=bposd,tel,relay,px1_two_pass
+tools/ftqc_decoders/accel/hybrid_card_decoder model.json < syndromes.txt
+```
+
+Use the published tuning overrides when replaying a card. The Python
+`arbiter_env(arm="ARB_MULTI", proposers=("bposd", "tel", "relay", "px1_two_pass"))`
+helper sets the proposer environment. The nested solver uses the stock PX1
+solver and window settings. Disable the outer hybrid and window stages so
+the integer-cost arbiter determines each selected component correction.
+
+The proposer lifts both sector corrections to pure original mechanisms and
+checks detector and observable parity in the full and active models. The
+component arbiter compares the verified offer after its existing proposals.
+Equal cost keeps the incumbent. An invalid or missing lift leaves the
+current arbiter result available. The empty and single-mechanism fast
+paths can return before the proposer runs. A deferred observable beyond
+the stock loader's 256-bit limit is kept in the raw witness, where it
+must match the active model before becoming an offer.
+
+`UHR_RG_TIMING=1` emits `trial_status`, `trial_offered` and `trial_selected`
+in each `RG_SHOT` row. Counts are per component. `trial_prediction` is the
+standalone raw label of a verified full offer. The emitted answer combines
+the winning component labels. `UHR_PROOFREAD_COST_LOG` records strict
+improvements at stage `arb_px1_two_pass`. `UHR_PROOFREAD_STATS=1` shows the
+aggregate `trial_two_pass_offered` and `trial_two_pass_wins` counts.
+
+`B4_CONFIG_UNSUPPORTED`, `B4_MODEL_UNSUPPORTED` and
+`B4_SECTOR_UNSUPPORTED` diagnose incompatible configuration, active model
+or sector layout at startup, before the driver reads syndromes. The
+executable and sparse-card protocol are the ordinary hybrid decoder's.
+The default Arbiter Multi proposer list is `bposd,tel,relay`.
+
+Run `ftqc_decoders.test_px1_two_pass` to check multiword parity, a
+two-component tie, projected and missing lifts, and startup refusal.
+The archived PP576 replay also checks whether the accepted cost witness
+matches the pinned O1 trial.
+
+## PBP3
+
+| Proofreader iteration | Entry point | What it evaluates |
+| --- | --- | --- |
+| Proofreader BP (PV1) | `UHR_PROOFREAD_ENABLE=1` in the hybrid decoder | Local proposals with verified detector parity and integer cost |
+| Multi-proposer arbiter (PP4) | `UHR_PROOFREAD_ARM=ARB_MULTI` with Proofreader enabled | BP-OSD, Telescope and Relay proposals through the shared arbiter |
+| PBP3 release (PV3) | `UHR_TELE_PRESET=pbp3` | Cached two-pass PX1 |
+| PBP3 research (PV3) | `UHR_TELE_PRESET=pbp3_research` | Stock and conditioned PX1 with disagreement arbitration |
+
+The tiered candidate missed the prospective accuracy gate. The release
+preset `pbp3` therefore runs cached PX1-2P directly with an unlimited
+helper pass. It uses the same sparse model and hexadecimal shot output
+as `dmem_relay_px1_two_pass`, the uncached parity reference.
+
+```sh
+make -C tools/ftqc_decoders/accel hybrid_card_decoder
+UHR_TELE_PRESET=pbp3 tools/ftqc_decoders/accel/hybrid_card_decoder \
+  model.json < syndromes.txt
+```
+
+The target graph is reused when its support and weights permit an
+in-place update. Only priors touched by changes in helper parity are
+recomputed, preserving the original multiplication order. An invalid
+helper returns the established stock fallback. The target prediction
+follows the PX1-2P convention even when the target validity flag is
+clear. The existing strict sector checks run before input is consumed.
+With `UHR_RG_TIMING=1`, the public preset emits
+`two_pass_attempted`, `target_graph_reused` and
+`target_graph_rebuilt`. Both graph counters are zero when helper
+validation fails. The public preset uses the standard C++ build.
+
+### Tiered research profile
+
+Use `pbp3_research` to compare joint and scored-sector corrections on a sparse
+linked CSS model or to measure how often another pass earns its cost.
+Use the stock or two-pass preset as the reference decoder in paired
+checks on the same syndromes.
+
+The experimental `pbp3_research` preset starts with stock PX1. Tier 1 runs
+the linked helper and conditioned target unless the configured easy
+rule returns the stock answer. Tier 2 compares verified integer
+costs on disagreements. Tier 3 consults another proposer when the
+cost decision remains open.
+
+The candidate profile enables tiers 1 and 3. The three
+easy-shot limits default to `-1`, the helper leg cap defaults to
+`0` (unlimited), and `UHR_PBP3_COST=off` disables tier 2.
+On a raw disagreement, tier 3 runs the eligible proposer pool and
+selects the verified candidate with the lowest target-sector integer
+cost. It retains the earlier candidate on a tie.
+
+For a large model, or a model outside Frontier's observable width,
+run the research profile through the native CLI.
+
+```sh
+make -C tools/ftqc_decoders/accel hybrid_card_decoder
+UHR_TELE_PRESET=pbp3_research tools/ftqc_decoders/accel/hybrid_card_decoder \
+  model.json < syndromes.txt
+```
+
+For an eligible small model, use the exact driver below. The native
+CLI reports `PBP3_FRONTIER_UNAVAILABLE` for an eligible model if
+tier 3 requires an exact Frontier callback. An explicit
+`UHR_PBP3_FRONTIER_MAX_DETS=0` selects BP-OSD and Telescope instead,
+including on small synthetic models.
+
+Set `UHR_PBP3_TIER1=0` to use the stock parsing and decoding path.
+For the unconditional two-pass control, set `UHR_PBP3_TIER3=0` and
+keep the easy-shot limits at `-1` and the cost rule at `off`.
+`UHR_PBP3_EASY_LEGS`, `UHR_PBP3_EASY_CLASSES` and
+`UHR_PBP3_EASY_FINAL_WEIGHT` are inclusive upper limits when enabled.
+`UHR_PBP3_HELPER_LEGS` bounds helper BP legs and returns stock when
+the capped helper cannot settle. To enable a tier-2 decision, set
+`UHR_PBP3_COST` to `target` or `joint` and use
+`UHR_PBP3_COST_MARGIN` to set the minimum separation.
+
+Input uses the hybrid decoder’s sparse model and syndrome protocols.
+Each input syndrome produces one hexadecimal observable mask on stdout.
+An unsupported sector split reports `PBP3_SECTOR_UNSUPPORTED` before
+the decoder consumes any syndromes. A failed helper correction returns
+the stock prediction. In the unconditional two-pass control, an invalid
+target correction can still produce a prediction for parity with PX1-2P.
+Check the trace validity flags when using that control.
+
+`UHR_PBP3_TRACE_PATH` records JSONL predictions, integer stock
+features, linked correction groups and verified joint witnesses.
+Costs are integer log-odds weights scaled by one million. JSON
+`null` marks an unavailable witness or cost.
+The joint construction pairs eligible mixed mechanisms by descending
+cost savings and uses pure lifts for the remaining groups. Its cost
+belongs to the emitted witness. `UHR_PBP3_STATS=1` reports tier
+activity and fallbacks.
+
+### Exact Guided Frontier in the same process
+
+The optional build uses Python's standard `ctypes` module and the
+existing exact Frontier engines. It shares the CLI versions'
+probability transfer, BP, sweep ranking, interval retries and
+retained-path verification. The PBP3 driver and the three Frontier
+kernels run synchronously in one process.
+
+```sh
+make -C tools/ftqc_decoders/accel frontier_library.so pbp3_library.so
+PYTHONPATH=tools python3 -m ftqc_decoders.pbp3_frontier model.json \
+  --decoder-library tools/ftqc_decoders/accel/pbp3_library.so \
+  --frontier-library tools/ftqc_decoders/accel/frontier_library.so < syndromes.txt
+```
+
+Build the Frontier library using Boost headers and FLINT 3, with
+FLINT's GMP and MPFR dependencies. The target discovers FLINT through
+`pkg-config` by default. Use `GFI_CPPFLAGS` and `GFI_LDLIBS`
+for a prepared toolchain. The shared library must load with the
+target host's C and C++ runtimes. The referee's clean environment
+requires that any linked runtime be available at its declared load
+path. A source-card deployment requires native dependency provenance
+and cold/cache verification on each intended platform.
+
+The candidate Frontier limit is 1,605 detectors. A positive
+`UHR_PBP3_FRONTIER_MAX_DETS` sets the eligibility ceiling for an intact
+two-sector model. The existing Frontier arm also requires at most
+65,536 detectors, 1 to 64 observables, and raw priors strictly between
+zero and one. BP-OSD and Telescope serve larger and otherwise
+ineligible models.
+The driver accepts `--stock-on-unsupported-sector` for the
+referee's model-level fallback and logs when it uses stock PX1.
+
+### Controls and replay
+
+From the repository root, run the planted PBP3 and two-pass controls.
+
+```sh
+PYTHONPATH=tools python3 -m unittest \
+  ftqc_decoders.test_pbp3 ftqc_decoders.test_px1_two_pass
+```
+
+The controls compare the public cached path with uncached PX1-2P
+across reordered and multiword shots and check the public activity,
+graph reuse and helper fallback counters. They also exercise research
+tier-off stock parity, linked-graph reuse, planted repair
+and regression decisions, helper validation and its leg cap, and
+tier activity on a planted disagreement. Set `PBP3_BINARY` and
+`TWO_PASS_BINARY` to reuse an existing hybrid binary.
+
+For the opt-in driver, build `frontier_library.so`, `pbp3_library.so`,
+`frontier_witness`, `frontier_bp` and `frontier_transfer`. Set
+`GFI_LIBRARY`, `PBP3_LIBRARY`, `GFI_WITNESS`, `GFI_BP` and
+`GFI_TRANSFER` to those paths, respectively, and run
+`PYTHONPATH=tools python3 -m unittest ftqc_decoders.test_frontier_library`.
+The test compares the library with the standalone exact engines and
+exercises an eligible PBP3 proposal and the pre-input stock fallback.
+The standard decoder battery discovers this optional test and skips
+cases whose build artifacts are unavailable.
+
+Before interpreting a result for a new context, replay paired stock
+and two-pass controls and independently check the reported syndrome,
+label and integer cost from the recorded correction IDs. Measure the
+timing on the intended machine and exercise both cold and prepared
+cache runs before staging a card.

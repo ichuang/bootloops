@@ -157,6 +157,150 @@ class TwoPassTests(unittest.TestCase):
             self.assertTrue(all(r['target_invalid'] == 0 for r in rows))
             self.assertEqual([r['window'] > 0 for r in rows],[False,False,bool(w),bool(w)])
 
+    def test_pbp3_default_conditioning_and_dirty_cache_parity(self):
+        # The helper parity changes the winning target label for the same
+        # target syndrome. The existing reference recomputes from scratch.
+        wide = LABEL | (1 << 267)
+        model = linked(label=wide)
+        x, y = mask(A), mask(B)
+        shots = [x, x, x ^ y, x ^ y, x, x]
+        oracle, original = self.decode(model, shots)
+        self.assertEqual(oracle, [0, 0, wide, wide, 0, 0])
+        self.assertTrue(all("two_pass_attempted" not in row for row in original))
+        actual, rows = self.decode(model, shots, preset="pbp3")
+        self.assertEqual(actual, oracle)
+        self.assertTrue(all(r["two_pass_attempted"] == 1 for r in rows))
+        self.assertEqual([r["target_graph_reused"] for r in rows], [0, 1, 0, 1, 0, 1])
+        self.assertEqual([r["target_graph_rebuilt"] for r in rows], [1, 0, 1, 0, 1, 0])
+
+    def test_pbp3_default_updates_weights_without_rebuilding(self):
+        # Distinct target supports allow the linked priors and offsets to
+        # change inside the same graph.
+        model = card([["0.1", A, LABEL], ["0.125", [0], 0], ["0.1", B, 0],
+                      ["0.25", [0] + B, 0]])
+        x, y = mask(A), mask(B)
+        for shots in ([0, y, x ^ 1, x ^ y, x, 1 ^ y, 0, y],
+                      [y, 0, 1 ^ y, x, x ^ y, x ^ 1, y, 0]):
+            expected, oracle = self.decode(model, shots)
+            actual, rows = self.decode(model, shots, preset="pbp3")
+            self.assertEqual(actual, expected)
+            self.assertEqual([r["complemented"] for r in rows],
+                             [r["complemented"] for r in oracle])
+            self.assertEqual([r["target_graph_reused"] for r in rows], [0] + [1] * 7)
+            self.assertEqual([r["target_graph_rebuilt"] for r in rows], [1] + [0] * 7)
+
+    def test_pbp3_default_helper_fallback_retains_cache_and_invalid_target(self):
+        model = card([["0.125", A, LABEL], [0, B, 0]])
+        shots = [mask(A), mask(B), 1, mask(A)]
+        expected, oracle = self.decode(model, shots)
+        actual, rows = self.decode(model, shots, preset="pbp3")
+        self.assertEqual(actual, expected)
+        self.assertEqual([r["target_graph_rebuilt"] for r in rows], [1, 0, 0, 0])
+        self.assertEqual([r["target_graph_reused"] for r in rows], [0, 0, 1, 1])
+        self.assertEqual([r["helper_invalid"] for r in rows], [0, 1, 0, 0])
+        self.assertEqual([r["fallback"] for r in rows], [0, 1, 0, 0])
+        self.assertEqual([r["target_invalid"] for r in rows],
+                         [r["target_invalid"] for r in oracle])
+        self.assertEqual(rows[2]["target_invalid"], 1)
+
+    def test_pbp3_default_small_model_and_pre_input_sector_refusal(self):
+        model = linked(label=1)
+        shots = [0, mask(B), mask(A+B)]
+        actual, rows = self.decode(model, shots, preset="pbp3")
+        self.assertEqual(actual, [0, 1, 1])
+        self.assertTrue(all(r["two_pass_attempted"] == 1 for r in rows))
+        helper = B + [6]
+        unsupported = card([["0.125", A, 1], ["0.125", helper, 0],
+                            ["0.125", A + helper, 2]], width=2, detectors=7)
+        base = self.invoke(unsupported, [])
+        cached = self.invoke(unsupported, [], preset="pbp3")
+        self.assertEqual((cached.returncode, cached.stdout), (1, ""))
+        self.assertEqual(cached.stderr, base.stderr)
+        self.assertEqual(cached.stderr.strip(), "ERROR: two-pass mixed mechanism lacks pure CSS lifts")
+
+    def arb_two_pass_env(self, **overrides):
+        from .proofreader import ARB_MULTI_ARM, arbiter_env
+
+        proposals = ("bposd", "tel", "relay", "px1_two_pass")
+        settings = arbiter_env(arm=ARB_MULTI_ARM, proposers=proposals)
+        settings["UHR_TELE_NO_PROJ"] = "1"
+        settings.update(overrides)
+        return settings
+
+    def arb_two_pass_shots(self, model, shots, settings):
+        result = self.invoke(model, shots, preset=STOCK, env_extra=settings)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = [
+            dict(part.split("=", 1) for part in line.split()[1:])
+            for line in result.stderr.splitlines() if line.startswith("RG_SHOT ")
+        ]
+        self.assertEqual(len(rows), len(shots))
+        return result.stdout, rows
+
+    def test_arb_two_pass_wide_offer_ties_in_two_components(self):
+        model = card([["0.125", A, LABEL], ["0.125", B, 0]])
+        shots = [0, mask(A), mask(B), mask(A+B), 1, 1 << B[0]]
+        for concurrent in ("0", "1"):
+            with self.subTest(concurrent=concurrent):
+                settings = self.arb_two_pass_env(UHR_PROOFREAD_CONCURRENT=concurrent)
+                baseline = {**settings, "UHR_PROOFREAD_PROPOSERS": "bposd,tel,relay"}
+                stock, base_rows = self.arb_two_pass_shots(model, shots, baseline)
+                actual, rows = self.arb_two_pass_shots(model, shots, settings)
+                self.assertEqual([int(x, 16) for x in stock.splitlines()], [0, LABEL, 0, LABEL, 0, 0])
+                self.assertEqual(actual, stock)
+                self.assertTrue(all("trial_status" not in row for row in base_rows))
+                self.assertEqual([r["trial_status"] for r in rows], [
+                    "arb3_fast_path", "arb3_fast_path", "arb3_fast_path",
+                    "verified", "target_invalid", "helper_invalid",
+                ])
+                self.assertEqual([r["trial_offered"] for r in rows], ["0", "0", "0", "2", "0", "0"])
+                self.assertTrue(all(r["trial_selected"] == "0" for r in rows))
+                self.assertEqual([int(r["trial_prediction"], 16) for r in rows if "trial_prediction" in r],
+                                 [LABEL])
+
+    def test_arb_two_pass_complemented_helper_lift_depends_on_projection(self):
+        model = card([["0.125", A, LABEL], ["0.75", B, 0], ["0.1", [B[0]], 0]])
+        shots = [mask(A+B), mask(A+B) ^ (1 << B[0])]
+        settings = self.arb_two_pass_env()
+        unprojected, rows = self.arb_two_pass_shots(model, shots, settings)
+        self.assertTrue(all(r["trial_status"] == "missing_lift" for r in rows))
+        self.assertTrue(all(r["helper_complemented"] == "1" for r in rows))
+        self.assertTrue(all(r["trial_offered"] == "0" and "trial_prediction" not in r for r in rows))
+        projected, rows = self.arb_two_pass_shots(model, shots, {**settings, "UHR_TELE_NO_PROJ": "0"})
+        self.assertEqual(unprojected, projected)
+        self.assertEqual([int(x, 16) for x in projected.splitlines()], [LABEL, LABEL])
+        self.assertTrue(all(r["trial_status"] == "verified" and r["trial_offered"] == "1" for r in rows))
+        self.assertEqual([int(r["trial_prediction"], 16) for r in rows], [LABEL, LABEL])
+
+    def test_arb_two_pass_preserves_stock_deferred_mask_limit(self):
+        wide = LABEL | (1 << 267)
+        model = card([["0.125", A, wide], ["0.125", B, 0]], width=wide.bit_length())
+        shots = [mask(A), mask(A+B)]
+        settings = self.arb_two_pass_env()
+        baseline = {**settings, "UHR_PROOFREAD_PROPOSERS": "bposd,tel,relay"}
+        stock, _ = self.arb_two_pass_shots(model, shots, baseline)
+        actual, rows = self.arb_two_pass_shots(model, shots, settings)
+        self.assertEqual([int(x, 16) for x in stock.splitlines()], [LABEL, LABEL])
+        self.assertEqual(actual, stock)
+        self.assertEqual([r["trial_status"] for r in rows], ["arb3_fast_path", "missing_lift"])
+
+    def test_arb_two_pass_refuses_incompatible_configuration_and_models_at_load(self):
+        settings = self.arb_two_pass_env()
+        tests = (
+            (linked(), {**settings, "UHR_PROOFREAD_ARM": "ARB_TEL"}, "B4_CONFIG_UNSUPPORTED"),
+            (linked(), {**settings, "UHR_PROOFREAD_NO_ARBITER": "1"}, "B4_CONFIG_UNSUPPORTED"),
+            (linked(), {**settings, "UHR_HYBRID_WINDOW": "1"}, "B4_CONFIG_UNSUPPORTED"),
+            (card([["0.125", [0], 1], ["0.125", [1], 0]], 1, 2),
+             settings, "B4_MODEL_UNSUPPORTED"),
+            (card([["0.125", A, LABEL], ["0.125", B, 1]]), settings, "B4_SECTOR_UNSUPPORTED"),
+        )
+        for model, env, reason in tests:
+            with self.subTest(reason=reason):
+                result = self.invoke(model, [], preset=STOCK, env_extra=env)
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertIn("ERROR: " + reason + ":", result.stderr)
+                self.assertNotIn("RG_SHOT ", result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

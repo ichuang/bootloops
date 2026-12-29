@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased (PBP3, 2026-12-29)
+
+- Added the `pbp3` release preset for cached standalone two-pass PX1 on
+  linked CSS detector models. The tiered candidate missed its accuracy gate.
+  The `pbp3_research` preset reproduces that candidate and its controls,
+  including configurable easy-shot checks, helper leg limits, integer-cost
+  arbitration and correction witness traces.
+- Added an opt-in one-process Guided Frontier driver, using the existing
+  exact Frontier engines through shared libraries. Its build requires Boost
+  headers and FLINT 3 with GMP and MPFR. The research profile enables
+  tiers 1 and 3, uses stock PX1 with an unlimited helper, and sends eligible
+  disagreements to Frontier up to 1,605 detectors. Larger models use BP-OSD
+  and Telescope. The profile has no certified performance result.
+- Registered the planted PBP3 tests in the decoder battery. Optional
+  exact-library tests exercise kernel parity, Frontier admission and
+  model-level stock fallback.
+
+- Added the opt-in `px1_two_pass` proposer to the hybrid decoder’s
+  `ARB_MULTI` arm. It uses a verified pure lift and the existing integer-cost
+  arbiter. The default proposer list is unchanged.
+
 ## Unreleased (Ranger and two-pass PX1)
 
 - Added the experimental native `dmem_relay_px1_two_pass` preset, sparse multiword input checks, opt-in per-shot timing and planted tests. Existing card wrappers need a rebuild and the new `px1_two_pass.hpp` header to select it.
