@@ -1334,6 +1334,18 @@ SIMD optimizations (DS1 Track A, compiled with `-O2 -ffp-contract=off
   runs a zero-cost startup probe (`px1_simd::assert_no_fp_contraction`)
   that aborts with exit code 2 (`ERROR: FP_CONTRACT_ENABLED`) if the
   binary was compiled with FP contraction enabled on an FMA-capable CPU.
+- **Deterministic bounded-iteration preset (`UHR_TELE_PRESET=pbp3_bounded`, DS1 Track B):**
+  Opt-in CPU-clock-independent bounded-iteration variant (`helper_n_legs=120`,
+  `helper_s_stop=10`, `target_n_legs=200`, `target_s_stop=20`; overridable via
+  `UHR_PBP3_HELPER_N_LEGS`, `UHR_PBP3_HELPER_S_STOP`, `UHR_PBP3_TARGET_N_LEGS`,
+  `UHR_PBP3_TARGET_S_STOP`). When a pass hits its leg cap with at least one
+  valid leg, it returns the lowest-cost valid leg found plus S3 BnB polish;
+  otherwise it falls through deterministically to S2a/S2b/S2c/S3 (and to stock
+  PX1 if Pass 1 helper fails validation). Under `UHR_RG_TIMING=1`, bounded mode
+  appends `b_trig=0|1 h_trig=0|1 t_trig=0|1` to `RG_SHOT` (shots with `b_trig=0`
+  are bit-identical to `pbp3`). **Note:** `pbp3_bounded` is a distinct decoder
+  object from `pbp3` and `dmem_relay_px1_two_pass`; never mix its shard counts
+  with frozen or Track A shards.
 - **Unit and regression tests:**
   ```sh
   PYTHONPATH=tools python3 -m unittest \

@@ -172,6 +172,12 @@ struct SolverOptions {
     int hybrid_window_beam = 0;
     int hybrid_window_orders = 0;
     size_t hybrid_window_pqlimit = 0;
+    // DS1 Track B deterministic bounded-iteration caps (0 = inherit n_legs/s_stop; CPU-clock-independent)
+    int helper_n_legs = 0;
+    int helper_s_stop = 0;
+    int target_n_legs = 0;
+    int target_s_stop = 0;
+    bool track_b_bounded = false;
 
     void set_px1_defaults() {
         // PX1 frozen tuned preset (A5 + Windowed Tesseract W=4000 dual-mode safety net)
@@ -232,12 +238,27 @@ struct SolverOptions {
                        std::strcmp(preset, "pbp3") == 0 ||
                        std::strcmp(preset, "pbp3_research") == 0) {
                 o.set_px1_defaults();
+            } else if (std::strcmp(preset, "pbp3_bounded") == 0) {
+                o.set_px1_defaults();
+                o.helper_n_legs = 120;
+                o.helper_s_stop = 10;
+                o.target_n_legs = 200;
+                o.target_s_stop = 20;
+                o.track_b_bounded = true;
             }
         }
         o.s0_iters = std::max(1, env_int("UHR_TELE_S0_ITERS", o.s0_iters));
         o.bp_iters = std::max(1, env_int("UHR_TELE_BP_ITERS", o.bp_iters));
         o.n_legs = std::max(1, env_int("UHR_TELE_N_LEGS", o.n_legs));
         o.s_stop = std::max(1, env_int("UHR_TELE_S_STOP", o.s_stop));
+        o.helper_n_legs = std::max(0, env_int("UHR_PBP3_HELPER_N_LEGS", o.helper_n_legs));
+        o.helper_s_stop = std::max(0, env_int("UHR_PBP3_HELPER_S_STOP", o.helper_s_stop));
+        o.target_n_legs = std::max(0, env_int("UHR_PBP3_TARGET_N_LEGS", o.target_n_legs));
+        o.target_s_stop = std::max(0, env_int("UHR_PBP3_TARGET_S_STOP", o.target_s_stop));
+        if (o.helper_n_legs > 0 || o.helper_s_stop > 0 || o.target_n_legs > 0 || o.target_s_stop > 0 ||
+            o.n_legs != 1201 || o.s_stop != 40) {
+            o.track_b_bounded = true;
+        }
         o.alpha_nms = env_float("UHR_TELE_ALPHA", o.alpha_nms);
         o.s0_damp = env_float("UHR_TELE_S0_DAMP", o.s0_damp);
         o.s1_damp = env_float("UHR_TELE_S1_DAMP", o.s1_damp);
@@ -1993,6 +2014,7 @@ struct SolverWorkspace {
     bool last_bp_conv = false;
     bool last_s2_used = false;
     bool last_s2c_fired = false;
+    bool last_b_trig = false;
     int last_legs_used = 0;
     int last_max_cl = 0;
     std::vector<int> last_unsat_checks;
@@ -2578,6 +2600,8 @@ inline bool solve_component_telescope(
     wb.last_bp_conv = false;
     wb.last_s2_used = false;
     wb.last_s2c_fired = false;
+    wb.last_b_trig = (opts.s0_iters != 80 || opts.bp_iters != 60 || opts.rescue_legs != 16 ||
+                      !opts.s0_early || opts.stop_at_leg_cap);
     wb.last_legs_used = 0;
     wb.last_max_cl = 0;
     wb.last_unsat_checks.clear();
@@ -3400,6 +3424,15 @@ inline bool solve_component_telescope(
             }
         }
         if (s1_converged && (n_valid_legs >= opts.s_stop || leg_wt <= 1)) break;
+    }
+
+    // EQ-4 Trigger Predicate (X0 Witness 4A): fire whenever this pass hit a modified s_stop
+    // or reached a modified n_legs cap (regardless of s1_converged / last_bp_conv).
+    if (opts.s_stop != 40 && s1_converged && n_valid_legs >= std::min(opts.s_stop, 40)) {
+        wb.last_b_trig = true;
+    }
+    if (opts.n_legs != 1201 && wb.last_legs_used + 1 >= std::min(opts.n_legs, 1201)) {
+        wb.last_b_trig = true;
     }
 
     if (opts.stop_at_leg_cap && !wb.last_bp_conv && !s1_converged) return false;
@@ -4395,7 +4428,9 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
         SolverOptions opts = SolverOptions::from_env();
         const bool rg_timing = env_int("UHR_RG_TIMING",0) == 1;
         const char *preset = std::getenv("UHR_TELE_PRESET");
-        const bool use_cached_two_pass = preset && std::strcmp(preset, "pbp3") == 0;
+        const bool use_bounded_two_pass = preset && std::strcmp(preset, "pbp3_bounded") == 0;
+        const bool use_cached_two_pass = use_bounded_two_pass ||
+            (preset && std::strcmp(preset, "pbp3") == 0);
         const bool use_two_pass = use_cached_two_pass ||
             (preset && std::strcmp(preset, "dmem_relay_px1_two_pass") == 0);
         const bool use_pbp3 = preset && std::strcmp(preset, "pbp3_research") == 0;
@@ -4690,7 +4725,7 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
         // (~1.3-1.7x) but re-solves non-converged extreme tail shots from scratch, regressing
         // worst-case tail latency; keeping default OFF guarantees no tail regression on any host.
         const int default_batch_pbp3 = 0;
-        const bool enable_batch_pbp3 = two_pass && use_cached_two_pass && !opts.stats &&
+        const bool enable_batch_pbp3 = two_pass && use_cached_two_pass && !opts.track_b_bounded && !opts.stats &&
             !pr_cfg.enable && !ranger_trace && !pbp3 && !plant_in.is_open() &&
             !dump_corr_log.is_open() && !dump_tel_log.is_open() && !dump_base_log.is_open() &&
             opts.use_dmem && !opts.dmem_parallel && !opts.early_s2a && opts.s0_early &&
@@ -4861,6 +4896,7 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
                 std::chrono::steady_clock::time_point start;
                 bool two_pass_attempted = false;
                 bool target_pass_ran = false;
+                bool emit_b_trig = false;
                 ~Timing() {
                     if (!enabled) return;
                     auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -4878,6 +4914,9 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
                                   << " target_graph_reused=" << r.graph_reused
                                   << " target_graph_rebuilt=" << (target_pass_ran && !r.graph_reused);
                     }
+                    if (emit_b_trig || r.b_trig) {
+                        std::cerr << " b_trig=" << r.b_trig << " h_trig=" << r.h_trig << " t_trig=" << r.t_trig;
+                    }
                     if (r.trial_status) {
                         std::cerr << " trial_status=" << r.trial_status
                                   << " trial_offered=" << r.trial_offered
@@ -4890,7 +4929,8 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
                     std::cerr << '\n';
                 }
             } timing{rg_timing,wb,rg,wb.stat_hy_w_calls,
-                rg_timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{}};
+                rg_timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{},
+                false, false, opts.track_b_bounded};
             struct RangerShotTimer {
                 bool enabled;
                 uint64_t shot;
