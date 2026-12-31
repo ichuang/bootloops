@@ -12,8 +12,10 @@ clean:
 relay_bp_exact: relay_bp_exact.cpp proofreader.hpp
 	$(CXX) -O3 -ffp-contract=off -std=c++17 -Wall -Wextra -o $@ relay_bp_exact.cpp
 
-hybrid_card_decoder: hybrid_card_decoder.cpp tesseract_core.hpp proofreader.hpp px1_two_pass.hpp pbp3.hpp
-	$(CXX) -O2 -ffp-contract=off -std=c++17 -pthread -Wall -Wextra -o $@ hybrid_card_decoder.cpp
+HYBRID_HEADERS = tesseract_core.hpp proofreader.hpp px1_two_pass.hpp pbp3.hpp px1_avx2.hpp px1_simd.hpp px1_batch_soa.hpp
+
+hybrid_card_decoder: hybrid_card_decoder.cpp $(HYBRID_HEADERS)
+	$(CXX) -O2 -ffp-contract=off -std=c++17 -pthread -DBOOTLOOPS_PX1_AVX2 -Wall -Wextra -o $@ hybrid_card_decoder.cpp
 
 tesseract_core_cli: tesseract_core_cli.cpp tesseract_core.hpp
 	$(CXX) -O2 -ffp-contract=off -std=c++17 -Wall -Wextra -o $@ tesseract_core_cli.cpp
@@ -64,5 +66,5 @@ FRONTIER_LIBRARY_SOURCES = frontier_library.cpp frontier_exact.cpp frontier_bp.c
 frontier_library.so: $(FRONTIER_LIBRARY_SOURCES) frontier_streams.hpp frontier_mass.hpp frontier_suffix.hpp frontier_plain.hpp frontier_bp.hpp
 	$(CXX) $(CXXFLAGS) $(GFI_CPPFLAGS) -DGFI_ARB -DRG1_WITNESS -DGFI_LIBRARY -fPIC -shared -o $@ $(FRONTIER_LIBRARY_SOURCES) $(GFI_LDLIBS)
 
-pbp3_library.so: hybrid_card_decoder.cpp tesseract_core.hpp proofreader.hpp px1_two_pass.hpp pbp3.hpp
-	$(CXX) -O2 -ffp-contract=off -std=c++17 -pthread -Wall -Wextra -DPBP3_LIBRARY -fPIC -shared -o $@ hybrid_card_decoder.cpp
+pbp3_library.so: hybrid_card_decoder.cpp $(HYBRID_HEADERS)
+	$(CXX) -O2 -ffp-contract=off -std=c++17 -pthread -DBOOTLOOPS_PX1_AVX2 -Wall -Wextra -DPBP3_LIBRARY -fPIC -shared -o $@ hybrid_card_decoder.cpp

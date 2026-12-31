@@ -161,21 +161,31 @@ class Pbp3 {
             if (sector.local[d] >= 0) residual.insert(sector.local[d]);
         }
         for (int g : groups) {
-            const auto &col = sector.columns[g];
-            for (int d : col.dets) pbp3_toggle(residual, d);
-            for (size_t w = 0; w < label.size(); ++w) actual[w] ^= col.label[w];
+            const int *cd = sector.col_dets_data(static_cast<size_t>(g));
+            const size_t cl = sector.col_dets_size(static_cast<size_t>(g));
+            const uint64_t *clab = sector.col_label_data(static_cast<size_t>(g));
+            for (size_t k = 0; k < cl; ++k) pbp3_toggle(residual, cd[k]);
+            for (size_t w = 0; w < label.size(); ++w) actual[w] ^= clab[w];
         }
         return residual.empty() && actual == label;
     }
     void setup_costs() {
-        const auto &target_columns = target().columns;
-        const auto &helper_columns = helper().columns;
+        const auto &tsec = target();
+        const auto &hsec = helper();
+        const size_t nt = tsec.col_count();
+        const size_t nh = hsec.col_count();
         std::vector<int> target_of(original.size(), -1), helper_of(original.size(), -1);
-        for (size_t t = 0; t < target_columns.size(); ++t) {
-            const auto &col = target_columns[t];
-            target_ids.emplace(GroupKey{col.dets, col.label}, static_cast<int>(t));
+        for (size_t t = 0; t < nt; ++t) {
+            const int *cd = tsec.col_dets_data(t);
+            const size_t cl = tsec.col_dets_size(t);
+            const uint64_t *clab = tsec.col_label_data(t);
+            target_ids.emplace(GroupKey{std::vector<int>(cd, cd + cl),
+                                        LabelWords(clab, clab + tsec.n_obs_words)}, static_cast<int>(t));
             double product = 1;
-            for (size_t j : col.originals) {
+            const size_t *orig = tsec.col_orig_data(t);
+            const size_t norig = tsec.col_orig_size(t);
+            for (size_t k = 0; k < norig; ++k) {
+                const size_t j = orig[k];
                 target_of[j] = static_cast<int>(t);
                 product *= 1-2*original[j].p;
             }
@@ -185,12 +195,14 @@ class Pbp3 {
                 frontier_weights.push_back(std::max<int64_t>(1, std::llabs(pbp3_log_odds(prior))));
         }
         if (!trace.is_open() && cfg.cost != Pbp3Options::Cost::Joint) return;
-        for (size_t h = 0; h < helper_columns.size(); ++h) {
-            for (size_t j : helper_columns[h].originals) helper_of[j] = static_cast<int>(h);
+        for (size_t h = 0; h < nh; ++h) {
+            const size_t *orig = hsec.col_orig_data(h);
+            const size_t norig = hsec.col_orig_size(h);
+            for (size_t k = 0; k < norig; ++k) helper_of[orig[k]] = static_cast<int>(h);
         }
-        pure_target.assign(target_columns.size(), -1);
-        pure_helper.assign(helper_columns.size(), -1);
-        mixed.resize(target_columns.size());
+        pure_target.assign(nt, -1);
+        pure_helper.assign(nh, -1);
+        mixed.resize(nt);
         auto prefer = [&](int &best, int j) {
             if (best < 0 || original[j].p > original[best].p) best = j;
         };
