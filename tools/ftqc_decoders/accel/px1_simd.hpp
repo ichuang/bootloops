@@ -13,10 +13,15 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <vector>
+
+#if defined(__FAST_MATH__)
+#error "px1_simd.hpp requires strict IEEE-754 arithmetic (-ffp-contract=off, no -ffast-math)"
+#endif
 
 #if defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
@@ -27,6 +32,58 @@
 #endif
 
 namespace px1_simd {
+
+// Build/startup FP-contraction self-test (intentionally placed BEFORE any FP_CONTRACT OFF
+// pragma so builds omitting -ffp-contract=off fail loudly on FMA-capable CPUs).
+// Witness: a = b = 1 + 2^-23 (0x3f800001), c = -(1 + 2^-22) (0xbf800002).
+// Unfused binary32: fl(a*b) = 1 + 2^-22, fl(fl(a*b) + c) = +0.0f (0x00000000).
+// Contracted FMA: fma(a, b, c) = 2^-46 (0x28800000).
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+inline uint32_t fp_contract_probe_default(float a, float b, float c) {
+    float r = a * b + c;
+    uint32_t bits = 0;
+    std::memcpy(&bits, &r, sizeof(bits));
+    return bits;
+}
+
+#if defined(DS1_ARCH_X86) && (defined(__GNUC__) || defined(__clang__))
+__attribute__((noinline, target("fma")))
+inline uint32_t fp_contract_probe_fma(float a, float b, float c) {
+    float r = a * b + c;
+    uint32_t bits = 0;
+    std::memcpy(&bits, &r, sizeof(bits));
+    return bits;
+}
+#endif
+
+inline bool fp_contraction_detected() {
+    constexpr uint32_t kA = 0x3f800001u;
+    constexpr uint32_t kC = 0xbf800002u;
+    float a = 0.0f, c = 0.0f;
+    std::memcpy(&a, &kA, sizeof(a));
+    std::memcpy(&c, &kC, sizeof(c));
+    if (fp_contract_probe_default(a, a, c) != 0u) return true;
+#if defined(DS1_ARCH_X86) && (defined(__GNUC__) || defined(__clang__))
+    if (__builtin_cpu_supports("fma") && fp_contract_probe_fma(a, a, c) != 0u) return true;
+#endif
+    return false;
+}
+
+inline void assert_no_fp_contraction() {
+    if (fp_contraction_detected()) {
+        std::fprintf(stderr, "ERROR: FP_CONTRACT_ENABLED: build requires -ffp-contract=off\n");
+        std::fflush(stderr);
+        std::exit(2);
+    }
+}
+
+#if defined(__clang__)
+#pragma STDC FP_CONTRACT OFF
+#endif
+
+inline thread_local uint64_t simd_groups = 0;
 
 // ISA levels: 0=scalar, 1=sse2/neon(W=4), 2=avx2(W=8), 3=avx512f(W=16)
 inline int detect_hw_isa() {
@@ -64,6 +121,18 @@ inline int max_soa_width() {
     if (isa >= 2) return 8;
     if (isa >= 1) return 4;
     return 1;
+}
+
+inline const char *active_isa_name() {
+    const int isa = active_isa();
+#if defined(DS1_ARCH_X86)
+    if (isa >= 3) return "avx512";
+    if (isa >= 2) return "avx2";
+    if (isa >= 1) return "sse";
+#elif defined(DS1_ARCH_ARM64)
+    if (isa >= 1) return "neon";
+#endif
+    return "scalar";
 }
 
 // ---------- Scalar Reference Helpers (Exact Bit-for-Bit Semantics) ----------
@@ -401,6 +470,7 @@ inline void check_sweep_single_avx2(int nc, const size_t *ptr, const int *vars,
     const __m256 v_alpha = _mm256_set1_ps(alpha);
     const __m256i bit_ids = _mm256_setr_epi32(1, 2, 4, 8, 16, 32, 64, 128);
     const bool fast_unit = (alpha == 1.0f);
+    uint64_t row_groups = 0;
     for (int c = 0; c < nc; ++c) {
         const size_t beg = ptr[c], end = ptr[c + 1];
         if (beg == end) continue;
@@ -455,6 +525,7 @@ inline void check_sweep_single_avx2(int nc, const size_t *ptr, const int *vars,
             check_sweep_single_scalar(1, ptr + c, vars, syn + c, post, c2v, rv, alpha, cap);
             continue;
         }
+        row_groups += static_cast<uint64_t>(deg >> 3);
         if (c + 1 < nc) {
             const size_t nbeg = ptr[c + 1], nend = ptr[c + 2];
             for (size_t pk = nbeg; pk < nend; ++pk) {
@@ -524,6 +595,7 @@ inline void check_sweep_single_avx2(int nc, const size_t *ptr, const int *vars,
             c2v[off] = raw;
         }
     }
+    simd_groups += row_groups;
 }
 
 inline bool bp_bottom_and_eval_avx2(int nv, const float *post, float *prev_post,
@@ -1024,6 +1096,7 @@ inline void check_sweep_single_avx512(int nc, const size_t *ptr, const int *vars
     const __m512 maxfinite = _mm512_set1_ps(std::numeric_limits<float>::max());
     const __m512 v_alpha = _mm512_set1_ps(alpha);
     const bool fast_unit = (alpha == 1.0f);
+    uint64_t row_groups = 0;
     for (int c = 0; c < nc; ++c) {
         const size_t beg = ptr[c], end = ptr[c + 1];
         if (beg == end) continue;
@@ -1076,6 +1149,7 @@ inline void check_sweep_single_avx512(int nc, const size_t *ptr, const int *vars
             check_sweep_single_scalar(1, ptr + c, vars, syn + c, post, c2v, rv, alpha, cap);
             continue;
         }
+        row_groups += static_cast<uint64_t>(deg >> 4);
         if (c + 1 < nc) {
             const size_t nbeg = ptr[c + 1], nend = ptr[c + 2];
             for (size_t pk = nbeg; pk < nend; ++pk) {
@@ -1132,6 +1206,7 @@ inline void check_sweep_single_avx512(int nc, const size_t *ptr, const int *vars
             c2v[off] = raw;
         }
     }
+    simd_groups += row_groups;
 }
 
 #if defined(__clang__)

@@ -1323,9 +1323,17 @@ SIMD optimizations (DS1 Track A, compiled with `-O2 -ffp-contract=off
   operation ordering. Override with `UHR_PBP3_SIMD=auto|scalar|sse|avx2|avx512`.
 - **Optional cross-shot SoA batching (`UHR_PBP3_BATCH`):**
   S0-first cross-shot SoA (`px1_batch_soa.hpp`) defaults to `0` (OFF) on
-  x86_64 (where intra-row AVX2/AVX-512 single-shot kernels are faster and
-  speed up isolated `B = 1` tail shots) and `1` (ON) on ARM64 NEON.
-  Override with `UHR_PBP3_BATCH=0|1`.
+  all architectures (`x86_64` and `ARM64`). On x86_64, intra-row
+  AVX2/AVX-512 single-shot kernels are faster and accelerate isolated
+  `B = 1` tail shots; on ARM64, `UHR_PBP3_BATCH=1` gives 1.3–1.7× on
+  typical `PPM_X` batches but restarts non-converged extreme tail shots
+  in scalar mode, so keeping the default OFF guarantees no tail
+  regression on any platform. Override with `UHR_PBP3_BATCH=0|1`.
+- **FP-contraction guard (`-ffp-contract=off`):**
+  `px1_simd.hpp` rejects `-ffast-math` at compile time (`#error`) and
+  runs a zero-cost startup probe (`px1_simd::assert_no_fp_contraction`)
+  that aborts with exit code 2 (`ERROR: FP_CONTRACT_ENABLED`) if the
+  binary was compiled with FP contraction enabled on an FMA-capable CPU.
 - **Unit and regression tests:**
   ```sh
   PYTHONPATH=tools python3 -m unittest \

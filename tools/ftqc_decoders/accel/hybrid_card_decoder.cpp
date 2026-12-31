@@ -2795,8 +2795,8 @@ inline bool solve_component_telescope(
     }
 #ifdef BOOTLOOPS_PX1_VECTOR_ACTIVE
     px1_avx2::Count count_groups;
-    const bool vector_ok = px1_avx2::available() && sp.c_rows_unique;
-    if (px1_avx2::available() && !vector_ok) ++px1_avx2::aliases;
+    const bool vector_ok = (px1_simd::active_isa() >= 2) && sp.c_rows_unique;
+    if (px1_simd::active_isa() >= 2 && !vector_ok) ++px1_avx2::aliases;
 #endif
     auto run_serial_dmem_leg = [&](int iters, bool track_sum) -> std::pair<bool, int> {
         std::fill(wb.c2v.begin(), wb.c2v.end(), 0.0f);
@@ -2906,6 +2906,10 @@ inline bool solve_component_telescope(
                 commit_active_to_best_e();
             }
         }
+#ifdef BOOTLOOPS_PX1_VECTOR_ACTIVE
+        px1_avx2::groups += px1_simd::simd_groups;
+        px1_simd::simd_groups = 0;
+#endif
         return {leg_valid, best_leg_wt};
     };
 
@@ -4375,7 +4379,9 @@ inline void run_proofreader_stage(
 
 static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback frontier) {
     try {
+        px1_simd::assert_no_fp_contraction();
 #ifdef BOOTLOOPS_PX1_VECTOR_ACTIVE
+        px1_avx2::backend_label.store(px1_simd::active_isa_name(), std::memory_order_relaxed);
         px1_avx2::Report vector_report;
 #endif
         std::ios::sync_with_stdio(false);
@@ -4678,14 +4684,12 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
         if (rg_timing) std::cerr << "RG_INIT ns=" << std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - t_start).count() << '\n';
 
-        // DS1 A2: S0-first cross-shot batched SoA loop (default ON on ARM64 NEON where intra-row
-        // sweep is scalar; default OFF on x86_64 where intra-row AVX2/AVX-512 A3 keeps L3 working
-        // set 8x smaller and has 0% lane synchronization waste; opt-in via UHR_PBP3_BATCH=1).
-#if defined(DS1_ARCH_ARM64)
-        const int default_batch_pbp3 = 1;
-#else
+        // DS1 A2: Cross-shot batched SoA loop is opt-in on all architectures (default OFF).
+        // On x86_64, intra-row AVX2/AVX-512 A3 keeps L3 working set 8x smaller with 0% lane
+        // synchronization waste. On ARM64, UHR_PBP3_BATCH=1 accelerates typical PPM_X batches
+        // (~1.3-1.7x) but re-solves non-converged extreme tail shots from scratch, regressing
+        // worst-case tail latency; keeping default OFF guarantees no tail regression on any host.
         const int default_batch_pbp3 = 0;
-#endif
         const bool enable_batch_pbp3 = two_pass && use_cached_two_pass && !opts.stats &&
             !pr_cfg.enable && !ranger_trace && !pbp3 && !plant_in.is_open() &&
             !dump_corr_log.is_open() && !dump_tel_log.is_open() && !dump_base_log.is_open() &&

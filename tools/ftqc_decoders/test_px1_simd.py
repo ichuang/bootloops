@@ -228,6 +228,49 @@ class TestPx1SimdAndEquivalence(unittest.TestCase):
             self.assertEqual(len(set(o1)), 1, f"B=5 identical shots diverged: {o1}")
             self.assertEqual(o1, o0)
 
+    def test_swiftpx_groups_and_fp_contraction_guard(self) -> None:
+        """Fix #3 & #4: verify nonzero SWIFTPX groups on x86 SIMD and startup guard on -ffp-contract=fast."""
+        import platform
+        dem = {
+            "format": "sparse-v1",
+            "syndrome_format": "sparse-lines",
+            "num_detectors": 12,
+            "num_observables": 4,
+            "mechanisms": [
+                [f"{0.01 + 0.001 * (i % 5):.6f}", sorted({i % 6, (i + 1) % 6, (i + 2) % 6, (i + 3) % 6, (i + 4) % 6}), 1 << (i % 4)]
+                for i in range(24)
+            ] + [
+                ["0.015", sorted({6 + (i % 6), 6 + ((i + 1) % 6), 6 + ((i + 2) % 6)}), 0]
+                for i in range(12)
+            ] + [
+                ["0.005", sorted({i % 6, (i + 1) % 6, (i + 2) % 6, (i + 3) % 6, (i + 4) % 6, 6 + (i % 6), 6 + ((i + 1) % 6), 6 + ((i + 2) % 6)}), 1 << (i % 4)]
+                for i in range(6)
+            ],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            dp = Path(td) / "g.dem.json"
+            dp.write_text(json.dumps(dem), encoding="utf-8")
+            _, err = _run(self.binary, dp, ["s:0,2,4,6,8,10", "s:0,1,3,5,6,9,11"], {"UHR_PBP3_BATCH": "0"})
+            if platform.machine().lower() in ("x86_64", "amd64"):
+                sw_lines = [ln for ln in err.splitlines() if ln.startswith("SWIFTPX ")]
+                self.assertTrue(sw_lines, f"missing SWIFTPX line in stderr: {err}")
+                if "backend=avx2" in sw_lines[0] or "backend=avx512" in sw_lines[0]:
+                    grp = int(sw_lines[0].split("groups=")[1].split()[0])
+                    self.assertGreater(grp, 0, f"expected nonzero SWIFTPX groups: {sw_lines[0]}")
+
+            # Planted FP-contraction guard test: compile with -ffp-contract=fast and verify abort
+            bad_bin = Path(td) / "bad_fma_bin"
+            cxx = os.environ.get("CXX", "g++")
+            res_c = subprocess.run(
+                [cxx, "-O2", "-ffp-contract=fast", "-std=c++17", "-pthread",
+                 str(ACCEL / "hybrid_card_decoder.cpp"), "-o", str(bad_bin)],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(res_c.returncode, 0, res_c.stderr)
+            res_r = subprocess.run([str(bad_bin), str(dp)], input="s:0,2,4,6,8,10\n", text=True, capture_output=True)
+            self.assertEqual(res_r.returncode, 2, f"FP-contraction guard failed to abort: rc={res_r.returncode} err={res_r.stderr}")
+            self.assertIn("FP_CONTRACT_ENABLED", res_r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@
 namespace px1_avx2 {
 inline thread_local uint64_t groups = 0;
 inline std::atomic<uint64_t> completed{0}, aliases{0};
+inline std::atomic<const char *> backend_label{nullptr};
 struct Count {
     uint64_t initial = groups;
     ~Count() { completed.fetch_add(groups - initial, std::memory_order_relaxed); }
@@ -27,7 +28,9 @@ inline bool available() {
 struct Report {
     ~Report() {
         if (std::uncaught_exceptions() || !std::getenv("UHR_RG_TIMING")) return;
-        std::cerr << "SWIFTPX backend=" << (available() ? "avx2" : "scalar")
+        const char *bk = backend_label.load(std::memory_order_relaxed);
+        if (!bk) bk = available() ? "avx2" : "scalar";
+        std::cerr << "SWIFTPX backend=" << bk
                   << " groups=" << completed.load() << " alias_fallbacks=" << aliases.load() << '\n';
     }
 };
