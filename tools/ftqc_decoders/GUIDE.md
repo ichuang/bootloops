@@ -1299,3 +1299,36 @@ and two-pass controls and independently check the reported syndrome,
 label and integer cost from the recorded correction IDs. Measure the
 timing on the intended machine and exercise both cold and prepared
 cache runs before staging a card.
+
+### Bit-exact fast path (`px1_simd.hpp`, `px1_batch_soa.hpp`)
+
+The two-pass C++ driver (`hybrid_card_decoder.cpp` + `px1_two_pass.hpp` +
+`px1_simd.hpp` + `px1_batch_soa.hpp`) includes bit-exact structural and
+SIMD optimizations (DS1 Track A, compiled with `-O2 -ffp-contract=off
+-std=c++17 -pthread -DBOOTLOOPS_PX1_AVX2`):
+
+- **Flat CSR / open-addressing split and gated lazy stock fallback:**
+  `split_two_pass()` uses flat open-addressing hash tables (`FlatSigTable`,
+  `FlatColIndex`) and CSR `LinkedSector` storage, cutting startup time
+  and peak RSS by 3–4x with bit-identical column and mechanism order.
+  When reading a regular DEM file (`S_ISREG`) in plain two-pass mode,
+  stock fallback structures are built lazily on the first `fallback == 1`
+  shot with full deferred observable width preserved.
+- **Portable runtime SIMD dispatch (`UHR_PBP3_SIMD`):**
+  Single-shot BP kernels (`bp_var_top`, `check_sweep_single`,
+  `bp_bottom_and_eval`) dispatch at runtime via `__builtin_cpu_supports`
+  (`avx512f` -> `avx2` -> `scalar`) on x86_64 and NEON on ARM64, using
+  cached `SubProblem::c_rows_unique`, single-pass cached `row_in`,
+  ordered `< 0.0f` sign comparisons, and strict `-ffp-contract=off`
+  operation ordering. Override with `UHR_PBP3_SIMD=auto|scalar|sse|avx2|avx512`.
+- **Optional cross-shot SoA batching (`UHR_PBP3_BATCH`):**
+  S0-first cross-shot SoA (`px1_batch_soa.hpp`) defaults to `0` (OFF) on
+  x86_64 (where intra-row AVX2/AVX-512 single-shot kernels are faster and
+  speed up isolated `B = 1` tail shots) and `1` (ON) on ARM64 NEON.
+  Override with `UHR_PBP3_BATCH=0|1`.
+- **Unit and regression tests:**
+  ```sh
+  PYTHONPATH=tools python3 -m unittest \
+    ftqc_decoders.test_pbp3 ftqc_decoders.test_px1_two_pass ftqc_decoders.test_px1_simd
+  ```
+
