@@ -306,5 +306,65 @@ class TestPx1SimdAndEquivalence(unittest.TestCase):
                     self.assertEqual(bnd_out1[i], ref_out[i], f"EQ-4 violation on shot {i}: {bnd_out1[i]} vs {ref_out[i]}")
 
 
+    def test_pbp3_bounded_size_refusal_and_override(self) -> None:
+        """Verify pbp3_bounded is opt-in, prints warning in --help, refuses oversized models, and allows explicit override."""
+        # 1. --help documents opt-in status, BB288 validation, PP576 restriction, and override
+        hp = subprocess.run([str(self.binary), "--help"], text=True, capture_output=True)
+        self.assertEqual(hp.returncode, 0, hp.stderr)
+        self.assertIn("pbp3_bounded", hp.stderr)
+        self.assertIn("4.99e-7", hp.stderr)
+        self.assertIn("PP576", hp.stderr)
+        self.assertIn("UHR_PBP3_BOUNDED_ALLOW_UNVALIDATED=1", hp.stderr)
+
+        # 2. Synthetic two-sector DEM exceeding validated BB288 envelope (no=65 > 64)
+        dem = {
+            "format": "sparse-v1",
+            "syndrome_format": "sparse-lines",
+            "num_detectors": 8,
+            "num_observables": 65,
+            "mechanisms": [
+                ["0.05", [0, 1, 2], 1],
+                ["0.05", [1, 2, 3], 2],
+                ["0.05", [4, 5, 6], 0],
+                ["0.05", [5, 6, 7], 0],
+                ["0.02", [0, 1, 2, 4, 5, 6], 1],
+            ],
+        }
+        with tempfile.TemporaryDirectory() as td:
+            dp = Path(td) / "oversized_no65.dem.json"
+            dp.write_text(json.dumps(dem), encoding="utf-8")
+
+            # (a) Default invocation (no UHR_TELE_PRESET) does NOT activate pbp3_bounded and succeeds
+            env_def = {k: v for k, v in os.environ.items() if not k.startswith("UHR_")}
+            p_def = subprocess.run([str(self.binary), str(dp)], input="s:0,1,2,4,5,6\n",
+                                   text=True, capture_output=True, env=env_def)
+            self.assertEqual(p_def.returncode, 0, p_def.stderr)
+            self.assertNotIn("PBP3_BOUNDED_SIZE_REFUSED", p_def.stderr)
+
+            # (b) Explicit pbp3_bounded without override MUST refuse with rc=2
+            env_b = dict(env_def)
+            env_b["UHR_TELE_PRESET"] = "pbp3_bounded"
+            p_ref = subprocess.run([str(self.binary), str(dp)], input="s:0,1,2,4,5,6\n",
+                                   text=True, capture_output=True, env=env_b)
+            self.assertEqual(p_ref.returncode, 2, f"expected refusal rc=2, got {p_ref.returncode}: {p_ref.stderr}")
+            self.assertIn("PBP3_BOUNDED_SIZE_REFUSED", p_ref.stderr)
+            self.assertIn("UHR_PBP3_BOUNDED_ALLOW_UNVALIDATED=1", p_ref.stderr)
+
+            # (c) Explicit override UHR_PBP3_BOUNDED_ALLOW_UNVALIDATED=1 succeeds
+            env_ov = dict(env_b)
+            env_ov["UHR_PBP3_BOUNDED_ALLOW_UNVALIDATED"] = "1"
+            p_ov = subprocess.run([str(self.binary), str(dp)], input="s:0,1,2,4,5,6\n",
+                                  text=True, capture_output=True, env=env_ov)
+            self.assertEqual(p_ov.returncode, 0, p_ov.stderr)
+            self.assertEqual(p_ov.stdout.strip(), "1")
+
+            # (d) Uncapped pbp3 succeeds without override on the same model
+            env_u = dict(env_def)
+            env_u["UHR_TELE_PRESET"] = "pbp3"
+            p_u = subprocess.run([str(self.binary), str(dp)], input="s:0,1,2,4,5,6\n",
+                                 text=True, capture_output=True, env=env_u)
+            self.assertEqual(p_u.returncode, 0, p_u.stderr)
+            self.assertEqual(p_u.stdout.strip(), "1")
+
 if __name__ == "__main__":
     unittest.main()

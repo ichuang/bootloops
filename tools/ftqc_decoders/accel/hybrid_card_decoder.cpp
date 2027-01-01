@@ -4419,9 +4419,17 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
 #endif
         std::ios::sync_with_stdio(false);
         std::cin.tie(nullptr);
-        if (argc < 2) {
-            std::cerr << "Usage: telescope_decoder DEM.json\n";
-            return 2;
+        if (argc < 2 || std::strcmp(argv[1], "-h") == 0 || std::strcmp(argv[1], "--help") == 0) {
+            std::cerr
+                << "Usage: hybrid_card_decoder DEM.json < syndromes.txt\n"
+                << "Presets (UHR_TELE_PRESET): dmem_relay_px1 (default), dmem_relay_px1_two_pass, pbp3, pbp3_research, pbp3_bounded (opt-in)\n"
+                << "  pbp3_bounded (OFF by default; explicit opt-in only):\n"
+                << "    - Distinct decoder object from frozen pbp3 and output-identical Track A; NEVER mix shards.\n"
+                << "    - Validated on BB288 (0 regressions in 6.0M pairs; 95% upper bound on added regressions 4.99e-7).\n"
+                << "    - NOT valid for PP576 certification (harm indicated: 9 failures vs 3 in 1.0M PPM_X pairs; p1=0.0352, p2=0.0703).\n"
+                << "    - Refused for models above validated BB288 envelope (nd<=32768, no<=64, nm<=1500000) unless\n"
+                << "      UHR_PBP3_BOUNDED_ALLOW_UNVALIDATED=1 is set explicitly for exploration.\n";
+            return (argc >= 2) ? 0 : 2;
         }
 
         const auto t_start = std::chrono::steady_clock::now();
@@ -4456,6 +4464,26 @@ static int hybrid_main(int argc, const char *const *argv, Pbp3FrontierCallback f
             lazy_stock ? &raw_csr : nullptr,
             lazy_stock,
             lazy_stock);
+        if (use_bounded_two_pass && env_int("UHR_PBP3_BOUNDED_ALLOW_UNVALIDATED", 0) != 1) {
+            const size_t raw_nm = lazy_stock ? raw_csr.n_mechs
+                : (!original.empty() ? original.size() : raw_ms.probs.size());
+            constexpr int kMaxValidatedDets = 32768;
+            constexpr int kMaxValidatedObs = 64;
+            constexpr size_t kMaxValidatedMechs = 1500000;
+            if (raw_ms.n_det > kMaxValidatedDets || raw_ms.n_obs > kMaxValidatedObs ||
+                raw_nm > kMaxValidatedMechs) {
+                std::cerr
+                    << "ERROR: PBP3_BOUNDED_SIZE_REFUSED: model (nd=" << raw_ms.n_det
+                    << ", no=" << raw_ms.n_obs << ", nm=" << raw_nm
+                    << ") exceeds validated BB288 envelope (nd<=" << kMaxValidatedDets
+                    << ", no<=" << kMaxValidatedObs << ", nm<=" << kMaxValidatedMechs
+                    << "). pbp3_bounded is a distinct decoder object (never mix with frozen or Track A shards), "
+                    << "validated on BB288 (0 regressions in 6.0M pairs; upper bound 4.99e-7), and NOT valid for "
+                    << "PP576 certification (harm indicated: 9 failures vs 3 in 1.0M PPM_X pairs). "
+                    << "Set UHR_PBP3_BOUNDED_ALLOW_UNVALIDATED=1 explicitly for exploration.\n";
+                return 2;
+            }
+        }
         std::unique_ptr<TwoPassPx1> two_pass;
         std::unique_ptr<Pbp3> pbp3;
         if (use_pbp3) {

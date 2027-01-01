@@ -1352,3 +1352,30 @@ SIMD optimizations (DS1 Track A, compiled with `-O2 -ffp-contract=off
     ftqc_decoders.test_pbp3 ftqc_decoders.test_px1_two_pass ftqc_decoders.test_px1_simd
   ```
 
+## Bounded-iteration two-pass preset (`pbp3_bounded`)
+
+`UHR_TELE_PRESET=pbp3_bounded` is an opt-in deterministic bounded-iteration two-pass
+preset (`helper_s_stop=10`, `helper_n_legs=120`, `target_s_stop=20`, `target_n_legs=200`).
+It is off by default and must be selected explicitly. Cross-shot batching is disabled
+whenever bounded caps are active.
+
+- **Distinct decoder object:** `pbp3_bounded` changes predictions relative to frozen `pbp3`
+  and output-identical Track A. Never mix shards decoded with `pbp3_bounded` into a card
+  whose shards were decoded with frozen `pbp3` or Track A. Any card using `pbp3_bounded`
+  must start from shard zero with its own `card_digest`, per-platform `--prepare-cache`,
+  and external trusted `--cache-stamp`.
+- **Validated scope (`BB288` and exploration):** In paired holdout testing on `BB288`,
+  `pbp3_bounded` produced `0` regressions in `6,000,000` pairs across all six contexts
+  (one-sided 95% Clopper-Pearson upper bound on added regressions `4.99e-7` over `6.0M`
+  pairs, `7.49e-7` over `4.0M` `PPM_X` pairs, and `1.50e-6` per `2.0M` basis).
+- **Not valid for `PP576` certification:** In `1,000,000` paired `PP576 PPM_X` shots,
+  `pbp3_bounded` had `9` failures against `3` for the uncapped reference (`7` regressions
+  against `1` repair, net `+6.0e-6`, exact one-sided McNemar `p = 0.0352`, two-sided
+  `p = 0.0703`), breaching the pre-registered net-added-rate limit. Do not use
+  `pbp3_bounded` for `PP576` certification.
+- **Code-size refusal guard:** Both `hybrid_card_decoder` and the card launcher refuse
+  `pbp3_bounded` on models exceeding the validated `BB288` envelope
+  (`num_detectors <= 32768`, `num_observables <= 64`, `num_mechanisms <= 1500000`) with
+  exit code `2` and `ERROR: PBP3_BOUNDED_SIZE_REFUSED` unless
+  `UHR_PBP3_BOUNDED_ALLOW_UNVALIDATED=1` (or `--allow-unvalidated-size` in the launcher)
+  is passed explicitly for exploration.
