@@ -488,6 +488,7 @@ struct RGShot {
     int window_stage = 0, window = 0, proposer = 0, fallback = 0, helper_invalid = 0, target_invalid = 0;
     int half = 0, complemented = 0, helper_selected = 0;
     int helper_half = 0, helper_complemented = 0;
+    int b_trig = 0, h_trig = 0, t_trig = 0;
     const char *trial_status = nullptr;
     LabelWords trial_prediction;
     int trial_offered = 0, trial_selected = 0;
@@ -814,6 +815,10 @@ public:
                     for (int d : sp.global_dets) wb.local_syn.push_back(syn[d]);
                     if (std::none_of(wb.local_syn.begin(),wb.local_syn.end(),[](uint8_t v){return v != 0;})) continue;
                     const bool solved = solve_component_telescope(sp,wb.local_syn,opts,wb);
+                    if (wb.last_b_trig) {
+                        trace.b_trig = 1;
+                        if (helper) trace.h_trig = 1; else trace.t_trig = 1;
+                    }
                     if (capped && !wb.last_bp_conv && wb.last_legs_used + 1 >= opts.n_legs) {
                         *capped = true;
                         return answer;
@@ -985,18 +990,25 @@ public:
 
     bool run(const std::vector<int> &syndrome, const SolverOptions &opts, RGShot &trace,
              LabelWords &out, TwoPassWitness *witness = nullptr) const {
-        auto h = helper->run(syndrome, opts, true, trace, witness ? &witness->helper_groups : nullptr);
+        SolverOptions helper_opts = opts;
+        if (opts.helper_n_legs > 0) helper_opts.n_legs = opts.helper_n_legs;
+        if (opts.helper_s_stop > 0) helper_opts.s_stop = opts.helper_s_stop;
+        auto h = helper->run(syndrome, helper_opts, true, trace, witness ? &witness->helper_groups : nullptr);
         if (witness) witness->helper_valid = h.valid;
         if (!h.valid) {
             trace.helper_invalid = trace.fallback = 1;
+            if (opts.track_b_bounded) trace.b_trig = 1;
             return false;
         }
         const size_t nt = sectors.first.col_count();
         std::vector<double> tp;
         tp.reserve(nt);
         for (size_t i = 0; i < nt; ++i) tp.push_back(target_prior(i, h.selected));
-        auto a = SectorPass(sectors.first, tp, opts).run(
-            syndrome, opts, false, trace, witness ? &witness->target_groups : nullptr);
+        SolverOptions target_opts = opts;
+        if (opts.target_n_legs > 0) target_opts.n_legs = opts.target_n_legs;
+        if (opts.target_s_stop > 0) target_opts.s_stop = opts.target_s_stop;
+        auto a = SectorPass(sectors.first, tp, target_opts).run(
+            syndrome, target_opts, false, trace, witness ? &witness->target_groups : nullptr);
         trace.target_invalid = !a.valid;
         if (witness) witness->target_valid = a.valid;
         out = std::move(a.label);
@@ -1007,9 +1019,11 @@ public:
                          LabelWords &out, TwoPassWitness *witness, int helper_legs, bool &capped) {
         std::vector<int> selected;
         SolverOptions helper_opts = opts;
-        const bool cap_main_legs = helper_legs > 0 && helper_legs <= opts.n_legs;
+        if (opts.helper_n_legs > 0) helper_opts.n_legs = opts.helper_n_legs;
+        if (opts.helper_s_stop > 0) helper_opts.s_stop = opts.helper_s_stop;
+        const bool cap_main_legs = helper_legs > 0 && helper_legs <= helper_opts.n_legs;
         if (helper_legs > 0) {
-            helper_opts.n_legs = std::min(helper_legs, opts.n_legs);
+            helper_opts.n_legs = std::min(helper_legs, helper_opts.n_legs);
             helper_opts.rescue_legs = std::min(opts.rescue_legs, helper_legs - helper_opts.n_legs);
             helper_opts.stop_at_leg_cap = cap_main_legs;
         }
@@ -1023,6 +1037,7 @@ public:
         if (!valid) {
             trace.fallback = 1;
             trace.helper_invalid = !capped;
+            if (opts.track_b_bounded) trace.b_trig = 1;
             return false;
         }
 
@@ -1049,7 +1064,10 @@ public:
         if (!reused) target_cache = std::make_unique<SectorPass>(sectors.first, target_priors, opts, true);
         trace.graph_reused = reused;
         prev_selected = std::move(selected);
-        auto a = target_cache->run(syndrome, opts, false, trace, witness ? &witness->target_groups : nullptr);
+        SolverOptions target_opts = opts;
+        if (opts.target_n_legs > 0) target_opts.n_legs = opts.target_n_legs;
+        if (opts.target_s_stop > 0) target_opts.s_stop = opts.target_s_stop;
+        auto a = target_cache->run(syndrome, target_opts, false, trace, witness ? &witness->target_groups : nullptr);
         trace.target_invalid = !a.valid;
         if (witness) {
             witness->target_valid = a.valid;
